@@ -74,8 +74,12 @@ Open questions only counsel can answer:
   determination cover v2 now, or be revisited when v2 lands?
 - The hub repository is already public. If a notice is required, it was due at publication; what is
   the remedy for a late notice?
-- The generated mirror repositories (`ostrakon-vectors` and the language mirrors) each have their own
-  URL. If a notice is required, one notice may list several URLs; each new public URL needs one.
+- The former generated mirror repositories each have their own URL. Owner decision D3 (2026-12-04,
+  TESS-00042) retires them: everything is published from the hub `https://github.com/barum/ostrakon`,
+  and the mirrors are to be archived. Five of them are public today (`barum/tessera-vectors`,
+  `barum/tessera-rust`, `barum/tessera-python`, `barum/tessera-typescript`, `barum/tessera-go`);
+  archiving does not take a public repository offline. If a notice is required, either list those
+  URLs in it (one notice may list several URLs) or make them private before archiving.
 
 ## After the determination
 
@@ -96,7 +100,7 @@ Pursuant to 15 CFR 742.15(b)(2), this is notification that publicly available
 encryption source code classified under ECCN 5D002 is available at:
 
     https://github.com/barum/ostrakon
-    <one line per additional public URL, e.g. mirror repositories>
+    <one line per additional public URL, e.g. any archived satellite that stays public>
 
 Description: "Ostrakon" is a set of open-source reference implementations of
 data formats using ML-KEM-1024 (FIPS 203), AES-256-GCM, ChaCha20-Poly1305,

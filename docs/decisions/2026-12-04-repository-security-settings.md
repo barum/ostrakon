@@ -45,5 +45,7 @@ The following GitHub settings were turned on for `barum/tessera` on 2026-12-04:
 ## Not covered here
 
 - Making the `verdict` check required and proving it can fail (remediation tasks T1.1–T1.3).
-- The five satellite and mirror repositories: their settings are not recorded here and should be
-  checked when the publisher decision (D3) is made.
+- The satellite and mirror repositories: D3 (2026-12-04, TESS-00042) retires all nine
+  (`barum/tessera-vectors` and the eight `barum/tessera-<lang>` mirrors) in favour of publishing from
+  the hub, so their settings are not recorded; once archived they accept no pushes. See the
+  [hub-and-mirrors amendment](2026-06-13-hub-and-mirrors.md).
