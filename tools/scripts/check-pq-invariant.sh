@@ -84,6 +84,7 @@ my $pk_re = qr{
   | asymmetric(?:\.|\s+import\s+)(?:ec|dh)(?![a-z0-9_])
   | crypto/(?:rsa|dsa|ecdsa|ed25519|elliptic)
   | getInstance\(\s*"(?:EC|XDH|DH|DSA|RSA|EdDSA|X25519|Ed25519)\w*"
+  | (?-i:with(?:PLAIN-ECDSA|ECDSA|ECDDSA|ECNR|EdDSA|RSA|DSA))\w*   # JCA "SHA256withECDSA", "SHA512withRSA/PSS"
 }xi;
 
 # Weak / short-key symmetric primitives.
@@ -138,7 +139,21 @@ while (my $path = <STDIN>) {
         }
         # --- rule sym: named key-length constants ---
         #   #define NAME N | const NAME = N | NAME: usize = N | static final int NAME = N | NAME = N
-        if ($line =~ /^\s*(?:#\s*define\s+|(?:pub(?:\([\w:]+\))?\s+)?(?:export\s+)?(?:const|static|final|let|var|private|public|protected|\s)*\s*(?:(?:int|long|short|size_t|usize|u8|u16|u32|u64|i32|i64|uint|byte|Int)\s+)?)([A-Za-z_]\w*)\s*(?::\s*[\w&\[\];<> ]+?)?\s*(?:=\s*|\s+)\(?\s*(\d+)\s*(?:\)|;|,|$|as\b|u\b|usize|\s*\/\/|\s*\/\*|\s*#)/) {
+        #   inline constexpr std::size_t NAME = N | constexpr size_t NAME{N} | const std::uint32_t NAME(N)
+        if ($line =~ m{
+              ^\s*
+              (?: \#\s*define\s+
+                | (?:pub(?:\([\w:]+\))?\s+)?(?:export\s+)?
+                  (?:(?:const|constexpr|constinit|consteval|inline|static|final|let|var|private|public|protected|readonly|internal)\s+)*
+                  (?:(?:(?:std)?::)?(?:unsigned|signed|int|long|short|size_t|ssize_t|usize|u8|u16|u32|u64|i32|i64|uint|byte|Int|u?int(?:8|16|32|64)_t)\s+)*
+              )
+              ([A-Za-z_]\w*)                                   # name
+              \s*(?::\s*[\w&\[\];<> ]+?)?                      # optional Rust/TS type annotation
+              \s*(?:=\s*|\{\s*|\(\s*|\s+)\(?\s*                # '=' / brace / paren initialiser, or #define space
+              (\d+)                                           # value
+              \s*(?:[uUlLzZ]+\b)?\s*
+              (?:\)|\}|;|,|$|as\b|usize|\/\/|\/\*|\#)
+            }x) {
             my ($name, $val) = ($1, $2);
             if (keyish_name($name) && $name =~ /(?:len|length|bytes|size|bits)/i && $val > 0) {
                 my $min = ($name =~ /bits/i) ? 256 : 32;
@@ -230,6 +245,26 @@ self_test() {
   printf '#define AEAD_KEY_BYTES 16\n' > "$tmp/other/bad2.h"
   expect 1 "symmetric key-length constant below 32"
   rm "$tmp/other/bad2.h"
+  for cxx in 'inline constexpr std::size_t kKeyBytes = 16;' \
+             'const std::size_t kMacKeyLen = 16;' \
+             'constexpr std::size_t kAeadKeyBytes{16};' \
+             'constexpr size_t KEY_LEN = 16;' \
+             'inline constexpr int AEAD_KEY_BYTES = 16;' \
+             'static constexpr std::uint32_t kKeyBits = 128u;'; do
+    printf 'namespace x {\n%s\n}\n' "$cxx" > "$tmp/other/bad_cxx.hpp"
+    expect 1 "C++ key-length constant below 32: $cxx"
+  done
+  rm "$tmp/other/bad_cxx.hpp"
+  printf 'inline constexpr std::size_t kKeyBytes = 32;\nconstexpr std::size_t kAeadKeyBytes{32};\n' > "$tmp/other/ok_cxx.hpp"
+  expect 0 "C++ 32-byte key-length constants pass"
+  rm "$tmp/other/ok_cxx.hpp"
+  for jca in 'Signature.getInstance("SHA256withECDSA");' \
+             'Signature.getInstance("SHA256withRSA");' \
+             'Signature.getInstance("SHA512withRSA/PSS");'; do
+    printf 'class S { void f() throws Exception { %s } }\n' "$jca" > "$tmp/other/BadSig.java"
+    expect 1 "Java JCA classical signature: $jca"
+  done
+  rm "$tmp/other/BadSig.java"
   printf 'static void f(void) { uint8_t mac_key[16]; (void)mac_key; }\n' > "$tmp/other/bad3.c"
   expect 1 "symmetric key buffer below 32 bytes"
   rm "$tmp/other/bad3.c"

@@ -22,7 +22,8 @@ rule anything checked. This change writes it down and adds a guard.
   - **rule `pk`**: classical public-key tokens (X25519/X448, Curve25519, ECDH, ECDSA, EdDSA,
     Ed25519/Ed448, RSA, DSA but not ML-DSA/SLH-DSA, finite-field DH, secp/NIST/brainpool curves,
     `P-256/384/521`, Go `crypto/elliptic|rsa|ecdsa|ed25519`, OpenSSL `EVP_PKEY_EC|RSA|X25519|...`,
-    Python `asymmetric.ec|dh`, Java `getInstance("EC"|"XDH"|...)`, `@noble/curves`) fail unless the
+    Python `asymmetric.ec|dh`, Java `getInstance("EC"|"XDH"|...)` and JCA signature names such as
+    `SHA256withECDSA` / `SHA512withRSA/PSS`, `@noble/curves`) fail unless the
     file **and** the token are listed in `tools/scripts/pq-invariant-allowlist.txt`. The allow-list
     holds only OstrakonSeal hybrid suite `0x06` paths (library code in C, C++, CPython ext, Go,
     Python, Rust, TypeScript; the pinned `x25519-dalek` and `@noble/curves` dependencies; tests,
@@ -30,7 +31,9 @@ rule anything checked. This change writes it down and adds a guard.
     cross-check script), each with the narrowest token pattern that file needs, so adding ECDSA or
     P-256 to a hybrid file still fails. Hybrid ML-KEM TLS group names (`X25519MLKEM768`, ...)
     are permitted everywhere.
-  - **rule `sym`**: named key-length constants below 32 bytes (or key-bit constants below 256),
+  - **rule `sym`**: named key-length constants below 32 bytes (or key-bit constants below 256) —
+    `#define`, `const`/`static final`, Rust/TS annotated consts, and C++ `inline constexpr
+    std::size_t kKeyBytes = N` / `constexpr size_t K{N}` forms —
     byte-typed key buffers declared with fewer than 32 elements (C/C++, Rust `[u8; N]`, Java
     `new byte[N]`), and AES-128/192, KMAC128, 3DES, RC4, Blowfish and ChaCha8 fail. The one
     allow-listed exception is the 20-byte key of the HMAC-SHA3-256 known-answer test in
@@ -74,9 +77,12 @@ be added there.
 ## Test plan
 
 - `bash tools/scripts/check-pq-invariant.sh` → `OK` (exit 0) on the tree.
-- `bash tools/scripts/check-pq-invariant.sh --self-test` → 7/7 cases pass (clean tree 0; classical
+- `bash tools/scripts/check-pq-invariant.sh --self-test` → 17/17 cases pass (clean tree 0; classical
   primitive outside the allow-list 1; non-allow-listed token inside an allow-listed file 1; key
-  constant below 32 1; key buffer below 32 bytes 1; AES-128 1; 32-byte key and key-id constant 0).
+  constant below 32 1; six C++ `constexpr` key constants below 32 (`std::size_t`, `size_t`, `int`,
+  `std::uint32_t` key-bits, `=` and `{N}` initialisers) 1 each; C++ 32-byte constants 0; Java JCA
+  `SHA256withECDSA`, `SHA256withRSA`, `SHA512withRSA/PSS` 1 each; key buffer below 32 bytes 1;
+  AES-128 1; 32-byte key and key-id constant 0).
 - Ad-hoc fixtures: Go const block `KeyBytes = 16`, Java `static final int KEY_LEN = 16`, Rust
   `AEAD_KEY_LEN: usize = 16` and `key: &[u8; 16]`, TypeScript `KEY_BYTES = 16 as const` and
   `KEY_BITS = 128`, C `#define ..._KEY_BYTES 16u`, `@noble/curves/nist.js` + `p256`, Python
