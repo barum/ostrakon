@@ -97,7 +97,25 @@ extern "C" {
 /* Length caps (whitepaper sec03). */
 #define TESSERA_SEAL_MAX_KEM_CT_LEN            4096
 #define TESSERA_SEAL_MAX_AD_LEN                65536u
-#define TESSERA_SEAL_MAX_PLAINTEXT             ((size_t)4 * 1024 * 1024 * 1024)
+/* Plaintext cap: 2^32 bytes inclusive (whitepaper sec03). Typed uint64_t so
+ * the value is exact where size_t is 32 bits; the previous size_t expression
+ * wrapped to 0 there and rejected every non-empty plaintext (TSEAL-00051).
+ * Compare as `(uint64_t)len > TESSERA_SEAL_MAX_PLAINTEXT`. Encrypt rejects a
+ * larger plaintext, and decrypt rejects an envelope whose AEAD ciphertext is
+ * larger, with TESSERA_SEAL_E_INVALID_LEN before any KEM or AEAD work. */
+#define TESSERA_SEAL_MAX_PLAINTEXT             ((uint64_t)4294967296ULL)
+/* Loose upper bound on any well-formed v1 envelope (any suite): the plaintext
+ * cap plus the largest header + KEM_CT + AD + nonce + tag + commit. Bindings
+ * use it to refuse an oversized input before allocating an output buffer
+ * (TSEAL-00051). An envelope at or below this bound can still be rejected by
+ * decrypt; one above it always is. */
+#define TESSERA_SEAL_MAX_ENVELOPE_LEN          (TESSERA_SEAL_MAX_PLAINTEXT \
+                                                + (uint64_t)TESSERA_SEAL_HEADER_BYTES \
+                                                + (uint64_t)TESSERA_SEAL_MAX_KEM_CT_LEN \
+                                                + (uint64_t)TESSERA_SEAL_MAX_AD_LEN \
+                                                + (uint64_t)TESSERA_SEAL_AEAD_NONCE_BYTES \
+                                                + (uint64_t)TESSERA_SEAL_AEAD_TAG_BYTES \
+                                                + (uint64_t)TESSERA_SEAL_COMMIT_BYTES)
 
 /* ----- Status codes -----
  *
@@ -227,7 +245,11 @@ int tessera_seal_encrypt(const uint8_t *pt, size_t pt_len,
                     uint8_t *out, size_t out_cap, size_t *out_len);
 
 /* Output size predicate. Returns the exact number of bytes
- * `tessera_seal_encrypt()` would write for a given `pt_len` and `ad_len`. */
+ * `tessera_seal_encrypt()` would write for a given `pt_len` and `ad_len`, or
+ * 0 when `pt_len > TESSERA_SEAL_MAX_PLAINTEXT`, `ad_len >
+ * TESSERA_SEAL_MAX_AD_LEN`, or the size does not fit in size_t (32-bit
+ * targets). Encrypt returns TESSERA_SEAL_E_INVALID_LEN for exactly those
+ * inputs, before touching `out` (TSEAL-00051). */
 size_t tessera_seal_encrypt_output_size(size_t pt_len, size_t ad_len);
 
 /* ----- Decrypt -----
@@ -247,6 +269,9 @@ size_t tessera_seal_encrypt_output_size(size_t pt_len, size_t ad_len);
  *
  * On structural failure (truncated, unknown variant/suite) returns
  * TESSERA_SEAL_E_INVALID_LEN / TESSERA_SEAL_E_UNKNOWN_VARIANT / TESSERA_SEAL_E_UNKNOWN_SUITE.
+ * An envelope whose AEAD ciphertext exceeds TESSERA_SEAL_MAX_PLAINTEXT is
+ * structural TESSERA_SEAL_E_INVALID_LEN, returned before any KEM or AEAD
+ * work and before `*out_len` is written (TSEAL-00051).
  * On any authentication-class failure (bad AEAD tag, bad commit, bad KEM
  * ciphertext, AD mismatch, derived nonce mismatch) returns the SAME
  * TESSERA_SEAL_E_DECRYPT_FAILED code in constant time. See whitepaper sec09.
@@ -392,7 +417,9 @@ int tessera_seal_encrypt_hybrid(const uint8_t *pt, size_t pt_len,
                            uint64_t ts_ms, uint16_t counter,
                            uint8_t *out, size_t out_cap, size_t *out_len);
 
-/* Exact envelope size tessera_seal_encrypt_hybrid() would write. */
+/* Exact envelope size tessera_seal_encrypt_hybrid() would write, or 0 for
+ * inputs tessera_seal_encrypt_hybrid() rejects with
+ * TESSERA_SEAL_E_INVALID_LEN (same rule as tessera_seal_encrypt_output_size). */
 size_t tessera_seal_encrypt_hybrid_output_size(size_t pt_len, size_t ad_len);
 
 /* ----- Hybrid decrypt -----

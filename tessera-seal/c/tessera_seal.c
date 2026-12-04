@@ -32,8 +32,56 @@
 #include <openssl/params.h>
 #include <openssl/rand.h>
 
+#include <limits.h>
 #include <string.h>
 #include <time.h>
+
+/* TSEAL-00051: the plaintext cap is exactly 2^32 on every target, including
+ * ILP32 where size_t is 32 bits (the old size_t expression wrapped to 0). */
+_Static_assert(TESSERA_SEAL_MAX_PLAINTEXT == 4294967296ULL,
+               "TESSERA_SEAL_MAX_PLAINTEXT must be 2^32 on every target");
+
+/* Largest single EVP_{Encrypt,Decrypt}Update input. OpenSSL takes an int
+ * length; the AEAD helpers below feed longer inputs in chunks of at most
+ * this size, so no size_t length is ever narrowed to int (TSEAL-00051).
+ * 1 GiB keeps every chunk well below INT_MAX. */
+#define AEAD_UPDATE_CHUNK ((size_t)1 << 30)
+_Static_assert(AEAD_UPDATE_CHUNK <= (size_t)INT_MAX,
+               "AEAD_UPDATE_CHUNK must fit in an int");
+
+/* True iff `n` exceeds the 2^32 plaintext cap. Where size_t is 32 bits no
+ * value can, and the comparison is compiled out (avoids -Wtype-limits). */
+static int exceeds_max_plaintext(size_t n) {
+#if SIZE_MAX > 0xFFFFFFFFu
+    return (uint64_t)n > TESSERA_SEAL_MAX_PLAINTEXT;
+#else
+    (void)n;
+    return 0;
+#endif
+}
+
+/* Fixed (non-AD, non-plaintext) envelope overhead for a KEM ciphertext of
+ * `kem_ct_bytes`. */
+static size_t envelope_overhead(size_t kem_ct_bytes) {
+    return (size_t)TESSERA_SEAL_HEADER_BYTES
+         + kem_ct_bytes
+         + (size_t)TESSERA_SEAL_AEAD_NONCE_BYTES
+         + (size_t)TESSERA_SEAL_AEAD_TAG_BYTES
+         + (size_t)TESSERA_SEAL_COMMIT_BYTES;
+}
+
+/* Overflow-checked envelope size. Returns 0 (never a valid size: the fixed
+ * overhead alone is > 0) when pt_len or ad_len exceed their caps or the
+ * total does not fit in size_t. Every encrypt length check goes through
+ * here, so a rejected length is rejected before any KEM/AEAD work and
+ * before `out` is touched. */
+static size_t checked_output_size(size_t pt_len, size_t ad_len, size_t kem_ct_bytes) {
+    if (exceeds_max_plaintext(pt_len)) return 0;
+    if ((uint64_t)ad_len > (uint64_t)TESSERA_SEAL_MAX_AD_LEN) return 0;
+    size_t fixed = envelope_overhead(kem_ct_bytes) + ad_len;   /* <= ~70 KiB */
+    if (pt_len > SIZE_MAX - fixed) return 0;                   /* ILP32 wrap */
+    return fixed + pt_len;
+}
 
 /* ---------------------------------------------------------------------------
  * Clock
@@ -233,13 +281,7 @@ int tessera_seal_validate_min_timestamp(const uint8_t *env, size_t env_len,
  * ------------------------------------------------------------------------- */
 
 size_t tessera_seal_encrypt_output_size(size_t pt_len, size_t ad_len) {
-    return (size_t)TESSERA_SEAL_HEADER_BYTES
-         + (size_t)TESSERA_SEAL_MLKEM1024_CT_BYTES
-         + ad_len
-         + (size_t)TESSERA_SEAL_AEAD_NONCE_BYTES
-         + pt_len
-         + (size_t)TESSERA_SEAL_AEAD_TAG_BYTES
-         + (size_t)TESSERA_SEAL_COMMIT_BYTES;
+    return checked_output_size(pt_len, ad_len, (size_t)TESSERA_SEAL_MLKEM1024_CT_BYTES);
 }
 
 /* ---------------------------------------------------------------------------
@@ -462,6 +504,27 @@ static const EVP_CIPHER *aead_cipher(uint8_t suite) {
     }
 }
 
+/* Feed `in_len` bytes to EVP_{Encrypt,Decrypt}Update in chunks of at most
+ * AEAD_UPDATE_CHUNK (TSEAL-00051). `out` may be NULL (AAD pass). Adds the
+ * number of bytes written to `*written` when non-NULL. Returns 0 / -1. */
+static int evp_update_chunked(EVP_CIPHER_CTX *ctx, int enc,
+                              uint8_t *out, const uint8_t *in, size_t in_len,
+                              size_t *written) {
+    size_t off = 0;
+    while (off < in_len) {
+        size_t n = in_len - off;
+        if (n > AEAD_UPDATE_CHUNK) n = AEAD_UPDATE_CHUNK;
+        int outl = 0;
+        uint8_t *dst = out ? out + (written ? *written : 0) : NULL;
+        int ok = enc ? EVP_EncryptUpdate(ctx, dst, &outl, in + off, (int)n)
+                     : EVP_DecryptUpdate(ctx, dst, &outl, in + off, (int)n);
+        if (ok != 1 || outl < 0) return -1;
+        if (written) *written += (size_t)outl;
+        off += n;
+    }
+    return 0;
+}
+
 static int aead_encrypt(uint8_t suite,
                         const uint8_t key[32],
                         const uint8_t nonce[TESSERA_SEAL_AEAD_NONCE_BYTES],
@@ -473,17 +536,20 @@ static int aead_encrypt(uint8_t suite,
     if (!cipher) return -1;
     EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
     int rc = -1, len = 0;
+    size_t written = 0;
     if (!ctx) return -1;
 
     if (EVP_EncryptInit_ex(ctx, cipher, NULL, NULL, NULL) != 1) goto done;
     if (EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_AEAD_SET_IVLEN,
                             TESSERA_SEAL_AEAD_NONCE_BYTES, NULL) != 1) goto done;
     if (EVP_EncryptInit_ex(ctx, NULL, NULL, key, nonce) != 1) goto done;
-    if (aad_len > 0 &&
-        EVP_EncryptUpdate(ctx, NULL, &len, aad, (int)aad_len) != 1) goto done;
-    if (pt_len > 0 &&
-        EVP_EncryptUpdate(ctx, ct, &len, pt, (int)pt_len) != 1) goto done;
-    if (EVP_EncryptFinal_ex(ctx, ct + (pt_len > 0 ? len : 0), &len) != 1) goto done;
+    if (evp_update_chunked(ctx, 1, NULL, aad, aad_len, NULL) != 0) goto done;
+    if (evp_update_chunked(ctx, 1, ct, pt, pt_len, &written) != 0) goto done;
+    if (EVP_EncryptFinal_ex(ctx, ct + written, &len) != 1 || len < 0) goto done;
+    written += (size_t)len;
+    /* Every plaintext byte must have produced exactly one ciphertext byte;
+     * never report success with an unwritten ciphertext region. */
+    if (written != pt_len) goto done;
     if (EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_AEAD_GET_TAG,
                             TESSERA_SEAL_AEAD_TAG_BYTES, tag) != 1) goto done;
     rc = 0;
@@ -503,20 +569,26 @@ static int aead_decrypt(uint8_t suite,
     if (!cipher) return -1;
     EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
     int rc = -1, len = 0;
+    size_t written = 0;
+    uint8_t final_scratch[TESSERA_SEAL_AEAD_TAG_BYTES];
     if (!ctx) return -1;
+    if (!pt && ct_len > 0) goto done;
 
     if (EVP_DecryptInit_ex(ctx, cipher, NULL, NULL, NULL) != 1) goto done;
     if (EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_AEAD_SET_IVLEN,
                             TESSERA_SEAL_AEAD_NONCE_BYTES, NULL) != 1) goto done;
     if (EVP_DecryptInit_ex(ctx, NULL, NULL, key, nonce) != 1) goto done;
-    if (aad_len > 0 &&
-        EVP_DecryptUpdate(ctx, NULL, &len, aad, (int)aad_len) != 1) goto done;
-    if (ct_len > 0 &&
-        EVP_DecryptUpdate(ctx, pt, &len, ct, (int)ct_len) != 1) goto done;
+    if (evp_update_chunked(ctx, 0, NULL, aad, aad_len, NULL) != 0) goto done;
+    if (evp_update_chunked(ctx, 0, pt, ct, ct_len, &written) != 0) goto done;
     if (EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_AEAD_SET_TAG,
                             TESSERA_SEAL_AEAD_TAG_BYTES, (void *)tag) != 1) goto done;
-    /* Final returns 0 on tag mismatch; this is the constant-time guard. */
-    if (EVP_DecryptFinal_ex(ctx, pt + (ct_len > 0 ? len : 0), &len) != 1) goto done;
+    /* Final returns 0 on tag mismatch; this is the constant-time guard.
+     * Both AEADs are stream modes, so Final writes nothing; give it a
+     * scratch buffer when pt is NULL (ct_len == 0). */
+    if (EVP_DecryptFinal_ex(ctx, pt ? pt + written : final_scratch, &len) != 1
+        || len != 0) goto done;
+    /* Never report success with an unwritten plaintext region. */
+    if (written != ct_len) goto done;
     rc = 0;
 done:
     EVP_CIPHER_CTX_free(ctx);
@@ -691,12 +763,14 @@ int tessera_seal_encrypt(const uint8_t *pt, size_t pt_len,
      * whose suite tag does not match the requested suite. Structural BAD_KEY,
      * before any KEM work. Defends the documented suite-confusion attack. */
     if (pub->suite != suite) return TESSERA_SEAL_E_BAD_KEY;
-    if (ad_len > TESSERA_SEAL_MAX_AD_LEN) return TESSERA_SEAL_E_INVALID_LEN;
-    if (pt_len > TESSERA_SEAL_MAX_PLAINTEXT) return TESSERA_SEAL_E_INVALID_LEN;
+    /* Length caps (TSEAL-00051): pt_len > 2^32, ad_len > 64 KiB, or a total
+     * that does not fit in size_t is INVALID_LEN here, before any KEM/AEAD
+     * work and before `out` is touched. */
+    size_t need = tessera_seal_encrypt_output_size(pt_len, ad_len);
+    if (need == 0) return TESSERA_SEAL_E_INVALID_LEN;
     if (!pt && pt_len > 0) return TESSERA_SEAL_E_INTERNAL;
     if (!ad && ad_len > 0) return TESSERA_SEAL_E_INTERNAL;
 
-    size_t need = tessera_seal_encrypt_output_size(pt_len, ad_len);
     *out_len = need;
     if (out_cap < need) return TESSERA_SEAL_E_BUF_TOO_SMALL;
     if (!out) return TESSERA_SEAL_E_INTERNAL;
@@ -815,9 +889,14 @@ int tessera_seal_decrypt(const uint8_t *env, size_t env_len,
                  + (size_t)TESSERA_SEAL_COMMIT_BYTES;
     if (env_len < fixed) return TESSERA_SEAL_E_INVALID_LEN;
     size_t aead_ct_len = env_len - fixed;
+    /* TSEAL-00051: an AEAD ciphertext above the plaintext cap is structural
+     * INVALID_LEN (its length is public), rejected before any KEM/AEAD work.
+     * No conforming encoder produces one. */
+    if (exceeds_max_plaintext(aead_ct_len)) return TESSERA_SEAL_E_INVALID_LEN;
 
     *out_len = aead_ct_len;
     if (out_cap < aead_ct_len) return TESSERA_SEAL_E_BUF_TOO_SMALL;
+    if (!out && aead_ct_len > 0) return TESSERA_SEAL_E_INTERNAL;
 
     /* 2. Slice. */
     const uint8_t *header_bytes = env;
@@ -933,13 +1012,7 @@ int tessera_seal_decrypt(const uint8_t *env, size_t env_len,
  * =========================================================================== */
 
 size_t tessera_seal_encrypt_hybrid_output_size(size_t pt_len, size_t ad_len) {
-    return (size_t)TESSERA_SEAL_HEADER_BYTES
-         + (size_t)TESSERA_SEAL_HYBRID_CT_BYTES
-         + ad_len
-         + (size_t)TESSERA_SEAL_AEAD_NONCE_BYTES
-         + pt_len
-         + (size_t)TESSERA_SEAL_AEAD_TAG_BYTES
-         + (size_t)TESSERA_SEAL_COMMIT_BYTES;
+    return checked_output_size(pt_len, ad_len, (size_t)TESSERA_SEAL_HYBRID_CT_BYTES);
 }
 
 int tessera_seal_generate_keypair_hybrid(tessera_seal_priv_hybrid_t *priv,
@@ -1057,12 +1130,12 @@ int tessera_seal_encrypt_hybrid(const uint8_t *pt, size_t pt_len,
     /* Suite/key consistency: the recipient key MUST be tagged 0x06. */
     if (pub->suite != TESSERA_SEAL_SUITE_HYBRID_X25519_MLKEM1024_AESGCM)
         return TESSERA_SEAL_E_BAD_KEY;
-    if (ad_len > TESSERA_SEAL_MAX_AD_LEN) return TESSERA_SEAL_E_INVALID_LEN;
-    if (pt_len > TESSERA_SEAL_MAX_PLAINTEXT) return TESSERA_SEAL_E_INVALID_LEN;
+    /* Length caps before any work (TSEAL-00051); see tessera_seal_encrypt. */
+    size_t need = tessera_seal_encrypt_hybrid_output_size(pt_len, ad_len);
+    if (need == 0) return TESSERA_SEAL_E_INVALID_LEN;
     if (!pt && pt_len > 0) return TESSERA_SEAL_E_INTERNAL;
     if (!ad && ad_len > 0) return TESSERA_SEAL_E_INTERNAL;
 
-    size_t need = tessera_seal_encrypt_hybrid_output_size(pt_len, ad_len);
     *out_len = need;
     if (out_cap < need) return TESSERA_SEAL_E_BUF_TOO_SMALL;
     if (!out) return TESSERA_SEAL_E_INTERNAL;
@@ -1209,9 +1282,14 @@ int tessera_seal_decrypt_hybrid(const uint8_t *env, size_t env_len,
                  + (size_t)TESSERA_SEAL_COMMIT_BYTES;
     if (env_len < fixed) return TESSERA_SEAL_E_INVALID_LEN;
     size_t aead_ct_len = env_len - fixed;
+    /* TSEAL-00051: an AEAD ciphertext above the plaintext cap is structural
+     * INVALID_LEN (its length is public), rejected before any KEM/AEAD work.
+     * No conforming encoder produces one. */
+    if (exceeds_max_plaintext(aead_ct_len)) return TESSERA_SEAL_E_INVALID_LEN;
 
     *out_len = aead_ct_len;
     if (out_cap < aead_ct_len) return TESSERA_SEAL_E_BUF_TOO_SMALL;
+    if (!out && aead_ct_len > 0) return TESSERA_SEAL_E_INTERNAL;
 
     /* 2. Slice. h.kem_ct_len == 1600 (peek_header guaranteed). */
     const uint8_t *header_bytes = env;

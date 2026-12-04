@@ -408,6 +408,55 @@ def main():
         except Exception as e:
             print(f"FAIL kat-hph:{r['name']}: {type(e).__name__}: {e}"); fails += 1
 
+    # --- length handling (TSEAL-00051) ---------------------------------------
+    # Oversized inputs are anonymous mmaps: lazily committed, so describing a
+    # 4 GiB + 1 buffer costs no memory. Each must raise InvalidLength before
+    # the binding allocates an output or does any KEM/AEAD work (the 4 GiB
+    # case used to return an envelope whose ciphertext was never written).
+    try:
+        fails += assert_eq(tseal.MAX_PLAINTEXT, 1 << 32, "len:max_plaintext")
+        fails += assert_eq(tseal.MAX_ENVELOPE_LEN > tseal.MAX_PLAINTEXT, True,
+                           "len:max_envelope_len")
+    except Exception as e:
+        print(f"FAIL len:constants: {type(e).__name__}: {e}"); fails += 1
+    if sys.maxsize > (1 << 33):
+        import mmap
+        try:
+            big = mmap.mmap(-1, tseal.MAX_PLAINTEXT + 1)
+            try:
+                hsk, hpk = tseal.generate_keypair_hybrid()
+                fails += assert_raises(lambda: tseal.encrypt(big, pk), tseal.InvalidLength,
+                                       "len:encrypt_over_max")
+                fails += assert_raises(
+                    lambda: tseal.encrypt(big, hpk, suite=tseal.SUITE_HYBRID_X25519_MLKEM1024_AESGCM),
+                    tseal.InvalidLength, "len:encrypt_hybrid_over_max")
+            finally:
+                big.close()
+            # Envelope whose AEAD ciphertext is 2^32 + 1 bytes, with a real
+            # header (only the first page is written): the C library rejects
+            # it structurally as InvalidLength, never DecryptionError.
+            small = tseal.encrypt(b"", pk)
+            fixed = (tseal.HEADER_BYTES + tseal.MLKEM1024_CT_BYTES + tseal.AEAD_NONCE_BYTES
+                     + tseal.AEAD_TAG_BYTES + tseal.COMMIT_BYTES)
+            env_big = mmap.mmap(-1, fixed + tseal.MAX_PLAINTEXT + 1)
+            try:
+                env_big[:tseal.HEADER_BYTES] = small[:tseal.HEADER_BYTES]
+                fails += assert_raises(lambda: tseal.decrypt(env_big, sk), tseal.InvalidLength,
+                                       "len:decrypt_over_max")
+            finally:
+                env_big.close()
+            env_huge = mmap.mmap(-1, tseal.MAX_ENVELOPE_LEN + 1)
+            try:
+                env_huge[:tseal.HEADER_BYTES] = small[:tseal.HEADER_BYTES]
+                fails += assert_raises(lambda: tseal.decrypt(env_huge, sk), tseal.InvalidLength,
+                                       "len:decrypt_over_envelope_bound")
+            finally:
+                env_huge.close()
+        except Exception as e:
+            print(f"FAIL len:oversized: {type(e).__name__}: {e}"); fails += 1
+    else:
+        print("SKIP len:oversized (32-bit interpreter)")
+
     print()
     print(f"{'OK' if fails == 0 else 'FAILED'}: {fails} failure(s)")
     return 0 if fails == 0 else 1

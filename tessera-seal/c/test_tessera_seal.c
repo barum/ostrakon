@@ -14,11 +14,15 @@
  * Each test prints "PASS <name>" or "FAIL <name>: <reason>" then aborts
  * on first failure. Exit code 0 iff every test passes.
  */
+#define _DEFAULT_SOURCE 1   /* mmap flags for the TSEAL-00051 length tests */
 #include "tessera_seal.h"
 
+#include <limits.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 
 /* ---------------------------------------------------------------------------
  * Minimal JSON tooling: we only need to scan our vector files for
@@ -1014,6 +1018,271 @@ static void test_kat_peek_ad(void) {
  * Main
  * ------------------------------------------------------------------------- */
 
+/* ---------------------------------------------------------------------------
+ * Length handling (TSEAL-00051): no size_t->int narrowing in the AEAD path,
+ * caps enforced before any work, 32-bit-safe TESSERA_SEAL_MAX_PLAINTEXT.
+ * ------------------------------------------------------------------------- */
+
+#if SIZE_MAX > 0xFFFFFFFFu
+#define HAVE_64BIT_SIZE 1
+#endif
+
+#ifndef MAP_ANONYMOUS
+#define MAP_ANONYMOUS MAP_ANON
+#endif
+#ifndef MAP_NORESERVE
+#define MAP_NORESERVE 0
+#endif
+
+
+static void test_max_plaintext_constant(void) {
+    const char *name = "len:max_plaintext_constant";
+    /* Must be exactly 2^32 and 64-bit typed on every target (the old size_t
+     * expression was 0 on ILP32; `make check-ilp32` checks that target). */
+    ASSERT_EQ(sizeof(TESSERA_SEAL_MAX_PLAINTEXT), 8, name);
+    if (TESSERA_SEAL_MAX_PLAINTEXT != 4294967296ULL) {
+        fprintf(stderr, "FAIL %s: cap is not 2^32\n", name); g_fail++; goto done;
+    }
+    if (TESSERA_SEAL_MAX_ENVELOPE_LEN <= TESSERA_SEAL_MAX_PLAINTEXT) {
+        fprintf(stderr, "FAIL %s: envelope bound below cap\n", name); g_fail++; goto done;
+    }
+    PASS(name);
+done:
+    return;
+}
+
+static void test_output_size_caps(void) {
+    const char *name = "len:output_size_caps";
+    const size_t ovh = TESSERA_SEAL_HEADER_BYTES + TESSERA_SEAL_MLKEM1024_CT_BYTES
+                     + TESSERA_SEAL_AEAD_NONCE_BYTES + TESSERA_SEAL_AEAD_TAG_BYTES
+                     + TESSERA_SEAL_COMMIT_BYTES;
+    ASSERT_EQ(tessera_seal_encrypt_output_size(0, 0), ovh, name);
+    ASSERT_EQ(tessera_seal_encrypt_output_size(5, 7), ovh + 12, name);
+    ASSERT_EQ(tessera_seal_encrypt_hybrid_output_size(0, 0), ovh + TESSERA_SEAL_X25519_PK_BYTES, name);
+    /* Rejected inputs size to 0 on every target. */
+    ASSERT_EQ(tessera_seal_encrypt_output_size(SIZE_MAX, 0), 0, name);
+    ASSERT_EQ(tessera_seal_encrypt_output_size(SIZE_MAX - 100, 0), 0, name);
+    ASSERT_EQ(tessera_seal_encrypt_output_size(0, TESSERA_SEAL_MAX_AD_LEN + 1), 0, name);
+    ASSERT_EQ(tessera_seal_encrypt_hybrid_output_size(SIZE_MAX, 0), 0, name);
+    ASSERT_EQ(tessera_seal_encrypt_hybrid_output_size(0, TESSERA_SEAL_MAX_AD_LEN + 1), 0, name);
+#ifdef HAVE_64BIT_SIZE
+    {
+        const size_t max = (size_t)TESSERA_SEAL_MAX_PLAINTEXT;
+        ASSERT_EQ(tessera_seal_encrypt_output_size(max, TESSERA_SEAL_MAX_AD_LEN),
+                  ovh + max + TESSERA_SEAL_MAX_AD_LEN, name);
+        ASSERT_EQ(tessera_seal_encrypt_output_size(max + 1, 0), 0, name);
+        ASSERT_EQ(tessera_seal_encrypt_hybrid_output_size(max + 1, 0), 0, name);
+    }
+#endif
+    PASS(name);
+done:
+    return;
+}
+
+/* Plaintext above the cap: INVALID_LEN before any work. `pt` is never read
+ * (a 1-byte buffer stands in for the oversized input); `out` and `*out_len`
+ * are untouched. */
+static void test_encrypt_over_max_rejected_first(void) {
+    const char *name = "len:encrypt_over_max_rejected_first";
+    tessera_seal_priv_t priv;
+    tessera_seal_pub_t  pub;
+    tessera_seal_priv_hybrid_t hpriv;
+    tessera_seal_pub_hybrid_t  hpub;
+    memset(&priv, 0, sizeof(priv));
+    memset(&hpriv, 0, sizeof(hpriv));
+    ASSERT_OK(tessera_seal_generate_keypair(TESSERA_SEAL_SUITE_MLKEM1024_AESGCM, &priv, &pub), name);
+    ASSERT_OK(tessera_seal_generate_keypair_hybrid(&hpriv, &hpub), name);
+
+    const uint8_t one = 0x41;
+    uint8_t out[64];
+    size_t bad_lens[3];
+    size_t nbad = 0;
+    bad_lens[nbad++] = SIZE_MAX;
+    bad_lens[nbad++] = SIZE_MAX - 2000;
+#ifdef HAVE_64BIT_SIZE
+    bad_lens[nbad++] = (size_t)TESSERA_SEAL_MAX_PLAINTEXT + 1;
+#endif
+    for (size_t i = 0; i < nbad; i++) {
+        memset(out, 0x5C, sizeof(out));
+        size_t out_len = 12345;
+        ASSERT_RC(tessera_seal_encrypt(&one, bad_lens[i], &pub, TESSERA_SEAL_SUITE_MLKEM1024_AESGCM,
+                                       NULL, 0, UINT64_MAX, 0, out, sizeof(out), &out_len),
+                  TESSERA_SEAL_E_INVALID_LEN, name);
+        ASSERT_EQ(out_len, 12345, name);
+        /* Length is checked before the output-buffer checks. */
+        ASSERT_RC(tessera_seal_encrypt(&one, bad_lens[i], &pub, TESSERA_SEAL_SUITE_MLKEM1024_AESGCM,
+                                       NULL, 0, UINT64_MAX, 0, NULL, 0, &out_len),
+                  TESSERA_SEAL_E_INVALID_LEN, name);
+        ASSERT_RC(tessera_seal_encrypt_hybrid(&one, bad_lens[i], &hpub,
+                                              NULL, 0, UINT64_MAX, 0, out, sizeof(out), &out_len),
+                  TESSERA_SEAL_E_INVALID_LEN, name);
+        ASSERT_EQ(out_len, 12345, name);
+        for (size_t j = 0; j < sizeof(out); j++) ASSERT_EQ(out[j], 0x5C, name);
+    }
+    PASS(name);
+done:
+    tessera_seal_zeroize_priv(&priv);
+    tessera_seal_zeroize_priv_hybrid(&hpriv);
+}
+
+#ifdef HAVE_64BIT_SIZE
+/* Zero-filled, lazily committed mapping: untouched pages cost no memory, so
+ * multi-GiB inputs can be described without allocating them. */
+static uint8_t *map_sparse(size_t n) {
+    void *p = mmap(NULL, n, PROT_READ | PROT_WRITE,
+                   MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    return p == MAP_FAILED ? NULL : (uint8_t *)p;
+}
+
+/* Envelope whose AEAD ciphertext is 2^32 + 1 bytes: structural INVALID_LEN
+ * before any KEM/AEAD work (`out` may be NULL, `*out_len` untouched). At
+ * exactly 2^32 the length is accepted and the next check (capacity) fires.
+ * The envelope is a sparse mapping; only its first page is ever written. */
+static void decrypt_oversize_case(const char *name, int hybrid,
+                                  const uint8_t header[TESSERA_SEAL_HEADER_BYTES],
+                                  const void *priv) {
+    size_t kem = hybrid ? TESSERA_SEAL_HYBRID_CT_BYTES : TESSERA_SEAL_MLKEM1024_CT_BYTES;
+    size_t fixed = TESSERA_SEAL_HEADER_BYTES + kem + TESSERA_SEAL_AEAD_NONCE_BYTES
+                 + TESSERA_SEAL_AEAD_TAG_BYTES + TESSERA_SEAL_COMMIT_BYTES;
+    size_t max = (size_t)TESSERA_SEAL_MAX_PLAINTEXT;
+    size_t map_len = fixed + max + 1;
+    uint8_t *env = map_sparse(map_len);
+    if (!env) { fprintf(stderr, "FAIL %s: mmap\n", name); g_fail++; return; }
+    memcpy(env, header, TESSERA_SEAL_HEADER_BYTES);
+    size_t out_len = 777;
+    int rc = hybrid
+        ? tessera_seal_decrypt_hybrid(env, map_len, (const tessera_seal_priv_hybrid_t *)priv,
+                                      NULL, 0, NULL, 0, &out_len)
+        : tessera_seal_decrypt(env, map_len, (const tessera_seal_priv_t *)priv,
+                               NULL, 0, NULL, 0, &out_len);
+    ASSERT_RC(rc, TESSERA_SEAL_E_INVALID_LEN, name);
+    ASSERT_EQ(out_len, 777, name);
+    rc = hybrid
+        ? tessera_seal_decrypt_hybrid(env, map_len - 1, (const tessera_seal_priv_hybrid_t *)priv,
+                                      NULL, 0, NULL, 0, &out_len)
+        : tessera_seal_decrypt(env, map_len - 1, (const tessera_seal_priv_t *)priv,
+                               NULL, 0, NULL, 0, &out_len);
+    ASSERT_RC(rc, TESSERA_SEAL_E_BUF_TOO_SMALL, name);
+    ASSERT_EQ(out_len, max, name);
+    PASS(name);
+done:
+    munmap(env, map_len);
+}
+
+static void test_decrypt_over_max_rejected_first(void) {
+    tessera_seal_priv_t priv;
+    tessera_seal_pub_t  pub;
+    tessera_seal_priv_hybrid_t hpriv;
+    tessera_seal_pub_hybrid_t  hpub;
+    const char *name = "len:decrypt_over_max_setup";
+    memset(&priv, 0, sizeof(priv));
+    memset(&hpriv, 0, sizeof(hpriv));
+    ASSERT_OK(tessera_seal_generate_keypair(TESSERA_SEAL_SUITE_MLKEM1024_AESGCM, &priv, &pub), name);
+    ASSERT_OK(tessera_seal_generate_keypair_hybrid(&hpriv, &hpub), name);
+    uint8_t env[2048];
+    size_t env_len = sizeof(env);
+    ASSERT_OK(tessera_seal_encrypt(NULL, 0, &pub, TESSERA_SEAL_SUITE_MLKEM1024_AESGCM,
+                                   NULL, 0, UINT64_MAX, 0, env, sizeof(env), &env_len), name);
+    decrypt_oversize_case("len:decrypt_over_max_rejected_first", 0, env, &priv);
+    env_len = sizeof(env);
+    ASSERT_OK(tessera_seal_encrypt_hybrid(NULL, 0, &hpub, NULL, 0, UINT64_MAX, 0,
+                                          env, sizeof(env), &env_len), name);
+    decrypt_oversize_case("len:decrypt_hybrid_over_max_rejected_first", 1, env, &hpriv);
+done:
+    tessera_seal_zeroize_priv(&priv);
+    tessera_seal_zeroize_priv_hybrid(&hpriv);
+}
+
+/* Opt-in (TESSERA_SEAL_LARGE_TESTS=1, `make test-large`): full round trips at
+ * INT_MAX +/- 1, UINT32_MAX +/- 1 and the 2^32 maximum. Before TSEAL-00051
+ * the (int) cast made 2^31..2^32-1 fail and 2^32 return OK with the
+ * ciphertext and plaintext regions never written. Peak RSS is about 3x the
+ * size (envelope, output, and the UtC commit's scratch copy). */
+static void large_roundtrip(uint8_t suite, int hybrid, size_t n) {
+    char name[96];
+    snprintf(name, sizeof(name), "len:large_roundtrip suite=0x%02x n=%zu", suite, n);
+    tessera_seal_priv_t priv;
+    tessera_seal_pub_t  pub;
+    tessera_seal_priv_hybrid_t hpriv;
+    tessera_seal_pub_hybrid_t  hpub;
+    memset(&priv, 0, sizeof(priv));
+    memset(&hpriv, 0, sizeof(hpriv));
+    uint8_t *pt = NULL, *env = NULL, *out = NULL;
+    size_t need = hybrid ? tessera_seal_encrypt_hybrid_output_size(n, 0)
+                         : tessera_seal_encrypt_output_size(n, 0);
+    if (hybrid) {
+        ASSERT_OK(tessera_seal_generate_keypair_hybrid(&hpriv, &hpub), name);
+    } else {
+        ASSERT_OK(tessera_seal_generate_keypair(suite, &priv, &pub), name);
+    }
+    pt = map_sparse(n);
+    env = map_sparse(need);
+    out = map_sparse(n);
+    if (!pt || !env || !out || need == 0) {
+        fprintf(stderr, "FAIL %s: mmap\n", name); g_fail++; goto done;
+    }
+    {
+        /* Markers around every chunk / int boundary and at both ends, so an
+         * unwritten region cannot pass for the (otherwise zero) plaintext. */
+        const size_t marks[] = {0, ((size_t)1 << 30) - 1, (size_t)1 << 30,
+                                (size_t)INT_MAX - 1, (size_t)INT_MAX, (size_t)INT_MAX + 1,
+                                (size_t)UINT32_MAX - 1, (size_t)UINT32_MAX, n - 1};
+        for (size_t i = 0; i < sizeof(marks) / sizeof(marks[0]); i++)
+            if (marks[i] < n) pt[marks[i]] = (uint8_t)(0xA0 + i);
+    }
+
+    size_t env_len = 0;
+    int rc = hybrid
+        ? tessera_seal_encrypt_hybrid(pt, n, &hpub, NULL, 0, UINT64_MAX, 0, env, need, &env_len)
+        : tessera_seal_encrypt(pt, n, &pub, suite, NULL, 0, UINT64_MAX, 0, env, need, &env_len);
+    ASSERT_OK(rc, name);
+    ASSERT_EQ(env_len, need, name);
+    {
+        size_t ct_off = need - n - TESSERA_SEAL_AEAD_TAG_BYTES - TESSERA_SEAL_COMMIT_BYTES;
+        /* Ciphertext must differ from the plaintext at both ends (2^-256
+         * false failure); an unwritten region would still be all zero. */
+        if (memcmp(env + ct_off, pt, 32) == 0 ||
+            memcmp(env + ct_off + n - 32, pt + n - 32, 32) == 0) {
+            fprintf(stderr, "FAIL %s: ciphertext region equals plaintext\n", name);
+            g_fail++; goto done;
+        }
+    }
+
+    size_t out_len = 0;
+    rc = hybrid
+        ? tessera_seal_decrypt_hybrid(env, env_len, &hpriv, NULL, 0, out, n, &out_len)
+        : tessera_seal_decrypt(env, env_len, &priv, NULL, 0, out, n, &out_len);
+    ASSERT_OK(rc, name);
+    ASSERT_EQ(out_len, n, name);
+    ASSERT_BYTES_EQ(out, pt, n, name);
+    PASS(name);
+done:
+    if (pt) munmap(pt, n);
+    if (env) munmap(env, need);
+    if (out) munmap(out, n);
+    tessera_seal_zeroize_priv(&priv);
+    tessera_seal_zeroize_priv_hybrid(&hpriv);
+}
+
+static void test_large_roundtrips(void) {
+    const char *flag = getenv("TESSERA_SEAL_LARGE_TESTS");
+    if (!flag || strcmp(flag, "1") != 0) {
+        printf("SKIP len:large_roundtrips (set TESSERA_SEAL_LARGE_TESTS=1 or run `make test-large`)\n");
+        return;
+    }
+    const size_t aes_sizes[] = {
+        (size_t)INT_MAX - 1, (size_t)INT_MAX, (size_t)INT_MAX + 1,
+        (size_t)UINT32_MAX - 1, (size_t)UINT32_MAX, (size_t)TESSERA_SEAL_MAX_PLAINTEXT,
+    };
+    for (size_t i = 0; i < sizeof(aes_sizes) / sizeof(aes_sizes[0]); i++)
+        large_roundtrip(TESSERA_SEAL_SUITE_MLKEM1024_AESGCM, 0, aes_sizes[i]);
+    large_roundtrip(TESSERA_SEAL_SUITE_MLKEM1024_CHACHA, 0, (size_t)INT_MAX + 1);
+    large_roundtrip(TESSERA_SEAL_SUITE_MLKEM1024_CHACHA, 0, (size_t)TESSERA_SEAL_MAX_PLAINTEXT);
+    large_roundtrip(TESSERA_SEAL_SUITE_HYBRID_X25519_MLKEM1024_AESGCM, 1,
+                    (size_t)TESSERA_SEAL_MAX_PLAINTEXT);
+}
+#endif /* HAVE_64BIT_SIZE */
+
 int main(void) {
     test_roundtrip_aesgcm();
     test_roundtrip_chacha();
@@ -1035,6 +1304,13 @@ int main(void) {
     test_kat_decrypt();
     test_kat_ad_binding();
     test_kat_peek_ad();
+    test_max_plaintext_constant();
+    test_output_size_caps();
+    test_encrypt_over_max_rejected_first();
+#ifdef HAVE_64BIT_SIZE
+    test_decrypt_over_max_rejected_first();
+    test_large_roundtrips();
+#endif
 
     printf("\nTotal: %d pass, %d fail\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;

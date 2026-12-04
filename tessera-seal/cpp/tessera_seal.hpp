@@ -52,6 +52,10 @@ inline constexpr std::size_t  kAEADTagBytes       = TESSERA_SEAL_AEAD_TAG_BYTES;
 inline constexpr std::size_t  kCommitBytes        = TESSERA_SEAL_COMMIT_BYTES;
 inline constexpr std::size_t  kMaxKEMCTLen        = TESSERA_SEAL_MAX_KEM_CT_LEN;
 inline constexpr std::size_t  kMaxADLen           = TESSERA_SEAL_MAX_AD_LEN;
+// Plaintext cap, 2^32 bytes inclusive. uint64_t so it is exact on 32-bit
+// targets (TSEAL-00051).
+inline constexpr std::uint64_t kMaxPlaintext       = TESSERA_SEAL_MAX_PLAINTEXT;
+inline constexpr std::uint64_t kMaxEnvelopeLen     = TESSERA_SEAL_MAX_ENVELOPE_LEN;
 
 // ---------------------------------------------------------------------------
 // Errors
@@ -109,6 +113,26 @@ inline void throw_for_code(int rc, const char* where) {
             throw CounterExhausted(rc, std::string("tessera_seal: sender counter exhausted for this millisecond at ") + where);
         default:
             throw Error(rc, std::string("tessera_seal: internal error at ") + where);
+    }
+}
+
+// TSEAL-00051: refuse oversized inputs before allocating an output buffer
+// or doing any KEM/AEAD work. The C library enforces the same caps; these
+// checks stop the wrapper from first allocating a multi-GiB vector.
+inline void check_encrypt_lengths(std::size_t pt_len, std::size_t ad_len,
+                                  std::size_t need, const char* where) {
+    if (static_cast<std::uint64_t>(pt_len) > kMaxPlaintext ||
+        static_cast<std::uint64_t>(ad_len) > static_cast<std::uint64_t>(kMaxADLen) ||
+        need == 0) {
+        throw InvalidLength(TESSERA_SEAL_E_INVALID_LEN,
+                            std::string("tessera_seal: invalid length at ") + where);
+    }
+}
+
+inline void check_envelope_length(std::size_t env_len, const char* where) {
+    if (static_cast<std::uint64_t>(env_len) > kMaxEnvelopeLen) {
+        throw InvalidLength(TESSERA_SEAL_E_INVALID_LEN,
+                            std::string("tessera_seal: invalid length at ") + where);
     }
 }
 
@@ -291,6 +315,7 @@ inline std::vector<std::uint8_t> encrypt(
     std::uint16_t counter = 0)
 {
     std::size_t need = tessera_seal_encrypt_output_size(pt.size(), ad.size());
+    detail::check_encrypt_lengths(pt.size(), ad.size(), need, "encrypt");
     std::vector<std::uint8_t> out(need);
     std::size_t actual = need;
     int rc = tessera_seal_encrypt(
@@ -310,6 +335,7 @@ inline std::vector<std::uint8_t> decrypt(
     const std::vector<std::uint8_t>& expected_ad)
 {
     // Upper bound: envelope size minus fixed overhead.
+    detail::check_envelope_length(env.size(), "decrypt");
     std::size_t cap = env.size();
     std::vector<std::uint8_t> out(cap > 0 ? cap : 1);
     std::size_t actual = out.size();
@@ -368,6 +394,7 @@ inline std::vector<std::uint8_t> encrypt_hybrid(
     std::uint16_t counter = 0)
 {
     std::size_t need = tessera_seal_encrypt_hybrid_output_size(pt.size(), ad.size());
+    detail::check_encrypt_lengths(pt.size(), ad.size(), need, "encrypt_hybrid");
     std::vector<std::uint8_t> out(need);
     std::size_t actual = need;
     int rc = tessera_seal_encrypt_hybrid(
@@ -386,6 +413,7 @@ inline std::vector<std::uint8_t> decrypt_hybrid(
     const HybridPrivateKey& priv,
     const std::vector<std::uint8_t>& expected_ad)
 {
+    detail::check_envelope_length(env.size(), "decrypt_hybrid");
     std::size_t cap = env.size();
     std::vector<std::uint8_t> out(cap > 0 ? cap : 1);
     std::size_t actual = out.size();
@@ -399,6 +427,8 @@ inline std::vector<std::uint8_t> decrypt_hybrid(
     return out;
 }
 
+// Envelope size for suite 0x06, or 0 when pt_len / ad_len exceed their caps
+// or the size does not fit in size_t (TSEAL-00051).
 inline std::size_t envelope_size_hybrid(std::size_t pt_len, std::size_t ad_len) noexcept {
     return tessera_seal_encrypt_hybrid_output_size(pt_len, ad_len);
 }
@@ -439,6 +469,8 @@ inline bool validate_min_timestamp(const std::vector<std::uint8_t>& env, std::ui
     return tessera_seal_validate_min_timestamp(env.data(), env.size(), min_ms) != 0;
 }
 
+// Envelope size for suites 0x01/0x02, or 0 when pt_len / ad_len exceed their
+// caps or the size does not fit in size_t (TSEAL-00051).
 inline std::size_t envelope_size(std::size_t pt_len, std::size_t ad_len) noexcept {
     return tessera_seal_encrypt_output_size(pt_len, ad_len);
 }
