@@ -133,7 +133,9 @@ def report() -> None:
         e = expected_collisions(fmt, rate, RUN_SECONDS)
         print(f"  {fmt.name:<10} {fmt.random_bits:>4} {sci(e):>14} {sci(p_any(e)):>12}")
     print()
-    print(f"Scenario B: sustained {TABLE_RATE:.0e} IDs/s, 180 days")
+    n_b = TABLE_RATE * RUN_SECONDS
+    print(f"Scenario B: sustained {TABLE_RATE:.0e} IDs/s, 180 days "
+          f"({n_b:.3e} IDs, {TABLE_RATE / 1000:.0e} IDs per ms)")
     print(f"  {'format':<10} {'bits':>4} {'E[collisions]':>14} {'P(>=1)':>12}")
     for fmt in FORMATS:
         e = expected_collisions(fmt, TABLE_RATE, RUN_SECONDS)
@@ -165,12 +167,15 @@ def latex() -> None:
             "1 ms" if fmt.bucket_seconds == 1e-3 else "1 s")
         print(f"{fmt.name:<9} & {fmt.random_bits:>3} & {bucket:<4} & {tex_sci(y)} \\\\")
     print()
-    print("% Scenario A (sec12): 5e11 IDs over 180 days")
     rate = RUN_IDS / RUN_SECONDS
+    print("% Scenario A (sec12): 5e11 IDs over 180 days, "
+          f"rate = {tex_sci(rate)} IDs/s, {rate / 1000:.0f} IDs per millisecond")
     for fmt in FORMATS:
         e = expected_collisions(fmt, rate, RUN_SECONDS)
         print(f"% {fmt.name}: E = {tex_sci(e)}, P = {tex_sci(p_any(e))}")
-    print("% Scenario B (sec12): 1e9 IDs/s for 180 days")
+    print("% Scenario B (sec12): 1e9 IDs/s for 180 days, "
+          f"N = {tex_sci(TABLE_RATE * RUN_SECONDS)} identifiers, "
+          f"{tex_sci(TABLE_RATE / 1000, 0)} per millisecond")
     for fmt in FORMATS:
         e = expected_collisions(fmt, TABLE_RATE, RUN_SECONDS)
         print(f"% {fmt.name}: E = {tex_sci(e)}, P = {tex_sci(p_any(e))}")
