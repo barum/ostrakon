@@ -35,7 +35,7 @@
       ]
     },
     "tessera-hash/conformance/vectors/tessera_hash_invalid.json": {
-      "pass": 24,
+      "pass": 30,
       "skip": 0,
       "skip_ids": []
     },
@@ -86,7 +86,7 @@
       ]
     },
     "tessera-id/conformance/vectors/invalid.json": {
-      "pass": 23,
+      "pass": 30,
       "skip": 0,
       "skip_ids": []
     },
@@ -184,7 +184,7 @@
       ]
     },
     "tessera-hash/conformance/vectors/tessera_hash_invalid.json": {
-      "pass": 24,
+      "pass": 30,
       "skip": 0,
       "skip_ids": []
     },
@@ -235,7 +235,7 @@
       ]
     },
     "tessera-id/conformance/vectors/invalid.json": {
-      "pass": 23,
+      "pass": 30,
       "skip": 0,
       "skip_ids": []
     },
@@ -283,7 +283,7 @@
       ]
     },
     "tessera-hash/conformance/vectors/tessera_hash_invalid.json": {
-      "pass": 24,
+      "pass": 30,
       "skip": 0,
       "skip_ids": []
     },
@@ -339,7 +339,7 @@
       ]
     },
     "tessera-id/conformance/vectors/invalid.json": {
-      "pass": 23,
+      "pass": 30,
       "skip": 0,
       "skip_ids": []
     },
@@ -387,7 +387,7 @@
       ]
     },
     "tessera-hash/conformance/vectors/tessera_hash_invalid.json": {
-      "pass": 24,
+      "pass": 30,
       "skip": 0,
       "skip_ids": []
     },
@@ -438,7 +438,7 @@
       ]
     },
     "tessera-id/conformance/vectors/invalid.json": {
-      "pass": 23,
+      "pass": 30,
       "skip": 0,
       "skip_ids": []
     },
@@ -536,7 +536,7 @@
       ]
     },
     "tessera-hash/conformance/vectors/tessera_hash_invalid.json": {
-      "pass": 24,
+      "pass": 30,
       "skip": 0,
       "skip_ids": []
     },
@@ -587,7 +587,7 @@
       ]
     },
     "tessera-id/conformance/vectors/invalid.json": {
-      "pass": 23,
+      "pass": 30,
       "skip": 0,
       "skip_ids": []
     },
@@ -635,7 +635,7 @@
       ]
     },
     "tessera-hash/conformance/vectors/tessera_hash_invalid.json": {
-      "pass": 24,
+      "pass": 30,
       "skip": 0,
       "skip_ids": []
     },
@@ -686,7 +686,7 @@
       ]
     },
     "tessera-id/conformance/vectors/invalid.json": {
-      "pass": 23,
+      "pass": 30,
       "skip": 0,
       "skip_ids": []
     },
@@ -784,7 +784,7 @@
       ]
     },
     "tessera-hash/conformance/vectors/tessera_hash_invalid.json": {
-      "pass": 24,
+      "pass": 30,
       "skip": 0,
       "skip_ids": []
     },
@@ -835,7 +835,7 @@
       ]
     },
     "tessera-id/conformance/vectors/invalid.json": {
-      "pass": 23,
+      "pass": 30,
       "skip": 0,
       "skip_ids": []
     },
@@ -933,7 +933,7 @@
       ]
     },
     "tessera-hash/conformance/vectors/tessera_hash_invalid.json": {
-      "pass": 24,
+      "pass": 30,
       "skip": 0,
       "skip_ids": []
     },
@@ -984,7 +984,7 @@
       ]
     },
     "tessera-id/conformance/vectors/invalid.json": {
-      "pass": 23,
+      "pass": 30,
       "skip": 0,
       "skip_ids": []
     },
