@@ -66,9 +66,7 @@ variant byte:
    segments (`min(1, N · P[Bin(L_cov, 1/2) ≥ j])`, floor `N/2^L`, never counting repeated cycles).
    v0.2 has **no keyless direct decode** and no session-independent locator layer. The
    session-independent whitening that allows one-cycle re-stamping (`mark-design-1`) is removed.
-5. **Port set (owner decision D12, default accepted):** Python (complete reference), Rust and Go are
-   Tier 1. TypeScript is conformance-only.
-6. **Nothing is tagged or published for TesseraMark until Phase 4 exits.** That covers git tags,
+5. **Nothing is tagged or published for TesseraMark until Phase 4 exits.** That covers git tags,
    crates.io, npm, mirrors and any "1.0" label. Until then the Rust crate stays `publish = false`
    and the npm package stays `"private": true` (set by T4.1).
 
@@ -105,3 +103,6 @@ TesseraMark remains *conditionally admitted* until every item below is done. T4.
 - D1 (IP record), D2 (name), D3 (publisher) and counsel's export determination all apply to
   TesseraMark as they do to the other formats. They are additional preconditions for any
   TesseraMark publication, beyond the Phase 4 exit.
+- D12 (TesseraMark port set) is still open. The plan's recommended default is Python (complete
+  reference), Rust and Go Tier 1, with TypeScript conformance-only. This record does not adopt it.
+  T4.10 (Go port) stays blocked on D12 until the owner records a decision.
