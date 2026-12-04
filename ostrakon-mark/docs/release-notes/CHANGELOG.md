@@ -7,6 +7,7 @@ are met.
 
 - 2026-12-04 — [TMARK-00006 — Rust port: constant-time check/binding tags and `verify_binding`, range checks, checked `sequence()`, `false_match_probability` argument check, SPEC §7 text grammar, zeroisation, `BAD_PROFILE` removed (sec)](2026-12-04-tmark-00006-rust-hardening.md)
 - 2026-12-04 — [TMARK-00005 — Python is the complete reference: FF1 on `cryptography` AES-256, `false_match_probability`, every vector file generated from Python, new `false_match.json`, SHAKE256 from `hashlib` with a pinned in-tree cSHAKE sponge (sec)](2026-12-04-tmark-00005-python-reference.md)
+- 2026-12-04 — [TMARK-00007 — TypeScript port (T4.5): constant-time check tag and `verifyBinding`, range checks, wired `BAD_PROFILE`, one text grammar, SPEC §6 record strings, `falseMatchProbability` argument checks (sec)](2026-12-04-tmark-00007-typescript-fixes.md)
 - 2026-12-04 — [TMARK-00003 — Onboard OstrakonMark into the family's documentation (project CLAUDE.md, skill, umbrella rows, invariants 2 and 7, unpublishable crate/npm); experimental banner on SPEC.md and README (docs)](2026-12-04-tmark-00003-onboard-mark.md)
 - 2026-12-04 — [TMARK-00002 — Register the TMARK ticket prefix; retroactive TesseraMark admission record (D7 = option A, Phase 4 conditions) (docs)](2026-12-04-tmark-00002-register-tesseramark.md)
 - 2026-10-23 — [TMARK-00001 — Initial TesseraMark: keyed compact forensic mark, variant 0x05 (`298f8dd`; entry backfilled 2026-12-04 by TMARK-00003) (feat)](2026-10-23-tmark-00001-initial-tesseramark.md)

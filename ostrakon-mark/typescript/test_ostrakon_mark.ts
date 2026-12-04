@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Ff1, MarkError, MarkRecord, Mark, assetTag, deriveAssetKey, falseMatchProbability, fromText,
-  kmac256, profile, toText } from "./ostrakon_mark.js";
+import { Ff1, MarkError, MarkRecord, Mark, PROFILES, type Profile, assetTag, deriveAssetKey,
+  falseMatchProbability, fromText, kmac256, profile, toText } from "./ostrakon_mark.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const vecDir = join(here, "..", "..", "conformance", "vectors");
@@ -124,6 +124,167 @@ test("errors and accusation probability", () => {
   throwsCode(() => deriveAssetKey(new Uint8Array(31), te.encode("t"), te.encode("a")), "SHORT_KEY");
   assert.ok(falseMatchProbability(1_000_000, 200, 190) < 1e-9);
   assert.ok(falseMatchProbability(1_000_000, 48, 30) > 1e-9);
+});
+
+// ---- T4.5 (TMARK-00007) ----
+
+test("check tag: constant-time splitWord accepts the right tag only", () => {
+  for (const p of PROFILES) {
+    const m = Mark.create(key, p);
+    const code = m.encodeIndex(77n);
+    const w = m.channelWord(code);
+    assert.deepEqual(m.splitWord(w), [code, true]);
+    for (let b = 0; b < p.checkBits; b++) assert.equal(m.splitWord(w ^ (1n << BigInt(b)))[1], false, `${p.name} bit ${b}`);
+    throwsCode(() => m.splitWord(1n << BigInt(p.codeBits + p.checkBits)), "CODE_RANGE");
+    throwsCode(() => m.splitWord(-1n), "CODE_RANGE");
+  }
+});
+
+test("verifyBinding: right tag, wrong tag, wrong session, wrong length", () => {
+  for (const v of load("allocate")) {
+    const m = Mark.create(key, v.profile);
+    const code = BigInt(v.expected.code);
+    const sid = hex(v.session_id_hex);
+    const tag = hex(v.expected.binding_hex);
+    assert.equal(m.verifyBinding(code, sid, tag), true, v.name);
+    const bad = Uint8Array.from(tag);
+    bad[31] ^= 1;
+    assert.equal(m.verifyBinding(code, sid, bad), false);
+    assert.equal(m.verifyBinding(code, Uint8Array.of(...sid, 0), tag), false);
+    assert.equal(m.verifyBinding(code, sid, tag.subarray(0, 31)), false);
+    assert.equal(m.verifyBinding(code, sid, new Uint8Array()), false);
+  }
+});
+
+test("range checks: no silent truncation of codes, words or segments", () => {
+  for (const p of PROFILES) {
+    const m = Mark.create(key, p);
+    const over = 1n << BigInt(p.codeBits);
+    // Before T4.5, code and code + 2^n shared check and binding tags.
+    for (const bad of [over, over + 5n, -1n]) {
+      throwsCode(() => m.check(bad), "CODE_RANGE");
+      throwsCode(() => m.channelWord(bad), "CODE_RANGE");
+      throwsCode(() => m.binding(bad, te.encode("s")), "CODE_RANGE");
+      throwsCode(() => m.verifyBinding(bad, te.encode("s"), new Uint8Array(32)), "CODE_RANGE");
+      throwsCode(() => m.segmentVariant(bad, 0n), "CODE_RANGE");
+      throwsCode(() => m.sequence(bad, 0n, 1), "CODE_RANGE");
+      throwsCode(() => m.decodeCode(bad), "CODE_RANGE");
+      throwsCode(() => m.scoreCandidates([], [bad]), "CODE_RANGE");
+      throwsCode(() => MarkRecord.create(assetId, p, bad), "CODE_RANGE");
+      throwsCode(() => toText(p, bad), "CODE_RANGE");
+    }
+    throwsCode(() => m.encodeIndex(over), "INDEX_RANGE");
+    throwsCode(() => m.encodeIndex(-1n), "INDEX_RANGE");
+  }
+  const m = Mark.create(key, "TM32");
+  const code = m.encodeIndex(3n);
+  const max = (1n << 64n) - 1n;
+  throwsCode(() => m.whiten(1n << 64n), "INDEX_RANGE");
+  throwsCode(() => m.whiten(-1n), "INDEX_RANGE");
+  throwsCode(() => m.segmentVariant(code, 1n << 64n), "INDEX_RANGE");
+  assert.equal(m.sequence(code, max, 1).length, 1);
+  assert.equal(m.sequence(code, max - 3n, 4).length, 4);
+  assert.deepEqual(m.sequence(code, max, 0), []);
+  throwsCode(() => m.sequence(code, max, 2), "INDEX_RANGE");
+  throwsCode(() => m.sequence(code, 0n, -1), "INDEX_RANGE");
+  assert.throws(() => m.sequence(code, 0n, 1.5), TypeError);
+  throwsCode(() => m.decodeObservations([[1n << 64n, 0]]), "INDEX_RANGE");
+  assert.throws(() => m.decodeObservations([[0n, 2]]), RangeError);
+  assert.throws(() => m.encodeIndex(3 as unknown as bigint), TypeError);
+  assert.throws(() => Mark.create(key, "TM32", "ff3" as never), TypeError);
+  assert.throws(() => MarkRecord.fromBytes([0] as unknown as Uint8Array), TypeError);
+});
+
+test("BAD_PROFILE: a Profile object that is not registered", () => {
+  const forged = [
+    { name: "TM32", id: 0x02, codeBits: 33, checkBits: 16 },
+    { name: "TM32", id: 0x02, codeBits: 32, checkBits: 8 },
+    { name: "TM40", id: 0x02, codeBits: 32, checkBits: 16 },
+    { name: "TM32", id: 0x06, codeBits: 32, checkBits: 16 },
+  ] as unknown as Profile[];
+  for (const p of forged) {
+    throwsCode(() => Mark.create(key, p), "BAD_PROFILE");
+    throwsCode(() => MarkRecord.create(assetId, p, 1n), "BAD_PROFILE");
+    throwsCode(() => toText(p, 1n), "BAD_PROFILE");
+  }
+  assert.equal(Mark.create(key, { ...profile("TM32") }).profile, profile("TM32"));
+  throwsCode(() => profile(0x06), "UNKNOWN_PROFILE");
+  throwsCode(() => profile("TM33"), "UNKNOWN_PROFILE");
+});
+
+test("record string encodings (SPEC §6): Base64URL 22 and Crockford 26", () => {
+  for (const v of load("allocate")) {
+    const rec = MarkRecord.fromBytes(hex(v.expected.record_hex));
+    const b64 = rec.toBase64Url();
+    const b32 = rec.toCrockford();
+    assert.equal(b64.length, 22);
+    assert.equal(b32.length, 26);
+    assert.equal(b64, Buffer.from(rec.bytes).toString("base64url"));
+    assert.equal(BigInt(`0x${v.expected.record_hex}`) << 2n,
+      [...b32].reduce((a, c) => (a << 5n) | BigInt("0123456789ABCDEFGHJKMNPQRSTVWXYZ".indexOf(c)), 0n));
+    assert.equal(toHex(MarkRecord.fromBase64Url(b64).bytes), v.expected.record_hex);
+    assert.equal(toHex(MarkRecord.fromCrockford(b32).bytes), v.expected.record_hex);
+    assert.equal(toHex(MarkRecord.fromCrockford(b32.toLowerCase()).bytes), v.expected.record_hex);
+  }
+  const rec = MarkRecord.fromBytes(hex(load("allocate")[0].expected.record_hex));
+  const b64 = rec.toBase64Url();
+  const b32 = rec.toCrockford();
+  const lastB64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+  const flip64 = b64.slice(0, 21) + lastB64[lastB64.indexOf(b64[21]) ^ 1];
+  throwsCode(() => MarkRecord.fromBase64Url(flip64), "NONCANONICAL");
+  throwsCode(() => MarkRecord.fromBase64Url(b64.slice(1)), "BAD_TEXT");
+  throwsCode(() => MarkRecord.fromBase64Url(`${b64}==`), "BAD_TEXT");
+  throwsCode(() => MarkRecord.fromBase64Url(`${b64.slice(0, 21)}+`), "BAD_TEXT");
+  throwsCode(() => MarkRecord.fromBase64Url(` ${b64.slice(1)}`), "BAD_TEXT");
+  const b32a = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+  const flip32 = b32.slice(0, 25) + b32a[b32a.indexOf(b32[25]) ^ 1];
+  throwsCode(() => MarkRecord.fromCrockford(flip32), "NONCANONICAL");
+  throwsCode(() => MarkRecord.fromCrockford(b32.slice(1)), "BAD_TEXT");
+  throwsCode(() => MarkRecord.fromCrockford(`${b32.slice(1)}U`), "BAD_TEXT");
+  throwsCode(() => MarkRecord.fromCrockford(`${b32.slice(1)}é`), "BAD_TEXT");
+  // Structural record checks still apply after decoding.
+  const wrongVariant = Uint8Array.from(rec.bytes);
+  wrongVariant[6] = 0x01;
+  const encB64 = Buffer.from(wrongVariant).toString("base64url");
+  throwsCode(() => MarkRecord.fromBase64Url(encB64), "UNKNOWN_VARIANT");
+});
+
+test("text grammar: one error code per malformed input", () => {
+  const p = profile("TM32");
+  const txt = toText(p, 0x30e8n);
+  assert.deepEqual(fromText(txt), [p, 0x30e8n]);
+  assert.deepEqual(fromText(` \t${txt.toLowerCase()}\r\n`), [p, 0x30e8n]);
+  assert.deepEqual(fromText(txt.replace(/0/g, "o")), [p, 0x30e8n]);
+  const cases: Array<[string, string]> = [
+    ["", "BAD_TEXT"],
+    ["TM32", "BAD_TEXT"],
+    [`${txt}-0`, "BAD_TEXT"],
+    [txt.replace("TM32", "TM33"), "BAD_TEXT"],
+    [txt.replace("TM32", "TM40"), "BAD_TEXT"],             // wrong body length for TM40
+    [`${txt.slice(0, -1)}!`, "BAD_TEXT"],                  // not a check symbol
+    [`${txt.slice(0, -1)}12`, "BAD_TEXT"],                 // two-char check
+    [`TM32-U${txt.slice(6)}`, "BAD_TEXT"],                 // U is a check symbol only
+    [` ${txt}`, "BAD_TEXT"],                          // Unicode whitespace
+    [txt.replace("TM", "тM"), "BAD_TEXT"],            // Cyrillic te
+    [txt.replace("T", "ı"), "BAD_TEXT"],              // dotless i (JS upper-cases it to I)
+    [`\u000b${txt}`, "BAD_TEXT"],                          // vertical tab is not trimmed
+    [`${txt.slice(0, 5)} ${txt.slice(6)}`, "BAD_TEXT"],
+    ["TM32-0000001-0", "NONCANONICAL"],                    // pad bits set
+  ];
+  for (const [s, code] of cases) throwsCode(() => fromText(s), code);
+  const good = txt.slice(-1);
+  const other = "0123456789ABCDEFGHJKMNPQRSTVWXYZ*~$=U".replace(good, "")[0];
+  throwsCode(() => fromText(txt.slice(0, -1) + other), "BAD_CHECK");
+});
+
+test("falseMatchProbability rejects impossible arguments", () => {
+  assert.throws(() => falseMatchProbability(10, 48, 49), RangeError);
+  assert.throws(() => falseMatchProbability(-1, 48, 30), RangeError);
+  assert.throws(() => falseMatchProbability(10, 48.5, 30), RangeError);
+  assert.throws(() => falseMatchProbability(10, 0, 1), RangeError);
+  assert.equal(falseMatchProbability(10, 0, 0), 1);
+  assert.equal(falseMatchProbability(10, 48, 0), 1);
+  assert.ok(Math.abs(falseMatchProbability(1, 48, 48) / 2 ** -48 - 1) < 1e-12);
 });
 
 console.log(`\n${passed} tests passed`);
