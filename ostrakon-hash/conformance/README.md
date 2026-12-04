@@ -39,13 +39,13 @@ Op-specific fields:
 
 | op | inputs | expectation |
 |----|--------|-------------|
-| `tessera_hash_hash_only` | `input_hex` (content bytes) | `expected_tail_hex` — the 64-byte SHAKE-256 tail |
+| `tessera_hash_hash_only` | `input_hex` (content bytes) | `expected_tail_hex` — the 64-byte SHAKE-256 tail (incl. the 136-byte rate boundary: 135/136/137 and 271/272/273 bytes — THASH-00011) |
 | `tessera_hash_decode` | `input_hex` (73-byte wire form) | `expected` object: `variant`, `timestamp_ms`, `counter`, `tail_hex` |
 | `tessera_hash_encode_b64` | `input_hex` | `expected_str` — exactly 98 chars, no padding |
 | `tessera_hash_decode_b64` | `input_str` | `expected_hex` — the 73 wire bytes |
 | `tessera_hash_encode_crockford` | `input_hex` | `expected_str` — exactly 117 chars |
-| `tessera_hash_decode_crockford` | `input_str` (incl. lowercase / `I`/`L`/`O` confusables) | `expected_hex` |
-| `tessera_hash_verify` | `input_hex` (hash) + `content_hex` | `expected` — boolean: tail matches content |
+| `tessera_hash_decode_crockford` | `input_str` (incl. lowercase and the `I`/`i`/`L`/`l` → `1`, `O`/`o` → `0` confusables — THASH-00011) | `expected_hex` |
+| `tessera_hash_verify` | `input_hex` (hash) + `content_hex` | `expected` — boolean: variant is `0x03` and the tail matches content. Includes flipped first/last digest bytes, wrong variants with a correct digest, one-bit and one-byte content tampering, rate-boundary contents, and rewritten header bytes (still `true`: the header is unauthenticated — THASH-00011). A port whose type cannot hold a wrong-variant value reports `false` |
 | `tessera_hash_validate_invalid` | `input_kind` (`raw`/`b64`/`crockford`) + `input_hex` or `input_str` | `expected_error` — the error class the implementation must raise (invalid length, unknown variant incl. reserved bytes 0x05/0x10/0x7F/0xFE, non-zero pad bits, bad characters, non-ASCII Crockford input such as U+0131/U+017F/U+00DF — THASH-00009) |
 
 ## Running the harness

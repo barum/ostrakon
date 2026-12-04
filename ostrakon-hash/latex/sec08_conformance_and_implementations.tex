@@ -9,10 +9,10 @@
 
 \begin{itemize}
 \item \texttt{ostrakon\_hash\_decode.json} --- 73-byte hex $\to$ \{variant, timestamp\_ms, counter, tail\_hex\}.
-\item \texttt{ostrakon\_hash\_hash\_only.json} --- known content $\to$ known 64-byte SHAKE-256 tail.
+\item \texttt{ostrakon\_hash\_hash\_only.json} --- known content $\to$ known 64-byte SHAKE-256 tail, including the 136-byte SHAKE-256 rate boundary (135, 136, 137, 271, 272 and 273 bytes).
 \item \texttt{ostrakon\_hash\_encode\_b64.json}, \texttt{ostrakon\_hash\_decode\_b64.json} --- 98-char Base64URL round-trip.
-\item \texttt{ostrakon\_hash\_encode\_crockford.json}, \texttt{ostrakon\_hash\_decode\_crockford.json} --- 117-char Crockford round-trip.
-\item \texttt{ostrakon\_hash\_verify.json} --- positive (matching content) and negative (one-bit content flip) cases for \texttt{verify(raw, content)}.
+\item \texttt{ostrakon\_hash\_encode\_crockford.json}, \texttt{ostrakon\_hash\_decode\_crockford.json} --- 117-char Crockford round-trip; the decode file also carries lowercase input and the \code{I}/\code{i}/\code{L}/\code{l}~$\to$~\code{1}, \code{O}/\code{o}~$\to$~\code{0} confusables.
+\item \texttt{ostrakon\_hash\_verify.json} --- positive (matching content) and negative cases for \texttt{verify(raw, content)}: one-bit and one-byte content tampering, a flipped first or last digest byte, and a wrong variant byte with a correct digest. Records with a rewritten timestamp or counter still verify, because the header is not authenticated.
 \item \texttt{ostrakon\_hash\_invalid.json} --- malformed inputs: wrong length, invalid variant byte in binary form (incl.\ cross-project \code{0x01}/\code{0x02}/\code{0x04} and mid-range reserved bytes), wrong-variant \emph{text} forms (Base64URL and Crockford strings carrying non-\code{0x03} variants, pinning decode-time variant validation), non-canonical Base64URL/Crockford characters, padding-bit anomalies.
 \end{itemize}
 

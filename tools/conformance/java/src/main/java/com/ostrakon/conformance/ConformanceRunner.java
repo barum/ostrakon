@@ -417,8 +417,16 @@ public final class ConformanceRunner {
     static Result opOstrakonHashVerify(String rec) {
         byte[] raw = hexToBytes(getStr(rec, "input_hex"));
         byte[] content = hexToBytes(getStr(rec, "content_hex"));
-        OstrakonHash p = new OstrakonHash(raw);
-        boolean got = p.verify(content);
+        // The Java API cannot hold a wrong-variant (or wrong-length) value:
+        // the constructor rejects it, so verify on such bytes is "false"
+        // (THASH-00011 wrong_variant_* records). Any other exception still
+        // reaches the harness-exception FAIL path.
+        boolean got;
+        try {
+            got = new OstrakonHash(raw).verify(content);
+        } catch (IllegalArgumentException e) {
+            got = false;
+        }
         Boolean want = getBool(rec, "expected");
         if (want == null) return new Result(false, "no expected bool");
         if (got != want) return new Result(false, "got=" + got + " want=" + want);

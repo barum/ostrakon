@@ -48,6 +48,15 @@ HEADER_FIXTURES = [
 ]
 
 
+# THASH-00011: the SHAKE-256 rate is 136 bytes; one below, at and one above
+# one and two full blocks.
+RATE_BOUNDARY_LENGTHS = (135, 136, 137, 271, 272, 273)
+
+
+def _pattern(n: int) -> bytes:
+    return bytes(i & 0xFF for i in range(n))
+
+
 def build_hash_only_vectors() -> list:
     """KATs for the stateless SHAKE-256 tail. Independent of timestamp."""
     out = [
@@ -69,6 +78,21 @@ def build_hash_only_vectors() -> list:
             "op": "tessera_hash_hash_only",
             "input_hex": hex_of(content),
             "expected_tail_hex": hex_of(tail),
+        })
+    # --- THASH-00011 (T7.2, harness-core-9 / seed_hash-10): SHAKE-256 rate
+    # boundary. The SHAKE-256 rate is 136 bytes, so 135 / 136 / 137 and
+    # 271 / 272 / 273 put the 0x1F domain byte and the 0x80 final bit in the
+    # same byte (len = 135 mod 136), start a fresh padding block
+    # (len = 0 mod 136), and land one past it. A Keccak padding bug at the
+    # rate boundary survived every earlier record. Content is the repeating
+    # 0x00..0xFF pattern truncated to the length.
+    for n in RATE_BOUNDARY_LENGTHS:
+        content = _pattern(n)
+        out.append({
+            "name": f"rate_boundary_{n}",
+            "op": "tessera_hash_hash_only",
+            "input_hex": hex_of(content),
+            "expected_tail_hex": hex_of(ostrakon_hash.hash_only(content)),
         })
     return out
 
@@ -163,6 +187,44 @@ def build_decode_crockford_vectors() -> list:
                 "input_str": s.lower(),
                 "expected_hex": hex_of(raw),
             })
+
+    # --- THASH-00011 (T7.2, harness-core-9 / seed_hash-10): Crockford
+    # confusables. Decoders MUST accept I / i / L / l as 1 and O / o as 0
+    # and return the same 73 bytes as for the canonical string. The fixture
+    # is chosen so that its canonical form contains both "1" and "0".
+    raw = ostrakon_hash.hash_at(b"hello", timestamp_ms=1_700_000_000_000, counter=42)
+    s = ostrakon_hash.encode_b32(raw)
+    assert "1" in s and "0" in s
+    confusables = [
+        ("I_for_1", s.replace("1", "I")),
+        ("i_for_1", s.replace("1", "i")),
+        ("L_for_1", s.replace("1", "L")),
+        ("l_for_1", s.replace("1", "l")),
+        ("O_for_0", s.replace("0", "O")),
+        ("o_for_0", s.replace("0", "o")),
+    ]
+    # Mixed: alternate I / l for every "1", O / o for every "0", rest lower.
+    mixed = []
+    ones = zeros = 0
+    for ch in s:
+        if ch == "1":
+            mixed.append("I" if ones % 2 == 0 else "l")
+            ones += 1
+        elif ch == "0":
+            mixed.append("O" if zeros % 2 == 0 else "o")
+            zeros += 1
+        else:
+            mixed.append(ch.lower())
+    confusables.append(("mixed_lower", "".join(mixed)))
+    for cname, cs in confusables:
+        assert cs != s and len(cs) == ostrakon_hash.ENCODED_LEN_B32
+        assert ostrakon_hash.decode_b32(cs) == raw
+        out.append({
+            "name": f"confusable_{cname}",
+            "op": "tessera_hash_decode_crockford",
+            "input_str": cs,
+            "expected_hex": hex_of(raw),
+        })
     return out
 
 
@@ -410,6 +472,61 @@ def build_verify_vectors() -> list:
             "content_hex": hex_of(tampered),
             "expected": False,
         })
+
+    # --- THASH-00011 (T7.2, harness-core-9 / seed_hash-10) -------------------
+    def rec(name: str, raw: bytes, content: bytes, expected: bool) -> dict:
+        assert ostrakon_hash.verify(raw, content) is expected, name
+        return {
+            "name": name,
+            "op": "tessera_hash_verify",
+            "input_hex": hex_of(raw),
+            "content_hex": hex_of(content),
+            "expected": expected,
+        }
+
+    def flip(b: bytes, i: int, mask: int = 0x01) -> bytes:
+        bb = bytearray(b)
+        bb[i] ^= mask
+        return bytes(bb)
+
+    hello = b"hello"
+    raw = ostrakon_hash.hash_at(hello, timestamp_ms=1_700_000_000_000, counter=0)
+
+    # Digest tampering: a verify that compares only a prefix of the tail
+    # (or stops early) accepts these.
+    out.append(rec("tail_last_byte_flipped__hello", flip(raw, 72), hello, False))
+    out.append(rec("tail_last_byte_high_bit__hello", flip(raw, 72, 0x80), hello, False))
+    out.append(rec("tail_first_byte_flipped__hello", flip(raw, 9), hello, False))
+    empty_raw = ostrakon_hash.hash_at(b"", timestamp_ms=1_700_000_000_000, counter=0)
+    out.append(rec("tail_last_byte_flipped__empty", flip(empty_raw, 72), b"", False))
+
+    # Wrong variant with an otherwise correct digest: verify MUST return
+    # false (variant check), never ignore the variant byte.
+    for variant in (0x00, 0x01, 0x02, 0x04, 0x05, 0xFF):
+        bad = raw[:6] + bytes([variant]) + raw[7:]
+        out.append(rec(f"wrong_variant_0x{variant:02x}__hello", bad, hello, False))
+
+    # Small content tampering: one-bit flips at the end, one appended or
+    # dropped byte, empty content.
+    out.append(rec("content_last_byte_flipped__hello", raw, flip(hello, len(hello) - 1), False))
+    out.append(rec("content_last_byte_high_bit__hello", raw, flip(hello, len(hello) - 1, 0x80), False))
+    out.append(rec("content_appended_zero__hello", raw, hello + b"\x00", False))
+    out.append(rec("content_truncated__hello", raw, hello[:-1], False))
+    out.append(rec("content_empty__hello", raw, b"", False))
+
+    # The 9-byte header is an unauthenticated creation receipt (THASH-00010):
+    # rewriting the timestamp or counter does not change the content
+    # identity, so verify still returns true.
+    out.append(rec("header_timestamp_rewritten__hello", flip(raw, 5), hello, True))
+    out.append(rec("header_counter_rewritten__hello", flip(raw, 8), hello, True))
+
+    # SHAKE-256 rate boundary through verify.
+    for n in RATE_BOUNDARY_LENGTHS:
+        content = _pattern(n)
+        braw = ostrakon_hash.hash_at(content, timestamp_ms=1_700_000_000_000, counter=0)
+        out.append(rec(f"correct__rate_boundary_{n}", braw, content, True))
+        out.append(rec(f"content_last_byte_flipped__rate_boundary_{n}", braw,
+                       flip(content, n - 1), False))
     return out
 
 
