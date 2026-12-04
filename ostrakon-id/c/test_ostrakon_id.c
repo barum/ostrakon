@@ -1,13 +1,15 @@
 /*
  * test_ostrakon_id.c — minimal test driver for the C reference implementation.
  * Covers: size, variant, uniqueness, monotonic ordering, encoding round-trips,
- * HLC observation, HLC drift bound, decoder rejection of unknown variants.
+ * HLC observation, HLC drift bound, decoder rejection of unknown variants,
+ * bounded reads and all-or-nothing output of the text decoders (TID-00027).
  */
 #define _POSIX_C_SOURCE 200809L
 #include "ostrakon_id.h"
 
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
@@ -17,6 +19,20 @@ static int passes = 0;
     if (cond) { printf("  ok  %s\n", msg); passes++; } \
     else      { printf("  FAIL %s\n", msg); failures++; } \
 } while (0)
+
+static int is_zero(const uint8_t *p, size_t n) {
+    for (size_t i = 0; i < n; i++) if (p[i] != 0) return 0;
+    return 1;
+}
+
+/* Exactly-sized heap copy of a NUL-terminated string, so an ASan build
+ * (make asan-test) traps any read past the terminator. */
+static char *heap_str(const char *s) {
+    size_t n = strlen(s) + 1;
+    char *p = (char *)malloc(n);
+    if (p) memcpy(p, s, n);
+    return p;
+}
 
 static int byte_compare(const uint8_t *a, const uint8_t *b, size_t n) {
     return memcmp(a, b, n);
@@ -179,6 +195,159 @@ int main(void) {
                 byte_compare(raw, dec, OSTRAKON_ID_SIZE_BYTES) != 0) { good_ok = 0; }
         }
         CHECK(good_ok, "known variants 0x01/0x02 still round-trip via both text forms");
+    }
+
+    /* -- Text decoders: bounded reads, all-or-nothing output (TID-00027) -- */
+    {
+        uint8_t raw[OSTRAKON_ID_SIZE_BYTES];
+        for (size_t k = 0; k < OSTRAKON_ID_SIZE_BYTES; k++) raw[k] = (uint8_t)(0xA0 + k);
+        raw[OSTRAKON_ID_VARIANT_OFFSET] = OSTRAKON_ID_VARIANT_STANDARD;
+        char e64[OSTRAKON_ID_ENCODED_LEN_B64 + 1];
+        char e32[OSTRAKON_ID_ENCODED_LEN_B32 + 1];
+        ostrakon_id_encode_b64url(raw, e64); e64[OSTRAKON_ID_ENCODED_LEN_B64] = '\0';
+        ostrakon_id_encode_crockford(raw, e32); e32[OSTRAKON_ID_ENCODED_LEN_B32] = '\0';
+        uint8_t out[OSTRAKON_ID_SIZE_BYTES];
+
+        /* Short NUL-terminated strings: INVALID_LEN, no read past the NUL. */
+        const char *shorts[] = {"", "A", "AAAA",
+                                "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" /* 54 */};
+        int short64_ok = 1, short32_ok = 1;
+        for (size_t si = 0; si < sizeof(shorts) / sizeof(shorts[0]); si++) {
+            char *hs = heap_str(shorts[si]);
+            if (!hs) { short64_ok = short32_ok = 0; break; }
+            memset(out, 0xAA, sizeof out);
+            if (ostrakon_id_decode_b64url(hs, out) != OSTRAKON_ID_E_INVALID_LEN || !is_zero(out, sizeof out)) short64_ok = 0;
+            memset(out, 0xAA, sizeof out);
+            if (ostrakon_id_decode_crockford(hs, out) != OSTRAKON_ID_E_INVALID_LEN || !is_zero(out, sizeof out)) short32_ok = 0;
+            free(hs);
+        }
+        /* A valid encoding cut one character short. */
+        {
+            char *hs = heap_str(e64);
+            if (hs) {
+                hs[OSTRAKON_ID_ENCODED_LEN_B64 - 1] = '\0';
+                memset(out, 0xAA, sizeof out);
+                if (ostrakon_id_decode_b64url(hs, out) != OSTRAKON_ID_E_INVALID_LEN || !is_zero(out, sizeof out)) short64_ok = 0;
+                free(hs);
+            } else short64_ok = 0;
+            hs = heap_str(e32);
+            if (hs) {
+                hs[OSTRAKON_ID_ENCODED_LEN_B32 - 1] = '\0';
+                memset(out, 0xAA, sizeof out);
+                if (ostrakon_id_decode_crockford(hs, out) != OSTRAKON_ID_E_INVALID_LEN || !is_zero(out, sizeof out)) short32_ok = 0;
+                free(hs);
+            } else short32_ok = 0;
+        }
+        CHECK(short64_ok, "decode_b64url rejects short NUL-terminated strings (INVALID_LEN, out zeroed)");
+        CHECK(short32_ok, "decode_crockford rejects short NUL-terminated strings (INVALID_LEN, out zeroed)");
+
+        /* Invalid character in the final position: the already-decoded
+         * prefix never reaches out (zero-filled). */
+        {
+            char t64[OSTRAKON_ID_ENCODED_LEN_B64];
+            memcpy(t64, e64, sizeof t64); t64[OSTRAKON_ID_ENCODED_LEN_B64 - 1] = '+';
+            memset(out, 0xAA, sizeof out);
+            CHECK(ostrakon_id_decode_b64url(t64, out) == OSTRAKON_ID_E_INVALID_CHAR && is_zero(out, sizeof out),
+                  "decode_b64url: invalid final char -> INVALID_CHAR, out zeroed");
+            char t32[OSTRAKON_ID_ENCODED_LEN_B32];
+            memcpy(t32, e32, sizeof t32); t32[OSTRAKON_ID_ENCODED_LEN_B32 - 1] = 'U';
+            memset(out, 0xAA, sizeof out);
+            CHECK(ostrakon_id_decode_crockford(t32, out) == OSTRAKON_ID_E_INVALID_CHAR && is_zero(out, sizeof out),
+                  "decode_crockford: invalid final char -> INVALID_CHAR, out zeroed");
+            memcpy(t32, e32, sizeof t32); t32[10] = (char)0xC3;  /* non-ASCII */
+            memset(out, 0xAA, sizeof out);
+            CHECK(ostrakon_id_decode_crockford(t32, out) == OSTRAKON_ID_E_INVALID_CHAR && is_zero(out, sizeof out),
+                  "decode_crockford: non-ASCII byte -> INVALID_CHAR, out zeroed");
+        }
+
+        /* Pad bits: the low 2 bits of the FINAL character must be zero. */
+        {
+            static const char A64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+            static const char A32[] = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+            int pad64 = 1, pad32 = 1;
+            for (int lowbits = 1; lowbits <= 3; lowbits++) {
+                char t64[OSTRAKON_ID_ENCODED_LEN_B64];
+                memcpy(t64, e64, sizeof t64);
+                const char *p64 = strchr(A64, t64[OSTRAKON_ID_ENCODED_LEN_B64 - 1]);
+                t64[OSTRAKON_ID_ENCODED_LEN_B64 - 1] = A64[((p64 - A64) & ~3) | lowbits];
+                memset(out, 0xAA, sizeof out);
+                if (ostrakon_id_decode_b64url(t64, out) != OSTRAKON_ID_E_PADDING_BITS || !is_zero(out, sizeof out)) pad64 = 0;
+
+                char t32[OSTRAKON_ID_ENCODED_LEN_B32];
+                memcpy(t32, e32, sizeof t32);
+                const char *p32 = strchr(A32, t32[OSTRAKON_ID_ENCODED_LEN_B32 - 1]);
+                t32[OSTRAKON_ID_ENCODED_LEN_B32 - 1] = A32[((p32 - A32) & ~3) | lowbits];
+                memset(out, 0xAA, sizeof out);
+                if (ostrakon_id_decode_crockford(t32, out) != OSTRAKON_ID_E_PADDING_BITS || !is_zero(out, sizeof out)) pad32 = 0;
+            }
+            CHECK(pad64, "decode_b64url: final-char low 2 bits non-zero -> PADDING_BITS, out zeroed");
+            CHECK(pad32, "decode_crockford: final-char low 2 bits non-zero -> PADDING_BITS, out zeroed (2-bit guard)");
+        }
+
+        /* Unknown variant: out zeroed, not the decoded payload. */
+        {
+            uint8_t badv[OSTRAKON_ID_SIZE_BYTES];
+            memcpy(badv, raw, sizeof badv); badv[OSTRAKON_ID_VARIANT_OFFSET] = 0x04;
+            char t64[OSTRAKON_ID_ENCODED_LEN_B64], t32[OSTRAKON_ID_ENCODED_LEN_B32];
+            ostrakon_id_encode_b64url(badv, t64);
+            ostrakon_id_encode_crockford(badv, t32);
+            memset(out, 0xAA, sizeof out);
+            int ok = ostrakon_id_decode_b64url(t64, out) == OSTRAKON_ID_E_UNKNOWN_VARIANT && is_zero(out, sizeof out);
+            memset(out, 0xAA, sizeof out);
+            ok = ok && ostrakon_id_decode_crockford(t32, out) == OSTRAKON_ID_E_UNKNOWN_VARIANT && is_zero(out, sizeof out);
+            CHECK(ok, "text decoders: unknown variant -> out zeroed");
+        }
+
+        /* NULL input. */
+        memset(out, 0xAA, sizeof out);
+        CHECK(ostrakon_id_decode_b64url(NULL, out) == OSTRAKON_ID_E_INVALID_LEN && is_zero(out, sizeof out) &&
+              ostrakon_id_decode_crockford(NULL, out) == OSTRAKON_ID_E_INVALID_LEN,
+              "text decoders: NULL input -> INVALID_LEN");
+
+        /* _n variants: exact length required, reads bounded by len. */
+        {
+            int ok = 1;
+            const size_t bad_lens[] = {0, 1, OSTRAKON_ID_ENCODED_LEN_B64 - 1, OSTRAKON_ID_ENCODED_LEN_B64 + 1,
+                                       OSTRAKON_ID_ENCODED_LEN_B32 - 1, OSTRAKON_ID_ENCODED_LEN_B32 + 1};
+            for (size_t li = 0; li < sizeof(bad_lens) / sizeof(bad_lens[0]); li++) {
+                size_t L = bad_lens[li];
+                memset(out, 0xAA, sizeof out);
+                if (ostrakon_id_decode_b64url_n(e32, L, out) != OSTRAKON_ID_E_INVALID_LEN || !is_zero(out, sizeof out)) ok = 0;
+                memset(out, 0xAA, sizeof out);
+                if (ostrakon_id_decode_crockford_n(e32, L, out) != OSTRAKON_ID_E_INVALID_LEN || !is_zero(out, sizeof out)) ok = 0;
+            }
+            CHECK(ok, "_n decoders reject every wrong length with INVALID_LEN, out zeroed");
+
+            CHECK(ostrakon_id_decode_b64url_n(NULL, OSTRAKON_ID_ENCODED_LEN_B64, out) == OSTRAKON_ID_E_INVALID_LEN &&
+                  ostrakon_id_decode_crockford_n(NULL, OSTRAKON_ID_ENCODED_LEN_B32, out) == OSTRAKON_ID_E_INVALID_LEN,
+                  "_n decoders: NULL input -> INVALID_LEN");
+
+            /* Exactly-sized, NOT NUL-terminated heap buffers (ASan-checked). */
+            char *h64 = (char *)malloc(OSTRAKON_ID_ENCODED_LEN_B64);
+            char *h32 = (char *)malloc(OSTRAKON_ID_ENCODED_LEN_B32);
+            int rt = h64 != NULL && h32 != NULL;
+            if (rt) {
+                memcpy(h64, e64, OSTRAKON_ID_ENCODED_LEN_B64);
+                memcpy(h32, e32, OSTRAKON_ID_ENCODED_LEN_B32);
+                rt = ostrakon_id_decode_b64url_n(h64, OSTRAKON_ID_ENCODED_LEN_B64, out) == OSTRAKON_ID_OK &&
+                     memcmp(out, raw, sizeof out) == 0 &&
+                     ostrakon_id_decode_crockford_n(h32, OSTRAKON_ID_ENCODED_LEN_B32, out) == OSTRAKON_ID_OK &&
+                     memcmp(out, raw, sizeof out) == 0;
+            }
+            free(h64); free(h32);
+            CHECK(rt, "_n decoders round-trip unterminated exact-length buffers");
+
+            char t64[OSTRAKON_ID_ENCODED_LEN_B64];
+            memcpy(t64, e64, sizeof t64); t64[20] = '\0';
+            memset(out, 0xAA, sizeof out);
+            CHECK(ostrakon_id_decode_b64url_n(t64, sizeof t64, out) == OSTRAKON_ID_E_INVALID_CHAR && is_zero(out, sizeof out),
+                  "decode_b64url_n: embedded NUL -> INVALID_CHAR, out zeroed");
+            char t32[OSTRAKON_ID_ENCODED_LEN_B32];
+            memcpy(t32, e32, sizeof t32); t32[20] = '\0';
+            memset(out, 0xAA, sizeof out);
+            CHECK(ostrakon_id_decode_crockford_n(t32, sizeof t32, out) == OSTRAKON_ID_E_INVALID_CHAR && is_zero(out, sizeof out),
+                  "decode_crockford_n: embedded NUL -> INVALID_CHAR, out zeroed");
+        }
     }
 
     /* -- HLC drift bound is clamped (TID-00020) -------------------------- */

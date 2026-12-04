@@ -41,8 +41,19 @@ fuzz_decode: fuzz/fuzz_decode.c ostrakon_id.o random.o
 fuzz: fuzz_decode
 	./fuzz_decode
 
-test: test_ostrakon_id
+# `make test` runs the suite twice: the optimised build, then an
+# AddressSanitizer + UBSan build (TID-00027) that traps any decoder read past
+# the terminator of a short string or past an _n length. `make test-plain`
+# runs only the first, for toolchains without sanitizer runtimes.
+test: test-plain asan-test
+
+test-plain: test_ostrakon_id
 	./test_ostrakon_id
+
+asan-test:
+	$(CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -Wall -Wextra -std=c11 \
+	    -I$(COMMON) test_ostrakon_id.c ostrakon_id.c $(COMMON)/random.c -o test_ostrakon_id_asan
+	./test_ostrakon_id_asan; rc=$$?; rm -f test_ostrakon_id_asan; exit $$rc
 
 bench: bench_ostrakon_id
 	./bench_ostrakon_id
@@ -60,6 +71,6 @@ install: libostrakon_id.a ostrakon-id.pc
 	install -m 644 ostrakon-id.pc $(DESTDIR)$(PCDIR)/
 
 clean:
-	rm -f *.o *.a ostrakon-id.pc test_ostrakon_id bench_ostrakon_id fuzz_decode
+	rm -f *.o *.a ostrakon-id.pc test_ostrakon_id test_ostrakon_id_asan bench_ostrakon_id fuzz_decode
 
-.PHONY: all test bench clean fuzz install
+.PHONY: all test test-plain asan-test bench clean fuzz install
