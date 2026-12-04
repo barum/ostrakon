@@ -164,18 +164,16 @@ def test_generator_clock_regression_clamps():
     print("✓ clock regression clamps to last_ts")
 
 
-def test_generator_clock_regression_counter_exhaust_spins():
-    """Counter exhaustion during a backward clock jump must spin until the
-    clock passes last_ts (strictly greater) — the emitted ID must never sort
-    before its predecessor. Regression test for the `== ts` spin defect."""
+def test_generator_clock_regression_counter_exhaust_borrows():
+    """Counter exhaustion during a backward clock jump borrows last_ts + 1
+    with one clock read and no wait (TESS-00054); the emitted ID never sorts
+    before its predecessor."""
     T = 1_750_000_000_000
-    seq = [T - 5, T - 5, T - 4, T - 1, T, T + 1]
-    state = {"i": 0}
+    reads = {"n": 0}
 
     def fake_now():
-        i = state["i"]
-        state["i"] = i + 1
-        return seq[i] if i < len(seq) else T + 1
+        reads["n"] += 1
+        return T - 5  # frozen behind last_ts: the old spin rule never exits
 
     real = ostrakon_hash._now_ms
     ostrakon_hash._now_ms = fake_now
@@ -185,14 +183,69 @@ def test_generator_clock_regression_counter_exhaust_spins():
         g._counter = ostrakon_hash.MAX_COUNTER
         h = g.new(b"exhausted during regression")
         d = ostrakon_hash.decode(h)
-        assert d.timestamp_ms == T + 1, (
-            f"spin must wait for clock > last_ts; emitted ts {d.timestamp_ms}, last_ts {T}"
-        )
+        assert d.timestamp_ms == T + 1, f"expected borrow to T+1, got {d.timestamp_ms}"
         assert d.counter == 0
         assert g._last_ts == T + 1
+        assert reads["n"] == 1, f"clock read {reads['n']} times in one call"
+        assert g.lead_ms() == 6
     finally:
         ostrakon_hash._now_ms = real
-    print("✓ counter exhaust during clock regression spins past last_ts")
+    print("✓ counter exhaust during clock regression borrows last_ts+1, one clock read")
+
+
+def test_generator_frozen_clock_never_stalls():
+    """A frozen clock never stalls the generator; order stays strict."""
+    T = 1_750_000_000_000
+    real = ostrakon_hash._now_ms
+    ostrakon_hash._now_ms = lambda: T
+    try:
+        g = ostrakon_hash.Generator()
+        prev = g.new(b"x")
+        for _ in range(70_000):  # > 2^16: at least one exhaustion
+            cur = g.new(b"x")
+            assert cur[:9] > prev[:9]
+            prev = cur
+        assert ostrakon_hash.decode(prev).timestamp_ms == T + 1
+    finally:
+        ostrakon_hash._now_ms = real
+    print("✓ frozen clock: generator borrows the next ms and never stalls")
+
+
+def test_generator_clock_range_error():
+    """Readings outside [0, 2^48-1] raise ClockRangeError and leave state
+    unchanged; a pre-1970 reading does not poison the generator; exhaustion
+    at 2^48-1 raises (TESS-00054)."""
+    T = 1_750_000_000_000
+    real = ostrakon_hash._now_ms
+    try:
+        g = ostrakon_hash.Generator()
+        ostrakon_hash._now_ms = lambda: T
+        g.new(b"a")
+        state = (g._last_ts, g._counter)
+        for bad in (-1, -86_400_000, 1 << 48):
+            ostrakon_hash._now_ms = lambda bad=bad: bad
+            try:
+                g.new(b"a")
+                raise AssertionError(f"accepted clock reading {bad}")
+            except ostrakon_hash.ClockRangeError:
+                pass
+            assert (g._last_ts, g._counter) == state
+        ostrakon_hash._now_ms = lambda: T
+        assert ostrakon_hash.decode(g.new(b"a")).timestamp_ms == T
+        top = ostrakon_hash.MAX_TIMESTAMP_MS
+        g2 = ostrakon_hash.Generator()
+        ostrakon_hash._now_ms = lambda: top
+        assert ostrakon_hash.decode(g2.new(b"a")).timestamp_ms == top
+        g2._counter = ostrakon_hash.MAX_COUNTER
+        try:
+            g2.new(b"a")
+            raise AssertionError("borrowed past 2^48-1")
+        except ostrakon_hash.ClockRangeError:
+            pass
+        assert (g2._last_ts, g2._counter) == (top, ostrakon_hash.MAX_COUNTER)
+    finally:
+        ostrakon_hash._now_ms = real
+    print("✓ out-of-range clock -> ClockRangeError, state unchanged")
 
 
 def test_text_decode_unknown_variant_rejected():
@@ -367,7 +420,9 @@ if __name__ == "__main__":
     test_decode_unknown_variant()
     test_verify()
     test_generator_clock_regression_clamps()
-    test_generator_clock_regression_counter_exhaust_spins()
+    test_generator_clock_regression_counter_exhaust_borrows()
+    test_generator_frozen_clock_never_stalls()
+    test_generator_clock_range_error()
     test_text_decode_unknown_variant_rejected()
     test_hash_at_validation()
     test_b64_non_canonical_rejected()

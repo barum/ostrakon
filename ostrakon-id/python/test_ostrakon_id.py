@@ -147,35 +147,128 @@ class _FakeClock:
         return self._values[0]
 
 
-def _spin_regression_case(module):
-    """Clock regression + counter exhaust must spin until the clock strictly
-    exceeds last_ts (spec sec03: `while now_ms() <= last_ts`), never emit a
-    regressed timestamp, and preserve strict monotonic byte order."""
+class _CountingClock:
+    """Constant clock that counts how often it is read."""
+
+    def __init__(self, value):
+        self.value = value
+        self.reads = 0
+
+    def __call__(self):
+        self.reads += 1
+        return self.value
+
+
+def _exhaust_during_regression_case(module):
+    """Clock regression + counter exhaust borrows last_ts + 1 without waiting
+    for the clock (TESS-00054): no regressed timestamp, strict byte order."""
     t0 = 1_800_000_000_000
     real_now = module._now_ms
     try:
         # First call at t0 sets last_ts = t0. Then the clock regresses by
-        # 500ms while the counter is exhausted; the generator must spin
-        # until the clock strictly exceeds t0 (here: t0 + 1).
-        module._now_ms = _FakeClock([t0, t0 - 500, t0 - 500, t0 - 500, t0, t0 + 1])
+        # 500 ms and stays there while the counter is exhausted; the old
+        # spin rule would wait ~500 ms (forever with this frozen fake clock).
+        module._now_ms = _FakeClock([t0, t0 - 500])
         g = module.StandardGenerator()
         a = g.new()
         assert int.from_bytes(a[0:6], "big") == t0
-        g._counter = module.MAX_COUNTER  # force exhaust on the next same-ms step
+        g._counter = module.MAX_COUNTER  # force exhaust on the next step
         b = g.new()
+        assert g.lead_ms() == 501, g.lead_ms()
     finally:
         module._now_ms = real_now
     ts_b = int.from_bytes(b[0:6], "big")
     assert ts_b == t0 + 1, \
-        f"{module.__name__}: expected spin past regression to t0+1, got ts {ts_b}"
+        f"{module.__name__}: expected exhaustion to borrow t0+1, got ts {ts_b}"
     assert b > a, f"{module.__name__}: strict monotonic byte order violated"
     assert g._last_ts == t0 + 1, f"{module.__name__}: last_ts moved backward"
 
 
+def _never_stall_case(module):
+    """A frozen clock never stalls the generator; the clock is read exactly
+    once per call; timestamps advance by borrowing and order stays strict."""
+    t0 = 1_800_000_000_000
+    real_now = module._now_ms
+    clock = _CountingClock(t0)
+    try:
+        module._now_ms = clock
+        g = module.StandardGenerator()
+        prev = g.new()
+        n = 20_000  # > 65536 / 16: at least one exhaustion guaranteed
+        for _ in range(n):
+            cur = g.new()
+            assert cur > prev
+            assert int.from_bytes(cur[0:6], "big") >= t0
+            prev = cur
+        assert clock.reads == n + 1, f"{module.__name__}: {clock.reads} clock reads"
+        assert g._last_ts > t0, f"{module.__name__}: never borrowed a millisecond"
+        assert g.lead_ms() == g._last_ts - t0
+    finally:
+        module._now_ms = real_now
+
+
+def _clock_range_case(module):
+    """Readings outside [0, 2^48-1] raise ClockRangeError and leave state
+    unchanged; exhaustion at 2^48-1 raises too (TESS-00054)."""
+    t0 = 1_800_000_000_000
+    real_now = module._now_ms
+    try:
+        g = module.StandardGenerator()
+        module._now_ms = lambda: t0
+        g.new()
+        state = (g._last_ts, g._counter)
+        for bad in (-1, -1_000_000, 1 << 48, (1 << 49) + 7):
+            module._now_ms = lambda bad=bad: bad
+            try:
+                g.new()
+                assert False, f"{module.__name__}: accepted clock reading {bad}"
+            except ostrakon_id.ClockRangeError:
+                pass
+            assert (g._last_ts, g._counter) == state, "state changed on error"
+        # A fresh generator is not poisoned by a pre-1970 reading.
+        g2 = module.StandardGenerator()
+        module._now_ms = lambda: -5
+        try:
+            g2.new()
+            assert False
+        except ostrakon_id.ClockRangeError:
+            pass
+        module._now_ms = lambda: t0
+        assert int.from_bytes(g2.new()[0:6], "big") == t0
+        # The 2^48-1 edge: emits at the maximum, then refuses to borrow.
+        top = (1 << 48) - 1
+        g3 = module.StandardGenerator()
+        module._now_ms = lambda: top
+        assert int.from_bytes(g3.new()[0:6], "big") == top
+        g3._counter = module.MAX_COUNTER
+        state = (g3._last_ts, g3._counter)
+        try:
+            g3.new()
+            assert False, "borrowed past 2^48-1"
+        except ostrakon_id.ClockRangeError:
+            pass
+        assert (g3._last_ts, g3._counter) == state
+    finally:
+        module._now_ms = real_now
+
+
 def test_spin_clock_regression_counter_exhaust():
-    _spin_regression_case(ostrakon_id)
-    _spin_regression_case(ostrakon_id_fast)
-    print("✓ counter exhaust during clock regression spins past last_ts (canonical + fast)")
+    _exhaust_during_regression_case(ostrakon_id)
+    _exhaust_during_regression_case(ostrakon_id_fast)
+    print("✓ counter exhaust during clock regression borrows last_ts+1 (canonical + fast)")
+
+
+def test_generator_never_stalls():
+    _never_stall_case(ostrakon_id)
+    _never_stall_case(ostrakon_id_fast)
+    print("✓ frozen clock: no stall, one clock read per call (canonical + fast)")
+
+
+def test_clock_range_error():
+    _clock_range_case(ostrakon_id)
+    _clock_range_case(ostrakon_id_fast)
+    assert ostrakon_id_fast.ClockRangeError is ostrakon_id.ClockRangeError
+    print("✓ out-of-range clock -> ClockRangeError, state unchanged (canonical + fast)")
 
 
 def test_decode_text_unknown_variant():
@@ -322,6 +415,8 @@ if __name__ == "__main__":
     test_decode_unknown_variant()
     test_clock_clamp()
     test_spin_clock_regression_counter_exhaust()
+    test_generator_never_stalls()
+    test_clock_range_error()
     test_decode_text_unknown_variant()
     test_decode_b32_rejects_non_ascii()
     test_fast_exception_parity()

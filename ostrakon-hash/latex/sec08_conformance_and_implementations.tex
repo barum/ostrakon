@@ -58,7 +58,7 @@ CPython ext & planned  & wraps vendored C Keccak                       & Mirrors
 \item \code{hash\_at} range rejection: an out-of-range \code{timestamp\_ms} (above $2^{48}-1$) or \code{counter} (above \code{0xFFFF}) MUST produce an error, never a silently masked value.
 \item Cross-language conformance: a \ostrakonhash{} produced in one language MUST decode byte-identical in every other.
 \item Padding-bit guards: Base64URL final-character low-4-bits zero; Crockford final-character low-bit zero.
-\item Counter monotonicity within a millisecond, including spin-to-next-millisecond on counter exhaustion and clamping on backward clock jumps.
+\item Counter monotonicity within a millisecond, including borrowing \code{last\_ts + 1} on counter exhaustion without waiting for the clock, staying on \code{last\_ts} across backward clock jumps, one clock reading per call, and \code{ClockRangeError} with unchanged state for readings outside $[0,\ 2^{48}-1]$ (TESS-00054).
 \end{itemize}
 
 \subsection{Benchmark methodology and reference numbers}

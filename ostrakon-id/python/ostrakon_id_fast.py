@@ -24,6 +24,7 @@ from typing import Optional
 # reference so callers can catch ostrakon_id.* types regardless of which
 # implementation produced the error (TP-035 / TID-00017).
 from ostrakon_id import (  # noqa: F401  (re-exported as public API)
+    ClockRangeError,
     HLCDriftError,
     InvalidEncoding,
     OstrakonIDError,
@@ -38,6 +39,7 @@ VARIANT_HLC = 0x02
 OSTRAKON_ID_SIZE = 41
 RAND_SIZE = 32
 MAX_COUNTER = 0xFFFF
+MAX_TIMESTAMP_MS = (1 << 48) - 1
 HLC_MAX_DRIFT_MS = 60_000
 
 # Pre-bound for hot path
@@ -60,28 +62,32 @@ class StandardGenerator:
         self._counter = 0
 
     def new(self) -> bytes:
-        ts = _now_ms()
-        if ts < self._last_ts:
-            ts = self._last_ts
+        # Never blocks (TESS-00054): one clock read; stay on last_ts when the
+        # clock is at or behind it; borrow last_ts + 1 on counter exhaustion.
+        now = _now_ms()
+        if now < 0 or now > MAX_TIMESTAMP_MS:
+            raise ClockRangeError(
+                f"clock reading {now} ms outside [0, {MAX_TIMESTAMP_MS}]"
+            )
 
         # Single urandom() call for both counter step (1 byte) and random tail
         # (32 bytes). Saves one syscall vs. two separate calls.
         rnd = _urandom(RAND_SIZE + 1)
 
-        if ts == self._last_ts:
-            step = 1 + (rnd[0] & 0x0F)
-            counter = self._counter + step
-            if counter > MAX_COUNTER:
-                # Spin until the wall clock strictly exceeds last_ts (spec
-                # sec03: `while now_ms() <= last_ts`). Equality-only spin
-                # would exit immediately after a clock regression and emit
-                # a regressed timestamp.
-                while _now_ms() <= self._last_ts:
-                    pass
-                ts = _now_ms()
-                counter = rnd[0]
-        else:
+        last_ts = self._last_ts
+        if now > last_ts:
+            ts = now
             counter = rnd[0]
+        else:
+            ts = last_ts
+            counter = self._counter + 1 + (rnd[0] & 0x0F)
+            if counter > MAX_COUNTER:
+                if last_ts >= MAX_TIMESTAMP_MS:
+                    raise ClockRangeError(
+                        "counter exhausted at the maximum 48-bit timestamp"
+                    )
+                ts = last_ts + 1
+                counter = rnd[0]
 
         self._last_ts = ts
         self._counter = counter
@@ -89,6 +95,10 @@ class StandardGenerator:
         ts_hi = (ts >> 32) & 0xFFFF
         ts_lo = ts & 0xFFFFFFFF
         return _pack_header(ts_hi, ts_lo, VARIANT_STANDARD, counter) + rnd[1:]
+
+    def lead_ms(self) -> int:
+        """max(0, last_ts - now_ms()); see ostrakon_id.StandardGenerator."""
+        return max(0, self._last_ts - _now_ms())
 
 
 class HLCGenerator:

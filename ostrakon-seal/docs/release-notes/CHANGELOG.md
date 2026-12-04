@@ -2,6 +2,7 @@
 
 Reverse-chronological. One entry per PR (or per logical change shipped together).
 
+- 2026-12-04 — [TESS-00054 — Sender context never stalls: normative sender TS/CTR rule (whitepaper §3), `ClockRangeError` for readings outside [0, 2^48), `lead_ms()`; Python reference (cross-project entry) (sec)](../../../docs/release-notes/2026-12-04-tess-00054-generators-never-stall.md)
 - 2026-12-04 — [TSEAL-00060 — Fuzz harnesses reach successful decrypt and the AD comparison: known-key C/Go/Rust targets seeded from the frozen 0x01/0x02/0x06 records, C fuzzer under ASan+UBSan, BUF_TOO_SMALL unit test (fix)](2026-12-04-tseal-00060-fuzz-seeds.md)
 - 2026-12-04 — [TSEAL-00057 — Whitepaper builds again (undefined `\ostrakon` macro); §12/§14 CI-gate text describes the `verdict` gate; PDF rebuilt (docs)](2026-12-04-tseal-00057-whitepaper-build-and-gate.md)
 - 2026-12-04 — [TSEAL-00058 — Key identifier helper `key_id` (SHA-384 over label ‖ suite ‖ public key) in Python, Go and Rust; AD routing-hint recipe and linkability caveat; new key_id.json (5 records) (sec)](2026-12-04-tseal-00058-key-id.md)

@@ -356,6 +356,76 @@ class TestDeterminism:
 
 
 # ---------------------------------------------------------------------------
+# Sender timestamp/counter never stall (TESS-00054)
+# ---------------------------------------------------------------------------
+
+
+class TestSenderClock:
+    T = 1_800_000_000_000
+
+    def test_backward_step_stays_on_last_ts(self):
+        ctx = ostrakon_seal.SenderContext()
+        ostrakon_seal.set_now_ms_for_testing(self.T)
+        try:
+            assert ctx._next_ts_ctr() == (self.T, 0)
+            ostrakon_seal.set_now_ms_for_testing(self.T - 500)
+            assert ctx._next_ts_ctr() == (self.T, 1)
+            assert ctx.lead_ms() == 500
+        finally:
+            ostrakon_seal.set_now_ms_for_testing(None)
+
+    def test_exhaustion_borrows_next_ms_without_waiting(self):
+        ctx = ostrakon_seal.SenderContext()
+        ostrakon_seal.set_now_ms_for_testing(self.T)
+        try:
+            prev = ctx._next_ts_ctr()
+            for _ in range(0x10000):  # frozen clock: exactly one exhaustion
+                cur = ctx._next_ts_ctr()
+                assert cur > prev
+                prev = cur
+            assert prev == (self.T + 1, 0)
+        finally:
+            ostrakon_seal.set_now_ms_for_testing(None)
+
+    @pytest.mark.parametrize("bad", [-1, -86_400_000, 1 << 48])
+    def test_out_of_range_clock_raises_and_keeps_state(self, bad):
+        ctx = ostrakon_seal.SenderContext()
+        ostrakon_seal.set_now_ms_for_testing(self.T)
+        try:
+            ctx._next_ts_ctr()
+            ostrakon_seal.set_now_ms_for_testing(bad)
+            with pytest.raises(ostrakon_seal.ClockRangeError):
+                ctx._next_ts_ctr()
+            ostrakon_seal.set_now_ms_for_testing(self.T)
+            assert ctx._next_ts_ctr() == (self.T, 1)
+        finally:
+            ostrakon_seal.set_now_ms_for_testing(None)
+
+    def test_exhaustion_at_max_timestamp_raises(self):
+        top = ostrakon_seal.MAX_TIMESTAMP_MS
+        ctx = ostrakon_seal.SenderContext()
+        ostrakon_seal.set_now_ms_for_testing(top)
+        try:
+            assert ctx._next_ts_ctr() == (top, 0)
+            ctx._counter = 0xFFFF
+            with pytest.raises(ostrakon_seal.ClockRangeError):
+                ctx._next_ts_ctr()
+            assert (ctx._last_ts, ctx._counter) == (top, 0xFFFF)
+        finally:
+            ostrakon_seal.set_now_ms_for_testing(None)
+
+    def test_encrypt_surfaces_clock_range_error(self, keypair, small_plaintext):
+        priv, pub = keypair
+        ctx = ostrakon_seal.SenderContext()
+        ostrakon_seal.set_now_ms_for_testing(-1)
+        try:
+            with pytest.raises(ostrakon_seal.ClockRangeError):
+                ctx.encrypt(small_plaintext, pub)
+        finally:
+            ostrakon_seal.set_now_ms_for_testing(None)
+
+
+# ---------------------------------------------------------------------------
 # Header parsing and validate_min_timestamp
 # ---------------------------------------------------------------------------
 
