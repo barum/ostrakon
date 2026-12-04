@@ -5,8 +5,9 @@ deploying.
 
 ## What v1 mitigates
 
-**Software-timing side channels.** TesseraSeal pins one verified, constant-time third-party ML-KEM-1024
-implementation per language ([whitepaper §5](../latex/sec05_mlkem_binding.tex)); nothing cryptographic is vendored
+**Software-timing side channels.** TesseraSeal pins one third-party ML-KEM-1024 implementation per language that
+documents constant-time behaviour, **with one exception: Python's `kyber-py`** (see its row below — not constant-time,
+no timing claim, not a production path) ([whitepaper §5](../latex/sec05_mlkem_binding.tex)); nothing cryptographic is vendored
 into this repository except the Keccak/SHAKE-256 primitive (under `common/`). The pinned sources, matching the
 authoritative table in [tessera-seal/CLAUDE.md](../CLAUDE.md):
 
