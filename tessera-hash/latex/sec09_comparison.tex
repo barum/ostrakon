@@ -46,7 +46,7 @@ ULID \citep{ulid}               & 16 & 0 (random) & Identifier, not content-boun
 \end{tabularx}
 \end{center}
 
-The deliberate scope difference: \tesseraid{} answers ``which record is this?'' (random; unguessable); \tesserahash{} answers ``which content is this?'' (deterministic in content; collision-resistant). When both questions matter, use both --- the canonical \tesseraid{}-as-AD pattern in \tesseraseal{} (\cref{sec:monorepo}) lets a \tesseraseal{} envelope bind one TesseraID record to one TesseraHash content commitment, and the wire formats stack cleanly.
+The deliberate scope difference: \tesseraid{} answers ``which record is this?'' (random; unguessable); \tesserahash{} answers ``which content is this?'' (deterministic in content; collision-resistant). When both questions matter, use both, and the wire formats stack cleanly (\cref{sec:monorepo}). A \tesseraseal{} envelope binds no content commitment: using the \tesseraid{} as AD stops an existing envelope from being re-pointed at a different record, but not anyone holding the recipient's public key from minting a fresh one under the same identifier. Content is bound by comparing the 64-byte \tesserahash{} tail of the plaintext, after decryption, against an authenticated pin (obtained under a signature the receiver trusts or over an authenticated channel, never from the envelope).
 
 \subsection{Where \tesserahash{} wins}
 

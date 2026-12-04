@@ -1,25 +1,30 @@
 \section{Canonical Cross-Project Patterns}
 \label{sec:patterns}
 
-The three projects are designed to compose. This section documents the canonical patterns and the reasoning behind each.
+The three projects are designed to compose. This section documents the canonical patterns, the reasoning behind each, and --- just as important --- what each one does \emph{not} defend.
+
+\textbf{Status: these patterns are prose only.} No library in this repository composes the formats, and no gated test or conformance vector exercises a composition. The \tesseraseal{} vector file \texttt{ad\_binding.json} tests generic AD binding with 41-byte placeholder values (the byte sequences \code{00..28} and \code{01..29}); those placeholders are not valid \tesseraid{}s, so the file is not a \tesseraid{}-as-AD vector. The patterns below stay prose until the composition vectors and the signer that covers the plaintext digest exist (remediation plan items V2.3 and V2.7). Treat them as guidance for integrators, not as tested behaviour.
+
+\textbf{One rule governs every binding below:} a binding stops substitution only when the receiver holds an \emph{authenticated} pin --- a value it obtained over an authenticated channel or verified under a signature it trusts. A value the receiver learns from the same unauthenticated channel that delivered the object pins nothing, because whoever can replace the object can replace the value with it. \tesseraseal{} v1 has no sender authentication: anyone who holds the recipient's public key can produce a valid envelope for any plaintext and any AD.
 
 \subsection{An end-to-end walkthrough}
 
-Before the individual patterns, here is the whole chain at once --- one training shard moving through a cluster, touching all three formats, with no central coordinator anywhere in the path:
+Before the individual patterns, here is the whole chain at once --- one training shard moving through a cluster, touching all three formats, with no central coordinator in the data path:
 
 \begin{enumerate}
-\item \textbf{Identity (\tesseraid{}).} The producing node mints a \tesseraid{} for the shard: 41 bytes, generated locally, unique without a coordinator, and time-sortable so the shard lands in order in an append-mostly store.
-\item \textbf{Integrity (\tesserahash{}).} It computes a \tesserahash{} over the shard's bytes. Two nodes that independently hold the same shard derive the same content tail, so duplicates across the corpus collapse to one, and any consumer can verify that the bytes it received are the bytes that were committed --- no key, no manifest, no coordinator.
-\item \textbf{Confidentiality (\tesseraseal{}).} It seals the shard for the consumer's ML-KEM-1024 public key, binding the \tesseraid{} as the AEAD associated data (Pattern~1 below). The envelope is now post-quantum-confidential \emph{and} cryptographically pinned to that record: an attacker who re-points it at a different \tesseraid{} gets a generic \texttt{DecryptionError}, nothing more.
-\item \textbf{Content-addressed storage.} The cluster stores the envelope at a key derived from the \tesserahash{} of the \emph{ciphertext} (Pattern~4 below), so identical sealed objects deduplicate at the storage layer.
-\item \textbf{Consumption.} A consumer node fetches the envelope, opens it with its private key, and re-derives the \tesserahash{} of the recovered plaintext to confirm it received exactly the committed content. Identity, integrity, and confidentiality were each provided by exactly one format, and the three composed without a single round-trip to a coordinator.
+\item \textbf{Identity (\tesseraid{}).} The producing node mints a \tesseraid{} for the shard: 41 bytes, generated locally, unique without a coordinator, and time-sortable so the shard lands in order in an append-mostly store. The identifier is a name, not a credential: anyone can mint one with any timestamp.
+\item \textbf{Integrity (\tesserahash{}).} It computes the SHAKE-256 content tail of the shard. Two nodes that independently hold the same shard derive the same tail, so duplicates across the corpus collapse to one.
+\item \textbf{Authenticated pin.} The producer publishes the pair (\tesseraid{}, content tail) under a signature or over an authenticated channel (Pattern~5). This is the only step that gives a consumer something to check against; without it, steps 4 and 6 bind nothing an attacker cannot also produce.
+\item \textbf{Confidentiality (\tesseraseal{}).} It seals the shard for the consumer's ML-KEM-1024 public key, binding the \tesseraid{} as the AEAD associated data (Pattern~1 below). An existing envelope can no longer be re-pointed at a different \tesseraid{}: decrypting it under another identifier yields a generic \texttt{DecryptionError}. This does not stop anyone holding the consumer's public key from minting a fresh envelope under the same \tesseraid{}.
+\item \textbf{Content-addressed storage.} The cluster stores the envelope at a key derived from the SHAKE-256 of the \emph{ciphertext} (Pattern~4 below), so identical sealed objects deduplicate at the storage layer.
+\item \textbf{Consumption.} A consumer node fetches the envelope, opens it with its private key, recomputes the SHAKE-256 content tail of the recovered plaintext, and compares it in constant time with the authenticated pin from step~3 (Pattern~2). Only that comparison tells the consumer it received the committed content.
 \end{enumerate}
 
-That is the unifying value: one record, three orthogonal guarantees, one shared wire discipline. The patterns below formalize each link in this chain and name the threat each one closes.
+Identity, integrity and confidentiality are each provided by exactly one format; authenticity of the whole chain comes from the signature or authenticated channel in step~3, which \tessera{} does not provide.
 
-\subsection{Pattern 1: \tesseraid{}-as-AD (record-level confidentiality binding)}
+\subsection{Pattern 1: \tesseraid{}-as-AD (stops re-pointing, not minting)}
 
-\textbf{Use when:} a record has a stable \tesseraid{} identifier and the record's content needs confidentiality and integrity tied to that identifier.
+\textbf{Use when:} a record has a stable \tesseraid{} identifier and an envelope must not be moved from one record to another.
 
 \begin{lstlisting}[language=Pseudocode]
 record_id  = tessera_id.new_hlc()                              # 41 bytes, variant 0x02
@@ -30,30 +35,36 @@ plaintext  = tessera_seal.decrypt(envelope, recipient_priv,
                              expected_ad=record_id)      # MUST match
 \end{lstlisting}
 
-\textbf{What it defends:} an attacker who reroutes the envelope under a different \tesseraid{} (e.g., to make a leaked envelope appear to belong to a different record) gets AEAD-AD mismatch on decrypt, which produces \tesseraseal{}'s generic \texttt{DecryptionError}. The envelope is cryptographically bound to the identifier it was issued for.
+\textbf{What it defends:} re-pointing. An attacker who takes an existing envelope and presents it as belonging to a different \tesseraid{} gets an AEAD-AD mismatch on decrypt, which produces \tesseraseal{}'s generic \texttt{DecryptionError}. This holds only when the receiver takes \code{expected\_ad} from its own record of which identifier it asked for, not from the envelope (\code{peek\_ad} returns the AD the sender chose).
 
-\textbf{Cost:} zero additional cryptography. The AEAD AD path is free in every AEAD construction. The TesseraID is 41 bytes; the AEAD AD field has a 64\,KiB cap (\tesseraseal{} \code{AD\_LEN $\leq 65{,}536$}).
+\textbf{What it does not defend:} minting. \tesseraseal{} v1 has no sender authentication, so anyone who holds the recipient's public key can seal arbitrary plaintext under any \tesseraid{}, including the legitimate one. The AD is carried in cleartext on the wire, so it also reveals the \tesseraid{} (and its timestamp) to every observer. To stop minting, the receiver needs an authenticated pin of the content (Pattern~2) or a signature over it (Pattern~5).
 
-\textbf{Test coverage:} \texttt{tessera-seal/conformance/vectors/ad\_binding.json} exercises positive (matching AD decrypts) and negative (any AD bit-flip $\to$ \texttt{DECRYPT\_FAILED}) cases.
+\textbf{Cost:} zero additional cryptography. The TesseraID is 41 bytes; the AEAD AD field has a 64\,KiB cap (\tesseraseal{} \code{AD\_LEN $\leq 65{,}536$}).
 
-This is the most-used cross-project pattern, named the ``canonical pattern'' in \tesseraseal{}'s normative whitepaper.
+\textbf{Test coverage:} \texttt{tessera-seal/conformance/vectors/ad\_binding.json} exercises generic AD binding --- positive (matching AD decrypts) and negative (substituted AD, one-bit flip, or truncated AD $\to$ \texttt{DECRYPT\_FAILED}) --- with 41-byte placeholder ADs that are not valid \tesseraid{}s. No vector composes a real \tesseraid{} with an envelope.
 
-\subsection{Pattern 2: \tesserahash{}-as-AD (content-level confidentiality binding)}
+\subsection{Pattern 2: content binding --- compare after decryption, or pin the envelope}
 
-\textbf{Use when:} the encrypted payload must be bound to specific content bytes, not just ``some content this recipient can decrypt.''
+\textbf{Use when:} the receiver must know that it holds specific content bytes, not just ``some content this recipient can decrypt.''
+
+\textbf{Withdrawn: \tesserahash{}-as-AD.} Earlier versions of this paper, the \tesserahash{} whitepaper and the \tesseraseal{} whitepaper recommended passing the hash of the plaintext as the AEAD AD. That recommendation is withdrawn, for two reasons. First, the AD is carried in cleartext on the wire, so the envelope publishes an unkeyed fingerprint of its own plaintext: anyone can confirm a guess of low-entropy content and link envelopes that carry the same content, which defeats the confidentiality the envelope was meant to give. Second, it does not stop substitution: an attacker with the recipient's public key seals its own content with the hash of that content as AD, and a receiver that takes the expected AD from the envelope or the same channel accepts it. A receiver that already holds an authenticated hash does not need the AD at all --- it can compare after decryption.
+
+\textbf{Do this instead} (either form; both rely on an authenticated pin):
 
 \begin{lstlisting}[language=Pseudocode]
-content_hash = tessera_hash.hash_only(plaintext)               # 64 bytes
-envelope     = tessera_seal.encrypt(plaintext, recipient_pub,
-                               associated_data=content_hash)
-# ... after delivery ...
-plaintext    = tessera_seal.decrypt(envelope, recipient_priv,
-                               expected_ad=content_hash)
+# (a) Compare after decryption. pinned_tail came from a signature or an
+#     authenticated channel, never from the envelope or its delivery channel.
+plaintext = tessera_seal.decrypt(envelope, recipient_priv, expected_ad=record_id)
+ok = constant_time_equal(tessera_hash.hash_only(plaintext), pinned_tail)  # 64 B
+
+# (b) Pin the envelope itself. pinned_env_digest = SHAKE-256(envelope, 64),
+#     obtained over an authenticated channel; check before decrypting.
+ok = constant_time_equal(tessera_hash.hash_only(envelope), pinned_env_digest)
 \end{lstlisting}
 
-\textbf{What it defends:} an attacker who substitutes the envelope with one carrying different content (but the same recipient key and structurally-valid wire form) fails decryption because the AEAD AD they would supply does not match the embedded content. The pattern composes with UtC commitment (\tesseraseal{}'s 32-byte commitment tag, \citep{bellare2022commitment}): UtC closes multi-recipient key confusion; \tesserahash{}-as-AD closes content substitution. The two bindings are independent.
+\textbf{Pin the 64-byte tail, not the 73-byte value.} A \tesserahash{}'s first nine bytes (timestamp, variant, counter) are producer-local metadata: they are not derived from the content and are not authenticated, so two honest hashes of the same content differ there. Compare the 64-byte SHAKE-256 tail (\code{hash\_only}, or \code{verify}, which compares only the tail). Carry the timestamp, if needed, inside the signed statement of Pattern~5.
 
-\textbf{Variant:} instead of passing just the 64-byte SHAKE-256 tail, pass the full 73-byte \tesserahash{} as AD. This carries provenance (the \tesserahash{}'s timestamp and counter) alongside the content commitment. The choice depends on whether the AD-binding consumer needs the provenance metadata.
+\textbf{What it defends:} with an authenticated pin, substitution of the content (form a) or of the whole envelope (form b) is detected. Form (b) also lets a storage node reject a substituted envelope without the private key. Without an authenticated pin, neither form defends anything.
 
 \subsection{Pattern 3: \tesseraid{} + \tesserahash{} (identifier + content commitment)}
 
@@ -61,14 +72,14 @@ plaintext    = tessera_seal.decrypt(envelope, recipient_priv,
 
 \begin{lstlisting}[language=Pseudocode]
 record_id    = tessera_id.new_hlc()           # immutable for the record's lifetime
-content_hash = tessera_hash.hash_only(...)    # rolls on every content update
-# Persist {record_id, content_hash, body} as the canonical record view.
-# Subscribers verify both: record_id pins identity, content_hash pins content.
+content_tail = tessera_hash.hash_only(...)    # rolls on every content update
+# Persist {record_id, content_tail, body} as the canonical record view.
+# Subscribers verify both: record_id names the record, content_tail pins content.
 \end{lstlisting}
 
-\textbf{What it defends:} content-substitution attacks at the storage layer. An attacker who modifies a record's body without rolling the \tesserahash{} produces inconsistent state that storage-level integrity checks detect. Independent of any cryptographic envelope.
+\textbf{What it defends:} accidental or partial modification at the storage layer: a body that no longer matches its stored tail is detected. It does not defend against an attacker who can write the store, because that attacker rolls the tail along with the body. Against that attacker, the tail must be pinned under a signature (Pattern~5) or over an authenticated channel.
 
-\subsection{Pattern 4: \tesserahash{} of a \tesseraseal{} envelope (content-addressed ciphertext)}
+\subsection{Pattern 4: SHAKE-256 of a \tesseraseal{} envelope (content-addressed ciphertext)}
 
 \textbf{Use when:} an object-storage system indexes by ciphertext rather than plaintext.
 
@@ -78,25 +89,31 @@ storage_key  = tessera_hash.hash_only(envelope)               # 64-byte SHAKE-25
 # Store at key=storage_key; lookup by key=tessera_hash.hash_only(known_envelope_bytes).
 \end{lstlisting}
 
-\textbf{What it defends:} accidental duplication of identical ciphertexts under different storage keys. \tesseraseal{} envelopes are deterministic in their inputs (plaintext, recipient key, AD, sender randomness): two envelopes with the same input randomness are byte-identical, so \tesserahash{}-keying coalesces them. With different sender randomness, two envelopes for the same plaintext differ, so deduplication does not collapse them --- this is the right behavior for a system that wants per-encryption auditability.
+\textbf{What it defends:} accidental duplication of identical ciphertexts under different storage keys. \tesseraseal{} envelopes are deterministic in their inputs (plaintext, recipient key, AD, sender randomness): two envelopes with the same input randomness are byte-identical, so keying by their digest coalesces them. With different sender randomness, two envelopes for the same plaintext differ, so deduplication does not collapse them --- this is the right behavior for a system that wants per-encryption auditability. A storage key is not an integrity guarantee unless the reader obtained it from an authenticated source (Pattern~2, form b).
 
-\subsection{Pattern 5: \tesseraid{}-tagged \tesserahash{} (provenance-tagged content commitment)}
+\subsection{Pattern 5: signed provenance statement over a \tesseraid{} and a content tail}
 
-\textbf{Use when:} content has multiple producers and the audit log needs to record ``producer X committed to content Y at time T.''
+\textbf{Use when:} content has multiple producers and the audit log needs to record ``producer X committed to content Y at time T,'' or when any pattern above needs the authenticated pin it depends on.
 
 \begin{lstlisting}[language=Pseudocode]
-record_id = tessera_id.new_hlc()              # who is committing
-content_h = tessera_hash.hash_only(content)   # what they are committing to
-audit_entry = sign(record_id || content_h, producer_signing_key)
-# Persist audit_entry. Note: TesseraSeal is not involved if the content is public;
-# wrap with TesseraSeal only when confidentiality is also required.
+record_id    = tessera_id.new_hlc()             # names the record
+content_tail = tessera_hash.hash_only(content)  # what is committed to
+statement    = "tessera-provenance-v1" || record_id || content_tail
+signature    = sshsig_sign(statement, namespace="tessera-provenance-v1",
+                           key=producer_signing_key)  # or CMS, or OpenPGP
+# Persist (statement, signature). Verifiers check the signature against a
+# producer key they already trust, then compare content_tail after decryption.
 \end{lstlisting}
 
-\textbf{Note:} \tessera{} does not (yet) ship a signature primitive. The signing step is performed with an external scheme: ML-DSA \citep{fips204} for FIPS-aligned PQ signing, Ed25519 \citep{rfc8032} for classical, or a hybrid via PASETO \citep{paseto-v4}. A future \texttt{pqsign}-style sibling project is outside v1.x scope.
+\textbf{Use an established signer.} \tessera{} does not ship a signature primitive and does not define a signature format. Sign with one of: \textbf{SSHSIG} \citep{sshsig} (\texttt{ssh-keygen -Y sign} with a dedicated namespace), \textbf{CMS} \citep{rfc5652} (detached \texttt{SignedData}), or \textbf{OpenPGP} \citep{rfc9580} (detached signature). Each gives domain separation, key identification and existing verification tooling; do not invent a raw \code{sign(record\_id || content\_tail)} format. Choose the algorithm the signer supports for your threat model: ML-DSA \citep{fips204} where a post-quantum signature is required and the signer implements it, Ed25519 \citep{rfc8032} otherwise.
+
+\textbf{What it defends:} with the producer key trusted by the verifier, a signed statement stops minting and content substitution. It does not prove when the record was made: the \tesseraid{}'s timestamp is chosen by the producer. Time evidence needs an append-only log with independent witnesses.
 
 \subsection{Anti-patterns}
 
 \begin{itemize}
+\item \textbf{Using a hash of the plaintext as AEAD AD.} The AD travels in cleartext, so it publishes a fingerprint of the plaintext, and it stops no substitution that a post-decryption comparison against an authenticated pin does not already stop (Pattern~2).
+\item \textbf{Taking the expected AD or the expected hash from the object being checked.} \code{peek\_ad} returns what the sender chose. A check against a value delivered with the object pins nothing.
 \item \textbf{Using \tesseraid{} as the AEAD key.} \tesseraid{} is a public identifier, not a key. Anyone who has seen the \tesseraid{} can forge an envelope under it. Use a proper key from a plugin (\tesseraseal{}'s \texttt{tessera-seal-plugin-file} or an HSM-backed plugin).
 \item \textbf{Using \tesserahash{} as a password.} \tesserahash{}'s tail is content-deterministic and keyless. An attacker who can guess the content recomputes the tail. Use Argon2id \citep{rfc9106} or scrypt for password derivation; \tesserahash{}'s threat model explicitly excludes secrecy of low-entropy content.
 \item \textbf{Truncating to fewer bytes than the wire format prescribes.} \tesseraid{} is exactly 41 bytes; \tesserahash{} is exactly 73 bytes; \tesseraseal{}'s header is exactly 16 bytes. ``Optimizing'' by dropping fields breaks the wire contract and the cross-language harness.
