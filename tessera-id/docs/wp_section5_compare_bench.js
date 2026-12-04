@@ -737,11 +737,11 @@ function buildScaleAndAI() {
   out.push(h3("Audit logs for AI safety and compliance"));
 
   out.push(p([
-    tx("The EU AI Act [25], NIST AI RMF [26], and various national frameworks are converging on requirements that AI training and inference systems maintain auditable logs of what data was used, what decisions were made, and when. Auditable means tamper-evident over long horizons, which means identifiers that cannot be silently regenerated to match a fabricated story after the fact. TesseraID's 256-bit random tail makes \"find another valid TesseraID with this timestamp prefix\" computationally infeasible — second-preimage requires 2¹²⁸ classical or quantum operations — which means an audit log indexed by TesseraIDs cannot be forged after the fact, even by the system operator."),
+    tx("The EU AI Act [25], NIST AI RMF [26], and various national frameworks are converging on requirements that AI training and inference systems maintain auditable logs of what data was used, what decisions were made, and when. Auditable means tamper-evident over long horizons. An identifier provides none of that: a TesseraID proves nothing about when, or by whom, a record was made. Anyone with a CSPRNG, including the system operator, can mint a valid TesseraID with any timestamp, copy an existing one, or back-date a record. (An earlier revision claimed an audit log indexed by TesseraIDs \"cannot be forged after the fact, even by the system operator\"; that claim was false and is withdrawn, as is the UUIDv7 comparison that accompanied it.)"),
   ]));
 
   out.push(p([
-    tx("UUIDv7's 37-bit post-quantum margin is too thin for this use case: a 2045-era quantum adversary plausibly has the capability to forge UUIDv7-indexed audit records with retroactive timestamps, even without breaking any other cryptographic primitive in the system. TesseraID's 128-bit margin is the level NIST has designated as appropriate for protecting data through 2030 and beyond [10], and the level the post-quantum signature standards (ML-DSA-44 [12], ML-KEM-512 [11]) are calibrated to."),
+    tx("Tamper evidence needs an append-only log whose state is checked by parties other than its operator: a transparency log with independent witnesses, such as Rekor v2, Sigsum, a SCITT transparency service, or any log serving the C2SP tlog-tiles API. TesseraIDs are useful as the record keys in such a log; the log's signed checkpoints and the witnesses' cosignatures carry the evidence."),
   ]));
 
   out.push(h3("Long-horizon archival of training artifacts"));

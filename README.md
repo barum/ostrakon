@@ -68,11 +68,12 @@ envelope's associated data pins ciphertext to the record it belongs to.
   **Non-normative** relative to the three project whitepapers below; when they disagree, the
   project whitepaper wins.
 
-### [tessera-id/](tessera-id/) — Post-Quantum Identifier
+### [tessera-id/](tessera-id/) — Time-Sortable Identifier
 
-A 41-byte, time-sortable identifier with a 256-bit random tail, designed to retain ~128-bit
-security against Grover-style quantum search while remaining a practical drop-in for
-ULID/UUIDv7-shaped workloads. Two variants share the wire format: Standard (wall-clock +
+A 41-byte, time-sortable identifier with a 256-bit random tail: unguessable, with a collision
+margin that holds at any plausible generation rate, and a practical drop-in for
+ULID/UUIDv7-shaped workloads. It makes no post-quantum claim (a random ID gives quantum search
+nothing to attack) and does not make records unforgeable. Two variants share the wire format: Standard (wall-clock +
 monotonic counter) and HLC (Hybrid Logical Clock for distributed causality).
 
 - Whitepaper: [tessera-id/latex/TesseraID_Whitepaper.pdf](tessera-id/latex/TesseraID_Whitepaper.pdf)

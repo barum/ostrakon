@@ -4,7 +4,7 @@
 \section{AI Infrastructure and Million-Node Regime}
 \label{sec:ai-scale}
 
-This part argues that TesseraID is the right identifier format for the regime now emerging in frontier-AI training clusters and globally-distributed inference fleets, and that no existing format meets the requirements of this regime simultaneously. The argument is concrete: we work through the math at three operational scales (training-corpus ingestion, inference fleet, multi-region replication), show where each existing format fails, and explain why TesseraID's combination of post-quantum margins, mandatory intra-millisecond ordering, and HLC variant addresses each failure mode.
+This part argues that TesseraID is the right identifier format for the regime now emerging in frontier-AI training clusters and globally-distributed inference fleets, and that no existing format meets the requirements of this regime simultaneously. The argument is concrete: we work through the math at three operational scales (training-corpus ingestion, inference fleet, multi-region replication), show where each existing format fails, and explain why TesseraID's combination of a wide random tail, mandatory intra-millisecond ordering, and HLC variant addresses each failure mode.
 
 \subsection{The shape of the regime}
 
@@ -14,33 +14,59 @@ A frontier model training run in late 2026 has the following operational charact
   \item \textbf{Training cluster size}: 100{,}000 to 1{,}000{,}000 GPUs across multiple data centers.
   \item \textbf{Identifier production rate}: $10^9$ to $10^{12}$ identifiers per training run, including per-document training-set records, per-gradient-update records, per-checkpoint records, and per-evaluation-trace records.
   \item \textbf{Geographical distribution}: training is distributed across at least 3--5 data centers in different regions; inference fleets are distributed globally.
-  \item \textbf{Audit horizon}: training-data lineage records and audit logs need to be unforgeable for at least 10 years, in many jurisdictions for the operational lifetime of the model and beyond.
+  \item \textbf{Retention horizon}: training-data lineage records and audit logs are retained for at least 10 years, in many jurisdictions for the operational lifetime of the model and beyond. (Retention is not tamper evidence; see \S\ref{sec:ai-audit}.)
   \item \textbf{Cross-system causality}: gradients flow from data-loader nodes to compute nodes to parameter servers; evaluations flow back; the order of events across nodes is operationally meaningful.
 \end{itemize}
 
 Identifier formats that work fine at single-database scale fail in non-obvious ways when scaled to this regime. The next subsections walk through why.
 
-\subsection{UUIDv7's collision math at $10^{12}$ identifiers}
+\subsection{Collision arithmetic at training-run scale}
+\label{sec:ai-collisions}
 
-UUIDv7 has 74 random bits. The classical birthday bound at 74 random bits is $\sqrt{\pi/2} \cdot 2^{37} \approx 1.72 \times 10^{11}$ generations.
+Every number in this subsection is printed by the committed script \code{tessera-id/benchmarks/collision.py}; re-run it rather than editing the figures by hand.
 
-Consider a 6-month training run that produces $5 \times 10^{11}$ identifiers (about $3 \times 10^4$ identifiers per second sustained over 180 days). The expected number of UUIDv7 collisions over this run is:
-
-\begin{equation}
-E[\text{collisions}] \approx \frac{(5 \times 10^{11})^2}{2 \cdot 2^{74}} = \frac{2.5 \times 10^{23}}{3.02 \times 10^{22}} \approx 0.41
-\end{equation}
-
-The probability of at least one collision is approximately $1 - e^{-0.41} \approx 33\%$. \textbf{One in three frontier training runs generates a UUIDv7 collision.}
-
-A collision in this regime is not catastrophic --- the affected rows are detectable via downstream uniqueness checks --- but it is a failure mode that violates the implicit contract of the identifier system. Operators who rely on ``UUIDs are unique'' as a load-bearing assumption need to either accept the 33\% collision probability or move to a wider random field.
-
-TesseraID's 256-bit random tail makes the same calculation:
+\textbf{Model.} Random bits are uniform and independent (one OS-CSPRNG draw per ID), and only bits that are actually random are counted: UUIDv7 74 (RFC 9562 without a counter method), ULID 80, TesseraID 256 (its counter is ignored, which is conservative). The figures describe many independent generators, the worst case; a single generator with a working counter never collides with itself. A time-prefixed format can only collide \emph{inside one timestamp bucket} (one millisecond for UUIDv7, ULID and TesseraID). With an aggregate rate of $R$ IDs/s each millisecond holds $k = R/1000$ IDs, the buckets are independent, and over $M$ milliseconds
 
 \begin{equation}
-E[\text{collisions}] \approx \frac{(5 \times 10^{11})^2}{2 \cdot 2^{256}} \approx 1.08 \times 10^{-54}
+E[\text{collisions}] = M \cdot \frac{k(k-1)}{2 \cdot 2^{b}}, \qquad P(\ge 1) = 1 - e^{-E[\text{collisions}]}.
 \end{equation}
 
-For practical purposes, zero. The same training run on TesseraID has a collision probability that is below the floating-point precision floor of any reasonable monitoring system.
+Applying the whole-run birthday bound $N^2 / 2^{b+1}$ to a time-prefixed format, as an earlier revision of this paper did, ignores the timestamp and overstates the risk by many orders of magnitude.
+
+\textbf{A 6-month run producing $5 \times 10^{11}$ identifiers} ($\approx 3.2 \times 10^{4}$ IDs/s, $\approx 32$ IDs per millisecond):
+
+\begin{center}
+\renewcommand{\arraystretch}{1.15}
+\begin{tabular}{lrrr}
+\toprule
+\textbf{Format} & \textbf{Random bits} & \textbf{$E[\text{collisions}]$} & \textbf{$P(\ge 1)$} \\
+\midrule
+UUIDv7    &  74 & $4.1 \times 10^{-10}$ & $4.1 \times 10^{-10}$ \\
+ULID      &  80 & $6.4 \times 10^{-12}$ & $6.4 \times 10^{-12}$ \\
+TesseraID & 256 & $6.7 \times 10^{-65}$ & $6.7 \times 10^{-65}$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+At this scale UUIDv7 collisions are not a practical concern. (An earlier revision stated a 33\% probability, ``one in three frontier training runs''; that figure was wrong by about nine orders of magnitude and is withdrawn.)
+
+\textbf{A sustained $10^{9}$ IDs/s for 180 days} ($\approx 1.6 \times 10^{16}$ identifiers, $10^{6}$ per millisecond):
+
+\begin{center}
+\renewcommand{\arraystretch}{1.15}
+\begin{tabular}{lrrr}
+\toprule
+\textbf{Format} & \textbf{Random bits} & \textbf{$E[\text{collisions}]$} & \textbf{$P(\ge 1)$} \\
+\midrule
+UUIDv7    &  74 & $4.1 \times 10^{-1}$  & $3.4 \times 10^{-1}$ \\
+ULID      &  80 & $6.4 \times 10^{-3}$  & $6.4 \times 10^{-3}$ \\
+UUIDv4    & 122 & $2.3 \times 10^{-5}$  & $2.3 \times 10^{-5}$ \\
+TesseraID & 256 & $6.7 \times 10^{-56}$ & $6.7 \times 10^{-56}$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Only at a sustained aggregate rate around $10^{9}$ IDs/s does a UUIDv7 collision become likely over months; below $\sim 10^{8}$ IDs/s the expected count over a year stays below $10^{-2}$. A collision is detectable by a downstream uniqueness check. TesseraID's 256-bit tail removes the question at any rate; that margin, not any quantum property, is what the extra bytes buy (\S\ref{sec:security}).
 
 \subsection{UUIDv7's intra-millisecond ordering at heterogeneous scale}
 
@@ -83,10 +109,13 @@ For a moderate scenario (frontier pretraining run plus its inference deployment 
 TesseraID generation runs at 2.3M ops/sec single-threaded in C and 4.6M ops/sec in Go. A million-node cluster generating $10^9$ IDs/sec cluster-wide is producing 1{,}000 IDs/sec per node on average, well below any node's capacity. At 4.6M ops/sec/thread the cluster needs $\approx 217$ threads for raw generation; allowing for HLC overhead and encoding, roughly 640 threads cluster-wide, or about 0.06\% of a million-node cluster's CPU. In a regime where training compute itself runs at 95\%+ utilization, identifier generation is a rounding error.
 
 \subsection{Compliance and audit at long horizons}
+\label{sec:ai-audit}
 
-The EU AI Act \citep{euaiact}, NIST AI RMF \citep{nistairmf}, and various national frameworks are converging on requirements that AI training and inference systems maintain auditable logs of what data was used, what decisions were made, and when. Auditable means tamper-evident over long horizons, which means identifiers that cannot be silently regenerated to match a fabricated story after the fact. TesseraID's 256-bit random tail makes ``find another valid TesseraID with this timestamp prefix'' computationally infeasible (second-preimage requires $2^{128}$ operations classical or quantum --- see Part \ref{sec:security}), which means an audit log indexed by TesseraIDs cannot be forged after the fact, even by the system operator.
+The EU AI Act \citep{euaiact}, NIST AI RMF \citep{nistairmf}, and various national frameworks are converging on requirements that AI training and inference systems maintain auditable logs of what data was used, what decisions were made, and when. Auditable means tamper-evident over long horizons.
 
-UUIDv7's 37-bit post-quantum margin is too thin for this use case: a 2045-era quantum adversary plausibly has the capability to forge UUIDv7-indexed audit records with retroactive timestamps, even without breaking any other cryptographic primitive in the system. TesseraID's 128-bit margin is the long-horizon level the post-quantum signature standards are calibrated to.
+\textbf{An identifier provides none of that.} A TesseraID proves nothing about when, or by whom, a record was made. Anyone with a CSPRNG --- including the system operator --- can mint a fresh, valid TesseraID carrying any timestamp, copy an existing one, or back-date a record, and the 256-bit random tail does nothing to prevent it: there is no secret, signature, or chain that a verifier could check. (An earlier revision claimed that an audit log indexed by TesseraIDs ``cannot be forged after the fact, even by the system operator''. That claim was false and is withdrawn; the same correction applies to the UUIDv7 comparison that accompanied it.)
+
+Tamper evidence needs an append-only log whose state is checked by parties other than its operator: a transparency log with independent witnesses, such as Rekor v2, Sigsum, a SCITT transparency service, or any log that serves the C2SP tlog-tiles API. In such a design TesseraIDs are useful as the \emph{record keys} --- unique, time-sortable, and unguessable --- while the log, its signed checkpoints, and the witnesses' cosignatures carry the evidence. Records that must also be attributable to a producer should be signed by that producer (\S\ref{sec:when}).
 
 \subsection{Long-horizon archival}
 
@@ -96,5 +125,5 @@ GDPR \citep{gdpr} and CCPA \citep{ccpa} additionally require that identifiers us
 
 \subsection{Summary}
 
-For the regime emerging in frontier-AI training and inference, TesseraID is the only published format whose collision math, intra-millisecond ordering, causal-ordering semantics, and post-quantum margins all hold simultaneously. UUIDv7 fails on three of these (collision math at $10^{12}$ scale, optional intra-ms ordering, no causal-ordering variant). ULID and KSUID fail on entropy. Snowflake fails on coordination requirements. The cost of TesseraID --- storage and CPU overhead well under 1\% of total infrastructure cost --- is trivial compared to the cost of the failure modes the existing formats accept.
+For the regime emerging in frontier-AI training and inference, TesseraID combines a collision margin that holds at any aggregate rate, mandatory intra-millisecond ordering, and a causal-ordering variant in one wire format. UUIDv7 is adequate on collisions below roughly $10^{8}$ aggregate IDs/s (\S\ref{sec:ai-collisions}) but leaves intra-millisecond ordering optional and has no causal-ordering variant. ULID's 80-bit field leaves a smaller margin at the highest rates, and KSUID has no sub-second ordering. Snowflake fails on coordination requirements. The cost of TesseraID --- storage and CPU overhead well under 1\% of total infrastructure cost --- is trivial compared to the cost of the failure modes the existing formats accept.
 

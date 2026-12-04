@@ -19,7 +19,7 @@ function buildCoverAndIntro() {
     new Paragraph({
       alignment: AlignmentType.CENTER,
       spacing: { before: 0, after: 480 },
-      children: [new TextRun({ text: "Post-Quantum Identifier", size: 40, color: H.COLORS.accent })],
+      children: [new TextRun({ text: "Time-Sortable Identifier", size: 40, color: H.COLORS.accent })],
     }),
     new Paragraph({
       alignment: AlignmentType.CENTER,

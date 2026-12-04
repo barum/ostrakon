@@ -123,7 +123,7 @@ def cmd_encode(args) -> int:
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         prog="tessera-id",
-        description=f"41-byte sortable post-quantum-era identifier CLI (TesseraID reference {tessera_id.__version__}).",
+        description=f"41-byte time-sortable identifier CLI (TesseraID reference {tessera_id.__version__}).",
     )
     parser.add_argument(
         "--version", action="version",

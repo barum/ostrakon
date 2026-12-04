@@ -2,8 +2,12 @@
 
 # TesseraID Reference Implementations
 
-TesseraID (Post-Quantum Identifier) — 41-byte time-sortable ID with a 256-bit random
-tail for ~128-bit post-quantum security under Grover's algorithm.
+TesseraID — 41-byte time-sortable ID with a 256-bit random tail. The 256 bits make IDs
+unguessable and put collisions between independent generators out of reach at any
+plausible rate (figures: [benchmarks/collision.py](benchmarks/collision.py)). TesseraID is
+not a post-quantum format — a random ID gives Grover/BHT nothing to search — and an ID
+proves nothing about when or by whom a record was made (anyone can mint, copy or
+back-date one); tamper evidence needs signatures and an append-only, witnessed log.
 
 For the project overview, see the [root README](../README.md). For the full
 specification, rationale, security analysis, and benchmark methodology, see
@@ -32,7 +36,9 @@ cost arithmetic, and when *not* to use it: [docs/positioning.md](docs/positionin
 - **Crockford Base32** (human-typable): 66 chars, case-insensitive, folds
   `I`/`L` → `1` and `O` → `0`. Decode rejects non-canonical values: the 330-bit decoded
   string carries a 328-bit value, and the 2 stream-trailing pad bits (the low
-  2 bits of the final character) must be zero.
+  2 bits of the final character) must be zero. Crockford decode is **not a bijection**:
+  case and the `I`/`L`/`O` aliases give one ID many accepted spellings. Compare, dedupe,
+  index or sign the 41-byte value or the re-encoded canonical string, never raw input text.
 
 ## Tree
 

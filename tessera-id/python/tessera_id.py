@@ -1,8 +1,8 @@
 """
-TesseraID — Post-Quantum Identifier (Python reference implementation)
+TesseraID — time-sortable identifier (Python reference implementation)
 
-41-byte time-sortable identifier with 256 bits of post-quantum-resistant
-randomness. Two variants share the same wire format:
+41-byte time-sortable identifier with a 256-bit CSPRNG random tail
+(unguessability and collision margin; no post-quantum claim). Two variants share the same wire format:
 
   Variant 0x01  — Standard wall-clock + monotonic counter
   Variant 0x02  — Hybrid Logical Clock (HLC) for distributed causality
@@ -45,7 +45,7 @@ VARIANT_STANDARD: Final[int] = 0x01
 VARIANT_HLC: Final[int] = 0x02
 
 TESSERA_ID_SIZE_BYTES: Final[int] = 41
-RANDOM_FIELD_BYTES: Final[int] = 32  # 256 bits → 128-bit Grover security
+RANDOM_FIELD_BYTES: Final[int] = 32  # 256 CSPRNG bits: unguessability + collision margin
 TIMESTAMP_BYTES: Final[int] = 6      # 48 bits, ms since Unix epoch
 COUNTER_BYTES: Final[int] = 2        # 16 bits
 

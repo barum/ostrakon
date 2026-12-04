@@ -1,5 +1,5 @@
 /*
- * tessera_id.c — Post-Quantum Identifier reference implementation in C.
+ * tessera_id.c — TesseraID time-sortable identifier reference implementation in C.
  *
  * Implements the TesseraID specification: 41-byte time-sortable identifier
  * with a 256-bit CSPRNG random tail. Uses getrandom(2) on Linux/BSD;

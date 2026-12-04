@@ -49,7 +49,7 @@ A TesseraID is exactly 41 bytes (328 bits), structured as four contiguous fields
       \item \code{0x05}--\code{0xFE} are reserved for future variants. Conformant decoders MUST reject them with an unknown-variant error until they are assigned by a future revision of this specification.
     \end{itemize}
   \item[Counter (offsets 7--8).] Big-endian unsigned 16-bit integer. For Standard, the counter is incremented within a single millisecond by a small random step (1--16); for HLC, it is the HLC logical counter.
-  \item[Random tail (offsets 9--40).] 32 bytes from a cryptographically-strong random source. The full 256 bits provide $2^{128}$ effective post-quantum security against second-preimage attacks.
+  \item[Random tail (offsets 9--40).] 32 bytes from a cryptographically-strong random source. The 256 bits make the identifier unguessable and give the collision margin computed in \S\ref{sec:security-birthday}. They are not a cryptographic key and carry no post-quantum claim (\S\ref{sec:security-quantum}).
 \end{description}
 
 \subsection{Standard variant generation (variant \code{0x01})}
@@ -91,7 +91,7 @@ This helper is \textbf{not part of the wire contract}. Standard decoders MUST co
 \subsection{CSPRNG requirements}
 \label{sec:csprng}
 
-The 256-bit random tail is the only field carrying the post-quantum security claim. Conformant implementations MUST therefore use an operating-system-provided cryptographically-strong pseudorandom number generator. The following normative rules apply:
+The 256-bit random tail is the only field carrying a security claim (unguessability and collision margin). Conformant implementations MUST therefore use an operating-system-provided cryptographically-strong pseudorandom number generator. The following normative rules apply:
 
 \begin{description}
   \item[Source.] Generators MUST draw the random tail from one of: \code{getrandom(2)} on Linux 3.17+, \code{arc4random\_buf} or \code{getentropy(3)} on the BSDs and macOS, \code{BCryptGenRandom} on Windows, the language-level wrappers around these (\code{os.urandom}, \code{crypto/rand.Read}, \code{getrandom::fill}, \code{crypto.getRandomValues}, \code{SecureRandom}), or — as a last-resort portable fallback — \code{/dev/urandom}. Generators MUST NOT use a non-cryptographic userspace PRNG (Mersenne Twister, Xoshiro, \code{rand}, etc.) under any circumstance.
@@ -158,7 +158,7 @@ The Crockford form is intended for use cases where humans handle the identifier 
 
 Both text decoders --- the 55-character Base64URL decoder and the 66-character Crockford Base32 decoder --- MUST validate the variant byte of the decoded 41-byte value and MUST reject any value other than \code{0x01} or \code{0x02} with the unknown-variant error \emph{at decode time}. Variant validation is part of decode, not a separate post-decode step: a conformant text decoder never returns a 41-byte buffer whose variant byte it does not own.
 
-\emph{Non-normative remark:} combined with the padding-bit guards above, decode-time variant validation makes each text decoder a bijection onto the set of valid TesseraIDs --- every accepted string maps to exactly one valid TesseraID, and every valid TesseraID maps to exactly one accepted canonical string.
+\emph{Non-normative remark:} combined with the padding-bit guards above, decode-time variant validation makes every accepted string decode to exactly one valid TesseraID, and the encoders emit exactly one canonical string per TesseraID, so \emph{decode(encode(id)) = id} always holds. The Base64URL decoder is a bijection between canonical 55-character strings and valid TesseraIDs. \textbf{The Crockford decoder is not a bijection}: it is case-insensitive and folds the confusables \code{I}/\code{L} to \code{1} and \code{O} to \code{0}, so one TesseraID has many accepted Crockford spellings: every letter may appear in either case, every \code{1} also as \code{I}, \code{i}, \code{L} or \code{l}, and every \code{0} also as \code{O} or \code{o}. For example, the lower-cased form of a canonical string, with each \code{1} written as \code{l} and each \code{0} as \code{o}, decodes to the same TesseraID. Consumers that compare, deduplicate, index or sign TesseraIDs in text form MUST first canonicalize (decode, then re-encode) or compare the 41-byte binary value; comparing raw Crockford input strings treats aliases of one ID as different IDs.
 
 \subsection{TesseraHash --- sibling content-identifier format (variant \code{0x03})}
 \label{sec:tessera_hash}

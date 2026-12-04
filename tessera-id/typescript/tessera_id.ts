@@ -1,8 +1,8 @@
 /**
- * TesseraID — Post-Quantum Identifier (TypeScript implementation)
+ * TesseraID — time-sortable identifier (TypeScript implementation)
  *
- * 41-byte time-sortable identifier with 256 bits of post-quantum-resistant
- * randomness. Two variants share the same wire format:
+ * 41-byte time-sortable identifier with a 256-bit CSPRNG random tail
+ * (unguessability and collision margin; no post-quantum claim). Two variants share the same wire format:
  *
  *   Variant 0x01 — Standard wall-clock + monotonic counter
  *   Variant 0x02 — Hybrid Logical Clock (HLC) for distributed causality

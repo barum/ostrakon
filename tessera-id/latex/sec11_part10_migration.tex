@@ -33,7 +33,7 @@ ALTER TABLE events DROP COLUMN old_id;
 \subsection{Pitfalls}
 
 \begin{itemize}
-  \item \textbf{Don't derive TesseraID's random tail from the old identifier} --- the post-quantum margin lives in 256 fresh CSPRNG bits, and deriving from a 122-bit UUIDv4 caps the effective margin at the old format's entropy.
+  \item \textbf{Don't derive TesseraID's random tail from the old identifier} --- unguessability and the collision margin live in 256 fresh CSPRNG bits, and deriving from a 122-bit UUIDv4 caps both at the old format's entropy (and makes the new ID computable by anyone who knows the old one).
   \item \textbf{Don't treat the TesseraID timestamp as authoritative for ``when this row was created''} --- backfilled rows have synthesized timestamps. Use a separate \code{created\_at} column for that.
   \item \textbf{Don't mix Standard and HLC TesseraIDs in a single ordered stream} (Part \ref{sec:distributed}) --- pick one variant per table.
   \item \textbf{Validate the variant byte} on decode --- reject anything other than \code{0x01} or \code{0x02}.

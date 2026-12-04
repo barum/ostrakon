@@ -13,11 +13,11 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "tessera-id"
 version = "1.3.1"
-description = "TesseraID — 41-byte sortable post-quantum-era identifier (Standard + HLC variants), Python reference implementation"
+description = "TesseraID — 41-byte time-sortable identifier (Standard + HLC variants), Python reference implementation"
 license = "Apache-2.0"
 requires-python = ">=3.11"
 authors = [{ name = "Bahram Samani", email = "bsamani@samani.com" }]
-keywords = ["identifier", "uuid", "ulid", "sortable", "post-quantum", "hlc", "hybrid-logical-clock"]
+keywords = ["identifier", "uuid", "ulid", "sortable", "hlc", "hybrid-logical-clock"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",

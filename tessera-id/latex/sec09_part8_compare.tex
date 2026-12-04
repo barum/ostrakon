@@ -8,9 +8,9 @@ TesseraID is one option among many. This part walks through the formats most lik
 
 \subsection{vs UUIDv4 \citep{rfc4122}}
 
-UUIDv4 is the universal default, supported in every language's standard library and every database engine. It is 16 bytes, 22 characters Base64URL or 36 characters hyphenated. Its 122 random bits give 61-bit post-quantum security.
+UUIDv4 is the universal default, supported in every language's standard library and every database engine. It is 16 bytes, 22 characters Base64URL or 36 characters hyphenated. It has 122 random bits and no timestamp, so every UUIDv4 ever generated shares one collision space.
 
-\textbf{TesseraID wins when:} time-sortability matters (UUIDv4 is randomly ordered, which destroys B-tree performance), or post-quantum margins matter (61 bits is on the edge), or you want explicit distributed-systems support (UUIDv4 has none).
+\textbf{TesseraID wins when:} time-sortability matters (UUIDv4 is randomly ordered, which destroys B-tree performance), or the collision margin must hold at very high aggregate rates (at a sustained $10^9$ IDs/s UUIDv4 reaches an expected collision in about a century; \S\ref{sec:security-birthday}), or you want explicit distributed-systems support (UUIDv4 has none).
 
 \textbf{UUIDv4 wins when:} byte cost dominates (UUIDv4 is $2.5\times$ smaller), the existing tooling ecosystem matters (every language's standard library handles UUIDs natively), or you genuinely don't care about ordering (analytical workloads with shuffled access patterns are an example).
 
@@ -30,8 +30,8 @@ UUIDv7 packs into 16 bytes: 48 bits of millisecond timestamp, 4 bits fixed to th
 \midrule
 Total size                  & 16 bytes / 22 B64 chars       & 41 bytes / 55 B64 chars \\
 Random bits                 & 74                            & 256 \\
-Classical PQ security       & 37 bits                       & 128 bits \\
-Quantum PQ security (Grover)& $\sim$37 bits                 & $\sim$128 bits \\
+Years to $E[\text{coll.}] = 1$ @ $10^9$/s & $1.2$ & $7.3 \times 10^{54}$ \\
+Post-quantum claim          & None (none applies)           & None (none applies) \\
 Intra-ms monotonic order    & Implementation-defined (RFC §6.2) & Guaranteed (counter) \\
 Distributed-systems variant & None (wall-clock only)        & HLC (variant 0x02) \\
 \bottomrule
@@ -54,31 +54,31 @@ UUIDv7's timestamp is wall-clock milliseconds since the Unix epoch. There is no 
 
 This is fine for the use cases UUIDv7 was actually designed for: request IDs in a stateless service, primary keys in a single database, span IDs in a distributed trace where the trace itself records causal relationships separately. It is not fine for use cases that need the identifier itself to encode causal ordering: distributed event logs spanning multiple nodes, CRDT version vectors, gradient-update streams in distributed training, multi-agent interaction traces. These cases need HLC semantics, which UUIDv7 cannot provide and TesseraID's variant 0x02 makes a first-class option.
 
-\subsubsection{Post-quantum margins for long-lived identifiers}
+\subsubsection{Collision margin for long-lived, high-volume identifiers}
 
-UUIDv7's 74-bit random field gives 37 bits of effective security against Grover-style quantum search for a targeted second-preimage. For ephemeral identifiers (request IDs measured in seconds, span IDs measured in milliseconds), 37 bits is more than enough --- no plausible attacker has a quantum computer that can find a specific 74-bit value in any window where the identifier remains operationally meaningful. For long-lived identifiers (training-corpus records, audit logs, archival keys, financial transaction identifiers in long-retention systems), 37 bits is genuinely thin in a world where quantum-relevant attackers may exist by 2045--2050. TesseraID's 128-bit post-quantum margin is calibrated to the same long-horizon threat model that drives NIST's selection of 128-bit symmetric security as the appropriate level through 2030 and beyond.
+Earlier revisions of this section credited UUIDv7 with ``37 bits of post-quantum security'' and TesseraID with 128, by halving bit counts for Grover's algorithm. That comparison is withdrawn: a random identifier is not the output of any function, so Grover and BHT have nothing to search, and neither format has a post-quantum property to compare (\S\ref{sec:security-quantum}). Nor does either format make records unforgeable; anyone can mint or copy a valid UUIDv7 or TesseraID (\S\ref{sec:ai-audit}).
 
-Pragmatically, this means UUIDv7 is a good choice for transient and operational identifiers, and a worse choice for identifiers that may need to remain unforgeable for decades. The two regimes coexist in most systems --- a frontier-AI training run produces both ephemeral request IDs (UUIDv7 fine) and long-archived training-corpus records (UUIDv7 risky). TesseraID's properties make it suitable for both regimes; the cost is the byte overhead.
+The real difference is the classical collision margin across many uncoordinated generators. UUIDv7's 74 random bits per millisecond are ample for almost every deployment: at $10^8$ aggregate IDs/s the expected number of collisions over a year is about $8 \times 10^{-3}$, but at a sustained $10^9$ IDs/s it reaches 1 in about 1.2 years. TesseraID's 256 bits remove the question at any rate (\S\ref{sec:security-birthday}; all figures from \code{tessera-id/benchmarks/collision.py}). UUIDv7 is therefore a good choice for most operational and archival identifiers; TesseraID earns its extra 25 bytes when aggregate rates are very high, when ordering must be guaranteed across heterogeneous generators, or when causal ordering is required.
 
 \subsubsection{When UUIDv7 is the right answer}
 
 Standards compliance matters (UUIDv7 is an RFC, TesseraID is not yet); the 16-byte fixed size matters; the existing UUID tooling ecosystem (database UUID column types, language UUID libraries, tracing systems built around UUID conventions) provides operational value worth preserving; the use case is operational/transient rather than archival; the deployment is single-tenant with controlled implementation choice; or causal ordering across nodes is genuinely not part of the requirements. For these cases, UUIDv7 is well-designed and TesseraID is overkill.
 
-When TesseraID is the right answer: post-quantum margins matter for long-horizon identifier defensibility; intra-millisecond ordering must be guaranteed across heterogeneous implementations; causal ordering across distributed nodes is part of the requirements (HLC variant); or the deployment scale is large enough that the small per-format failures in UUIDv7 (Method-1 sortedness, 37-bit PQ margin) compound into observable defects. Part \ref{sec:ai-scale} works through the specific case of million-node clusters in detail.
+When TesseraID is the right answer: the collision margin must hold at any aggregate rate; intra-millisecond ordering must be guaranteed across heterogeneous implementations; causal ordering across distributed nodes is part of the requirements (HLC variant); or the deployment scale is large enough that the small per-format failures in UUIDv7 (Method-1 sortedness, a collision expectation near 1 per year at $10^9$ IDs/s) compound into observable defects. Part \ref{sec:ai-scale} works through the specific case of million-node clusters in detail.
 
 \subsection{vs ULID \citep{ulid}}
 
 ULID is a popular community standard: 48 bits of ms timestamp + 80 bits of randomness, 16 bytes total. ULID guarantees lexicographic time ordering and provides a Crockford Base32 encoding.
 
-\textbf{TesseraID wins when:} post-quantum margins matter (ULID's 40 post-quantum bits is too thin for new designs targeting 2030+), or distributed-systems semantics matter (ULID is wall-clock only). TesseraID's design is essentially ``ULID with more entropy and a distributed-systems variant''; if you like ULID, TesseraID is the natural upgrade path.
+\textbf{TesseraID wins when:} the collision margin must hold at the highest aggregate rates (ULID reaches an expected collision in about 77 years at a sustained $10^9$ IDs/s), or distributed-systems semantics matter (ULID is wall-clock only). TesseraID's design is essentially ``ULID with more entropy and a distributed-systems variant''; if you like ULID, TesseraID is the natural upgrade path.
 
-\textbf{ULID wins when:} byte cost matters (ULID is 39\% smaller than TesseraID), the broad ecosystem support matters (ULID has libraries in roughly every language now), or post-quantum security is genuinely not a concern for your use case.
+\textbf{ULID wins when:} byte cost matters (ULID is 39\% smaller than TesseraID), the broad ecosystem support matters (ULID has libraries in roughly every language now), or your aggregate generation rate is far below $10^9$ IDs/s.
 
 \subsection{vs KSUID \citep{ksuid}}
 
 KSUID: 32-bit second timestamp + 128 random bits, 20 bytes total. Time-ordered, but only at second granularity, which means many KSUIDs generated within a single second are ordered randomly relative to each other.
 
-\textbf{TesseraID wins when:} sub-second ordering matters (KSUID does not provide it), post-quantum margins matter (KSUID's 64 bits is on the edge), or distributed-systems semantics matter.
+\textbf{TesseraID wins when:} sub-second ordering matters (KSUID does not provide it), or distributed-systems semantics matter.
 
 \textbf{KSUID wins when:} byte cost matters and you want the largest random field possible at that size (KSUID's 128-bit random field is the largest in the under-32-byte category), or you happen to be on a stack where Segment's KSUID library is already deeply embedded.
 
@@ -94,7 +94,7 @@ Twitter's Snowflake: 41-bit ms timestamp + 10-bit machine ID + 12-bit sequence, 
 
 TSID (Time-Sorted ID) is a Snowflake-shape compact identifier with a configurable random portion: 42-bit ms timestamp + 22-bit random/sequence, packed into a 64-bit integer. Eight bytes total. Time-ordered at millisecond granularity, uncoordinated (unlike Snowflake), and time-sortable lexicographically when serialized as Crockford Base32 (13 chars).
 
-\textbf{TesseraID wins when:} post-quantum margins matter (TSID's 22 random bits give 11 PQ bits, well below comfortable margins), distributed-systems semantics matter (TSID is wall-clock only), or you need stronger collision-resistance margins than a 22-bit random field can provide at high generation rates.
+\textbf{TesseraID wins when:} distributed-systems semantics matter (TSID is wall-clock only), or you need stronger collision-resistance margins than a 22-bit random field can provide at high generation rates.
 
 \textbf{TSID wins when:} byte cost is the dominant constraint and you still need uncoordinated generation. TSID is what you reach for when Snowflake's coordination cost is unacceptable but Snowflake's 8 bytes is. For high-throughput intra-cluster identifiers in environments where 22 bits of randomness per ms is enough (Java microservices, internal queue tags), TSID is the better fit.
 
@@ -102,7 +102,7 @@ TSID (Time-Sorted ID) is a Snowflake-shape compact identifier with a configurabl
 
 NanoID: pure random identifiers with no timestamp. Default 21 characters of a custom 64-character alphabet (URL-safe), which carries 126 bits of randomness. Configurable to any length / any alphabet. Time-unordered by design.
 
-\textbf{TesseraID wins when:} time-sortability matters (NanoID has none), distributed-systems semantics matter, or you want the post-quantum margin baked in (NanoID's default 126 bits gives 63 PQ bits; achieving TesseraID-level 128 PQ bits requires NanoID at 42+ chars, which is the same size class as TesseraID without any of the structure).
+\textbf{TesseraID wins when:} time-sortability matters (NanoID has none), distributed-systems semantics matter, or you want a wider random field (NanoID's default carries 126 random bits; matching TesseraID's 256 requires NanoID at 43 characters, the same size class as TesseraID without any of the structure).
 
 \textbf{NanoID wins when:} you want an opaque, time-unordered, configurable-length token. NanoID's flexibility is its strength: 8-char short codes for URL shorteners, 16-char tokens for opaque API keys, 30-char tokens for archive identifiers. TesseraID is one shape; NanoID is a family. For any use case where the identifier should NOT encode time, NanoID is the right tool.
 
@@ -117,8 +117,6 @@ NanoID: pure random identifiers with no timestamp. Default 21 characters of a cu
 \midrule
 Total bits         & 128       & 128        & 128        & 160        & 64         & 64         & 126*       & 328                 & 328 \\
 Random bits        & 122       & 74         & 80         & 128        & 0          & 22         & 126        & 256                 & 256 \\
-PQ ($n/2$ bits)    & 61        & 37         & 40         & 64         & 0          & 11         & 63         & \textbf{128}        & \textbf{128} \\
-Collision BHT      & $2^{41}$  & $2^{25}$   & $2^{27}$   & $2^{43}$   & N/A        & $2^{7}$    & $2^{42}$   & \textbf{$2^{85}$}   & \textbf{$2^{85}$} \\
 Sortable (intra-ms)& ---       & Partial    & Yes        & --- (s)    & Yes        & Yes        & ---        & \textbf{Yes}        & \textbf{Yes (HLC)} \\
 Distributed/HLC    & ---       & ---        & ---        & ---        & Coord.     & ---        & ---        & ---                 & \textbf{Yes} \\
 Bytes              & 16        & 16         & 16         & 20         & 8          & 8          & ~16*       & 41                  & 41 \\
@@ -128,6 +126,6 @@ RFC / standard     & RFC       & RFC        & Community  & Community  & Industry
 \end{tabular}
 
 \smallskip
-\noindent\footnotesize{*NanoID is configurable; numbers shown are for the default 21-character form.}\normalsize
+\noindent\footnotesize{*NanoID is configurable; numbers shown are for the default 21-character form. Collision figures by rate are in \S\ref{sec:security-birthday}. Earlier revisions carried ``PQ ($n/2$ bits)'' and ``Collision BHT'' rows; they were removed because Grover and BHT do not apply to random identifiers (\S\ref{sec:security-quantum}).}\normalsize
 \end{center}
 
