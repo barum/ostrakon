@@ -78,9 +78,10 @@ and one check script only.
 - Anyone citing the umbrella paper should cite the project whitepaper instead; `CITATION.cff` no
   longer lists it. Retracted claims are in `ERRATA.md`.
 - Anyone who built the OstrakonID DOCX: use the LaTeX PDF; the DOCX had drifted from it.
-- **PDF rebuild pending.** There is no TeX toolchain on the authoring machine; the tracked
-  `*_Whitepaper.pdf` files still contain the deleted chapters until `latex.yml` is run and the
-  rebuilt PDFs are committed. ERRATA.md and the LaTeX sources win over any PDF.
+- The three tracked project PDFs (`ostrakon-id/latex/OstrakonID_Whitepaper.pdf`,
+  `ostrakon-hash/latex/OstrakonHash_Whitepaper.pdf`, `ostrakon-seal/latex/OstrakonSeal_Whitepaper.pdf`)
+  were rebuilt by `latex.yml` (run 47369110644) on this branch and committed, so they no longer
+  carry the deleted chapters. ERRATA.md and the LaTeX sources win over any PDF.
 
 ## Test plan
 
@@ -91,6 +92,8 @@ and one check script only.
 - `bash tools/scripts/check-md-links.sh` — 0 broken relative links.
 - `bash tools/scripts/check-doc-vectors.sh` — all OstrakonID example strings decode.
 - `bash tools/scripts/check-vector-freeze.sh origin/main` — no vector record changed.
+- `latex.yml` dispatched on this branch (run 47369110644): all three papers pass the new
+  cross-reference check and build; page counts drop from 49/24/31 to 39/20/29 (ID/Hash/Seal).
 - `git grep` for `Ostrakon_Whitepaper`, `build_whitepaper`, `wp_section`, the deleted chapter file
   names and `latex/sec*` outside history files — only intentional mentions remain.
 
