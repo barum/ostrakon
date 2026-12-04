@@ -36,6 +36,12 @@ jobs:
           python3 -m pip install --upgrade pip setuptools
           pip install -r tessera-seal/python/requirements.txt
 
+      # TSEAL-00053: the seal vectors must stay reproducible from the Python
+      # reference. Regenerates in memory and fails unless all shipped records
+      # match byte for byte. Writes nothing.
+      - name: TesseraSeal vector generator reproduces shipped vectors
+        run: PYTHONDONTWRITEBYTECODE=1 python3 tessera-seal/conformance/scripts/generate.py --check
+
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.27"

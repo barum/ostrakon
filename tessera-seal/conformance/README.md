@@ -20,10 +20,11 @@ Cross-language Known-Answer-Test (KAT) vectors for TesseraSeal v1. Generated aga
 Regeneration: `python3 tessera-seal/conformance/scripts/generate.py` is a dry run by default;
 pass `--write` to rewrite (TESS-00009 / TP-113), then run
 `bash tools/scripts/check-vector-freeze.sh` — committed records are frozen append-only.
-Known pre-existing caveat: `ad_binding.json`, `hybrid_decrypt.json`, and
-`hybrid_ad_binding.json` do NOT regenerate byte-identically (hybrid X25519 ephemerals are drawn
-from the OS CSPRNG, not the seeded DRBG; `ad_binding.json` has drifted from its original DRBG
-pinning) — do not commit rewrites of those three without deliberately re-pinning them.
+`--check` regenerates in memory and compares every shipped record byte for byte (exit 1 on any
+difference); all 69 shipped records reproduce (TSEAL-00053) and `conformance.yml` runs it on every
+PR. Every encrypt in the generator passes an explicit sender counter, and the X25519 ephemeral
+public keys of the 8 hybrid envelope records are pinned inputs (`_PINNED_HYBRID_EPH_PK`) because
+the reference draws that ephemeral from the OS CSPRNG; every other byte is re-derived.
 
 KyberSlash-class functional rejection is pinned by `kyberslash_regression.json` (append-only).
 Decrypt-path timing flatness is enforced by `tools/scripts/timing-histogram.py` (CI gate in

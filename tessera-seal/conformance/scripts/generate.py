@@ -28,12 +28,24 @@ Schema (each file is a JSON array of records):
     ...op-specific fields...
   }
 
-Note: ML-KEM Encaps uses fresh randomness, so envelopes cannot be the
-result of a deterministic re-encryption. Instead, this script captures
-the envelope produced once at generation time and asserts that each
-language's *decrypt* path reproduces the original plaintext from it.
-The Python reference is the source of truth: vectors are accepted iff
-every other language decrypts them identically.
+Modes:
+  (default)  dry run: report per file whether a write would change it
+  --write    rewrite vectors/*.json (then run tools/scripts/check-vector-freeze.sh)
+  --check    regenerate in memory, compare every shipped record byte for byte,
+             exit 1 on any difference (TSEAL-00053; run by conformance.yml)
+
+Determinism: ML-KEM-1024 randomness comes from kyber-py's seeded DRBG
+(re-seeded per generator function), the clock is frozen at KAT_TS_MS, and
+every encrypt() passes an explicit sender_counter so no record depends on
+the module-level SenderContext state left by earlier calls. The X25519
+ephemeral of the hybrid suite is the one input the reference cannot draw
+from a seeded source; the ephemeral public keys of the shipped hybrid
+records are pinned in _PINNED_HYBRID_EPH_PK and every other envelope byte
+is re-derived. All 69 shipped records reproduce byte for byte.
+
+Every runner is checked against these envelopes by decryption: the Python
+reference is the source of truth, and vectors are accepted iff every other
+language decrypts them identically.
 """
 from __future__ import annotations
 
@@ -106,13 +118,109 @@ def _hex(b: bytes) -> str:
     return b.hex()
 
 
+# ---------------------------------------------------------------------------
+# Hybrid suite 0x06: pinned X25519 ephemeral public keys (TSEAL-00053).
+#
+# The reference's hybrid encaps draws the X25519 ephemeral from the OS CSPRNG
+# (as it must in production), so the 32-byte ephemeral public key inside every
+# shipped hybrid envelope was fresh randomness at original generation time and
+# its private scalar was never recorded. Those 32 bytes per envelope are
+# therefore *captured inputs*, exactly like the seeds above: the generator
+# pins them here and re-derives every other byte. The recipient's X25519
+# private key is seed-derived and known, so the X25519 shared secret is
+# recomputed as DH(recipient_sk, eph_pk) — the same value the sender's
+# DH(eph_sk, recipient_pk) produced — and the combiner, HKDF nonce/keys, AEAD
+# ciphertext, tag and commit tag all follow from it. Nothing else in the
+# envelope is taken from the shipped files.
+#
+# New hybrid records should pin an ephemeral too (e.g. the public key of a
+# fixed X25519 scalar) so they are reproducible from day one.
+_PINNED_HYBRID_EPH_PK = {
+    "hybrid_empty": "ccc9e8847382cabf8f44eb29c0e42806f69a10e87d3ca4a8c8a79d3180d07f48",
+    "hybrid_short": "65e790e2c90838b0c704a2d61d5c551628f9011b14cf9a3de2b85319495fb915",
+    "hybrid_with_ad": "47a24b52deb37656dce46bf274ea08b2e48b7d749fe0451753e8dacb1a6f547d",
+    "hybrid_medium": "42dc568c262dc7f0b9f2c43861e7891de771f4c28cffe1c1db946b01e6d7ff46",
+    "hybrid_ad_binding_a": "dfc236772d5059a352ba74d5b76e26b50a9c90021b2986dd44487aa730379e44",
+    "hybrid_ad_binding_b": "8b75a0c53d856a6e187dfdfdfa57330e392a4b12a48a01a1fcb28c30857b476b",
+}
+
+
+def _hybrid_encrypt_pinned(pt, pub, priv, *, associated_data, sender_counter, eph_pk_hex):
+    """Hybrid encrypt with a pinned X25519 ephemeral public key.
+
+    Runs the reference `encrypt()` unchanged except that its KEM step uses
+    the pinned ephemeral: ML-KEM-1024 encaps still comes from the seeded DRBG,
+    and the X25519 shared secret is DH(recipient_sk, eph_pk). The reference's
+    own `_encaps` is restored before returning.
+    """
+    from cryptography.hazmat.primitives.asymmetric.x25519 import (
+        X25519PrivateKey, X25519PublicKey,
+    )
+
+    suite = tessera_seal.SUITE_HYBRID_X25519_MLKEM1024_AESGCM
+    eph_pk = bytes.fromhex(eph_pk_hex)
+    x_sk = priv.to_bytes()[tessera_seal.MLKEM1024_SK_BYTES:]
+    ml_kem_pk = pub.to_bytes()[: tessera_seal.MLKEM1024_PK_BYTES]
+    real_encaps = tessera_seal._encaps
+
+    def pinned_encaps(enc_suite, recipient_pub):
+        assert enc_suite == suite and recipient_pub.to_bytes() == pub.to_bytes()
+        ss_mlkem, ml_kem_ct = tessera_seal.MLKem1024.encaps(ml_kem_pk)
+        x_ss = X25519PrivateKey.from_private_bytes(x_sk).exchange(
+            X25519PublicKey.from_public_bytes(eph_pk)
+        )
+        return tessera_seal._hybrid_combine(ss_mlkem, x_ss, ml_kem_ct, eph_pk), ml_kem_ct + eph_pk
+
+    tessera_seal._encaps = pinned_encaps
+    try:
+        return tessera_seal.encrypt(
+            pt, pub, suite=suite, associated_data=associated_data,
+            sender_counter=sender_counter,
+        )
+    finally:
+        tessera_seal._encaps = real_encaps
+
+
 # TESS-00009 / TP-113: module-level write switch. False = dry run (default);
 # main() flips it only when --write is passed, so an accidental invocation
 # (or `--help`) can never silently rewrite frozen vectors.
 _WRITE = False
 
+# TSEAL-00053: --check mode. When True, _write() compares every generated
+# record with the shipped record of the same position and name and collects
+# the result in _CHECK_RESULTS instead of writing anything.
+_CHECK = False
+_CHECK_RESULTS: list = []  # (file, shipped_count, identical, mismatched_names, extra, file_identical)
+
+
+def _check(path: Path, records: list) -> None:
+    rel = path.relative_to(PROJECT_ROOT)
+    shipped = json.loads(path.read_text()) if path.exists() else []
+    identical = 0
+    mismatched = []
+    for i, rec in enumerate(shipped):
+        gen = records[i] if i < len(records) else None
+        if gen == rec:
+            identical += 1
+        else:
+            mismatched.append(rec.get("name", f"#{i}"))
+    extra = [r.get("name") for r in records[len(shipped):]]
+    # Whole-file byte identity (formatting included), not only record equality.
+    content = json.dumps(records, indent=2) + "\n"
+    file_identical = path.exists() and path.read_text() == content
+    _CHECK_RESULTS.append((str(rel), len(shipped), identical, mismatched, extra, file_identical))
+    status = "identical" if file_identical else "DIFFERS"
+    print(f"check {rel}: {identical}/{len(shipped)} shipped record(s) identical, file {status}")
+    for name in mismatched:
+        print(f"  MISMATCH {name}")
+    for name in extra:
+        print(f"  NOT SHIPPED (generator has extra record) {name}")
+
 
 def _write(path: Path, records: list) -> None:
+    if _CHECK:
+        _check(path, records)
+        return
     content = json.dumps(records, indent=2) + "\n"
     if path.exists():
         status = "unchanged" if path.read_text() == content else "WOULD CHANGE"
@@ -163,15 +271,16 @@ def make_decrypt_vectors():
     ]
     for idx, case in enumerate(cases):
         name, pt, ad, suite = case[:4]
-        counter = case[4] if len(case) > 4 else None
+        # TSEAL-00053: the first seven records were generated with implicit
+        # counters from the module-level SenderContext (0..6 in list order).
+        # Pin them explicitly so this function's output no longer depends on
+        # the sender state left behind by earlier encrypt() calls.
+        counter = case[4] if len(case) > 4 else idx
         seed = _kp_seed(100 + idx)
         priv, pub = tessera_seal.generate_keypair_from_seed(seed, suite=suite)
-        if counter is None:
-            env = tessera_seal.encrypt(pt, pub, suite=suite, associated_data=ad)
-        else:
-            env = tessera_seal.encrypt(
-                pt, pub, suite=suite, associated_data=ad, sender_counter=counter
-            )
+        env = tessera_seal.encrypt(
+            pt, pub, suite=suite, associated_data=ad, sender_counter=counter
+        )
         # Sanity: round-trip locally.
         assert tessera_seal.decrypt(env, priv, expected_ad=ad) == pt
         records.append(
@@ -330,7 +439,9 @@ def make_invalid_vectors():
     _reset_kat_drbg()
     seed = _kp_seed(200)
     priv, pub = tessera_seal.generate_keypair_from_seed(seed)
-    env = tessera_seal.encrypt(b"tamper", pub, associated_data=b"ad1")
+    # Counter 7 = the implicit SenderContext value at original generation
+    # time; pinned explicitly since TSEAL-00053.
+    env = tessera_seal.encrypt(b"tamper", pub, associated_data=b"ad1", sender_counter=7)
     priv_seed_hex = _hex(seed)
     priv_hex = _hex(priv.to_bytes())
     # Positions whose flip MUST cause DecryptionError (not structural error):
@@ -373,6 +484,7 @@ def make_invalid_vectors():
     bk_env = tessera_seal.encrypt(
         b"suite-key-mismatch", bk_pub,
         suite=tessera_seal.SUITE_MLKEM1024_CHACHA, associated_data=b"",
+        sender_counter=8,  # implicit value at original generation (TSEAL-00053)
     )
     records.append(
         {
@@ -440,10 +552,13 @@ def make_invalid_vectors():
             }
         )
 
-    # 7. Wrong KEM_CT_LEN under a structurally valid header (TESS-00009 /
-    # TP-046). The header itself parses (4096 == MAX_KEM_CT_LEN, peek_header
-    # succeeds) but declares more KEM ciphertext than the envelope carries,
-    # so decrypt MUST reject with INVALID_LEN — uniformly in every port.
+    # 7. Wrong KEM_CT_LEN under an otherwise valid header (TESS-00009 /
+    # TP-046). The field value 4096 == MAX_KEM_CT_LEN is within the structural
+    # field cap but declares more KEM ciphertext than the envelope carries, so
+    # decrypt MUST reject with INVALID_LEN — uniformly in every port. Since
+    # TSEAL-00049 the rejection happens already in peek_header (KEM_CT_LEN is
+    # pinned to the suite's ciphertext size); the frozen record and its
+    # INVALID_LEN class are unchanged by that.
     _reset_kat_drbg()
     wk_seed = _kp_seed(262)
     wk_priv, wk_pub = tessera_seal.generate_keypair_from_seed(wk_seed)
@@ -454,7 +569,21 @@ def make_invalid_vectors():
         tessera_seal.MAX_KEM_CT_LEN
     ).to_bytes(2, "big")
     wk_env = bytes(wk_env)
-    assert tessera_seal.peek_header(wk_env).kem_ct_len == tessera_seal.MAX_KEM_CT_LEN
+    # TSEAL-00053: this used to assert that peek_header *accepts* the header,
+    # which TSEAL-00049 made false (peek_header now pins KEM_CT_LEN to 1568 for
+    # suite 0x01) and crashed the generator. Check the raw field instead, and
+    # pin that peek_header now rejects it with the same INVALID_LEN class.
+    assert (
+        int.from_bytes(
+            wk_env[tessera_seal.KEM_CT_LEN_OFFSET : tessera_seal.KEM_CT_LEN_OFFSET + 2], "big"
+        )
+        == tessera_seal.MAX_KEM_CT_LEN
+    )
+    try:
+        tessera_seal.peek_header(wk_env)
+        raise AssertionError("wrong-kem_ct_len header accepted by peek_header")
+    except tessera_seal.InvalidLength:
+        pass
     try:
         tessera_seal.decrypt(wk_env, wk_priv, expected_ad=b"")
         raise AssertionError("wrong-kem_ct_len envelope decrypted")
@@ -472,6 +601,40 @@ def make_invalid_vectors():
         }
     )
 
+    # 8. KEM_CT_LEN smaller than the suite's ciphertext size (TSEAL-00049).
+    # Appended to invalid.json by hand in TSEAL-00049; generated here since
+    # TSEAL-00053 so the file is reproducible. A 76-byte envelope (header +
+    # zeroed nonce/tag/commit, no KEM ciphertext) whose header declares
+    # KEM_CT_LEN = 0 under suite 0x01. Before the pin, the C port accepted it
+    # and read 1568 bytes past the buffer (CWE-125). peek_header MUST reject
+    # it with INVALID_LEN before any decapsulation.
+    small_header = bytes(
+        [
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00,  # ts = 0
+            0x04,        # variant (valid TesseraSeal)
+            0x01,        # suite 0x01
+            0x00, 0x00,  # ctr
+            0x00, 0x00,  # kem_ct_len = 0 (suite requires 1568)
+            0x00, 0x00, 0x00, 0x00,  # ad_len = 0
+        ]
+    )
+    small_env = small_header + bytes(
+        tessera_seal.AEAD_NONCE_BYTES + tessera_seal.AEAD_TAG_BYTES + tessera_seal.COMMIT_BYTES
+    )
+    try:
+        tessera_seal.peek_header(small_env)
+        raise AssertionError("kem_ct_len=0 header accepted by peek_header")
+    except tessera_seal.InvalidLength:
+        pass
+    records.append(
+        {
+            "name": "kem_ct_len_too_small_valid_header",
+            "op": "peek_header_should_fail",
+            "envelope_hex": _hex(small_env),
+            "error_kind": "INVALID_LEN",
+        }
+    )
+
     _write(VECTORS_DIR / "invalid.json", records)
 
 
@@ -485,26 +648,25 @@ def make_kyberslash_regression_vectors():
     tools/scripts/timing-histogram.py.
     """
     path = VECTORS_DIR / "kyberslash_regression.json"
-    existing = []
-    if path.exists():
-        existing = json.loads(path.read_text())
-    existing_names = {r["name"] for r in existing}
 
+    # TSEAL-00053: every record is regenerated from its inputs (append new
+    # cases at the end of this list). The earlier version copied existing
+    # records out of the shipped file and only generated missing ones, so a
+    # dry run or --check could never detect a drifted record.
     new_records = []
     cases = [
         # Byte 768 inside KEM_CT — mid-body decaps (distinct from invalid.json
         # flip_kem_ct_byte500). Dedicated seed namespace 910_001+.
-        ("mlkem_ct_corrupt_byte768", 910_001, 768, 0x42),
+        # (name, seed index, KEM_CT offset, xor mask, sender counter)
+        ("mlkem_ct_corrupt_byte768", 910_001, 768, 0x42, 0),
     ]
-    for name, seed_index, kem_rel, xor_byte in cases:
-        if name in existing_names:
-            continue
+    for name, seed_index, kem_rel, xor_byte, counter in cases:
         _reset_kat_drbg()
         seed = _kp_seed(seed_index)
         priv, pub = tessera_seal.generate_keypair_from_seed(seed)
         env = tessera_seal.encrypt(
             b"kyberslash regression KAT", pub, suite=tessera_seal.SUITE_MLKEM1024_AESGCM,
-            associated_data=b"",
+            associated_data=b"", sender_counter=counter,
         )
         tampered = bytearray(env)
         off = tessera_seal.HEADER_BYTES + kem_rel
@@ -528,7 +690,7 @@ def make_kyberslash_regression_vectors():
             }
         )
 
-    _write(path, existing + new_records)
+    _write(path, new_records)
 
 
 def make_ad_binding_vectors():
@@ -550,8 +712,12 @@ def make_ad_binding_vectors():
     tessera_id_a = bytes(range(41))
     tessera_id_b = bytes(range(1, 42))  # differs in every byte
 
-    env_a = tessera_seal.encrypt(b"payload-A", pub, associated_data=tessera_id_a)
-    env_b = tessera_seal.encrypt(b"payload-B", pub, associated_data=tessera_id_b)
+    # TSEAL-00053: counters 8 and 9 are the implicit SenderContext values at
+    # original generation, before bad_key_suite_mismatch (PQCK-00035) added
+    # an implicit encrypt earlier in the run and shifted them to 9 and 10 —
+    # which is why this file stopped reproducing. Pinned explicitly now.
+    env_a = tessera_seal.encrypt(b"payload-A", pub, associated_data=tessera_id_a, sender_counter=8)
+    env_b = tessera_seal.encrypt(b"payload-B", pub, associated_data=tessera_id_b, sender_counter=9)
 
     def _record(name, op, env, ad, extra=None):
         r = {
@@ -678,7 +844,13 @@ def make_hybrid_decrypt_vectors():
     for idx, (name, pt, ad) in enumerate(cases):
         seed = _hybrid_seed(idx)
         priv, pub = tessera_seal.generate_keypair_from_seed(seed, suite=suite)
-        env = tessera_seal.encrypt(pt, pub, suite=suite, associated_data=ad)
+        # Counters 10..13: implicit SenderContext values at original
+        # generation, pinned since TSEAL-00053; ephemeral pinned (see
+        # _PINNED_HYBRID_EPH_PK).
+        env = _hybrid_encrypt_pinned(
+            pt, pub, priv, associated_data=ad, sender_counter=10 + idx,
+            eph_pk_hex=_PINNED_HYBRID_EPH_PK[name],
+        )
         assert tessera_seal.decrypt(env, priv, expected_ad=ad) == pt
         records.append({
             "name": name,
@@ -705,8 +877,18 @@ def make_hybrid_ad_binding_vectors():
     priv_hex = _hex(priv.to_bytes())
     tessera_id_a = bytes(range(41))
     tessera_id_b = bytes(range(1, 42))
-    env_a = tessera_seal.encrypt(b"payload-A", pub, suite=suite, associated_data=tessera_id_a)
-    env_b = tessera_seal.encrypt(b"payload-B", pub, suite=suite, associated_data=tessera_id_b)
+    # Counters 14/15 and the ephemerals are pinned (TSEAL-00053), as in
+    # make_hybrid_decrypt_vectors.
+    env_a = _hybrid_encrypt_pinned(
+        b"payload-A", pub, priv, associated_data=tessera_id_a, sender_counter=14,
+        eph_pk_hex=_PINNED_HYBRID_EPH_PK["hybrid_ad_binding_a"],
+    )
+    env_b = _hybrid_encrypt_pinned(
+        b"payload-B", pub, priv, associated_data=tessera_id_b, sender_counter=15,
+        eph_pk_hex=_PINNED_HYBRID_EPH_PK["hybrid_ad_binding_b"],
+    )
+    assert tessera_seal.decrypt(env_a, priv, expected_ad=tessera_id_a) == b"payload-A"
+    assert tessera_seal.decrypt(env_b, priv, expected_ad=tessera_id_b) == b"payload-B"
 
     def _rec(name, op, env, ad, extra=None):
         r = {
@@ -758,30 +940,42 @@ def make_hybrid_peek_header_vectors():
 
 
 def main(argv=None):
-    global _WRITE
+    global _WRITE, _CHECK
     parser = argparse.ArgumentParser(
         description=(
             "Regenerate the TesseraSeal conformance vectors from the Python "
             "reference. Default is a dry run that only reports what would "
-            "change; pass --write to actually rewrite vectors/*.json. "
-            "Committed vector records are FROZEN append-only — verify with "
-            "tools/scripts/check-vector-freeze.sh after any --write. KNOWN "
-            "non-reproducible files (pre-existing, tracked separately): "
-            "ad_binding.json, hybrid_decrypt.json, hybrid_ad_binding.json "
-            "regenerate with different bytes (hybrid X25519 ephemerals come "
-            "from the OS CSPRNG, not the seeded DRBG) — do NOT commit "
-            "rewrites of those three without re-pinning them deliberately."
+            "change; pass --write to actually rewrite vectors/*.json, or "
+            "--check to compare every generated record with the shipped one "
+            "and exit non-zero on any difference. Committed vector records "
+            "are FROZEN append-only — verify with "
+            "tools/scripts/check-vector-freeze.sh after any --write. Every "
+            "shipped record is reproducible byte for byte (TSEAL-00053); the "
+            "only captured inputs besides seeds and counters are the X25519 "
+            "ephemeral public keys of the 8 hybrid envelope records "
+            "(_PINNED_HYBRID_EPH_PK)."
         )
     )
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
         "--write",
         action="store_true",
         help="actually write the vector files (default: dry run, no writes)",
     )
+    mode.add_argument(
+        "--check",
+        action="store_true",
+        help=(
+            "regenerate in memory and compare with the shipped vectors/*.json "
+            "record by record and byte for byte; exit 1 on any difference"
+        ),
+    )
     args = parser.parse_args(argv)
     _WRITE = args.write
+    _CHECK = args.check
 
-    VECTORS_DIR.mkdir(parents=True, exist_ok=True)
+    if not _CHECK:
+        VECTORS_DIR.mkdir(parents=True, exist_ok=True)
     tessera_seal.set_now_ms_for_testing(KAT_TS_MS)
     try:
         make_decrypt_vectors()
@@ -797,11 +991,33 @@ def main(argv=None):
         make_hybrid_peek_header_vectors()
     finally:
         tessera_seal.set_now_ms_for_testing(None)
+    if _CHECK:
+        return _report_check()
     if _WRITE:
         print(f"\nAll vectors written under {VECTORS_DIR}.")
     else:
-        print("\ndry run complete — re-run with --write to apply")
+        print("\ndry run complete — re-run with --write to apply, or --check to verify")
+    return 0
+
+
+def _report_check() -> int:
+    covered = {Path(f).name for f, *_ in _CHECK_RESULTS}
+    uncovered = sorted(p.name for p in VECTORS_DIR.glob("*.json") if p.name not in covered)
+    shipped = sum(r[1] for r in _CHECK_RESULTS)
+    identical = sum(r[2] for r in _CHECK_RESULTS)
+    extra = sum(len(r[4]) for r in _CHECK_RESULTS)
+    files_differ = [r[0] for r in _CHECK_RESULTS if not r[5]]
+    print(f"\n{identical}/{shipped} shipped records reproduced byte for byte")
+    for name in uncovered:
+        print(f"  SHIPPED FILE NOT PRODUCED BY THE GENERATOR: {name}")
+    if extra:
+        print(f"  {extra} generated record(s) not in the shipped files")
+    for name in files_differ:
+        print(f"  FILE NOT BYTE-IDENTICAL: {name}")
+    ok = identical == shipped and not uncovered and not extra and not files_differ
+    print("check: OK" if ok else "check: FAILED")
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
