@@ -2,7 +2,7 @@
 """tools/invariants/check_csprng_apis.py — ban non-CSPRNG randomness APIs (TESS-00052 / T7.6).
 
 Security invariant 1: randomness comes from the OS CSPRNG only. This scan fails when a tracked
-source file of any port names a userspace PRNG API: Python ``random`` / ``numpy.random``, Go
+source file of any port names a userspace PRNG API: Python ``random`` / NumPy's random module, Go
 ``math/rand``, Rust ``rand::thread_rng`` / ``rand::rng`` / ``StdRng`` / ``SmallRng`` / ``fastrand``
 (and those crates as dependencies), C/C++ ``rand()`` / ``srand()`` / ``random()`` / ``drand48()``
 family and ``<random>`` engines, TypeScript/JavaScript ``Math.random``, Java ``java.util.Random`` /
