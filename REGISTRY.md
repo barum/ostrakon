@@ -34,7 +34,7 @@ below.
 | `0x03` | OstrakonHash | SHAKE-256, 64-byte digest (73-byte hash) | assigned | v1.0 |
 | `0x04` | OstrakonSeal | Encryption envelope v1 (suite byte at offset 7, below) | assigned | v1.0 |
 | `0x05` | OstrakonMark | Keyed forensic mark, 16-byte storage record only (never embedded in the mark channel) — [ostrakon-mark/docs/spec-v0.md](ostrakon-mark/docs/spec-v0.md) §6 (shipped v0); [ostrakon-mark/SPEC.md](ostrakon-mark/SPEC.md) §6 (v0.2 draft) | assigned | 2026-10-23 |
-| `0x06` | OstrakonSeal | Envelope v2 (HPKE-PQ stanzas + committing chunked payload; remediation plan V2.1, owner decision D13) | **draft** | 2026-12-04 |
+| `0x06` | OstrakonSeal | Envelope v2 (HPKE-PQ stanzas + committing chunked payload) — [ostrakon-seal/SPEC-v2.md](ostrakon-seal/SPEC-v2.md) (draft-00); [decision record](docs/decisions/2026-12-04-ostrakon-seal-v2.md) (D10, D13, D15) | **draft** | 2026-12-04 |
 | `0x07`–`0xFE` | — | Available for new formats | reserved-future | — |
 | `0xFF` | — | Defensive: an all-ones buffer never validates | permanently reserved | v1.0 |
 
@@ -76,7 +76,7 @@ These are listed so the registry is complete; the owning spec defines them.
 | Namespace | Offset | Values | Owner |
 |-----------|--------|--------|-------|
 | OstrakonMark PROFILE | 7 (variant `0x05`) | `0x01`–`0x05` assigned (TM24, TM32, TM40, TM48, TM64); `0x06`–`0x0F` reserved for coded profiles; `0x00`, `0xFF` permanently reserved; rest reserved-future (shipped v0 wire). The spec v0.2 draft retires `0x01`–`0x05` and assigns `0x06` to MS40; this row changes when v0.2 is implemented | [ostrakon-mark/docs/spec-v0.md](ostrakon-mark/docs/spec-v0.md) §2 (shipped v0); [ostrakon-mark/SPEC.md](ostrakon-mark/SPEC.md) §2 (v0.2 draft) |
-| OstrakonSeal v2 PROFILE | 7 (variant `0x06`) | `0x01` (ML-KEM-1024, HKDF-SHA-384, AES-256-GCM) and `0x02` (MLKEM1024-P384, same KDF/AEAD) **draft**; frozen per owner decision D15 | remediation plan V2.1 (`ostrakon-seal/SPEC-v2.md` when it lands) |
+| OstrakonSeal v2 PROFILE | 7 (variant `0x06`) | `0x01` (ML-KEM-1024, HKDF-SHA-384, AES-256-GCM) and `0x02` (MLKEM1024-P384, same KDF/AEAD) **draft**; frozen per owner decision D15 | [ostrakon-seal/SPEC-v2.md](ostrakon-seal/SPEC-v2.md) §3.1 |
 
 ## What is shared, and what is not
 

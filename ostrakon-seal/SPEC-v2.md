@@ -1,0 +1,801 @@
+# OstrakonSeal v2 — envelope specification (DRAFT)
+
+> **Status: DRAFT, not frozen.** Version `draft-00`, 2026-12-04 (TSEAL-00061, remediation plan task
+> V2.1). The wire format below may still change. Variant byte `0x06` is **draft** in
+> [REGISTRY.md](../REGISTRY.md): every released decoder, including every OstrakonSeal v1 decoder,
+> rejects it, and no frozen conformance vector pins it. Nothing here is permanent until the freeze
+> gates of remediation task V2.12 are met (owner decision D15): an external cryptographer has
+> reviewed this document and the composition argument (V2.11), all review findings are closed, and,
+> for profile `0x02`, draft-ietf-hpke-pq is published as an RFC with KEM `0x0051` unchanged. Do not
+> seal data you need to keep with an implementation of this draft.
+>
+> There is no implementation and there are no vectors yet. The Python reference (V2.2), draft
+> vectors (V2.3) and the Go and Rust ports (V2.4, V2.5) follow this text. Where an implementation and
+> this text disagree, this text wins until the freeze; after the freeze the rule in
+> [CLAUDE.md](CLAUDE.md) (whitepaper, then Python) applies, and the whitepaper chapter is generated
+> from this file.
+>
+> Decision record: [docs/decisions/2026-12-04-ostrakon-seal-v2.md](../docs/decisions/2026-12-04-ostrakon-seal-v2.md).
+
+## Contents
+
+1. [Conventions](#1-conventions)
+2. [Overview](#2-overview)
+3. [Primitives and profiles](#3-primitives-and-profiles)
+4. [Wire format](#4-wire-format)
+5. [Key identifiers](#5-key-identifiers)
+6. [Recipient stanzas](#6-recipient-stanzas)
+7. [Header MAC](#7-header-mac-key-commitment)
+8. [Payload](#8-payload)
+9. [Payload plaintext: padding and the signer trailer](#9-payload-plaintext-padding-and-the-signer-trailer)
+10. [Sealing](#10-sealing)
+11. [Opening](#11-opening)
+12. [Re-wrapping](#12-re-wrapping)
+13. [Epoch recipient keys (forward secrecy)](#13-epoch-recipient-keys-forward-secrecy)
+14. [Decapsulator recipients (KMS and HSM custody)](#14-decapsulator-recipients-kms-and-hsm-custody)
+15. [Errors](#15-errors)
+16. [Limits](#16-limits)
+17. [Label registry](#17-label-registry)
+18. [Security analysis](#18-security-analysis)
+19. [What an observer learns](#19-what-an-observer-learns)
+20. [Composition argument (skeleton)](#20-composition-argument-skeleton)
+21. [Relation to v1](#21-relation-to-v1)
+22. [Open questions for external review (V2.12)](#22-open-questions-for-external-review-v212)
+23. [References](#23-references)
+
+## 1. Conventions
+
+The key words MUST, MUST NOT, REQUIRED, SHALL, SHALL NOT, SHOULD, SHOULD NOT, RECOMMENDED, NOT
+RECOMMENDED, MAY and OPTIONAL are to be interpreted as described in BCP 14 (RFC 2119, RFC 8174) when,
+and only when, they appear in all capitals.
+
+- `‖` is byte-string concatenation. `x[a:b]` is bytes `a` (inclusive) to `b` (exclusive) of `x`.
+- `I2OSP(n, w)` is the `w`-byte big-endian encoding of the integer `n`. All integers on the wire are
+  unsigned big-endian.
+- `len64(x)` is `I2OSP(len(x), 8)`.
+- String literals in double quotes are their ASCII bytes; `\0` is one zero byte. No string carries
+  an implicit terminator.
+- `CSPRNG(n)` is `n` bytes from the operating-system CSPRNG (`getrandom`, `getentropy`,
+  `BCryptGenRandom`, `os.urandom`, `crypto/rand`, `SecureRandom`). A failure of the CSPRNG MUST abort
+  the operation with an error and produce no output. No userspace PRNG may substitute for it.
+- `SHA-384`, `SHA-512` are FIPS 180-4. `HMAC-SHA-512` is RFC 2104 / FIPS 198-1.
+  `HKDF-Extract-H` and `HKDF-Expand-H` are RFC 5869 with hash `H`.
+- `CT-EQ(a, b)` is a constant-time equality test on equal-length strings: its running time depends
+  only on the length.
+- "Recipient" means a holder of a private key (or of a decapsulator) for one recipient public key.
+  "Identity" means whatever an opener supplies to open: a private key, a decapsulator, or an epoch
+  key held for an identity (section 13).
+
+## 2. Overview
+
+An OstrakonSeal v2 envelope encrypts one message of up to 4 PiB to between 1 and 1 024 recipients.
+
+1. The sender draws a fresh 32-byte **file key**.
+2. For each recipient the file key is wrapped with **HPKE** (RFC 9180, base mode, single-shot) under
+   an ML-KEM-1024-based KEM. Each wrap is a **stanza** preceded by a 4-byte per-envelope **tag** that
+   lets the right recipient find its stanza without trying them all.
+3. A 64-byte **header MAC** (HMAC-SHA-512 keyed from the file key) over the fixed header, all
+   stanzas and the associated data commits the envelope to one file key. Every recipient checks it
+   before touching the payload, so a sender cannot give different recipients different file keys.
+4. The message is encrypted with **c2sp.org/chunked-encryption** (Cobblestone-256: HKDF-SHA-512,
+   AES-256-GCM, 16 KiB chunks, 32-byte key commitment) under the file key, so it can be sealed and
+   opened in constant memory.
+5. Optionally, the message is **signed** with ML-DSA-87; the signature travels in a trailer inside
+   the encrypted payload, so it is hidden from observers and cannot be stripped or replaced by them.
+6. Optionally, recipients are **epoch keys** published in signed, expiring bundles, which gives
+   forward secrecy by deletion; and recipients may be **decapsulators** (a KMS or HSM holds the key).
+
+Because the payload does not depend on the stanzas, a recipient can **re-wrap** an envelope to new
+recipients by rewriting only the header.
+
+The novel parts that a reviewer must read are: the framing (section 4), key identifiers and tags
+(sections 5 and 6), the header MAC (section 7), the payload plaintext framing (section 9), epoch
+bundles (section 13), and the way they compose (sections 18 and 20). HPKE, ML-KEM, the hybrid KEM,
+ML-DSA and chunked-encryption are used as specified upstream, without modification.
+
+## 3. Primitives and profiles
+
+### 3.1 Profiles
+
+The PROFILE byte selects one HPKE ciphersuite. A profile is a fixed tuple of registered
+identifiers; a new combination is a new profile value, never an edit of an existing one. The
+registry of profile values is [REGISTRY.md](../REGISTRY.md) ("OstrakonSeal v2 PROFILE").
+
+| PROFILE | HPKE KEM | HPKE KDF | HPKE AEAD | Status |
+|---------|----------|----------|-----------|--------|
+| `0x00` | — | — | — | permanently reserved (rejected) |
+| `0x01` | `0x0042` ML-KEM-1024 | `0x0002` HKDF-SHA384 | `0x0002` AES-256-GCM | draft |
+| `0x02` | `0x0051` MLKEM1024-P384 | `0x0002` HKDF-SHA384 | `0x0002` AES-256-GCM | draft |
+| `0x03`–`0xFE` | — | — | — | reserved-future (rejected) |
+| `0xFF` | — | — | — | permanently reserved (rejected) |
+
+Profile `0x01` is pure post-quantum. Every hash, KDF and key identifier it uses outside the ML-KEM
+algorithm itself is SHA-384 or SHA-512, and its symmetric cipher is AES-256; with ML-DSA-87 for
+signing, every algorithm in it is on the CNSA 2.0 list. **This is a statement about the algorithm
+set, not a compliance claim:** no OstrakonSeal code is a FIPS-validated module, and CNSA 2.0
+compliance is a property of a validated deployment, not of a format.
+
+Profile `0x02` is the standard hybrid from draft-ietf-hpke-pq: its confidentiality holds if either
+ML-KEM-1024 or ECDH over P-384 holds. Its KEM combiner is defined upstream and uses SHA-3 internally,
+so profile `0x02` is not "SHA-384/512 only". Profile `0x02` freezes only after draft-ietf-hpke-pq is
+an RFC with KEM `0x0051` unchanged (D15).
+
+There is no ML-KEM-768 profile (below NIST category 5) and no X25519 profile (not paired with a
+category-5 KEM in any standard). OstrakonSeal v1's hybrid suite `0x06` (X25519 + ML-KEM-1024 with a
+project-specific combiner) has no v2 counterpart; its users move to profile `0x02` (V2.10).
+
+### 3.2 Per-profile sizes (bytes)
+
+| Quantity | `0x01` | `0x02` | Source |
+|----------|--------|--------|--------|
+| `Npk` (recipient public key) | 1 568 | 1 665 | draft-ietf-hpke-pq |
+| `Nsk` (recipient private key: seed) | 64 | 32 | draft-ietf-hpke-pq |
+| `Nenc` (HPKE encapsulated key) | 1 568 | 1 665 | draft-ietf-hpke-pq |
+| `Nsecret` (KEM shared secret) | 32 | 32 | draft-ietf-hpke-pq |
+| HPKE ciphertext of the file key (`32 + Nt`) | 48 | 48 | RFC 9180, `Nt = 16` |
+| `S` = stanza size (`4 + Nenc + 48`) | 1 620 | 1 717 | this spec |
+
+Recipient private keys are exchanged **only** as seeds: for profile `0x01` the 64-byte FIPS 203
+seed `d ‖ z` (the same form as OstrakonSeal v1, TSEAL-00056); for profile `0x02` the 32-byte seed
+that draft-ietf-hpke-pq defines for the hybrid KEM. Expanded private keys are an in-memory form and
+MUST NOT be accepted by a default import entry.
+
+### 3.3 Other primitives
+
+| Use | Primitive |
+|-----|-----------|
+| File key, payload salt | `CSPRNG(32)`, `CSPRNG(24)` |
+| Key identifiers | SHA-384 |
+| Stanza tags | HKDF-SHA-384 |
+| Header MAC | HKDF-Expand-SHA-512 → HMAC-SHA-512 |
+| Payload | c2sp.org/chunked-encryption@v1, Cobblestone-256 (HKDF-Expand-SHA-512, AES-256-GCM) |
+| Payload context | SHA-512 |
+| Signer and epoch bundles | ML-DSA-87 (FIPS 204), pure (not HashML-DSA), hedged, empty context string |
+| Signer / identity keys | 32-byte FIPS 204 seed `ξ`; public key 2 592 bytes; signature 4 627 bytes |
+
+## 4. Wire format
+
+### 4.1 Envelope
+
+```text
+ENVELOPE = FIXED(16) ‖ STANZA × NRECIP ‖ HEADER_MAC(64) ‖ AD(AD_LEN) ‖ PAYLOAD
+HEADER   = FIXED ‖ STANZA × NRECIP ‖ HEADER_MAC ‖ AD          (everything before PAYLOAD)
+```
+
+### 4.2 Fixed header
+
+| Offset | Size | Field | Value |
+|--------|------|-------|-------|
+| 0 | 6 | `TS` | Sender's clock, milliseconds since the Unix epoch (48-bit). Informational. A sender MAY write zero. |
+| 6 | 1 | `VAR` | `0x06` |
+| 7 | 1 | `PROFILE` | Section 3.1 |
+| 8 | 2 | `FLAGS` | Section 4.3 |
+| 10 | 4 | `AD_LEN` | Length of `AD`, `0 ≤ AD_LEN ≤ 65 536` |
+| 14 | 2 | `NRECIP` | Number of stanzas, `1 ≤ NRECIP ≤ 1 024` |
+
+`PREFIX = FIXED[0:14]` (everything except `NRECIP`) is the part of the fixed header that the payload
+is bound to (section 8). `NRECIP` is excluded so that re-wrapping (section 12) can change the number
+of recipients without re-encrypting the payload.
+
+`TS` is not authenticated until the header MAC verifies, and even then it is only what the sender
+wrote. It MUST NOT be used as a trusted time.
+
+### 4.3 FLAGS
+
+`FLAGS` is a 16-bit big-endian integer; bit 0 is the least significant bit.
+
+| Bit | Name | Meaning |
+|-----|------|---------|
+| 0 | `SIGNED` | The payload plaintext ends with a signer trailer (section 9.3). |
+| 1 | `ANONYMOUS` | Every stanza tag is `0x00000000`; recipients trial-open every stanza (section 6.3). |
+| 2 | `PADDED` | The payload plaintext carries a length prefix and Padmé padding (section 9.2). |
+| 3–15 | — | Reserved. MUST be zero; a decoder MUST reject a non-zero reserved bit with `InvalidFormat`. |
+
+### 4.4 Stanza
+
+```text
+STANZA = TAG(4) ‖ HPKE_ENC(Nenc) ‖ HPKE_CT(48)
+```
+
+### 4.5 Payload
+
+```text
+PAYLOAD = SALT(24) ‖ COMMITMENT(32) ‖ CHUNK_0 ‖ … ‖ CHUNK_n
+```
+
+exactly as c2sp.org/chunked-encryption (section 8). Every chunk except the last is 16 384 + 16 bytes;
+the last is 16 to 16 399 bytes. The payload has no length field: its end is the end of the envelope
+(or of the stream).
+
+### 4.6 Sizes
+
+For a payload plaintext of `L` bytes (section 9 defines the payload plaintext), the envelope is
+
+```text
+16 + NRECIP·S + 64 + AD_LEN + 56 + L + 16·(⌊L / 16 384⌋ + 1)    bytes.
+```
+
+Example: profile `0x01`, one recipient, empty AD, empty unsigned unpadded message:
+`16 + 1 620 + 64 + 0 + 56 + 0 + 16 = 1 772` bytes.
+
+## 5. Key identifiers
+
+v2 reuses the key-identifier construction of OstrakonSeal v1 (TSEAL-00058, remediation T6.4) and its
+label, with a two-byte algorithm identifier in place of v1's one-byte suite:
+
+```text
+kid(ALG, pk) = SHA-384("ostrakon key id v1" ‖ 0x06 ‖ ALG ‖ pk)        48 bytes
+```
+
+| `ALG` | Key | `len(pk)` |
+|-------|-----|-----------|
+| `0x01` | Profile `0x01` recipient public key | 1 568 |
+| `0x02` | Profile `0x02` recipient public key | 1 665 |
+| `0x81` | ML-DSA-87 public key (signer key, identity key) | 2 592 |
+
+Other `ALG` values are unallocated; an implementation MUST NOT compute a kid for them.
+
+- The leading `0x06` (the v2 variant byte) keeps v2 identifiers distinct from v1 identifiers for the
+  same key: v1 suite `0x01` and v2 profile `0x01` would otherwise hash identical input.
+  The encoding is injective across v1 and v2: v1 inputs after the label are 1 569 or 1 601 bytes
+  long, v2 inputs 1 570, 1 667 or 2 594 bytes.
+- A kid hashes public data only; it is public. It is **never written in clear on the wire**: it
+  appears only inside the encrypted signer trailer (section 9.3), in epoch bundles (section 13), and
+  in APIs.
+- Implementations MUST expose `key_id(public_key)` returning this value.
+
+## 6. Recipient stanzas
+
+### 6.1 Wrapping the file key
+
+For each recipient public key `pkR` of the envelope's profile:
+
+```text
+info              = "ostrakon-seal v2 wrap\0" ‖ FIXED
+(HPKE_ENC, HPKE_CT) = HPKE.SealBase(pkR, info, aad = "", pt = file_key)
+```
+
+`SealBase` is RFC 9180 single-shot base mode with the profile's KEM, KDF and AEAD. The context is
+bound through `info` only; `aad` is empty, because several platform single-shot interfaces take no
+AAD. `info` includes all of `FIXED`, so a stanza is bound to the envelope's `TS`, profile, flags,
+AD length and recipient count. The KEM encapsulation draws its randomness from the CSPRNG.
+
+### 6.2 Tags
+
+```text
+TAG = HKDF-Expand-SHA-384(
+        HKDF-Extract-SHA-384(salt = SHA-384(pkR), ikm = HPKE_ENC),
+        info = "ostrakon-seal v2 tag",
+        L = 4)
+```
+
+- The tag depends on `HPKE_ENC`, which is fresh per stanza, so two envelopes to the same key carry
+  unrelated tags: an observer **without** `pkR` cannot link them by tag.
+- Anyone **with** `pkR` can compute the tag of every stanza and so test whether an envelope is
+  addressed to `pkR` (section 19). Use `ANONYMOUS` when that matters.
+- A recipient decides whether a stanza is a candidate from public bytes and its own public key only,
+  with no secret-key operation. A tag collision with another recipient's stanza happens with
+  probability `2^-32` per (stanza, identity) pair; it costs one failed HPKE open (section 11).
+
+### 6.3 Anonymous recipients
+
+With `FLAGS.ANONYMOUS` set, the sender MUST write `TAG = 0x00000000` in every stanza, and a decoder
+MUST reject an envelope with the flag set and any non-zero tag (`InvalidFormat`). Recipients then
+trial-open every stanza. This costs one decapsulation per stanza per identity, and for a
+decapsulator recipient one remote call per stanza (section 14). An opener MAY refuse anonymous
+envelopes with more stanzas than a configured bound, with `InvalidFormat`; the bound MUST be
+documented.
+
+### 6.4 Stanza order and duplicates
+
+A sender SHOULD place stanzas in a uniformly random order (drawn from the CSPRNG), so that stanza
+position does not reveal the order in which the caller listed recipients. A sender MUST reject a
+recipient list that contains the same public key twice (`BadKey`). A decoder cannot detect
+duplicate recipients and does not try.
+
+## 7. Header MAC (key commitment)
+
+```text
+K_hdr      = HKDF-Expand-SHA-512(PRK = file_key, info = "ostrakon-seal v2 header", L = 64)
+HEADER_MAC = HMAC-SHA-512(K_hdr, FIXED ‖ STANZA_1 ‖ … ‖ STANZA_NRECIP ‖ AD)
+```
+
+- The full 64 bytes are written and compared; truncation is not permitted.
+- An opener MUST verify `HEADER_MAC` with `CT-EQ` **before** it processes any byte of the payload
+  (before deriving payload keys, checking the payload commitment, or decrypting any chunk), and
+  before it reports any field of the header as authenticated.
+- The MAC is the envelope's key commitment and recipient-consistency check: for two recipients to
+  accept the same header under different file keys, a sender must find `fk ≠ fk'` with equal
+  HMAC-SHA-512 outputs on the same input, a collision in HMAC-SHA-512 under adversarially chosen
+  keys (about 2^256 work; NIST category 5). An **equivocating sender** that wraps different file
+  keys for different recipients is therefore rejected by every recipient whose file key does not
+  match the one the MAC was computed with, before any plaintext is released.
+- `K_hdr` and the payload keys come from the same PRF (HMAC-SHA-512 keyed with the file key) with
+  info strings that differ in their first byte (`"o…"` here, `"c…"` for chunked-encryption), so they
+  are independent.
+
+## 8. Payload
+
+The payload is exactly the construction of c2sp.org/chunked-encryption@v1, instantiation
+**Cobblestone-256** (SHA-512 with AES-256-GCM, IANA AEAD name `AEAD_AES_256_GCM`), with:
+
+```text
+input key = file_key                                           (32 bytes, uniformly random)
+salt      = CSPRNG(24)
+context   = SHA-512("ostrakon-seal v2 ctx\0" ‖ PREFIX ‖ AD)     (64 bytes)
+```
+
+For the reader's convenience (the upstream text is normative; if this summary disagrees with it, the
+upstream text wins and this document is the bug):
+
+```text
+key(32) ‖ base_nonce(12) ‖ commitment(32) = HKDF-Expand-SHA-512(PRK = file_key,
+    info = "c2sp.org/chunked-encryption@v1+" ‖ "AEAD_AES_256_GCM" ‖ 0x00 ‖ salt ‖ context, L = 76)
+nonce_i   = base_nonce XOR I2OSP(i, 12)          chunk number i from 0
+CHUNK_i   = AES-256-GCM.Seal(key, nonce_i, aad = "", plaintext chunk i)
+```
+
+The payload plaintext is split into 16 384-byte chunks; the last chunk is shorter than 16 384 bytes
+and may be empty (an empty plaintext is one empty chunk; a 16 384-byte plaintext is one full chunk and
+one empty chunk). At most 2^38 chunks. The opener MUST compare `COMMITMENT` with `CT-EQ` before
+decrypting any chunk, and MUST treat a final chunk shorter than 16 bytes or not shorter than
+16 384 + 16 bytes as truncation.
+
+- The stanzas are deliberately **not** in `context`, so re-wrapping does not re-encrypt.
+- `PREFIX` and `AD` are in `context`, so the payload keys depend on the profile, flags, `TS`, AD
+  length and AD. The header MAC already authenticates all of them; the context binding is defence in
+  depth and keeps the payload unusable under a different AD even for a party that knows the file
+  key but does not recompute `context` (V2.12 open question Q3).
+
+## 9. Payload plaintext: padding and the signer trailer
+
+The payload plaintext `P` is built from the message `M` as follows.
+
+### 9.1 Body
+
+```text
+BODY = M                      if FLAGS.SIGNED = 0
+BODY = M ‖ TRAILER            if FLAGS.SIGNED = 1   (section 9.3)
+```
+
+### 9.2 Padding
+
+```text
+P = BODY                                                     if FLAGS.PADDED = 0
+P = I2OSP(len(BODY), 8) ‖ BODY ‖ 0x00 × (padme(8 + len(BODY)) − 8 − len(BODY))
+                                                             if FLAGS.PADDED = 1
+```
+
+`padme` is the Padmé function of Nikitin et al. (PURBs, PETS 2019):
+
+```text
+padme(L):  if L ≤ 2: return L
+           E = ⌊log2 L⌋;  S = ⌊log2 E⌋ + 1;  z = E − S;  mask = 2^z − 1
+           return (L + mask) AND NOT mask
+```
+
+Padmé leaks `O(log log L)` bits of the length and costs at most about 12 % overhead. Padding needs
+the body length before the first chunk is written, so a sender can pad only a source of known
+length; an implementation MUST reject `pad = true` for a source of unknown length rather than buffer
+it. On opening, an envelope with `PADDED` set MUST satisfy: `len(P) ≥ 8`, `8 + LEN ≤ len(P)`,
+`len(P) = padme(8 + LEN)`, and every padding byte zero; otherwise `DecryptionError`.
+
+### 9.3 Signer trailer (FLAGS bit 0)
+
+This section is the draft that remediation task V2.7 implements.
+
+```text
+TRAILER = SIGNER_KID(48) ‖ RECIPIENT_KIDS(48·N) ‖ N(2) ‖ SIG(4 627)
+```
+
+- `SIGNER_KID = kid(0x81, signer public key)`.
+- `RECIPIENT_KIDS` are the kids of the recipients the signer intended, `1 ≤ N ≤ 1 024`, sorted in
+  ascending byte order, no duplicates. For a recipient given as an epoch bundle (section 13) the
+  listed kid is the bundle's **identity** kid, not the epoch key's, so the list stays meaningful
+  after the epoch key is destroyed.
+- The trailer is parsed from the end (`SIG`, then `N`, then the kids, then `SIGNER_KID`), so a
+  streaming opener needs to hold back at most `4 677 + 48·1 024 = 53 829` bytes of plaintext. (The
+  plan text put `N` after `SIGNER_KID`; it moved so the trailer can be parsed without knowing its
+  length in advance.)
+- `SIG = ML-DSA-87.Sign(sk_signer, SIGMSG, ctx = "")`, hedged (FIPS 204 randomized signing), where
+
+```text
+SIGMSG = "ostrakon-seal v2 sig\0" ‖ PROFILE ‖ SIGNER_KID ‖ SHA-512(AD)
+         ‖ I2OSP(N, 2) ‖ RECIPIENT_KIDS ‖ SHA-512(M) ‖ len64(M)
+```
+
+  The FIPS 204 context string is empty (the JDK ML-DSA API cannot set one); domain separation is the
+  label at the start of `SIGMSG`.
+
+On opening an envelope with `SIGNED` set, after the last chunk has verified:
+
+1. Parse the trailer from the end of `BODY`. `len(BODY) < 4 677 + 48`, `N = 0`, `N > 1 024`, or
+   kids not strictly ascending: `SignerError`.
+2. Look `SIGNER_KID` up in the caller's `trusted_signers` (kid → ML-DSA-87 public key). If found,
+   verify `SIG` over `SIGMSG`; failure is `SignerError` (whether or not a signer was required).
+3. Recipient binding: the opener's **recipient kid** MUST appear in `RECIPIENT_KIDS`; otherwise
+   `SignerError`. The recipient kid is the kid of the recipient key that opened the stanza, or, when
+   opening through an epoch key or an archive key after re-wrap, the kid the caller supplies as the
+   original recipient (the archive records it).
+4. If `require_signer` is set, an unsigned envelope or a signer kid not in `trusted_signers` is
+   `SignerError`. Otherwise an unknown signer kid is reported as **unverified**, never as
+   authenticated.
+
+The open result reports exactly one of: unsigned; signed and verified by kid `X`; signed by unknown
+kid `X` (unverified).
+
+What the trailer gives and does not give:
+
+- Because it is inside the encrypted payload, an outsider can neither strip nor replace it, nor learn
+  who signed. `FLAGS.SIGNED` is visible and authenticated by the header MAC.
+- Because it lists the intended recipients, a recipient that forwards the plaintext and signature to
+  someone not on the list is detected.
+- Because it covers `SHA-512(M)` and `SHA-512(AD)`, a co-recipient that knows the file key and swaps
+  the message or AD fails verification.
+- It is not deniable: it is a signature, and a recipient can show it to third parties.
+- A recipient can always decrypt and re-sign the content as itself.
+- A recipient can re-encrypt the same `M`, `AD` and trailer to another listed recipient; that
+  recipient was intended, so this is accepted.
+
+## 10. Sealing
+
+Inputs: profile; a list of 1 to 1 024 recipients (public keys of the profile, or epoch bundles,
+section 13); `AD` (≤ 65 536 bytes); the message `M` as a stream; flags `pad`, `anonymous`; an
+optional signer (ML-DSA-87 seed) with its list of recipient kids.
+
+1. Reject an unknown profile (`InvalidFormat`), a recipient key of another profile or of the wrong
+   length, or a key that fails the FIPS 203 encapsulation-key check (`BadKey`), duplicate recipients
+   (`BadKey`), an invalid or expired epoch bundle (`BadKey`, section 13), `AD` too long or
+   `NRECIP ∉ [1, 1 024]` (`InvalidFormat`).
+2. `file_key = CSPRNG(32)`.
+3. Build `FIXED`.
+4. For each recipient in a random order: build the stanza (section 6); set `TAG` to zero if
+   `anonymous`.
+5. Compute `HEADER_MAC` (section 7). Write `FIXED ‖ stanzas ‖ HEADER_MAC ‖ AD`.
+6. `salt = CSPRNG(24)`; derive payload keys (section 8); write `SALT ‖ COMMITMENT`.
+7. Stream `P` (section 9) through the chunk loop. If signing, hash `M` while streaming and append the
+   trailer at the end. If the source is longer than the payload limit, abort.
+8. Erase `file_key`, `K_hdr` and the payload key.
+
+## 11. Opening
+
+Inputs: the envelope as a stream; one or more identities; the expected `AD`; optional
+`trusted_signers`, `require_signer`, and the original recipient kid (section 9.3).
+
+1. **Parse.** Read `FIXED`. `VAR ≠ 0x06`, unknown `PROFILE`, a reserved `FLAGS` bit set,
+   `AD_LEN > 65 536`, `NRECIP ∉ [1, 1 024]`: `InvalidFormat`. Read the stanzas, `HEADER_MAC` and
+   `AD`; a short read anywhere in the header: `InvalidFormat`. `ANONYMOUS` with a non-zero tag:
+   `InvalidFormat`. No secret has been used yet.
+2. **Profile.** Keep the identities whose profile equals `PROFILE`. None: `BadKey`.
+3. **Find candidates.** Without `ANONYMOUS`: for each kept identity and each stanza compute the
+   expected tag (section 6.2) and collect the (identity, stanza) pairs whose tag matches, in stanza
+   order. No pair: `NoMatchingRecipient` (decided from public data only). With `ANONYMOUS`: every
+   (identity, stanza) pair is a candidate.
+4. **Open.** Try the candidates in order with `HPKE.OpenBase(skR or decapsulator, HPKE_ENC, info,
+   aad = "", HPKE_CT)`, stopping at the first that opens. A decapsulator failure: `CustodyError`
+   (stop; it may be retried). A result that is not 32 bytes cannot occur for a conforming HPKE and is
+   `DecryptionError`. No candidate opens: `DecryptionError`.
+5. **Header MAC.** Compute `HEADER_MAC` from the recovered file key; `CT-EQ` against the envelope's;
+   mismatch: `DecryptionError`. The header MAC is checked only for the first stanza that opened: an
+   opener MUST NOT go on to try further stanzas after a MAC failure.
+6. **AD.** `CT-EQ(AD, expected_AD)`; mismatch: `DecryptionError`. (Lengths are public; compare the
+   lengths first, then the bytes in constant time.)
+7. **Payload.** Read `SALT ‖ COMMITMENT` (a short read here and anywhere later is truncation:
+   `DecryptionError`), derive the payload keys, `CT-EQ` the commitment; mismatch: `DecryptionError`.
+8. **Chunks.** Decrypt each chunk; any tag failure, truncation (section 8), or more than 2^38 chunks:
+   `DecryptionError`. Bytes after the final chunk: `DecryptionError`.
+9. **Plaintext framing.** Remove padding (section 9.2) and, if `SIGNED`, process the trailer
+   (section 9.3). Padding errors: `DecryptionError`. Trailer errors: `SignerError`.
+
+**Release of plaintext.** A chunk's plaintext MAY be released only after that chunk's AEAD tag has
+verified, and never before steps 5–7 have succeeded. A failure at a later chunk invalidates
+everything released so far; an API that streams plaintext to the caller MUST say so in its
+documentation and MUST report the failure. The default file API MUST write to a temporary name and
+rename to the destination only after the final chunk (and, if `SIGNED`, the signature and recipient
+binding) has verified; on failure it removes the temporary file. When `SIGNED` is set, a streaming
+opener holds back the last 53 829 bytes (or, if `PADDED`, the exact trailer, whose position the
+length prefix gives) until the end.
+
+**Random access.** An opener that reads chunk `i` without reading the whole payload MUST first
+complete steps 1–7, then verify the final chunk (which fixes the payload length), then chunk `i`. A
+random-access reader cannot verify the signer trailer and MUST NOT report a signer.
+
+**Uniform failure.** Steps 4–8 produce a single error class, `DecryptionError`, for every
+authentication failure. An implementation MUST NOT expose which step failed through error type,
+message, or any observable other than timing that depends only on public lengths. Unlike v1, v2
+does **not** require a synthetic-key verification on failure paths: every check after step 4
+depends on a file key the attacker does not know, and the secret-dependent comparisons (steps 5–7)
+are constant-time (open question Q7).
+
+## 12. Re-wrapping
+
+`rewrap(envelope, identity, new_recipients)` changes who can open an envelope without touching the
+payload:
+
+1. Perform opening steps 1–5 with `identity`. The implementation SHOULD also perform step 7 (payload
+   commitment, cheap) so it never re-wraps a header whose payload does not belong to it.
+2. Build a new `FIXED'` equal to `FIXED` except `NRECIP`. `TS`, `PROFILE`, `FLAGS` and `AD_LEN` MUST
+   be unchanged (they are in the payload context); changing the profile or a flag requires
+   re-sealing.
+3. Wrap the same file key to each new recipient (section 6) with `info` over `FIXED'`; recompute
+   `HEADER_MAC'`; write `FIXED' ‖ stanzas' ‖ HEADER_MAC' ‖ AD` and copy `PAYLOAD` byte for byte.
+
+A re-wrapped payload is byte-identical to the original. The signer trailer, if any, still lists the
+original recipients; a new recipient that is not on that list opens with the archive kid recorded at
+re-wrap time (section 9.3, step 3). Any recipient can re-wrap (it knows the file key); that is
+inherent to any format in which recipients can decrypt, and is why sender authentication lists the
+recipients.
+
+## 13. Epoch recipient keys (forward secrecy)
+
+This section is the draft that remediation task V2.8 implements.
+
+An **identity key** is a long-term ML-DSA-87 key. An **epoch bundle** publishes a short-lived
+recipient public key signed by it:
+
+```text
+EPOCH_BUNDLE = BVER(1)=0x01 ‖ PROFILE(1) ‖ IDENTITY_KID(48) ‖ NOT_BEFORE(8) ‖ NOT_AFTER(8)
+               ‖ SEQ(8) ‖ EPOCH_PK(Npk) ‖ BSIG(4 627)
+BSIG = ML-DSA-87.Sign(sk_identity, "ostrakon-seal v2 epoch\0" ‖ EPOCH_BUNDLE[0 : len − 4 627], ctx = "")
+```
+
+`IDENTITY_KID = kid(0x81, identity public key)`; times are Unix seconds; `SEQ` increases with every
+bundle the identity issues.
+
+A sender sealing to a bundle MUST verify, with an identity public key the caller has **pinned**: the
+signature; `BVER = 0x01`; the profile equals the envelope's; `IDENTITY_KID` matches the pinned key;
+`NOT_BEFORE ≤ now < NOT_AFTER`; `NOT_AFTER − NOT_BEFORE ≤` a configured maximum lifetime (default
+8 days: a 7-day epoch plus 1 day overlap with the next). Any failure is `BadKey`; the sender MUST NOT
+fall back to another key. A sender SHOULD remember the highest `SEQ` seen per identity and refuse a
+lower one.
+
+The recipient, on receipt, re-wraps (section 12) each envelope to an archive key (or a KMS key) and
+destroys the epoch seed at `NOT_AFTER` plus a grace period. Envelopes captured in transit then cannot
+be opened by anyone who later obtains the recipient's keys; the archived copy is protected only by
+the archive key. Deletion is only as good as backups, snapshots and swap allow.
+[docs/forward-secrecy.md](docs/forward-secrecy.md) is updated with this text when V2.8 lands.
+
+The bundle is not part of the envelope; an envelope sealed to an epoch key is indistinguishable on
+the wire from one sealed to any other key of the profile.
+
+## 14. Decapsulator recipients (KMS and HSM custody)
+
+This section is the draft that remediation task V2.9 implements. It extends the OstrakonSeal v1
+decapsulator contract (TSEAL-00059, whitepaper §11) to v2 without changing it.
+
+- An identity MAY be a **decapsulator**: a public key `pkR` plus a function `Decap(enc) → shared
+  secret` (Go `crypto.Decapsulator`; Python a callable `enc -> bytes` with the public key; Rust a
+  `Decapsulator` trait object). HPKE `OpenBase` then calls it exactly once per candidate stanza for
+  the KEM step and runs the HPKE key schedule and AEAD open locally.
+- For profile `0x01` the KEM step is ML-KEM-1024 `Decaps` (draft-ietf-hpke-pq uses the ML-KEM shared
+  secret directly; to be confirmed, Q17), so **a v1 custodian serves v2 profile `0x01` unchanged**: 1 568-byte ciphertext
+  in, 32-byte shared secret out, implicit rejection, never an error for a well-formed ciphertext.
+- For profile `0x02` the custodian must implement the MLKEM1024-P384 `Decap` of draft-ietf-hpke-pq
+  (both halves, including the P-384 private key). A raw ML-KEM custodian is not sufficient.
+- Every custodian error, and every reply that is not 32 bytes, is `CustodyError` (retryable), never
+  `DecryptionError`.
+- Tags mean at most one remote call per tag-matching stanza; anonymous envelopes cost one call per
+  stanza (section 6.3). Rate-limit at the custodian.
+- Back ends (AWS KMS, Google Cloud KMS, PKCS#11) are examples outside the library. A remote back end
+  MUST verify that the channel to the custodian negotiated a hybrid or pure post-quantum key exchange
+  and fail closed with `CustodyError` otherwise: the shared secret crosses that channel, so a
+  classical channel caps the envelope's harvest resistance at the classical key exchange.
+  [docs/kms-decapsulator.md](docs/kms-decapsulator.md) shows the check.
+- The custodian sees the shared secret and so can derive the file key; it is inside the recipient's
+  trust boundary.
+
+## 15. Errors
+
+| Class | When | Secret-dependent? |
+|-------|------|-------------------|
+| `InvalidFormat` | Header structure or limits (section 11 step 1); unknown profile; anonymous-bound exceeded; invalid sealing arguments | No |
+| `BadKey` | No identity of the envelope's profile; on sealing: wrong-profile, malformed or duplicate recipient key, invalid or expired epoch bundle | No |
+| `NoMatchingRecipient` | Tagged envelope: no stanza tag matches any identity | No (public tags and public keys only) |
+| `CustodyError` | A decapsulator failed or returned a reply that is not 32 bytes | No (transport/authorisation); retryable |
+| `DecryptionError` | Every authentication failure: no candidate stanza opens; header MAC; AD mismatch; payload commitment; chunk tag; truncation; trailing data; padding framing | Yes — one class, one message |
+| `SignerError` | Signed-envelope failures after the whole payload authenticated (section 9.3), or `require_signer` unmet | No (the plaintext is already authenticated) |
+
+**Precedence.** An opener reports the first failing step in the order of section 11:
+`InvalidFormat` → `BadKey` → `NoMatchingRecipient` → `CustodyError` → `DecryptionError` →
+`SignerError`. `DecryptionError` MUST NOT be split into sub-classes, and its message MUST NOT name
+the failing check. Callers MAY retry `CustodyError`; they MUST NOT retry `DecryptionError`.
+
+## 16. Limits
+
+| Quantity | Limit |
+|----------|-------|
+| `NRECIP` | 1 to 1 024 |
+| `AD_LEN` | 0 to 65 536 bytes |
+| Header (`16 + NRECIP·S + 64 + AD_LEN`) | ≤ 2 MiB (largest possible: 1 823 824 bytes, profile `0x02`) |
+| Payload plaintext `P` | < 2^52 bytes (4 PiB), at most 2^38 chunks (c2sp.org/chunked-encryption) |
+| Message `M` | `P` minus 8 bytes (if padded) and the trailer (if signed) |
+| Signer trailer recipients `N` | 1 to 1 024 |
+
+An implementation MAY impose a lower payload limit but SHOULD NOT go below 2^32 chunks (64 TiB),
+and MUST document it.
+
+## 17. Label registry
+
+All v2 labels are new and use the `ostrakon` name. None of them is one of the frozen v1 labels
+(`"pqcrypt v1 …"`); none may be renamed after the freeze.
+
+| Label | Use | Section |
+|-------|-----|---------|
+| `"ostrakon key id v1"` | Key identifiers (shared with v1, TSEAL-00058) | 5 |
+| `"ostrakon-seal v2 wrap\0"` | HPKE `info` prefix | 6.1 |
+| `"ostrakon-seal v2 tag"` | Stanza tag HKDF `info` | 6.2 |
+| `"ostrakon-seal v2 header"` | Header-MAC key HKDF `info` | 7 |
+| `"ostrakon-seal v2 ctx\0"` | Payload context prefix | 8 |
+| `"ostrakon-seal v2 sig\0"` | Signer trailer message prefix | 9.3 |
+| `"ostrakon-seal v2 epoch\0"` | Epoch bundle message prefix | 13 |
+
+The plan text (remediation V2.1) spelled these `"tseal v2 …"` and `"tessera key id v1"`; those
+spellings never shipped and are not used.
+
+## 18. Security analysis
+
+"Outsider" is anyone who is not a recipient. "Insider" is a recipient of the envelope in question.
+"Sender" is whoever sealed it; without the signer trailer, any holder of a recipient public key can
+be a sender.
+
+| Property | Adversary | Assumption | Evidence |
+|----------|-----------|------------|----------|
+| Confidentiality of `M` (IND-CCA2) | Outsider with adaptive chosen-ciphertext access, quantum-capable for profile `0x01` | ML-KEM-1024 IND-CCA2 (Module-LWE); HPKE base-mode IND-CCA2 (RFC 9180 analysis, extended to ML-KEM KEMs by draft-ietf-hpke-pq); HMAC-SHA-512 PRF; AES-256-GCM IND-CPA + INT-CTXT | Upstream analyses; V2.11 reduction |
+| Confidentiality, profile `0x02` | Same; holds if **either** ML-KEM-1024 or ECDH-P-384 holds | Hybrid KEM IND-CCA2 per draft-irtf-cfrg-concrete-hybrid-kems | Upstream analysis; D15 freeze gate |
+| Key commitment / recipient consistency | Malicious sender with full control of keys | HMAC-SHA-512 collision resistance under adversarial keys (≈ 2^256); HKDF-Expand-SHA-512 deterministic | Section 7; V2.11 |
+| Payload integrity, truncation, reordering, extension | Outsider; insider without the file key of another envelope | AES-256-GCM INT-CTXT; chunk numbering and short final chunk (chunked-encryption) | Upstream; V2.3 tamper matrix |
+| Payload bound to header (AD, profile, flags) | Outsider | Header MAC (above) and the payload context | Sections 7, 8 |
+| Sender authentication and recipient binding (signed only) | Insider or outsider | ML-DSA-87 EUF-CMA; trailer inside the authenticated ciphertext | Section 9.3; V2.7 |
+| Forward secrecy (epoch keys only) | Later compromise of recipient long-term and archive keys after the epoch seed is destroyed | ML-KEM-1024; real deletion of the epoch seed | Section 13; V2.8 deletion model |
+| Downgrade between profiles or to v1 | Outsider | `PROFILE` in HPKE `info`, header MAC and payload context; v2 labels disjoint from v1; v1 decoders reject `0x06` | Sections 5–8; REGISTRY.md |
+| No decryption oracle beyond IND-CCA2 | Outsider observing error classes | Single `DecryptionError`; tag decisions use public data only | Section 15 |
+| Custody | Network adversary between opener and KMS | Post-quantum key exchange on the custody channel (fail closed) | Section 14 |
+
+**Not claimed.**
+
+- **Sender authentication for unsigned envelopes.** Anyone with a recipient's public key can seal
+  any `M` and `AD`; any insider can forge a new envelope to its co-recipients.
+- **Deniability.** A signed envelope is non-repudiable.
+- **Forward secrecy without epoch keys**, and forward secrecy against an adversary who obtains the
+  epoch seed before it is destroyed or from a backup.
+- **Traffic-analysis resistance** beyond Padmé padding and anonymous tags (section 19).
+- **Attested or time-bound release**; trusted `TS`.
+- **Side channels beyond software timing.** The v1 side-channel disclaimer
+  ([docs/side-channel-disclaimer.md](docs/side-channel-disclaimer.md)) applies unchanged.
+- **CNSA 2.0 compliance or FIPS validation** (section 3.1).
+
+## 19. What an observer learns
+
+| Observable | Learned by | Notes |
+|------------|------------|-------|
+| That it is an OstrakonSeal v2 envelope, its profile and flags (signed, anonymous, padded) | Anyone | Fixed header in clear |
+| `TS` | Anyone | Write zero if the sealing time is sensitive |
+| `AD` and its length | Anyone | **AD is cleartext.** Never put secrets or a plaintext fingerprint in it (the withdrawn v1 "hash-as-AD" pattern) |
+| Number of recipients | Anyone | `NRECIP` |
+| Whether a known public key is a recipient | Anyone holding that public key | By recomputing the tags; not with `ANONYMOUS` |
+| Whether two envelopes share a recipient | Only someone holding that recipient's public key | Tags are per stanza; no static key hint |
+| Message length | Anyone | Exact without `PADDED`; Padmé class with it. The trailer adds `4 677 + 48·N` bytes |
+| Signer identity, recipient kids | Recipients only | Inside the encrypted trailer |
+| Plaintext, file key | Recipients (and their custodians) only | |
+
+## 20. Composition argument (skeleton)
+
+Remediation task V2.11 writes the argument in `docs/v2-security-argument.md`. Its structure:
+
+1. **Confidentiality.** Hybrid argument over the `NRECIP` stanzas: replace each HPKE wrap of
+   `file_key` by a wrap of an independent random key (one HPKE IND-CCA2 hop per stanza; the
+   per-stanza `info` binds `FIXED`). The file key is then independent of the stanzas except through
+   `HEADER_MAC` and the payload; replace `HMAC-SHA-512(file_key, ·)` (as HKDF-Expand) by a random
+   function (PRF hop), after which `K_hdr` and the payload key are independent and the payload is
+   chunked-encryption under a random key (its IND-CCA security).
+2. **Key commitment and recipient consistency.** Any two accepted openings of one header with
+   different file keys give an HMAC-SHA-512 collision on equal input under different keys; reduce to
+   SHA-512 collision resistance with the HMAC key-padding structure. The payload commitment (32 bytes)
+   gives chunked-encryption's own commitment as a second, weaker layer.
+3. **Integrity of the payload.** INT-CTXT of AES-256-GCM per chunk plus the uniqueness of chunking
+   per length (truncation and extension are rejected).
+4. **Error-class indistinguishability.** All failures after step 4 of section 11 depend only on
+   whether ciphertext bytes match values derived from a key the adversary does not know; one error
+   class and constant-time comparisons reduce the oracle to the IND-CCA2 game's decryption oracle.
+5. **Sender authentication and recipient binding.** Forging an accepted trailer for a new `M`, `AD`
+   or recipient list breaks ML-DSA-87 EUF-CMA; an outsider cannot strip or replace the trailer
+   without breaking payload integrity.
+6. **Forward secrecy.** Deletion model: after the epoch seed is destroyed, a captured envelope's
+   stanzas are HPKE ciphertexts to a key no party holds.
+7. **Non-claims** of section 18, stated as the explicit boundary of the argument.
+
+## 21. Relation to v1
+
+- v1 (variant `0x04`, suites `0x01`, `0x02`, `0x06`) is frozen as decode-forever legacy. Its
+  vectors stay append-only and its decoders keep rejecting variant `0x06`. No new v1 suites.
+- v2 is a new variant byte, not a new v1 suite: a v1 decoder cannot misread a v2 envelope and vice
+  versa. A v2 decoder MUST reject every variant byte other than `0x06`.
+- v1 users migrate with `reseal_v1_to_v2` (V2.10); v1 suite `0x06` users move to profile `0x02`.
+- Using the same ML-KEM-1024 key pair for v1 suite `0x01`/`0x02` and v2 profile `0x01` is NOT
+  RECOMMENDED (open question Q5). The key identifiers differ by construction (section 5).
+
+| v1 gap | v2 answer |
+|--------|-----------|
+| Single recipient | Stanzas, 1–1 024 recipients |
+| One-shot, 4 GiB, plaintext in memory | Chunked payload, 4 PiB, constant memory |
+| No key id; wrong key looks like corruption; rotation needs re-seal | Per-envelope tags, `NoMatchingRecipient`, header-only `rewrap` |
+| 32-byte commitment (category 2) under a category-5 KEM | 64-byte HMAC-SHA-512 header MAC |
+| Bespoke key schedule; "UtC" naming | HPKE and chunked-encryption used verbatim |
+| SHA3-256 KDF (not on the CNSA 2.0 list) | Profile `0x01`: SHA-384/512 and AES-256 only outside ML-KEM |
+| Project-specific X25519 hybrid combiner | Profile `0x02`: standard MLKEM1024-P384 |
+| No sender authentication | ML-DSA-87 signer trailer, encrypted |
+| No forward secrecy | Signed, expiring epoch keys and re-wrap on receipt |
+| Classical custody channel | Decapsulator recipients with a mandatory post-quantum channel check |
+
+## 22. Open questions for external review (V2.12)
+
+These are the questions this draft asks the reviewer (C2SP Discourse / CFRG list first, then the
+paid review scoped to this file and V2.11).
+
+- **Q1 — Header-MAC key derivation.** This draft uses `HKDF-Expand-SHA-512(file_key, "ostrakon-seal
+  v2 header", 64)`, the same PRF as chunked-encryption with a prefix-distinct `info`. The plan text
+  had `HKDF-SHA-384` (Extract with an empty salt, then Expand); that uses the file key as the HMAC
+  *message* in Extract, which needs an extractor assumption on HMAC with a public key where Expand
+  needs only PRF security. RFC 5869 asks for a PRK of at least `HashLen` bytes; chunked-encryption
+  already uses a 32-byte PRK with SHA-512. Is the Expand-only derivation sound, and is the shared
+  PRF with chunked-encryption acceptable?
+- **Q2 — Commitment strength.** Is "HMAC-SHA-512 collision under adversarial keys ≈ 2^256" the right
+  statement for a key derived through HKDF, and does anything in the composition fall back to the
+  32-byte chunked-encryption commitment (≈ 2^128)?
+- **Q3 — Payload context.** The header MAC already authenticates `PREFIX` and `AD`. Is the context
+  binding useful, or does it only constrain re-wrap (no profile or flag changes)? Should `AD` be in
+  it?
+- **Q4 — Tag length and construction.** 4-byte tags give a `2^-32` false-match rate per pair and no
+  linkability without the public key. Is 4 bytes right? Is `salt = SHA-384(pkR)`, `ikm = HPKE_ENC`
+  the right shape (age's tagged recipients use a similar construction)?
+- **Q5 — Key reuse.** Is reuse of one ML-KEM-1024 key across v1 suite `0x01` and v2 profile `0x01`
+  safe (different KDFs and labels), or should implementations refuse it? Same question for one key
+  across profiles.
+- **Q6 — First-opening stanza wins.** After a header-MAC failure the opener does not try further
+  stanzas. An attacker who can insert a stanza that opens for the victim makes the envelope fail
+  (they could corrupt it anyway). Is there any reason to try every opening stanza instead?
+- **Q7 — No synthetic-key path.** v1 runs a synthetic-key AEAD verify on structural failures to keep
+  timing flat. v2 drops that requirement (section 11, "Uniform failure") because every check after
+  the stanza open depends on an unknown key and the comparisons are constant-time. Is that sound,
+  including the timing difference between "no candidate opens" and "header MAC fails"?
+- **Q8 — HPKE combinations.** Is ML-KEM-1024 (KEM `0x0042`) with HKDF-SHA384 (KDF `0x0002`) an
+  intended combination in draft-ietf-hpke-pq, given the draft also defines SHAKE-based one-stage
+  KDFs? Same for `0x0051`.
+- **Q9 — Signer message.** Should `SIGMSG` also bind `TS`, `FLAGS`, the payload `SALT` or the header
+  MAC (binding the signature to one encryption)? Today an insider can re-encrypt a signed message to
+  a listed co-recipient, which this draft accepts. Is the empty FIPS 204 context with an in-message
+  label acceptable?
+- **Q10 — Trailer layout.** The trailer is parsed from the end, so a streaming opener holds back up
+  to 53 829 bytes. Is a fixed-position alternative (for example, recipient kids at the start of the
+  payload plaintext) better?
+- **Q11 — Padding.** Padding requires the length up front. Is that acceptable, or should v2 define
+  a streaming padding (for example, padding the final chunk count)?
+- **Q12 — Recipient-count leak.** `NRECIP` is visible. Should the format allow decoy stanzas (random
+  bytes with random tags) under `ANONYMOUS`?
+- **Q13 — Epoch bundles.** Clock-skew tolerance, the default maximum lifetime, and rollback
+  protection through `SEQ`: are they enough, and should a bundle carry its own revocation pointer?
+- **Q14 — `TS` field.** Keep the 48-bit timestamp (family convention, offset 0) or drop it for
+  metadata privacy?
+- **Q15 — Denial of service.** Up to 1 024 tag computations per identity is cheap; anonymous mode
+  costs up to 1 024 decapsulations. Is an implementation-defined bound enough, or should the format
+  cap anonymous envelopes lower?
+- **Q16 — Chunked-encryption stability.** c2sp.org/chunked-encryption is pinned at `@v1`. What is the
+  upstream freeze status, and should the payload layer carry Wycheproof vectors for Cobblestone-256?
+- **Q17 — Decapsulator profile 0x01.** Confirm that the HPKE `Decap` for KEM `0x0042` returns the
+  FIPS 203 shared secret unchanged, so v1 custodians serve v2.
+
+## 23. References
+
+- RFC 2119, RFC 8174 — requirement keywords.
+- RFC 9180 — Hybrid Public Key Encryption.
+- draft-ietf-hpke-pq (revision -05 at the time of writing) — post-quantum and hybrid KEMs for HPKE
+  (KEM `0x0042` ML-KEM-1024, `0x0051` MLKEM1024-P384).
+- draft-irtf-cfrg-hybrid-kems and draft-irtf-cfrg-concrete-hybrid-kems — the hybrid KEM framework
+  and its security analysis.
+- c2sp.org/chunked-encryption@v1 — Cobblestone-256 payload encryption.
+- FIPS 203 (ML-KEM), FIPS 204 (ML-DSA), FIPS 180-4 (SHA-2), FIPS 198-1 (HMAC), RFC 5869 (HKDF),
+  NIST SP 800-38D (GCM).
+- K. Nikitin et al., "Reducing Metadata Leakage from Encrypted Files and Communication with PURBs",
+  PETS 2019 — the Padmé function.
+- c2sp.org/age — tagged recipient stanzas, the model for section 6.2.
+- [docs/remediation-plan-2026-12-04.md](../docs/remediation-plan-2026-12-04.md), Phase 3A.

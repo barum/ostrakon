@@ -1,0 +1,23 @@
+\section{OstrakonSeal v2 (draft, non-normative pointer)}
+\label{sec:v2-draft}
+
+This section is informative. It records that a second envelope format exists in draft and
+where its normative text lives; nothing in it changes v1.
+
+\pqcrypt{} v2 is specified in \texttt{ostrakon-seal/SPEC-v2.md} (draft-00, TSEAL-00061; decision
+record \texttt{docs/decisions/2026-12-04-ostrakon-seal-v2.md}). It uses variant byte
+\code{0x06}, which the shared registry (\texttt{REGISTRY.md}) holds with status \emph{draft}.
+Every v1 decoder MUST keep rejecting \code{0x06} (\cref{sec:failure-modes}); the v2 variant byte is
+unrelated to the v1 hybrid \emph{suite} byte \code{0x06}.
+
+v2 wraps a random 32-byte file key to between 1 and 1\,024 recipients with HPKE (RFC~9180)
+under KEM \code{0x0042} (ML-KEM-1024, profile \code{0x01}) or \code{0x0051} (MLKEM1024-P384,
+profile \code{0x02}), commits the envelope with a 64-byte HMAC-SHA-512 header MAC, and encrypts
+the payload with c2sp.org/chunked-encryption (Cobblestone-256). It adds per-envelope recipient
+tags, header-only re-wrap, optional Padm\'e padding, an encrypted ML-DSA-87 signer trailer, signed
+expiring epoch recipient keys and decapsulator (KMS/HSM) recipients.
+
+The v2 format is not frozen. This section is replaced by a chapter generated from
+\texttt{SPEC-v2.md} when the freeze gates of remediation task V2.12 are met; until then
+\texttt{SPEC-v2.md} is the only normative v2 text, and its draft vectors are outside the frozen
+vector set.
