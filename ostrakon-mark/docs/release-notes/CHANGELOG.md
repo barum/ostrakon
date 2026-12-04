@@ -5,6 +5,7 @@ pre-1.0 until the Phase 4 exit criteria in
 [docs/decisions/2026-12-04-tesseramark-admission.md](../../../docs/decisions/2026-12-04-tesseramark-admission.md)
 are met.
 
+- 2026-12-04 — [TMARK-00008 — Python reference (T4.5): constant-time check tag and `verify_binding` via `hmac.compare_digest`, range checks, wired `BAD_PROFILE`, spec-v0 §7 text grammar, §6 record strings (sec)](2026-12-04-tmark-00008-python-fixes.md)
 - 2026-12-04 — [TMARK-00006 — Rust port: constant-time check/binding tags and `verify_binding`, range checks, checked `sequence()`, `false_match_probability` argument check, SPEC §7 text grammar, zeroisation, `BAD_PROFILE` removed (sec)](2026-12-04-tmark-00006-rust-hardening.md)
 - 2026-12-04 — [TMARK-00005 — Python is the complete reference: FF1 on `cryptography` AES-256, `false_match_probability`, every vector file generated from Python, new `false_match.json`, SHAKE256 from `hashlib` with a pinned in-tree cSHAKE sponge (sec)](2026-12-04-tmark-00005-python-reference.md)
 - 2026-12-04 — [TMARK-00007 — TypeScript port (T4.5): constant-time check tag and `verifyBinding`, range checks, wired `BAD_PROFILE`, one text grammar, SPEC §6 record strings, `falseMatchProbability` argument checks (sec)](2026-12-04-tmark-00007-typescript-fixes.md)

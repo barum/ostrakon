@@ -90,8 +90,19 @@ error list (SPEC §10). They move together in the v0.2 implementation PR, with `
   and `verify_check` compare the check tag, and `verify_binding` the binding tag, with a
   constant-time helper. **TypeScript** does (TMARK-00007): `splitWord` compares the check tag with
   `node:crypto` `timingSafeEqual`, and `Mark.verifyBinding(code, sessionId, tag)` compares the
-  binding tag the same way. **Known gap (T4.5, Python PR):** Python still compares the check tag
-  with `==` and has no `verify_binding`. New code MUST NOT add more variable-time tag comparisons.
+  binding tag the same way. **Python** does (TMARK-00008): `split_word` and `verify_check` compare
+  the check tag, and `Mark.verify_binding(code, session_id, tag)` the binding tag, with
+  `hmac.compare_digest`. New code MUST NOT compare a keyed tag with `==`.
+- **Python input contract (TMARK-00008).** Every code, word, index and segment is range-checked
+  before use (`CODE_RANGE` / `INDEX_RANGE`, segments are u64, `sequence()` rejects a range past
+  `2^64 − 1`), never truncated and never a bare `OverflowError`. A `Profile` that is not field for
+  field a registered profile is `BAD_PROFILE` (`Mark`, `encode_record`, `to_text`). Observation
+  variants must be 0 or 1. Wrong Python types are `TypeError`; conditions without a §10 code are
+  `ValueError`. `from_text` follows the [docs/spec-v0.md](docs/spec-v0.md) §7 grammar like Rust
+  (a single check character that is not the expected symbol, even a non-symbol such as `#`, is
+  `BAD_CHECK`; TypeScript returns `BAD_TEXT` there, a known divergence until the T4.7 negative
+  vectors pin it). The §6 record strings are `record_to_base64url/record_from_base64url` (22) and
+  `record_to_crockford/record_from_crockford` (26). Python makes no zeroisation claim.
 - **Range checks (Rust, TMARK-00006).** Every Rust API that takes a code or channel word rejects
   `code ≥ 2^n` / `word ≥ 2^L` with `CODE_RANGE` instead of truncating; `sequence()` uses checked
   segment arithmetic (`INDEX_RANGE` past `2^64 − 1`); `false_match_probability` returns `None` when
