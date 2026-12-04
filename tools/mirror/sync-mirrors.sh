@@ -85,9 +85,12 @@ case "$LANG_" in
   java)
     for p in id hash seal; do stage "tessera-$p/java" "$OUT/tessera-$p" 1
       perl -pi -e 's{<groupId>com\.tessera</groupId>}{<groupId>io.github.barum</groupId>}g' "$OUT/tessera-$p/java/pom.xml"; done
-    mkdir -p "$OUT/tessera-hash/java/src/main/java/com/tessera/common"
-    cp "$HUB/common/java/com/tessera/common/Keccak.java" "$OUT/tessera-hash/java/src/main/java/com/tessera/common/Keccak.java"
-    perl -0pi -e 's{\n  <build>\s*\n(?:.*\n)*?  </build>\n}{\n}' "$OUT/tessera-hash/java/pom.xml"
+    # TesseraHash and (since TSEAL-00052) TesseraSeal both compile common/java Keccak.
+    for p in hash seal; do
+      mkdir -p "$OUT/tessera-$p/java/src/main/java/com/tessera/common"
+      cp "$HUB/common/java/com/tessera/common/Keccak.java" "$OUT/tessera-$p/java/src/main/java/com/tessera/common/Keccak.java"
+      perl -0pi -e 's{\n  <build>\s*\n(?:.*\n)*?  </build>\n}{\n}' "$OUT/tessera-$p/java/pom.xml"; done
+    perl -pi -e 's{^(COMMON_SRC\s*:=\s*)\.\./\.\./common/java\s*$}{${1}src/main/java\n}' "$OUT/tessera-seal/java/Makefile"
     perl -pi -e 's{\.\./conformance/vectors}{../../_vectors/vectors/tessera-seal}g' "$OUT/tessera-seal/java/src/test/java/com/tessera/seal/TesseraSealTest.java" 2>/dev/null || true
     stage tools/conformance/java "$OUT/conformance" 3
     [ -f "$OUT/conformance/Makefile" ] && perl -pi -e 's{^(REPO_ROOT\s*:=\s*)\.\./\.\./\.\.\s*$}{${1}..\n}; s{\$\(REPO_ROOT\)/common/java}{\$(REPO_ROOT)/tessera-hash/java/src/main/java}g' "$OUT/conformance/Makefile" ;;

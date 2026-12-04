@@ -6,14 +6,32 @@ Java reference implementation of TesseraSeal v1 (suites `0x01` ML-KEM-1024 + AES
 
 Authoritative spec: [../latex/](../latex/) and the built `../latex/TesseraSeal_Whitepaper.pdf`.
 
-**Dependencies:** none. JDK 24+ stdlib only — `javax.crypto.KEM` ML-KEM-1024 (JEP 452, SunJCE),
-AES/GCM and ChaCha20-Poly1305 ciphers, SHA3-256/SHAKE256 digests, HmacSHA3-256. No BouncyCastle.
+**Dependencies:** none outside the repo. JDK 24+ stdlib — `javax.crypto.KEM` ML-KEM-1024 (JEP 452,
+SunJCE), AES/GCM and ChaCha20-Poly1305 ciphers, SHA3-256 digest, HmacSHA3-256 — plus SHAKE-256 from
+the shared [`common/java`](../../common/java/) Keccak (JDK 24 has no SHAKE256 `MessageDigest`). No
+BouncyCastle.
+
+**Supported JDKs:** 24 (floor) through 27, tested in CI on 24 and 27, with no JVM flags. Every ML-KEM
+PKCS#8 form a JDK may emit is accepted (seed, expanded, both), so
+`-Djdk.mlkem.pkcs8.encoding=...` is not needed (TSEAL-00052).
+
+## Keys
+
+- `generateKeypairFromSeed(seed, suite)` derives the FIPS 203 keypair from the 64-byte `d || z` seed;
+  the same seed gives the same key as Python, C, Go and Rust (all frozen seed records reproduce).
+  Before TSEAL-00052 it ignored the seed.
+- `generateKeypair(suite)` draws a seed from the OS CSPRNG and derives from it; `priv.seed` is that
+  seed. Persist the seed, not `priv.bytes`.
+- `priv.bytes` is the 3168-byte expanded key where the JDK exposes it (JDK 24; or when passed to
+  `importKeypair`); it is empty for seed-derived keys on JDK 25.0.4+, which emit seed-only PKCS#8.
+- `importKeypair(seed, expandedSk, suite)` accepts a seed, an expanded key, or both (both must match,
+  else `BadKey`).
 
 ## Build and test
 
 ```bash
 cd tessera-seal/java
-make build   # compile TesseraSeal.java into build/
+make build   # compile common/java Keccak into build-common/ and TesseraSeal.java into build/
 make test    # compile + run TesseraSealTest (self-contained tests + KAT consumption)
 ```
 

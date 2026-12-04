@@ -40,6 +40,9 @@ public class TesseraSealTest {
         testKATInvalid();
         testKATKyberSlash();
         testKATMinTimestamp();
+        testKATSeedRecords();
+        testGenerateKeypairFromSeedDeterministic();
+        testPkcs8Forms();
 
         System.out.println();
         System.out.println("Total: " + gPass + " pass, " + gFail + " fail");
@@ -496,10 +499,10 @@ public class TesseraSealTest {
         // BadKey or UnknownSuite. This proves the decapsulation-failure path
         // collapses into the single authentication-class error.
         //
-        // Java's SunJCE provider exposes no seed-driven ML-KEM keygen, so the
-        // suite-0x01 secret key is rebuilt from the record's expanded
-        // private_key_hex via importKeypair(null, expandedSk, suite) — exactly
-        // the path testKATDecrypt / testKATInvalid use for KAT consumption.
+        // The secret key is rebuilt from the record's expanded private_key_hex
+        // via importKeypair(null, expandedSk, suite) here; the seed-derived
+        // path for the same record is covered by testKATSeedRecords
+        // (TSEAL-00052).
         String json = slurp("../conformance/vectors/kyberslash_regression.json");
         List<Map<String, Object>> recs = parseRecords(json);
         int n = 0;
@@ -522,6 +525,174 @@ public class TesseraSealTest {
             n++;
         }
         if (n == 0) { System.out.println("FAIL kat_kyberslash: no records"); gFail++; }
+    }
+
+    // --- TSEAL-00052: seed-honouring keygen + PKCS#8 forms ---------------------
+
+    static final String[] SEED_RECORD_FILES = {
+        "decrypt.json", "ad_binding.json", "invalid.json", "kyberslash_regression.json",
+        "hybrid_decrypt.json", "hybrid_ad_binding.json",
+    };
+
+    /**
+     * Every frozen record carrying private_key_seed_hex (35 at TSEAL-00052)
+     * must reproduce in Java from the seed alone: the ML-KEM-1024 public key,
+     * the expanded key where the JDK exposes it (always its ek / H(ek) / z
+     * parts via importKeypair's cross-check), and — for the pure-PQ suites this
+     * port implements — the record's decrypt outcome using the seed-derived
+     * key. Hybrid 0x06 records check the ML-KEM-1024 half (first 64 seed
+     * bytes, first 3168 private-key bytes); Java has no hybrid support yet.
+     */
+    static void testKATSeedRecords() throws Exception {
+        int n = 0;
+        for (String file : SEED_RECORD_FILES) {
+            for (Map<String, Object> r : parseRecords(slurp("../conformance/vectors/" + file))) {
+                String seedHex = str(r, "private_key_seed_hex");
+                if (seedHex == null || seedHex.isEmpty()) continue;
+                n++;
+                String name = "kat-seed:" + file + ":" + str(r, "name");
+                byte[] seed = Arrays.copyOf(hex(seedHex), TesseraSeal.MLKEM1024_SEED_BYTES);
+                byte[] skAll = hex(str(r, "private_key_hex"));
+                byte[] sk = Arrays.copyOf(skAll, TesseraSeal.MLKEM1024_SK_BYTES);
+                byte[] pkExpected = Arrays.copyOfRange(sk, 1536, 1536 + TesseraSeal.MLKEM1024_PK_BYTES);
+                long suiteL = r.containsKey("suite") ? lng(r, "suite") : 1L;
+                boolean hybrid = suiteL == 6;
+                byte suite = hybrid ? TesseraSeal.SUITE_MLKEM1024_AESGCM : (byte) suiteL;
+                boolean ok;
+                try {
+                    KeyPair kp = TesseraSeal.generateKeypairFromSeed(seed, suite);
+                    ok = Arrays.equals(kp.pub.bytes, pkExpected)
+                        && Arrays.equals(kp.priv.seed, seed)
+                        && (kp.priv.bytes.length == 0 || Arrays.equals(kp.priv.bytes, sk));
+                    String pkHex = str(r, "public_key_hex");
+                    if (ok && pkHex != null && !pkHex.isEmpty()) {
+                        ok = Arrays.equals(kp.pub.bytes,
+                            Arrays.copyOf(hex(pkHex), TesseraSeal.MLKEM1024_PK_BYTES));
+                    }
+                    // Seed + expanded together must be accepted as one key.
+                    if (ok) TesseraSeal.importKeypair(seed, sk, suite);
+                    if (ok && !hybrid) {
+                        byte[] env = hex(str(r, "envelope_hex"));
+                        byte[] ad = hex(str(r, "expected_ad_hex"));
+                        String op = str(r, "op");
+                        if ("decrypt".equals(op)) {
+                            ok = Arrays.equals(TesseraSeal.decrypt(env, kp.priv, ad),
+                                               hex(str(r, "expected_plaintext_hex")));
+                        } else {
+                            ok = false;
+                            try { TesseraSeal.decrypt(env, kp.priv, ad); }
+                            catch (TesseraSealError e) { ok = true; }
+                        }
+                    }
+                } catch (Exception e) {
+                    System.out.println("  " + e);
+                    ok = false;
+                }
+                expect(ok, name);
+            }
+        }
+        expect(n >= 35, "kat_seed_records_count (" + n + ")");
+    }
+
+    static void testGenerateKeypairFromSeedDeterministic() {
+        byte[] seed = new byte[64];
+        for (int i = 0; i < 64; i++) seed[i] = (byte) (i * 7 + 3);
+        KeyPair a = TesseraSeal.generateKeypairFromSeed(seed, TesseraSeal.SUITE_MLKEM1024_AESGCM);
+        KeyPair b = TesseraSeal.generateKeypairFromSeed(seed, TesseraSeal.SUITE_MLKEM1024_AESGCM);
+        expect(Arrays.equals(a.pub.bytes, b.pub.bytes), "seed_keygen_deterministic");
+        seed[0] ^= 1;
+        KeyPair c = TesseraSeal.generateKeypairFromSeed(seed, TesseraSeal.SUITE_MLKEM1024_AESGCM);
+        expect(!Arrays.equals(a.pub.bytes, c.pub.bytes), "seed_keygen_depends_on_seed");
+        // Cross-key: an envelope to a decrypts with a fresh derivation of the same seed.
+        seed[0] ^= 1;
+        byte[] env = TesseraSeal.encrypt("x".getBytes(), a.pub, TesseraSeal.SUITE_MLKEM1024_AESGCM,
+                                         new byte[0], null, 0);
+        KeyPair d = TesseraSeal.generateKeypairFromSeed(seed, TesseraSeal.SUITE_MLKEM1024_AESGCM);
+        expect(Arrays.equals(TesseraSeal.decrypt(env, d.priv, new byte[0]), "x".getBytes()),
+               "seed_keygen_rederived_key_decrypts");
+        KeyPair g = TesseraSeal.generateKeypair(TesseraSeal.SUITE_MLKEM1024_AESGCM);
+        KeyPair g2 = TesseraSeal.generateKeypairFromSeed(g.priv.seed, TesseraSeal.SUITE_MLKEM1024_AESGCM);
+        expect(g.priv.seed.length == 64 && Arrays.equals(g.pub.bytes, g2.pub.bytes),
+               "generate_keypair_carries_its_seed");
+        boolean threw = false;
+        try { TesseraSeal.generateKeypairFromSeed(new byte[63], TesseraSeal.SUITE_MLKEM1024_AESGCM); }
+        catch (TesseraSealError e) { threw = true; }
+        expect(threw, "seed_keygen_rejects_short_seed");
+        // A mismatched expanded key next to a seed is BadKey.
+        threw = false;
+        try { TesseraSeal.importKeypair(seed, Arrays.copyOf(c.priv.bytes.length > 0 ? c.priv.bytes
+                                                            : new byte[3168], 3168),
+                                        TesseraSeal.SUITE_MLKEM1024_AESGCM); }
+        catch (BadKey e) { threw = true; }
+        expect(threw, "import_rejects_seed_expanded_mismatch");
+        threw = false;
+        try { TesseraSeal.importKeypair(null, null, TesseraSeal.SUITE_MLKEM1024_AESGCM); }
+        catch (TesseraSealError e) { threw = true; }
+        expect(threw, "import_requires_key_material");
+    }
+
+    static byte[] concatBytes(byte[]... parts) {
+        ByteArrayOutputStream o = new ByteArrayOutputStream();
+        for (byte[] p : parts) o.writeBytes(p);
+        return o.toByteArray();
+    }
+
+    /** PKCS#8 wrapper around a privateKey OCTET STRING body. */
+    static byte[] pkcs8(byte[] body) {
+        byte[] alg = hex("300b0609608648016503040403");
+        byte[] oct = concatBytes(derHdr(0x04, body.length), body);
+        byte[] inner = concatBytes(hex("020100"), alg, oct);
+        return concatBytes(derHdr(0x30, inner.length), inner);
+    }
+
+    static byte[] derHdr(int tag, int len) {
+        if (len < 0x80) return new byte[] { (byte) tag, (byte) len };
+        if (len < 0x100) return new byte[] { (byte) tag, (byte) 0x81, (byte) len };
+        return new byte[] { (byte) tag, (byte) 0x82, (byte) (len >> 8), (byte) len };
+    }
+
+    static void testPkcs8Forms() {
+        byte[] seed = new byte[64];
+        byte[] exp = new byte[3168];
+        for (int i = 0; i < seed.length; i++) seed[i] = (byte) i;
+        for (int i = 0; i < exp.length; i++) exp[i] = (byte) (i * 31);
+        byte[] seedForm = pkcs8(concatBytes(derHdr(0x80, 64), seed));
+        byte[] expForm = pkcs8(concatBytes(derHdr(0x04, 3168), exp));
+        byte[] bothBody = concatBytes(derHdr(0x04, 64), seed, derHdr(0x04, 3168), exp);
+        byte[] bothForm = pkcs8(concatBytes(derHdr(0x30, bothBody.length), bothBody));
+
+        TesseraSeal.MlKemPkcs8 p = TesseraSeal.parseMlKemPkcs8(seedForm);
+        expect(seedForm.length == 86 && Arrays.equals(p.seed, seed) && p.expanded == null,
+               "pkcs8_seed_form");
+        p = TesseraSeal.parseMlKemPkcs8(expForm);
+        expect(expForm.length == 3196 && p.seed == null && Arrays.equals(p.expanded, exp),
+               "pkcs8_expanded_form");
+        p = TesseraSeal.parseMlKemPkcs8(bothForm);
+        expect(Arrays.equals(p.seed, seed) && Arrays.equals(p.expanded, exp), "pkcs8_both_form");
+
+        String[] badNames = { "trailing", "truncated", "short_seed", "wrong_oid", "bad_inner_tag",
+                              "version1", "non_minimal_len" };
+        byte[][] bad = {
+            concatBytes(seedForm, new byte[] { 0 }),
+            Arrays.copyOf(expForm, expForm.length - 1),
+            pkcs8(concatBytes(derHdr(0x80, 63), Arrays.copyOf(seed, 63))),
+            replaceAt(seedForm, 17, (byte) 0x02),   // OID arc 4.4.3 -> 4.4.2 (ML-KEM-768)
+            pkcs8(concatBytes(derHdr(0x81, 64), seed)),
+            replaceAt(seedForm, 4, (byte) 0x01),
+            pkcs8(concatBytes(new byte[] { (byte) 0x80, (byte) 0x81, 0x40 }, seed)),
+        };
+        for (int i = 0; i < bad.length; i++) {
+            boolean threw = false;
+            try { TesseraSeal.parseMlKemPkcs8(bad[i]); }
+            catch (TesseraSealError e) { threw = true; }
+            expect(threw, "pkcs8_rejects_" + badNames[i]);
+        }
+    }
+
+    static byte[] replaceAt(byte[] in, int idx, byte v) {
+        byte[] out = in.clone();
+        out[idx] = v;
+        return out;
     }
 
     static void testKATMinTimestamp() throws Exception {

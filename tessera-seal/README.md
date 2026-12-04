@@ -27,7 +27,7 @@ Wraps a plaintext into an envelope that **only the intended recipient's ML-KEM-1
 | Rust         | ✓ (PQCK-00007)       | ✓ (PQCK-00028, v1.3) | RustCrypto `ml-kem` 0.3 + `x25519-dalek` 2; `#![forbid(unsafe_code)]`; 21 tests |
 | C++          | ✓ (v1.1 wrapper)     | — v1.4 (PQCK-00031)  | Header-only wrapper of the C library |
 | TypeScript   | ✓ (v1.1)             | — v1.4 (PQCK-00032)  | `@noble/post-quantum`; browser path uses WebCrypto for AEAD |
-| Java         | ✓ (v1.1)             | — v1.4 (PQCK-00033)  | SunJCE JEP 452 ML-KEM (no BouncyCastle); JDK 24+ |
+| Java         | ✓ (v1.1)             | — v1.4 (PQCK-00033)  | SunJCE JEP 452 ML-KEM (no BouncyCastle); JDK 24–27, no JVM flags (TSEAL-00052) |
 | CPython ext  | ✓ (v1.1)             | — v1.4 (PQCK-00034)  | Wraps the C reference (`cpython/tessera_seal_ext.c` → `../c/tessera_seal.c`); a `tessera_seal_fast.py` mirror is a planned v1.1 optimization, not yet written |
 
 Latest conformance run (local, 2026-06-10, post TESS-00009 KAT expansion): **Python 296 / Rust 296 / Go 296 / C 287 PASS, 0 FAIL** across all 3 projects (tessera-id + tessera-hash + tessera-seal). The 9-record gap on non-hybrid-capable languages is the `hybrid_*.json` skip — see [tools/conformance/run.sh:hybrid_supported()](../tools/conformance/run.sh).

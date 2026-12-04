@@ -5,11 +5,12 @@
  * ChaCha20-Poly1305) + a 32-byte UtC commitment tag, with deterministic
  * AEAD nonce derived via HKDF-SHA3-256.
  *
- * Uses Java 24+ stdlib:
+ * Uses Java 24+ stdlib (tested on JDK 24 and 27, no JVM flags needed):
  *   - javax.crypto.KEM (JEP 452, ML-KEM-1024 via SunJCE)
  *   - javax.crypto.Cipher AES/GCM/NoPadding and ChaCha20-Poly1305
- *   - java.security.MessageDigest SHA3-256 / SHAKE256
+ *   - java.security.MessageDigest SHA3-256
  *   - javax.crypto.Mac HmacSHA3-256
+ * plus SHAKE-256 from the shared com.tessera.common.Keccak (../../common/java).
  *
  * No external dependencies. No "Kyber" naming leaks: the SunJCE service is
  * registered as "ML-KEM-1024" and we use that name throughout.
@@ -26,6 +27,7 @@ import java.security.spec.*;
 import java.util.Arrays;
 import javax.crypto.*;
 import javax.crypto.spec.*;
+import com.tessera.common.Keccak;
 
 public final class TesseraSeal {
     public static final byte   VARIANT_SEAL             = 0x04;
@@ -117,14 +119,28 @@ public final class TesseraSeal {
         }
     }
 
+    /**
+     * ML-KEM-1024 private key.
+     *
+     * <p>{@link #seed} (the 64-byte FIPS 203 {@code d || z}) is the canonical
+     * private-key form whenever it is known: it is what every other language
+     * derives keys from and what the KAT vectors pin. {@link #bytes} is the
+     * 3168-byte expanded decapsulation key. It is zero-length when the key was
+     * generated from a seed on a JDK whose ML-KEM provider emits seed-only
+     * PKCS#8 (JDK 25.0.4 and later by default) — the standard JCA API offers no
+     * way to obtain the expanded form there, and none is needed: decapsulation
+     * uses the provider key object held internally.
+     */
     public static final class PrivateKey {
-        public final byte[] bytes;    // 3168-byte expanded form
-        public final byte[] seed;     // 64-byte d || z (for KAT round-trips)
+        public final byte[] bytes;    // 3168-byte expanded form, or empty (see class doc)
+        public final byte[] seed;     // 64-byte d || z, or empty when imported from an expanded key only
         public final byte suite;
-        PrivateKey(byte[] bytes, byte[] seed, byte suite) {
-            this.bytes = Arrays.copyOf(bytes, bytes.length);
+        private final java.security.PrivateKey jdkKey;  // provider key used for decapsulation
+        PrivateKey(byte[] bytes, byte[] seed, byte suite, java.security.PrivateKey jdkKey) {
+            this.bytes = bytes == null ? new byte[0] : Arrays.copyOf(bytes, bytes.length);
             this.seed = seed == null ? new byte[0] : Arrays.copyOf(seed, seed.length);
             this.suite = suite;
+            this.jdkKey = jdkKey;
         }
     }
 
@@ -134,20 +150,17 @@ public final class TesseraSeal {
         }
     }
 
-    /**
-     * Generate a fresh keypair via the OS CSPRNG.
-     *
-     * Note: Java's KeyPairGenerator for ML-KEM-1024 does not expose the
-     * 64-byte seed it derives keys from. For KAT determinism (consuming the
-     * cross-language vectors), use {@link #generateKeypairFromSeed} which
-     * routes via our own seed-driven implementation.
-     */
     public static class KeyPair {
         public final PrivateKey priv;
         public final PublicKey pub;
         public KeyPair(PrivateKey p, PublicKey k) { this.priv = p; this.pub = k; }
     }
 
+    /**
+     * Generate a fresh keypair: a 64-byte seed from the OS CSPRNG
+     * ({@link SecureRandom}), expanded with {@link #generateKeypairFromSeed}.
+     * The returned private key carries that seed.
+     */
     public static KeyPair generateKeypair(byte suite) {
         checkSuite(suite);
         byte[] seed = new byte[MLKEM1024_SEED_BYTES];
@@ -156,112 +169,189 @@ public final class TesseraSeal {
         } catch (NoSuchAlgorithmException e) {
             new SecureRandom().nextBytes(seed);
         }
-        return generateKeypairFromSeed(seed, suite);
+        try {
+            return generateKeypairFromSeed(seed, suite);
+        } finally {
+            Arrays.fill(seed, (byte) 0);
+        }
     }
 
     /**
-     * Build a deterministic ML-KEM-1024 keypair from a 64-byte seed
-     * (d || z, FIPS 203). KAT vectors use this path so the same seed yields
-     * the same envelope bytes as Python / C / Go / Rust.
+     * Derive the ML-KEM-1024 keypair determined by a 64-byte seed
+     * ({@code d || z}, FIPS 203 ML-KEM.KeyGen_internal). The same seed yields
+     * the same public key and the same decapsulation behaviour as Python / C /
+     * Go / Rust; the frozen KAT seed records are reproduced byte for byte.
      *
-     * The Java SunJCE provider does not expose seed-driven keygen via the
-     * standard API, so we extract the raw expanded forms from the
-     * PKCS#8/X.509 wrappers produced by SunJCE. This means a Java-generated
-     * keypair is byte-identical to one a different language would derive
-     * from the same seed ONLY when the seed comes via this function.
+     * <p>TSEAL-00052: before this release the seed was ignored and a fresh
+     * random keypair returned (finding seed_seal-6, GitHub issue #3).
+     *
+     * <p>The JCA has no seed-import API for ML-KEM that every supported JDK
+     * accepts (JDK 24 rejects seed-form PKCS#8). The SunJCE key-pair generator
+     * draws exactly {@code d} then {@code z} (64 bytes) from the
+     * {@link SecureRandom} it is initialised with, so the seed is supplied
+     * through a one-shot source that serves exactly these 64 bytes and fails
+     * on any further request. The result is checked fail-closed: the source
+     * must be fully consumed, and every seed or {@code z} the provider echoes
+     * back in its PKCS#8 encoding must equal ours.
      */
     public static KeyPair generateKeypairFromSeed(byte[] seed, byte suite) {
         checkSuite(suite);
-        if (seed.length != MLKEM1024_SEED_BYTES) {
+        if (seed == null || seed.length != MLKEM1024_SEED_BYTES) {
             throw new TesseraSealError("seed must be 64 bytes");
         }
-        // Java SunJCE does not expose seed-driven ML-KEM keygen. For KAT
-        // consumption we accept the raw expanded sk from a different source
-        // (the vector files); for fresh keygen we fall back to SunJCE.
-        // This function is here for API symmetry with the other languages;
-        // callers consuming KATs should use {@link #importKeypair}.
-        return importKeypair(seed, null, suite);
+        java.security.KeyPair jkp;
+        OneShotRandom src = new OneShotRandom(seed);
+        try {
+            KeyPairGenerator g = KeyPairGenerator.getInstance("ML-KEM-1024");
+            g.initialize(new NamedParameterSpec("ML-KEM-1024"), src);
+            jkp = g.generateKeyPair();
+        } catch (GeneralSecurityException | IllegalStateException e) {
+            throw new TesseraSealError("ML-KEM keygen from seed: " + e.getMessage());
+        } finally {
+            src.wipe();
+        }
+        if (!src.fullyConsumed()) {
+            throw new TesseraSealError("ML-KEM keygen did not consume the 64-byte seed");
+        }
+        byte[] pk = extractRawPublicKey(jkp.getPublic());
+        MlKemPkcs8 enc = parseMlKemPkcs8(jkp.getPrivate().getEncoded());
+        if (enc.seed != null && !MessageDigest.isEqual(enc.seed, seed)) {
+            throw new TesseraSealError("ML-KEM keygen did not honour the seed");
+        }
+        if (enc.expanded != null && !expandedMatches(enc.expanded, pk, seed)) {
+            throw new TesseraSealError("ML-KEM keygen did not honour the seed");
+        }
+        return new KeyPair(
+            new PrivateKey(enc.expanded, seed, suite, jkp.getPrivate()),
+            new PublicKey(pk, suite)
+        );
     }
 
     /**
-     * Import a pre-existing keypair where the seed and (optionally) the
-     * expanded sk are known. If `expandedSk` is null, we generate a fresh
-     * keypair via SunJCE and ignore the seed — this is the case for
-     * Java-side keygen (the seed cannot be reconstructed from SunJCE's
-     * opaque key material). KAT consumers in Java MUST pass `expandedSk`.
+     * Import a keypair from its seed, its expanded 3168-byte decapsulation
+     * key, or both.
+     *
+     * <ul>
+     *   <li>seed only: same as {@link #generateKeypairFromSeed}.</li>
+     *   <li>expanded only: the key is imported as PKCS#8 (expanded form, which
+     *       every supported JDK accepts); the public key is the {@code ek}
+     *       embedded at offset 1536 (FIPS 203 §7.2).</li>
+     *   <li>both: the keypair is derived from the seed and the expanded key
+     *       must belong to it, or {@link BadKey} is thrown.</li>
+     * </ul>
      */
     public static KeyPair importKeypair(byte[] seed, byte[] expandedSk, byte suite) {
         checkSuite(suite);
-        if (expandedSk != null) {
-            if (expandedSk.length != MLKEM1024_SK_BYTES) {
-                throw new TesseraSealError("expanded sk must be 3168 bytes");
-            }
-            // Re-derive pk from the expanded sk by wrapping into PKCS#8,
-            // importing via KeyFactory, then re-exporting.
-            byte[] pk;
-            try {
-                java.security.PrivateKey jpriv = pkcs8ToPrivateKey(expandedSk);
-                pk = privateKeyToPublicKey(jpriv);
-            } catch (GeneralSecurityException e) {
-                throw new TesseraSealError("ML-KEM rebuild: " + e.getMessage());
-            }
-            return new KeyPair(
-                new PrivateKey(expandedSk, seed, suite),
-                new PublicKey(pk, suite)
-            );
+        if (expandedSk != null && expandedSk.length != MLKEM1024_SK_BYTES) {
+            throw new TesseraSealError("expanded sk must be 3168 bytes");
         }
-        // No expanded sk: generate via SunJCE (seed is then opaque).
+        if (seed != null) {
+            KeyPair kp = generateKeypairFromSeed(seed, suite);
+            if (expandedSk == null) return kp;
+            if (kp.priv.bytes.length == MLKEM1024_SK_BYTES) {
+                if (!MessageDigest.isEqual(kp.priv.bytes, expandedSk)) {
+                    throw new BadKey("expanded sk does not match the seed");
+                }
+                return kp;
+            }
+            // Seed-only JDK: the dk_pke part cannot be read back, so check the
+            // public parts directly and dk_pke functionally (one encapsulation
+            // decapsulated by both keys must agree).
+            if (!expandedMatches(expandedSk, kp.pub.bytes, seed)) {
+                throw new BadKey("expanded sk does not match the seed");
+            }
+            java.security.PrivateKey jExpanded = importExpanded(expandedSk);
+            byte[][] ct = new byte[1][];
+            byte[] ss = mlkemEncaps(kp.pub.bytes, ct);
+            if (!MessageDigest.isEqual(ss, mlkemDecaps(jExpanded, ct[0]))
+                    || !MessageDigest.isEqual(ss, mlkemDecaps(kp.priv.jdkKey, ct[0]))) {
+                throw new BadKey("expanded sk does not match the seed");
+            }
+            return new KeyPair(new PrivateKey(expandedSk, seed, suite, kp.priv.jdkKey), kp.pub);
+        }
+        if (expandedSk == null) {
+            throw new TesseraSealError("importKeypair needs a seed or an expanded sk");
+        }
+        java.security.PrivateKey jpriv = importExpanded(expandedSk);
+        byte[] pk = Arrays.copyOfRange(expandedSk, MLKEM1024_DKPKE_BYTES,
+                                       MLKEM1024_DKPKE_BYTES + MLKEM1024_PK_BYTES);
+        return new KeyPair(
+            new PrivateKey(expandedSk, null, suite, jpriv),
+            new PublicKey(pk, suite)
+        );
+    }
+
+    /**
+     * One-shot {@link SecureRandom} serving exactly the bytes it was built
+     * with. Used only to hand a caller-supplied seed to the ML-KEM key-pair
+     * generator; any request past the end (or for seed material) throws, so it
+     * can never silently produce predictable bytes for anything else.
+     */
+    private static final class OneShotRandom extends SecureRandom {
+        private static final long serialVersionUID = 1L;
+        private final Spi spi;
+        private OneShotRandom(byte[] material) { this(new Spi(material)); }
+        private OneShotRandom(Spi spi) { super(spi, null); this.spi = spi; }
+        boolean fullyConsumed() { return spi.off == spi.len; }
+        void wipe() { spi.wipe(); }
+
+        private static final class Spi extends SecureRandomSpi {
+            private static final long serialVersionUID = 1L;
+            private final byte[] buf;
+            private final int len;
+            private int off;
+            Spi(byte[] material) { buf = Arrays.copyOf(material, material.length); len = buf.length; }
+            @Override protected synchronized void engineNextBytes(byte[] out) {
+                if (out.length > len - off) {
+                    off = -1;  // poison: fullyConsumed() can no longer succeed
+                    throw new IllegalStateException("seed source exhausted");
+                }
+                System.arraycopy(buf, off, out, 0, out.length);
+                off += out.length;
+            }
+            @Override protected void engineSetSeed(byte[] s) {
+                throw new IllegalStateException("seed source cannot be reseeded");
+            }
+            @Override protected byte[] engineGenerateSeed(int n) {
+                throw new IllegalStateException("seed source cannot generate seeds");
+            }
+            synchronized void wipe() { Arrays.fill(buf, (byte) 0); }
+        }
+    }
+
+    // FIPS 203 §7.2 expanded decapsulation key for ML-KEM-1024:
+    //   dk = dk_pke (1536) || ek (1568) || H(ek) (32) || z (32) = 3168 bytes.
+    private static final int MLKEM1024_DKPKE_BYTES = 1536;
+
+    /** Public parts of an expanded key agree with (pk, seed): ek, H(ek), z. */
+    private static boolean expandedMatches(byte[] expanded, byte[] pk, byte[] seed) {
+        if (expanded.length != MLKEM1024_SK_BYTES) return false;
+        int o = MLKEM1024_DKPKE_BYTES;
+        byte[] ek = Arrays.copyOfRange(expanded, o, o + MLKEM1024_PK_BYTES);
+        byte[] h  = Arrays.copyOfRange(expanded, o + MLKEM1024_PK_BYTES, o + MLKEM1024_PK_BYTES + 32);
+        byte[] z  = Arrays.copyOfRange(expanded, MLKEM1024_SK_BYTES - 32, MLKEM1024_SK_BYTES);
+        byte[] hEk;
         try {
-            KeyPairGenerator g = KeyPairGenerator.getInstance("ML-KEM-1024");
-            java.security.KeyPair kp = g.generateKeyPair();
-            byte[] pkRaw = extractRawPublicKey(kp.getPublic());
-            byte[] skRaw = extractRawPrivateKey(kp.getPrivate());
-            return new KeyPair(
-                new PrivateKey(skRaw, seed != null ? seed : new byte[MLKEM1024_SEED_BYTES], suite),
-                new PublicKey(pkRaw, suite)
-            );
-        } catch (GeneralSecurityException e) {
-            throw new TesseraSealError("ML-KEM keygen: " + e.getMessage());
+            hEk = MessageDigest.getInstance("SHA3-256").digest(ek);
+        } catch (NoSuchAlgorithmException e) {
+            throw new TesseraSealError("SHA3-256 not available: " + e.getMessage());
         }
+        boolean ok = MessageDigest.isEqual(ek, pk);
+        ok &= MessageDigest.isEqual(h, hEk);
+        ok &= MessageDigest.isEqual(z, Arrays.copyOfRange(seed, 32, 64));
+        return ok;
     }
 
-    // ---- PKCS#8 / X.509 wrapping (SunJCE-specific layout) -----------------
+    // ---- PKCS#8 / X.509 (RFC 5958 / RFC 5280, ML-KEM per the IETF LAMPS profile)
 
-    // Header bytes that PKCS#8 prepends to ML-KEM-1024 expanded private keys
-    // (SunJCE-produced; see test_tessera_seal for verification). The header is
-    // 28 bytes: SEQ + version + algorithm-OID + OCTET-STRING wrapping.
-    private static final int PKCS8_HEADER_LEN = 28;
-    private static final int X509_HEADER_LEN  = 22;
-
-    private static byte[] extractRawPrivateKey(java.security.PrivateKey jpriv) {
-        byte[] enc = jpriv.getEncoded();  // PKCS#8
-        if (enc.length != PKCS8_HEADER_LEN + MLKEM1024_SK_BYTES) {
-            throw new TesseraSealError("unexpected PKCS#8 size " + enc.length);
-        }
-        return Arrays.copyOfRange(enc, PKCS8_HEADER_LEN, enc.length);
-    }
-
-    private static byte[] extractRawPublicKey(java.security.PublicKey jpub) {
-        byte[] enc = jpub.getEncoded();   // X.509 SubjectPublicKeyInfo
-        if (enc.length != X509_HEADER_LEN + MLKEM1024_PK_BYTES) {
-            throw new TesseraSealError("unexpected X.509 size " + enc.length);
-        }
-        return Arrays.copyOfRange(enc, X509_HEADER_LEN, enc.length);
-    }
-
-    private static final byte[] PKCS8_HEADER_BYTES = new byte[] {
-        // SEQUENCE (0x30) [0x82] length-hi=0x0c length-lo=0x78
-        0x30, (byte) 0x82, 0x0c, 0x78,
-        // INTEGER 0 (version)
-        0x02, 0x01, 0x00,
-        // SEQUENCE (algorithm)  OID 2.16.840.1.101.3.4.4.3 = ML-KEM-1024
+    // AlgorithmIdentifier: SEQUENCE { OID 2.16.840.1.101.3.4.4.3 (id-alg-ml-kem-1024) },
+    // parameters absent.
+    private static final byte[] MLKEM1024_ALG_ID = new byte[] {
         0x30, 0x0b, 0x06, 0x09, 0x60, (byte) 0x86, 0x48, 0x01,
         0x65, 0x03, 0x04, 0x04, 0x03,
-        // OCTET STRING length 0x0c64 (3172)
-        0x04, (byte) 0x82, 0x0c, 0x64,
-        // inner OCTET STRING length 0x0c60 (3168)
-        0x04, (byte) 0x82, 0x0c, 0x60,
     };
+
+    private static final int X509_HEADER_LEN  = 22;
 
     private static final byte[] X509_HEADER_BYTES = new byte[] {
         // SEQUENCE [0x82] length 0x0632 (1586)
@@ -273,12 +363,138 @@ public final class TesseraSeal {
         0x03, (byte) 0x82, 0x06, 0x21, 0x00,
     };
 
-    private static java.security.PrivateKey pkcs8ToPrivateKey(byte[] rawSk) throws GeneralSecurityException {
-        byte[] enc = new byte[PKCS8_HEADER_LEN + MLKEM1024_SK_BYTES];
-        System.arraycopy(PKCS8_HEADER_BYTES, 0, enc, 0, PKCS8_HEADER_LEN);
-        System.arraycopy(rawSk, 0, enc, PKCS8_HEADER_LEN, MLKEM1024_SK_BYTES);
-        KeyFactory kf = KeyFactory.getInstance("ML-KEM-1024");
-        return kf.generatePrivate(new PKCS8EncodedKeySpec(enc));
+    // PKCS#8 for the expanded form: SEQUENCE { INTEGER 0, AlgId,
+    // OCTET STRING { OCTET STRING (3168) } } — accepted by JDK 24 through 27.
+    private static final byte[] PKCS8_EXPANDED_HEADER = new byte[] {
+        0x30, (byte) 0x82, 0x0c, 0x78,
+        0x02, 0x01, 0x00,
+        0x30, 0x0b, 0x06, 0x09, 0x60, (byte) 0x86, 0x48, 0x01,
+        0x65, 0x03, 0x04, 0x04, 0x03,
+        0x04, (byte) 0x82, 0x0c, 0x64,
+        0x04, (byte) 0x82, 0x0c, 0x60,
+    };
+
+    /** Raw key material carried by an ML-KEM-1024 PKCS#8 encoding. */
+    static final class MlKemPkcs8 {
+        final byte[] seed;      // 64 bytes or null
+        final byte[] expanded;  // 3168 bytes or null
+        MlKemPkcs8(byte[] seed, byte[] expanded) { this.seed = seed; this.expanded = expanded; }
+    }
+
+    /**
+     * Parse an ML-KEM-1024 PKCS#8 {@code OneAsymmetricKey} (version 0) in any
+     * of the three private-key forms a JDK may emit or accept:
+     * <pre>
+     *   ML-KEM-PrivateKey ::= CHOICE {
+     *     seed        [0] IMPLICIT OCTET STRING (SIZE (64)),   -- JDK 25.0.4+ default
+     *     expandedKey OCTET STRING (SIZE (3168)),              -- JDK 24 default
+     *     both        SEQUENCE { seed OCTET STRING (SIZE (64)),
+     *                            expandedKey OCTET STRING (SIZE (3168)) } }
+     * </pre>
+     * Strict DER: definite minimal lengths, exact algorithm identifier, no
+     * attributes, no trailing bytes. Anything else throws.
+     */
+    static MlKemPkcs8 parseMlKemPkcs8(byte[] der) {
+        if (der == null) throw new TesseraSealError("PKCS#8: no encoding");
+        Der top = new Der(der, 0, der.length);
+        Der seq = top.next(0x30);
+        top.end();
+        Der ver = seq.next(0x02);
+        if (ver.len != 1 || der[ver.start] != 0) throw new TesseraSealError("PKCS#8: version");
+        int algStart = seq.pos;
+        Der alg = seq.next(0x30);
+        if (alg.end - algStart != MLKEM1024_ALG_ID.length
+                || !Arrays.equals(der, algStart, alg.end, MLKEM1024_ALG_ID, 0, MLKEM1024_ALG_ID.length)) {
+            throw new TesseraSealError("PKCS#8: not ML-KEM-1024");
+        }
+        Der priv = seq.next(0x04);
+        seq.end();
+        int tag = priv.peekTag();
+        byte[] seed = null, expanded = null;
+        if (tag == 0x80) {
+            Der s = priv.next(0x80);
+            seed = s.bytes(MLKEM1024_SEED_BYTES);
+        } else if (tag == 0x04) {
+            Der e = priv.next(0x04);
+            expanded = e.bytes(MLKEM1024_SK_BYTES);
+        } else if (tag == 0x30) {
+            Der both = priv.next(0x30);
+            seed = both.next(0x04).bytes(MLKEM1024_SEED_BYTES);
+            expanded = both.next(0x04).bytes(MLKEM1024_SK_BYTES);
+            both.end();
+        } else {
+            throw new TesseraSealError("PKCS#8: unknown ML-KEM private key form");
+        }
+        priv.end();
+        return new MlKemPkcs8(seed, expanded);
+    }
+
+    /** Minimal strict DER reader over der[pos, end). */
+    private static final class Der {
+        final byte[] buf;
+        final int start, end, len;
+        int pos;
+        Der(byte[] buf, int start, int end) {
+            this.buf = buf; this.start = start; this.end = end; this.len = end - start; this.pos = start;
+        }
+        int peekTag() {
+            if (pos >= end) throw new TesseraSealError("PKCS#8: truncated");
+            return buf[pos] & 0xff;
+        }
+        Der next(int tag) {
+            if (peekTag() != tag) throw new TesseraSealError("PKCS#8: unexpected tag");
+            int p = pos + 1;
+            if (p >= end) throw new TesseraSealError("PKCS#8: truncated");
+            int first = buf[p++] & 0xff;
+            int l;
+            if (first < 0x80) {
+                l = first;
+            } else if (first == 0x81) {
+                if (p + 1 > end) throw new TesseraSealError("PKCS#8: truncated");
+                l = buf[p++] & 0xff;
+                if (l < 0x80) throw new TesseraSealError("PKCS#8: non-minimal length");
+            } else if (first == 0x82) {
+                if (p + 2 > end) throw new TesseraSealError("PKCS#8: truncated");
+                l = ((buf[p] & 0xff) << 8) | (buf[p + 1] & 0xff);
+                p += 2;
+                if (l < 0x100) throw new TesseraSealError("PKCS#8: non-minimal length");
+            } else {
+                throw new TesseraSealError("PKCS#8: unsupported length form");
+            }
+            if (l > end - p) throw new TesseraSealError("PKCS#8: truncated");
+            pos = p + l;
+            return new Der(buf, p, p + l);
+        }
+        byte[] bytes(int expectLen) {
+            if (len != expectLen) throw new TesseraSealError("PKCS#8: wrong key length " + len);
+            return Arrays.copyOfRange(buf, start, end);
+        }
+        void end() {
+            if (pos != end) throw new TesseraSealError("PKCS#8: trailing bytes");
+        }
+    }
+
+    private static byte[] extractRawPublicKey(java.security.PublicKey jpub) {
+        byte[] enc = jpub.getEncoded();   // X.509 SubjectPublicKeyInfo
+        if (enc.length != X509_HEADER_LEN + MLKEM1024_PK_BYTES
+                || !Arrays.equals(enc, 0, X509_HEADER_LEN, X509_HEADER_BYTES, 0, X509_HEADER_LEN)) {
+            throw new TesseraSealError("unexpected X.509 encoding (" + enc.length + " bytes)");
+        }
+        return Arrays.copyOfRange(enc, X509_HEADER_LEN, enc.length);
+    }
+
+    private static java.security.PrivateKey importExpanded(byte[] rawSk) {
+        byte[] enc = new byte[PKCS8_EXPANDED_HEADER.length + MLKEM1024_SK_BYTES];
+        System.arraycopy(PKCS8_EXPANDED_HEADER, 0, enc, 0, PKCS8_EXPANDED_HEADER.length);
+        System.arraycopy(rawSk, 0, enc, PKCS8_EXPANDED_HEADER.length, MLKEM1024_SK_BYTES);
+        try {
+            KeyFactory kf = KeyFactory.getInstance("ML-KEM-1024");
+            return kf.generatePrivate(new PKCS8EncodedKeySpec(enc));
+        } catch (GeneralSecurityException e) {
+            throw new TesseraSealError("ML-KEM expanded key import: " + e.getMessage());
+        } finally {
+            Arrays.fill(enc, (byte) 0);
+        }
     }
 
     private static java.security.PublicKey x509ToPublicKey(byte[] rawPk) throws GeneralSecurityException {
@@ -287,36 +503,6 @@ public final class TesseraSeal {
         System.arraycopy(rawPk, 0, enc, X509_HEADER_LEN, MLKEM1024_PK_BYTES);
         KeyFactory kf = KeyFactory.getInstance("ML-KEM-1024");
         return kf.generatePublic(new X509EncodedKeySpec(enc));
-    }
-
-    private static byte[] privateKeyToPublicKey(java.security.PrivateKey jpriv) throws GeneralSecurityException {
-        // Java SunJCE allows deriving pk from sk via KeyFactory by walking
-        // through the key's getPublicKey-equivalent. The NamedPKCS8Key class
-        // has a publicKey() method; via reflection-free access we use the
-        // standard derivation: there is no public method, so we rely on the
-        // KeyPair returned by KeyPairGenerator. For our use cases (KAT
-        // consumption), the pk is also in the vector record, so this path
-        // is rarely taken in practice. For correctness, we fall back to
-        // ML-KEM Encaps via the sk's implicit pk extraction.
-        //
-        // Concrete approach: use KEM.newEncapsulator(pub) requires PublicKey.
-        // Since sk in FIPS 203 contains a copy of pk in its expanded form
-        // (bytes 384..1952 for ML-KEM-1024), we extract it directly.
-        // The expanded sk layout per FIPS 203 §7.2:
-        //   dk = (dk_pke || ek || H(ek) || z) where:
-        //     dk_pke      = K * 384 bytes = 1536 bytes for K=4 (ML-KEM-1024)
-        //     ek          = 1568 bytes
-        //     H(ek)       = 32 bytes
-        //     z           = 32 bytes
-        //   total = 1536 + 1568 + 32 + 32 = 3168 ✓
-        // So ek starts at offset 1536 of the expanded dk.
-        byte[] sk = jpriv.getEncoded();
-        if (sk.length != PKCS8_HEADER_LEN + MLKEM1024_SK_BYTES) {
-            throw new GeneralSecurityException("unexpected sk size");
-        }
-        byte[] pk = new byte[MLKEM1024_PK_BYTES];
-        System.arraycopy(sk, PKCS8_HEADER_LEN + 1536, pk, 0, MLKEM1024_PK_BYTES);
-        return pk;
     }
 
     // ---- ML-KEM Encaps / Decaps via JCA ------------------------------------
@@ -334,9 +520,8 @@ public final class TesseraSeal {
         }
     }
 
-    private static byte[] mlkemDecaps(byte[] sk, byte[] kemCt) {
+    private static byte[] mlkemDecaps(java.security.PrivateKey jpriv, byte[] kemCt) {
         try {
-            java.security.PrivateKey jpriv = pkcs8ToPrivateKey(sk);
             KEM kem = KEM.getInstance("ML-KEM-1024");
             KEM.Decapsulator dec = kem.newDecapsulator(jpriv);
             return dec.decapsulate(kemCt).getEncoded();
@@ -461,21 +646,11 @@ public final class TesseraSeal {
     // ---- SHAKE-256, HKDF-SHA3-256, HMAC-SHA3-256 ---------------------------
 
     private static byte[] shake256(byte[] in, int outLen) {
-        // Java's "SHAKE256" alg produces 64-byte output by default; truncate
-        // to the requested length. For our use cases (outLen == 32) this is
-        // exactly SHAKE-256(input, 32B) per FIPS 202. If a future caller
-        // needs > 64 bytes the implementation must switch to a streaming
-        // SHAKE backend.
-        try {
-            MessageDigest md = MessageDigest.getInstance("SHAKE256");
-            byte[] full = md.digest(in);
-            if (outLen <= full.length) {
-                return java.util.Arrays.copyOf(full, outLen);
-            }
-            throw new TesseraSealError("SHAKE-256 outLen > 64 not supported by stdlib");
-        } catch (NoSuchAlgorithmException e) {
-            throw new TesseraSealError("SHAKE-256 not available: " + e.getMessage());
-        }
+        // Shared common/java Keccak (TSEAL-00052). JDK 24 registers no
+        // "SHAKE256" MessageDigest at all, and the alias that later JDKs
+        // expose is a fixed 64-byte-output provider detail, so the stdlib is
+        // not relied on for SHAKE-256 (umbrella CLAUDE.md: Java uses common/).
+        return Keccak.shake256(in, outLen);
     }
 
     private static byte[] hmacSha3_256(byte[] key, byte[] msg) {
@@ -687,7 +862,7 @@ public final class TesseraSeal {
         byte[] ss;
         boolean ssOk = true;
         try {
-            ss = mlkemDecaps(priv.bytes, kemCt);
+            ss = mlkemDecaps(priv.jdkKey, kemCt);
         } catch (TesseraSealError e) {
             ss = new byte[MLKEM1024_SS_BYTES];
             ssOk = false;
