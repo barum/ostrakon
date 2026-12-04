@@ -92,7 +92,7 @@ You **don't** regenerate when fixing a per-language bug that brings an outlier b
 
 1. Land the change in the Python reference first (`ostrakon-id/python/ostrakon_id.py` or `ostrakon-hash/python/ostrakon_hash.py`).
 2. Use the Python reference to emit fresh JSON vectors. Each vector file has a `tools/`-side generator under `ostrakon-id/conformance/` or a script noted in `ostrakon-id/conformance/README.md`.
-3. Commit the regenerated JSON **verbatim** — don't reformat. Vector files are byte-pinned by design.
+3. Commit the regenerated JSON **verbatim** — don't reformat. Vector files are byte-pinned by design. Then run `bash tools/scripts/check-vector-freeze.sh` (base = merge-base with `origin/main`; `--last-tag` for releases). It keys records by project + file stem + `name` (dict-shaped files by top-level member), so moving a file inside its project's `vectors/` tree is fine but editing, reshaping or removing a record fails. Removal needs an `[[exception]]` with a decision link in `tools/conformance/freeze-exceptions.toml`; edits are never exempt (withdraw + append under a new name). OstrakonMark is `[[unfrozen]]` (pre-1.0) until T4.7. Self-test: `bash tools/scripts/tests/test-check-vector-freeze.sh`.
 4. Run `bash tools/conformance/run.sh` until all languages pass against the new vectors.
 5. Re-pin the totals: `OSTRAKON_CONFORMANCE_UPDATE_EXPECTED=1 bash tools/conformance/run.sh`, then commit `tools/conformance/expected.json` with the vectors (pins may only grow).
 5. If a language can't pass without a port: do the port. Don't widen the vector to accept the outlier's output.
@@ -122,7 +122,7 @@ Each vector file is a JSON array of records. Common fields:
 }
 ```
 
-OstrakonHash op-name strings in the `op` field are `tessera_hash_*` (e.g. `tessera_hash_decode`, `tessera_hash_encode_b64`); these must match the dispatch keys in every runner exactly. The op names and the `tessera_hash_*.json` vector file names keep their pre-rename prefix on purpose: they are frozen vector content (TESS-00039 renamed the project to Ostrakon but moved vector files only with their directory, byte-identical). `tools/scripts/check-vector-freeze.sh` maps the old project directories to the new ones when the base ref predates the move. Refer to [ostrakon-id/conformance/README.md](../../../ostrakon-id/conformance/README.md) for the authoritative schema.
+OstrakonHash op-name strings in the `op` field are `tessera_hash_*` (e.g. `tessera_hash_decode`, `tessera_hash_encode_b64`); these must match the dispatch keys in every runner exactly. The op names and the `tessera_hash_*.json` vector file names keep their pre-rename prefix on purpose: they are frozen vector content (TESS-00039 renamed the project to Ostrakon but moved vector files only with their directory, byte-identical). `tools/scripts/check-vector-freeze.sh` maps the old project directories to the new ones (the `[[project_move]]` entries in `tools/conformance/freeze-exceptions.toml`) when the base ref predates the move. Refer to [ostrakon-id/conformance/README.md](../../../ostrakon-id/conformance/README.md) for the authoritative schema.
 
 ## Debugging a red runner
 

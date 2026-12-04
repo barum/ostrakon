@@ -1,0 +1,54 @@
+# freeze-exceptions.toml — the only place the conformance-vector freeze may be relaxed.
+#
+# Read by tools/scripts/check-vector-freeze.sh (TESS-00041). Every entry needs a `decision`: an http(s)
+# URL or a path to a decision record in this repository (an optional #fragment is allowed). Unknown
+# keys are an error.
+#
+# [[project_move]]  A project directory was renamed. Vector files under `old` at an older base ref are
+#                   compared with the same records under `new`. Contents must still be identical.
+# [[unfrozen]]      A project whose vectors are not frozen yet. Differences are printed but never fail.
+#                   Remove the entry when the project freezes its vectors.
+# [[exception]]     A frozen record (or a whole file, with record = "*") that may be absent at the target.
+#                   `file` is the vector file stem (no directory, no .json). Mutations are never exempt:
+#                   correct an erratum by removing the old record here and appending a corrected record
+#                   under a new name.
+#
+# Example (not active):
+#
+#   [[exception]]
+#   project  = "ostrakon-seal"
+#   file     = "decrypt"
+#   record   = "some_record_name"
+#   decision = "docs/decisions/YYYY-MM-DD-some-erratum.md"
+#   reason   = "one line: why the record is withdrawn"
+
+# TESS-00039 (2026-12-04): Tessera -> Ostrakon. Vector files moved with their project directory, contents
+# and file names unchanged ("paths moved, contents identical").
+[[project_move]]
+old      = "tessera-id"
+new      = "ostrakon-id"
+decision = "docs/decisions/2026-12-04-rename-to-ostrakon.md"
+
+[[project_move]]
+old      = "tessera-hash"
+new      = "ostrakon-hash"
+decision = "docs/decisions/2026-12-04-rename-to-ostrakon.md"
+
+[[project_move]]
+old      = "tessera-seal"
+new      = "ostrakon-seal"
+decision = "docs/decisions/2026-12-04-rename-to-ostrakon.md"
+
+[[project_move]]
+old      = "tessera-mark"
+new      = "ostrakon-mark"
+decision = "docs/decisions/2026-12-04-rename-to-ostrakon.md"
+
+# OstrakonMark (variant 0x05) is pre-1.0: spec v0.2 and its vectors are still being redesigned (remediation
+# plan Phase 4, owner decision D7 = option A). Its vectors freeze, append-only, when T4.7 lands with spec
+# v0.2 accepted; that PR deletes this entry.
+[[unfrozen]]
+project  = "ostrakon-mark"
+status   = "pre-1.0"
+until    = "T4.7 (TesseraMark vectors frozen with spec v0.2)"
+decision = "docs/remediation-plan-2026-12-04.md"
