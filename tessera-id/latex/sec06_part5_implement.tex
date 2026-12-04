@@ -45,7 +45,7 @@ The HLC generator must serialize access in all cases because the HLC algorithm r
 
 The Base64URL encoding is straightforward: standard 6-bits-per-char packing with the URL-safe alphabet, no padding. The trailing two bytes (offsets 39--40) become three characters carrying 16 bits of value plus 2 bits of zero padding, and decoders MUST verify that the padding bits are zero.
 
-The Crockford Base32 encoding is similar but uses 5-bits-per-char packing and the Crockford alphabet (\code{0--9} then \code{A--Z} minus \code{I/L/O/U}). The decoder MUST be case-insensitive and MUST canonicalize the I/L/O/0 confusables: \code{I} and \code{L} (both cases) decode to value 1; \code{O} (both cases) decodes to value 0. The trailing byte (offset 40) becomes two characters carrying 8 bits of value plus 2 bits of zero padding.
+The Crockford Base32 encoding is similar but uses 5-bits-per-char packing and the Crockford alphabet (\code{0--9} then \code{A--Z} minus \code{I/L/O/U}). The decoder MUST be case-insensitive and MUST canonicalize the I/L/O/0 confusables: \code{I} and \code{L} (both cases) decode to value 1; \code{O} (both cases) decodes to value 0. Case folding is ASCII-only: the decoder MUST reject any input containing a non-ASCII character (for example U+0131, U+017F or U+00DF, which locale-independent Unicode upper-casing maps to \code{I}, \code{S} and \code{SS}) with the invalid-encoding error, before any case folding (TID-00024). The trailing byte (offset 40) becomes two characters carrying 8 bits of value plus 2 bits of zero padding.
 
 Both encodings are pure functions of the input bytes; no random state, no time. They can be implemented in roughly 50 lines of code per direction in any modern language.
 

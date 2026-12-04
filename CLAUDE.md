@@ -158,7 +158,9 @@ rust              297        0        6
 The full 8-language run is also green locally: `cpp / typescript / java` each report `229 0 6`
 (tessera-id + tessera-hash; they skip the TesseraSeal vector directory until their v1.4 tessera-seal ports
 land) and `cpython` reports `224 0 11` (its 3 hlc_overflow records are SKIPped explicitly instead of
-fake-passed, plus the doc pseudo-records every language skips). CI numbers come from `conformance.yml`
+fake-passed, plus the doc pseudo-records every language skips). TID-00024 (2026-12-04) appended 7 non-ASCII Crockford records to
+`tessera-id/conformance/vectors/invalid.json`, so each figure above rises by +7 PASS (python/c/go/rust 304,
+cpp/typescript/java 236, cpython 231) — arithmetic from per-runner checks, not yet a full `run.sh` run. CI numbers come from `conformance.yml`
 runs; treat local numbers as local until CI confirms them.
 
 ## Per-project quick reference

@@ -159,5 +159,54 @@
     "input_kind": "crockford",
     "input_str": "065WZSB803ZG008000000000000000000000000000000000000000000000000000",
     "expected_error": "UnknownVariant"
+  },
+  {
+    "name": "crockford_non_ascii_u0131_66_chars",
+    "op": "validate_invalid",
+    "input_kind": "crockford",
+    "input_str": "ı65WZSB8000G008000000000000000000000000000000000000000000000000000",
+    "expected_error": "InvalidEncoding"
+  },
+  {
+    "name": "crockford_non_ascii_u0131_66_bytes",
+    "op": "validate_invalid",
+    "input_kind": "crockford",
+    "input_str": "ı5WZSB8000G008000000000000000000000000000000000000000000000000000",
+    "expected_error": "InvalidEncoding"
+  },
+  {
+    "name": "crockford_non_ascii_u017f_66_chars",
+    "op": "validate_invalid",
+    "input_kind": "crockford",
+    "input_str": "065WZſB8000G008000000000000000000000000000000000000000000000000000",
+    "expected_error": "InvalidEncoding"
+  },
+  {
+    "name": "crockford_non_ascii_u017f_66_bytes",
+    "op": "validate_invalid",
+    "input_kind": "crockford",
+    "input_str": "065WZſ8000G008000000000000000000000000000000000000000000000000000",
+    "expected_error": "InvalidEncoding"
+  },
+  {
+    "name": "crockford_non_ascii_u00df_66_chars",
+    "op": "validate_invalid",
+    "input_kind": "crockford",
+    "input_str": "065WZßB8000G008000000000000000000000000000000000000000000000000000",
+    "expected_error": "InvalidEncoding"
+  },
+  {
+    "name": "crockford_non_ascii_u00df_66_bytes",
+    "op": "validate_invalid",
+    "input_kind": "crockford",
+    "input_str": "065WZß8000G008000000000000000000000000000000000000000000000000000",
+    "expected_error": "InvalidEncoding"
+  },
+  {
+    "name": "crockford_non_ascii_u00df_x2_66_chars",
+    "op": "validate_invalid",
+    "input_kind": "crockford",
+    "input_str": "065WZßB8000G0080000000000000000000000000000000000000000000000000ß0",
+    "expected_error": "InvalidEncoding"
   }
 ]

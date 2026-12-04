@@ -3,7 +3,7 @@ name: tessera-id-impl
 description: This skill should be used when the user wants to "add a TesseraID feature", "port TesseraID across languages", "change the TesseraID wire format", "modify the HLC drift bound", "add a new variant byte", "update TesseraID encoders/decoders", "regenerate TesseraID benchmarks", "fix a TesseraID cross-language mismatch", "audit TesseraID invariants", or any request that touches generator semantics, encodings (Base64URL/Crockford), variant bytes, HLC behavior, or the 41-byte layout across the polyglot reference implementations under tessera-id/.
 version: 1.0.0
 created: 2026-05-19T13:18:49Z
-updated: 2026-06-10T00:00:00Z
+updated: 2026-12-04T00:00:00Z
 ---
 
 # tessera-id-impl — Working on the TesseraID reference implementations
@@ -25,7 +25,7 @@ Never resolve a cross-language disagreement by changing the spec to match the ou
 
 1. **41-byte layout**: `TS(6) || VAR(1) || CTR(2) || RAND(32)`, big-endian. Offsets are baked into `tessera_id.h` macros and asserted by every test suite.
 2. **Variants**: `0x01` = Standard, `0x02` = HLC. Any other byte → decode error.
-3. **Encodings**: Base64URL = 55 chars, no padding. Crockford Base32 = 66 chars, case-insensitive on decode, `I/L→1`, `O→0` confusables accepted, **top 2 bits of the 330-bit decoded value must be zero**.
+3. **Encodings**: Base64URL = 55 chars, no padding. Crockford Base32 = 66 chars, case-insensitive on decode (ASCII-only — reject non-ASCII before folding, TID-00024), `I/L→1`, `O→0` confusables accepted, **top 2 bits of the 330-bit decoded value must be zero**.
 4. **Locking**:
    - `StandardGenerator` — **not** internally locked. Per-thread or wrap externally.
    - `HLCGenerator` — **must** be internally locked. Atomic (l, c) RMW.

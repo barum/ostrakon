@@ -458,7 +458,7 @@ def main(argv: list[str]) -> int:
     if len(argv) != 2:
         print("usage: python_runner.py <vectors.json>", file=sys.stderr)
         return 2
-    with open(argv[1]) as f:
+    with open(argv[1], encoding="utf-8") as f:
         records = json.load(f)
 
     failures = 0
