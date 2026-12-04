@@ -2,6 +2,7 @@
 
 use sha3::digest::{ExtendableOutput, Update, XofReader};
 use sha3::{CShake256, CShake256Core, Shake256};
+use zeroize::Zeroizing;
 
 const RATE: usize = 136;
 
@@ -30,23 +31,39 @@ pub fn encode_string(s: &[u8]) -> Vec<u8> {
     out
 }
 
-fn bytepad(x: &[u8], w: usize) -> Vec<u8> {
-    let mut z = left_encode(w as u64);
-    z.extend_from_slice(x);
-    while !z.len().is_multiple_of(w) {
-        z.push(0);
-    }
+/// `bytepad(encode_string(key), RATE)` in one zeroize-on-drop buffer allocated at its final size,
+/// so no reallocation leaves an unwiped copy of the key on the heap (`mark-impl-7`).
+fn bytepad_key(key: &[u8]) -> Zeroizing<Vec<u8>> {
+    let w = left_encode(RATE as u64);
+    let k = left_encode(8 * key.len() as u64);
+    let total = (w.len() + k.len() + key.len()).div_ceil(RATE) * RATE;
+    let mut z = Zeroizing::new(Vec::with_capacity(total));
+    z.extend_from_slice(&w);
+    z.extend_from_slice(&k);
+    z.extend_from_slice(key);
+    z.resize(total, 0);
+    debug_assert_eq!(z.capacity(), total);
     z
 }
 
-/// KMAC256(K, X, L = 8*out_len, S).
-pub fn kmac256(key: &[u8], data: &[u8], out_len: usize, custom: &[u8]) -> Vec<u8> {
+/// KMAC256(K, X, L = 8*out.len(), S) written into `out`.
+///
+/// The key is copied only into a zeroize-on-drop buffer, and the sponge state is wiped on drop
+/// (`sha3` feature `zeroize`). Writing into a caller buffer lets derived keys go straight into a
+/// `Zeroizing` container with no intermediate heap copy.
+pub fn kmac256_into(key: &[u8], data: &[u8], custom: &[u8], out: &mut [u8]) {
     let mut h = CShake256::from_core(CShake256Core::new_with_function_name(b"KMAC", custom));
-    h.update(&bytepad(&encode_string(key), RATE));
+    h.update(&bytepad_key(key));
     h.update(data);
-    h.update(&right_encode(8 * out_len as u64));
+    h.update(&right_encode(8 * out.len() as u64));
+    h.finalize_xof().read(out);
+}
+
+/// KMAC256(K, X, L = 8*out_len, S). For tags and other non-secret outputs; derive keys with
+/// [`kmac256_into`].
+pub fn kmac256(key: &[u8], data: &[u8], out_len: usize, custom: &[u8]) -> Vec<u8> {
     let mut out = vec![0u8; out_len];
-    h.finalize_xof().read(&mut out);
+    kmac256_into(key, data, custom, &mut out);
     out
 }
 

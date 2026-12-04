@@ -191,6 +191,18 @@ Encodings: record → Base64URL (22 chars) or Crockford Base32 (26 chars; low 2 
 The check symbol is Crockford's mod-37 symbol (`0-9A-Z*~$=U` minus ILOU in the 32 data symbols) over
 `(PROFILE << n) | code`. Decode is case-insensitive with `I/L→1`, `O→0`; non-zero pad bits are rejected.
 
+Decoding grammar (every port, applied in this order; TMARK-00006, `mark-impl-6`):
+
+1. Any character outside ASCII → `BAD_TEXT`. No Unicode case mapping, whitespace or BOM handling.
+2. Remove leading and trailing SP, HT, LF and CR, and nothing else.
+3. Upper-case ASCII letters, then map `O → 0` and `I`, `L → 1`.
+4. Exactly three `-`-separated fields; a known profile name; exactly `ceil(n/5)` body symbols from
+   the 32 Crockford data symbols; exactly one check character. Anything else → `BAD_TEXT`.
+5. Non-zero pad bits → `NONCANONICAL`.
+6. A check character other than the expected mod-37 symbol → `BAD_CHECK`.
+
+Encoding rejects `code ≥ 2^n` with `CODE_RANGE`.
+
 ## 8. Threat model (summary; detail in RATIONALE §3)
 
 | Threat | Mitigation | Residual |
@@ -237,7 +249,8 @@ impl Mark {
     pub fn new(key: &AssetKey, p: Profile) -> Self;
     pub fn encode_index(&self, index: u64) -> Result<Code, MarkError>;
     pub fn decode_code(&self, code: Code) -> Result<u64, MarkError>;
-    pub fn binding(&self, code: Code, session: &OstrakonId) -> [u8; 32];
+    pub fn binding(&self, code: Code, session: &OstrakonId) -> Result<[u8; 32], MarkError>;
+    pub fn verify_binding(&self, code: Code, session: &OstrakonId, tag: &[u8; 32]) -> Result<bool, MarkError>; // constant time
     pub fn segment_variant(&self, code: Code, segment: u64) -> Variant;
     pub fn decode_observations(&self, obs: &[(u64, Variant)]) -> Result<Decoded, MarkError>;
 }

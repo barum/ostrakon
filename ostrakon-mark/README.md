@@ -45,3 +45,6 @@ TypeScript is conformance-only. OstrakonMark is not yet in CI or the conformance
 
 Reference implementations: correctness first. The TypeScript Keccak and the FF1 numeral
 arithmetic are not constant-time. Keys never leave the server; only codes are embedded.
+The Rust port compares the check and binding tags in constant time (`split_word`, `verify_check`,
+`verify_binding`) and wipes its key material on drop (TMARK-00006); the Python and TypeScript
+fixes are separate T4.5 changes.

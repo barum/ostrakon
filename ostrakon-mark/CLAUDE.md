@@ -69,20 +69,30 @@ outlier.
   `frozen wire label (pre-rename name kept on purpose)`. Do not "fix" them.
 - **Constant-time comparison of keyed tags.** OstrakonMark is the family's first keyed variant, so
   umbrella security invariant 2 applies in full. The check tag and the binding tag are
-  secret-correlated and MUST be compared in constant time. **Known gap (T4.5):** every port compares
-  the check tag with `==` / `===` (`split_word` / `splitWord`). No port has a `verify_binding` API,
-  so binding-tag comparison is left to the caller. New code MUST NOT add more variable-time tag
-  comparisons.
+  secret-correlated and MUST be compared in constant time. **Rust** does (TMARK-00006): `split_word`
+  and `verify_check` compare the check tag, and `verify_binding` the binding tag, with a
+  constant-time helper. **Known gap (T4.5, Python and TypeScript PRs):** those ports still compare
+  the check tag with `==` / `===` and have no `verify_binding`. New code MUST NOT add more
+  variable-time tag comparisons.
+- **Range checks (Rust, TMARK-00006).** Every Rust API that takes a code or channel word rejects
+  `code ≥ 2^n` / `word ≥ 2^L` with `CODE_RANGE` instead of truncating; `sequence()` uses checked
+  segment arithmetic (`INDEX_RANGE` past `2^64 − 1`); `false_match_probability` returns `None` when
+  `agreements > observations`; `from_text` follows the SPEC §7 decoding grammar.
+- **Zeroisation (Rust).** Key bytes held by `AssetKey` and `Mark`, KMAC256's heap copies of a key,
+  the Keccak sponge state (`sha3` feature `zeroize`) and the FF1 AES key schedule (`aes` feature
+  `zeroize`) are wiped on drop. Stack copies left by moves are not; do not claim more.
 - **Keys never leave the server.** Only codes are embedded. The binding tag is stored server-side
   and is never embedded.
 - **Error codes** are the 13 in SPEC §10. Errors MUST NOT reveal which check failed beyond those codes.
+  Rust's `MarkError` has 12: `BAD_PROFILE` (odd code width) cannot arise from its closed `Profile`
+  enum, so the dead variant was removed (TMARK-00006).
 
 ## Dependencies (umbrella security invariant 7)
 
 | Port | KMAC256 / cSHAKE / SHAKE | FF1 AES-256 | Other |
 |------|--------------------------|-------------|-------|
 | Python | re-vendored [python/keccak.py](python/keccak.py) today; moves to stdlib `hashlib` SHAKE/cSHAKE in T4.6 | not implemented (T4.6) | none |
-| Rust | RustCrypto `sha3` 0.10 (cSHAKE256; later releases removed cSHAKE) | RustCrypto `aes` 0.9 | `zeroize` 1 |
+| Rust | RustCrypto `sha3` 0.10 (cSHAKE256; later releases removed cSHAKE), feature `zeroize` | RustCrypto `aes` 0.9, feature `zeroize` | `zeroize` 1 |
 | TypeScript | own Keccak in [typescript/keccak.ts](typescript/keccak.ts) (no third-party dependency) | `node:crypto` `aes-256-ecb` | none at runtime |
 | Go (T4.10) | stdlib cSHAKE256 | stdlib `crypto/aes` | no new dependency |
 
@@ -115,7 +125,7 @@ Until then, run all three suites above for any change here.
 
 - [SPEC.md](SPEC.md), [RATIONALE.md](RATIONALE.md), [README.md](README.md)
 - [python/ostrakon_mark.py](python/ostrakon_mark.py), [python/gen_vectors.py](python/gen_vectors.py), [python/analysis.py](python/analysis.py)
-- [rust/src/](rust/src/) (`mark.rs`, `kmac.rs`, `ff1.rs`, `record.rs`, `profile.rs`, `error.rs`), [rust/tests/vectors.rs](rust/tests/vectors.rs)
+- [rust/src/](rust/src/) (`mark.rs`, `kmac.rs`, `ff1.rs`, `record.rs`, `profile.rs`, `error.rs`), [rust/tests/vectors.rs](rust/tests/vectors.rs), [rust/tests/hardening.rs](rust/tests/hardening.rs)
 - [typescript/ostrakon_mark.ts](typescript/ostrakon_mark.ts), [typescript/ff1.ts](typescript/ff1.ts), [typescript/keccak.ts](typescript/keccak.ts)
 - [conformance/vectors/](conformance/vectors/)
 - Skill: [../.claude/skills/ostrakon-mark-impl/SKILL.md](../.claude/skills/ostrakon-mark-impl/SKILL.md)

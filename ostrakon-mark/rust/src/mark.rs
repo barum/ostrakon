@@ -3,14 +3,14 @@
 use zeroize::Zeroizing;
 
 use crate::ff1::Ff1;
-use crate::kmac::{encode_string, kmac256, left_encode};
+use crate::kmac::{encode_string, kmac256, kmac256_into, left_encode};
 use crate::{MarkError, Profile};
 
 /// Minimum key length in bytes (SPEC §3).
 pub const MIN_KEY_LEN: usize = 32;
 /// Feistel rounds of the default KMAC PRP.
 pub const FEISTEL_ROUNDS: u64 = 12;
-const CUSTOM: &[u8] = b"TesseraMark v1";  // frozen wire label (pre-rename name kept on purpose)
+const CUSTOM: &[u8] = b"TesseraMark v1"; // frozen wire label (pre-rename name kept on purpose)
 
 /// Which keyed permutation maps index to code (SPEC §4.1). Not part of the wire record: a
 /// deployment stores it next to the asset key.
@@ -23,7 +23,12 @@ pub enum PrpMode {
     Ff1,
 }
 
-/// 32-byte per-asset key, zeroized on drop.
+/// 32-byte per-asset key. The bytes held by this value are wiped on drop.
+///
+/// Scope of the wipe (`mark-impl-7`): `AssetKey`, the [`Mark`] subkeys, the heap copies KMAC256
+/// makes of a key, the Keccak sponge state and the FF1 AES-256 key schedule are all zeroized on
+/// drop. Rust cannot wipe copies left on the stack by moves, nor the caller's own copy of the
+/// `[u8; 32]` passed to [`AssetKey::from_bytes`].
 #[derive(Clone)]
 pub struct AssetKey(Zeroizing<[u8; 32]>);
 
@@ -52,14 +57,29 @@ impl AssetKey {
         ctx.extend(encode_string(asset_id));
         ctx.extend(encode_string(asset_hash));
         let custom = [CUSTOM, b" asset key"].concat();
-        Ok(Self::from_bytes(to32(&kmac256(master, &ctx, 32, &custom))))
+        Ok(Self(derive32(master, &ctx, &custom)))
     }
 }
 
-fn to32(v: &[u8]) -> [u8; 32] {
-    let mut out = [0u8; 32];
-    out.copy_from_slice(&v[..32]);
+/// 256-bit KMAC256 output written straight into a zeroize-on-drop buffer.
+fn derive32(key: &[u8], data: &[u8], custom: &[u8]) -> Zeroizing<[u8; 32]> {
+    let mut out = Zeroizing::new([0u8; 32]);
+    kmac256_into(key, data, custom, &mut out[..]);
     out
+}
+
+/// Constant-time equality of two byte strings (umbrella security invariant 2). The lengths are
+/// public; the contents are compared without an early exit and the result passes through
+/// `black_box` so the optimiser cannot reintroduce one.
+fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let diff = a
+        .iter()
+        .zip(b)
+        .fold(0u8, |acc, (x, y)| acc | core::hint::black_box(x ^ y));
+    core::hint::black_box(diff) == 0
 }
 
 /// Result of a successful direct decode.
@@ -95,7 +115,7 @@ impl Mark {
             let mut x = label.to_vec();
             x.push(profile.id());
             let custom = [CUSTOM, b" subkey"].concat();
-            Zeroizing::new(to32(&kmac256(key.as_bytes(), &x, 32, &custom)))
+            derive32(key.as_bytes(), &x, &custom)
         };
         let ff1 = match mode {
             PrpMode::Kmac => None,
@@ -186,8 +206,16 @@ impl Mark {
         code.to_be_bytes()[8 - self.profile.code_bytes()..].to_vec()
     }
 
-    /// Keyed check tag (`c` bits).
-    pub fn check(&self, code: u64) -> u64 {
+    /// `Err(CODE_RANGE)` unless `code < 2^n` (`mark-impl-4`: no silent truncation).
+    fn range(&self, code: u64) -> Result<u64, MarkError> {
+        if code > self.profile.max_code() {
+            return Err(MarkError::CodeRange);
+        }
+        Ok(code)
+    }
+
+    /// Check tag of an in-range code.
+    fn check_tag(&self, code: u64) -> u64 {
         let c = self.profile.check_bits();
         let tag = kmac256(
             &self.k_chk[..],
@@ -199,23 +227,70 @@ impl Mark {
         v >> ((8 - c % 8) % 8)
     }
 
-    /// Channel word `code || check` (`L` bits).
-    pub fn channel_word(&self, code: u64) -> u128 {
-        ((code as u128) << self.profile.check_bits()) | self.check(code) as u128
+    /// Channel word of an in-range code.
+    fn word(&self, code: u64) -> u128 {
+        ((code as u128) << self.profile.check_bits()) | self.check_tag(code) as u128
     }
 
-    /// Splits a channel word into `(code, check_ok)`.
-    pub fn split_word(&self, word: u128) -> (u64, bool) {
+    /// A/B variant of `segment` for the channel word `word`.
+    fn variant_of(&self, word: u128, segment: u64) -> u8 {
+        let l = self.profile.channel_bits() as u64;
+        let pos = segment % l;
+        let bit = ((word >> (l - 1 - pos)) & 1) as u8;
+        bit ^ self.whiten(segment)
+    }
+
+    /// Keyed check tag (`c` bits). `CODE_RANGE` if `code >= 2^n`.
+    pub fn check(&self, code: u64) -> Result<u64, MarkError> {
+        Ok(self.check_tag(self.range(code)?))
+    }
+
+    /// Constant-time verification of a received check tag. `CODE_RANGE` if `code >= 2^n`; a tag
+    /// wider than `c` bits never verifies.
+    pub fn verify_check(&self, code: u64, tag: u64) -> Result<bool, MarkError> {
+        let expected = self.check(code)?;
+        Ok(ct_eq(&expected.to_be_bytes(), &tag.to_be_bytes()))
+    }
+
+    /// Channel word `code || check` (`L` bits). `CODE_RANGE` if `code >= 2^n`.
+    pub fn channel_word(&self, code: u64) -> Result<u128, MarkError> {
+        Ok(self.word(self.range(code)?))
+    }
+
+    /// Splits a channel word into `(code, check_ok)`; the check tag is compared in constant time.
+    /// `CODE_RANGE` if `word >= 2^L`.
+    pub fn split_word(&self, word: u128) -> Result<(u64, bool), MarkError> {
         let c = self.profile.check_bits();
+        if word >> self.profile.channel_bits() != 0 {
+            return Err(MarkError::CodeRange);
+        }
         let code = (word >> c) as u64;
-        (code, (word & ((1u128 << c) - 1)) as u64 == self.check(code))
+        let tag = (word & ((1u128 << c) - 1)) as u64;
+        Ok((
+            code,
+            ct_eq(&self.check_tag(code).to_be_bytes(), &tag.to_be_bytes()),
+        ))
     }
 
     /// 32-byte binding tag of a code to the full session OstrakonID (server-side evidence).
-    pub fn binding(&self, code: u64, session_id: &[u8]) -> [u8; 32] {
-        let mut x = self.code_be(code);
+    /// `CODE_RANGE` if `code >= 2^n`.
+    pub fn binding(&self, code: u64, session_id: &[u8]) -> Result<[u8; 32], MarkError> {
+        let mut x = self.code_be(self.range(code)?);
         x.extend(encode_string(session_id));
-        to32(&kmac256(&self.k_bnd[..], &x, 32, b"bind"))
+        let mut out = [0u8; 32];
+        kmac256_into(&self.k_bnd[..], &x, b"bind", &mut out);
+        Ok(out)
+    }
+
+    /// Recomputes the binding tag of `code` to `session_id` and compares it with the stored `tag`
+    /// in constant time (SPEC §4.3, §5.1 step 4). `CODE_RANGE` if `code >= 2^n`.
+    pub fn verify_binding(
+        &self,
+        code: u64,
+        session_id: &[u8],
+        tag: &[u8; 32],
+    ) -> Result<bool, MarkError> {
+        Ok(ct_eq(&self.binding(code, session_id)?, tag))
     }
 
     /// Keyed whitening bit of segment `s`.
@@ -224,18 +299,21 @@ impl Mark {
     }
 
     /// A/B variant (0 = A, 1 = B) of `segment` for the session holding `code`.
-    pub fn segment_variant(&self, code: u64, segment: u64) -> u8 {
-        let l = self.profile.channel_bits() as u64;
-        let pos = segment % l;
-        let bit = ((self.channel_word(code) >> (l - 1 - pos)) & 1) as u8;
-        bit ^ self.whiten(segment)
+    /// `CODE_RANGE` if `code >= 2^n`.
+    pub fn segment_variant(&self, code: u64, segment: u64) -> Result<u8, MarkError> {
+        Ok(self.variant_of(self.channel_word(code)?, segment))
     }
 
-    /// Variants for segments `start..start+count`.
-    pub fn sequence(&self, code: u64, start: u64, count: u64) -> Vec<u8> {
-        (start..start + count)
-            .map(|s| self.segment_variant(code, s))
-            .collect()
+    /// Variants for segments `start..start+count`. `CODE_RANGE` if `code >= 2^n`;
+    /// `INDEX_RANGE` if the last segment `start + count - 1` exceeds `2^64 - 1` (checked
+    /// arithmetic, `mark-impl-5`). `count = 0` yields an empty vector.
+    pub fn sequence(&self, code: u64, start: u64, count: u64) -> Result<Vec<u8>, MarkError> {
+        let word = self.channel_word(code)?;
+        if count == 0 {
+            return Ok(Vec::new());
+        }
+        let last = start.checked_add(count - 1).ok_or(MarkError::IndexRange)?;
+        Ok((start..=last).map(|s| self.variant_of(word, s)).collect())
     }
 
     /// Direct decode from `(segment, variant)` observations (SPEC §5.1).
@@ -266,7 +344,7 @@ impl Mark {
                     w |= 1u128 << (l - 1 - pos);
                 }
             }
-            let (code, ok) = self.split_word(w);
+            let (code, ok) = self.split_word(w)?;
             if ok {
                 hits.push(code);
             }
@@ -276,9 +354,10 @@ impl Mark {
             [] => return Err(MarkError::CheckFailed),
             _ => return Err(MarkError::Ambiguous),
         };
+        let cw = self.word(code);
         let agree = obs
             .iter()
-            .filter(|(s, v)| self.segment_variant(code, *s) == *v)
+            .filter(|(s, v)| self.variant_of(cw, *s) == *v)
             .count();
         Ok(Decoded {
             code,
@@ -289,19 +368,22 @@ impl Mark {
     }
 
     /// Maximum-likelihood mode: `(agreements, code)` per candidate, best first (SPEC §5.2).
-    pub fn score_candidates(&self, obs: &[(u64, u8)], codes: &[u64]) -> Vec<(usize, u64)> {
-        let mut out: Vec<(usize, u64)> = codes
-            .iter()
-            .map(|&c| {
-                (
-                    obs.iter()
-                        .filter(|(s, v)| self.segment_variant(c, *s) == *v)
-                        .count(),
-                    c,
-                )
-            })
-            .collect();
+    /// `CODE_RANGE` if any candidate is `>= 2^n`.
+    pub fn score_candidates(
+        &self,
+        obs: &[(u64, u8)],
+        codes: &[u64],
+    ) -> Result<Vec<(usize, u64)>, MarkError> {
+        let mut out = Vec::with_capacity(codes.len());
+        for &c in codes {
+            let w = self.channel_word(c)?;
+            let n = obs
+                .iter()
+                .filter(|(s, v)| self.variant_of(w, *s) == *v)
+                .count();
+            out.push((n, c));
+        }
         out.sort_by(|a, b| b.cmp(a));
-        out
+        Ok(out)
     }
 }

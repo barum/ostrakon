@@ -1,7 +1,7 @@
 //! Conformance: checks the Rust implementation against ostrakon-mark/conformance/vectors.
 
-use serde_json::Value;
 use ostrakon_mark::*;
+use serde_json::Value;
 
 fn load(name: &str) -> Value {
     let p = format!(
@@ -46,9 +46,13 @@ fn allocate_vectors() {
         let name = v["name"].as_str().unwrap();
         assert_eq!(code, e["code"].as_u64().unwrap(), "{name}");
         assert_eq!(m.decode_code(code).unwrap(), idx, "{name}");
-        assert_eq!(m.check(code), e["check"].as_u64().unwrap(), "{name}");
+        assert_eq!(
+            m.check(code).unwrap(),
+            e["check"].as_u64().unwrap(),
+            "{name}"
+        );
         let word: u128 = e["channel_word"].to_string().parse().unwrap();
-        assert_eq!(m.channel_word(code), word, "{name}");
+        assert_eq!(m.channel_word(code).unwrap(), word, "{name}");
         assert_eq!(
             to_text(p, code).unwrap(),
             e["text"].as_str().unwrap(),
@@ -59,7 +63,7 @@ fn allocate_vectors() {
         assert_eq!(rec.to_bytes().to_vec(), h(&e["record_hex"]), "{name}");
         assert_eq!(Record::from_bytes(&rec.to_bytes()).unwrap().code(), code);
         assert_eq!(
-            m.binding(code, &h(&v["session_id_hex"])).to_vec(),
+            m.binding(code, &h(&v["session_id_hex"])).unwrap().to_vec(),
             h(&e["binding_hex"]),
             "{name}"
         );
@@ -69,7 +73,7 @@ fn allocate_vectors() {
             .iter()
             .map(|x| x.as_u64().unwrap() as u8)
             .collect();
-        assert_eq!(m.sequence(code, 0, 16), segs, "{name}");
+        assert_eq!(m.sequence(code, 0, 16).unwrap(), segs, "{name}");
     }
 }
 
@@ -115,7 +119,9 @@ fn decode_observations_with_noise_and_erasures() {
     let (k, _) = key();
     let m = Mark::new(&k, Profile::Tm32);
     let code = m.encode_index(4242).unwrap();
-    let mut obs: Vec<(u64, u8)> = (0..144).map(|s| (s, m.segment_variant(code, s))).collect();
+    let mut obs: Vec<(u64, u8)> = (0..144)
+        .map(|s| (s, m.segment_variant(code, s).unwrap()))
+        .collect();
     obs[5].1 ^= 1; // one flipped bit, outvoted by the other two cycles
     let d = m.decode_observations(&obs).unwrap();
     assert_eq!((d.code, d.index, d.erasures), (code, 4242, 0));
@@ -130,7 +136,9 @@ fn decode_observations_with_noise_and_erasures() {
     assert_eq!(m.decode_observations(&few), Err(MarkError::TooManyErasures));
     let other = Mark::new(&AssetKey::from_bytes([9; 32]), Profile::Tm32);
     assert!(other.decode_observations(&obs).is_err());
-    let ranked = m.score_candidates(&obs, &[m.encode_index(1).unwrap(), code]);
+    let ranked = m
+        .score_candidates(&obs, &[m.encode_index(1).unwrap(), code])
+        .unwrap();
     assert_eq!(ranked[0], (143, code));
 }
 
@@ -145,8 +153,8 @@ fn text_errors_and_probability() {
     bad.push(last);
     assert_eq!(from_text(&bad), Err(MarkError::BadCheck));
     assert_eq!(from_text(&t.to_lowercase()).unwrap(), (Profile::Tm32, 7));
-    assert!(false_match_probability(1_000_000, 200, 190) < 1e-9);
-    assert!(false_match_probability(1_000_000, 48, 30) > 1e-9);
-    assert_eq!(false_match_probability(1, 10, 0), 1.0);
+    assert!(false_match_probability(1_000_000, 200, 190).unwrap() < 1e-9);
+    assert!(false_match_probability(1_000_000, 48, 30).unwrap() > 1e-9);
+    assert_eq!(false_match_probability(1, 10, 0), Some(1.0));
     assert!(AssetKey::derive(&[0; 31], b"t", b"a", b"").is_err());
 }
