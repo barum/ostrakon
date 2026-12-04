@@ -89,6 +89,12 @@ pub enum Error {
     DecryptFailed,
     BadKey(&'static str),
     Internal(&'static str),
+    /// The caller-supplied [`Decapsulator`] failed (TSEAL-00059): it returned
+    /// an error or a shared secret that is not 32 bytes. A custody failure
+    /// (KMS/HSM unreachable, access denied, PQ-TLS channel refused), distinct
+    /// from `DecryptFailed` and `BadKey`; may be retried. Carries the
+    /// custodian's error.
+    CustodyFailed(Box<dyn std::error::Error + Send + Sync>),
 }
 
 impl std::fmt::Display for Error {
@@ -100,6 +106,7 @@ impl std::fmt::Display for Error {
             Error::DecryptFailed     => write!(f, "ostrakon_seal: envelope failed authentication"),
             Error::BadKey(s)         => write!(f, "ostrakon_seal: bad key: {}", s),
             Error::Internal(s)       => write!(f, "ostrakon_seal: internal: {}", s),
+            Error::CustodyFailed(e)  => write!(f, "ostrakon_seal: decapsulator custody failure: {}", e),
         }
     }
 }
@@ -626,6 +633,32 @@ pub fn decrypt(env: &[u8], priv_key: &PrivateKey, expected_ad: &[u8]) -> Result<
     let need = HEADER_BYTES + h.kem_ct_len as usize + h.ad_len as usize
         + AEAD_NONCE_BYTES + AEAD_TAG_BYTES + COMMIT_BYTES;
     if env.len() < need { return Err(Error::InvalidLength("truncated")); }
+
+    // Suite-aware KEM Decaps. For non-hybrid suites the FO transform implicit-
+    // rejects bad ML-KEM ct by producing a pseudorandom ss; the AEAD verify
+    // catches it. For hybrid 0x06, ml-kem half goes through the same FO path
+    // and the X25519 half can produce any 32-byte secret (small-subgroup /
+    // identity points yield zero — still authenticated by the combiner under
+    // SHAKE-256).
+    if priv_key.suite != h.suite {
+        return Err(Error::BadKey("private key suite mismatch"));
+    }
+    open_envelope(env, &h, |kem_ct| match suite_decaps(h.suite, priv_key, kem_ct) {
+        Err(Error::InvalidLength(_)) => Err(Error::DecryptFailed),
+        r => r,
+    }, expected_ad)
+}
+
+/// Shared body of [`decrypt`] and [`decrypt_with`], after header parsing and
+/// the suite/key check. `decaps` returns the 32-byte session secret or an
+/// error that is returned unchanged.
+fn open_envelope<F>(env: &[u8], h: &DecodedHeader, decaps: F, expected_ad: &[u8]) -> Result<Vec<u8>, Error>
+where
+    F: FnOnce(&[u8]) -> Result<Vec<u8>, Error>,
+{
+    let need = HEADER_BYTES + h.kem_ct_len as usize + h.ad_len as usize
+        + AEAD_NONCE_BYTES + AEAD_TAG_BYTES + COMMIT_BYTES;
+    if env.len() < need { return Err(Error::InvalidLength("truncated")); }
     let aead_ct_len = env.len() - need;
 
     let header_bytes = &env[..HEADER_BYTES];
@@ -637,20 +670,7 @@ pub fn decrypt(env: &[u8], priv_key: &PrivateKey, expected_ad: &[u8]) -> Result<
     let aead_tag = &env[p..p + AEAD_TAG_BYTES]; p += AEAD_TAG_BYTES;
     let commit_wire = &env[p..p + COMMIT_BYTES];
 
-    // Suite-aware KEM Decaps. For non-hybrid suites the FO transform implicit-
-    // rejects bad ML-KEM ct by producing a pseudorandom ss; the AEAD verify
-    // catches it. For hybrid 0x06, ml-kem half goes through the same FO path
-    // and the X25519 half can produce any 32-byte secret (small-subgroup /
-    // identity points yield zero — still authenticated by the combiner under
-    // SHAKE-256).
-    if priv_key.suite != h.suite {
-        return Err(Error::BadKey("private key suite mismatch"));
-    }
-    let ss_session = match suite_decaps(h.suite, priv_key, kem_ct) {
-        Ok(v) => v,
-        Err(Error::InvalidLength(_)) => return Err(Error::DecryptFailed),
-        Err(e) => return Err(e),
-    };
+    let ss_session = decaps(kem_ct)?;
 
     let sk = derive_session_keys(header_bytes, &ss_session)?;
 
@@ -682,6 +702,54 @@ pub fn decrypt(env: &[u8], priv_key: &PrivateKey, expected_ad: &[u8]) -> Result<
     }
     let _ = derive_synthetic_keys(header_bytes);
     Err(Error::DecryptFailed)
+}
+
+/// A decapsulation oracle for [`decrypt_with`] (TSEAL-00059, whitepaper §11):
+/// the one custody contract — KEM ciphertext in, 32-byte shared secret out.
+/// Implement it over a KMS, an HSM or any ML-KEM-1024 key that runs FIPS 203
+/// Decaps with implicit rejection. Closures
+/// `Fn(&[u8]) -> Result<Vec<u8>, Box<dyn Error + Send + Sync>>` implement it.
+pub trait Decapsulator {
+    /// Decapsulate a 1568-byte ML-KEM-1024 ciphertext; return the 32-byte
+    /// shared secret, or an error for a custody failure.
+    fn decapsulate(&self, kem_ct: &[u8]) -> Result<Vec<u8>, Box<dyn std::error::Error + Send + Sync>>;
+}
+
+impl<F> Decapsulator for F
+where
+    F: Fn(&[u8]) -> Result<Vec<u8>, Box<dyn std::error::Error + Send + Sync>>,
+{
+    fn decapsulate(&self, kem_ct: &[u8]) -> Result<Vec<u8>, Box<dyn std::error::Error + Send + Sync>> {
+        self(kem_ct)
+    }
+}
+
+/// Decrypt with a [`Decapsulator`] instead of a private key (TSEAL-00059).
+///
+/// `suite` is the suite of the custodian's key: 0x01 or 0x02. Hybrid 0x06
+/// (whose X25519 half would also need custody) and an envelope whose header
+/// suite differs return `BadKey`; an unallocated suite `UnknownSuite`.
+/// Errors are exactly [`decrypt`]'s plus `CustodyFailed` when the
+/// decapsulator fails or returns anything but 32 bytes. Structural checks run
+/// first, so a malformed envelope never reaches the custodian.
+pub fn decrypt_with<D: Decapsulator + ?Sized>(env: &[u8], dk: &D, suite: u8, expected_ad: &[u8]) -> Result<Vec<u8>, Error> {
+    check_suite(suite)?;
+    if is_hybrid(suite) {
+        return Err(Error::BadKey("decrypt_with supports suites 0x01/0x02 only"));
+    }
+    let h = peek_header(env)?;
+    if h.suite != suite {
+        return Err(Error::BadKey("decapsulator suite mismatch"));
+    }
+    open_envelope(env, &h, |kem_ct| {
+        let ss = dk.decapsulate(kem_ct).map_err(Error::CustodyFailed)?;
+        if ss.len() != MLKEM1024_SS_BYTES {
+            return Err(Error::CustodyFailed(
+                "decapsulator returned a shared secret that is not 32 bytes".into(),
+            ));
+        }
+        Ok(ss)
+    }, expected_ad)
 }
 
 // ---------------------------------------------------------------------------

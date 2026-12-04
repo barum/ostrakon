@@ -36,7 +36,7 @@ re-wrap on receipt (remediation plan item V2.8); that bounds exposure to one epo
 | **Rotate recipient keys** on a schedule (e.g. per quarter or per dataset) | A compromised key exposes only envelopes sealed during its lifetime | Senders must fetch the current public key; key distribution is outside the spec |
 | **Destroy retired private keys** after re-encrypting what must stay readable | Old harvested envelopes become undecryptable to anyone who later steals key storage | Re-encryption work; irreversible loss if done wrongly |
 | **Re-encrypt on receipt** under a short-lived key or a symmetric key held in a KMS/HSM | Shrinks the window in which the static key matters | An extra hop; the KMS becomes the trust anchor |
-| **Keep private keys off general-purpose disks** (HSM, KMS, hardware token) | Makes condition 2 harder to break | Custody tooling is not part of v1 (see remediation plan Phase 6) |
+| **Keep private keys off general-purpose disks** (HSM, KMS, hardware token) | Makes condition 2 harder to break | Use the decapsulator interface (TSEAL-00059, [kms-decapsulator.md](kms-decapsulator.md)); a remote custodian caps harvest resistance at its TLS channel, so it must negotiate a post-quantum group |
 | **Use hybrid suite `0x06`** where a Module-LWE break is in your threat model | Condition 1 needs only one of two assumptions | 32 bytes more KEM ciphertext; one more X25519 operation per envelope |
 
 None of these levers changes the wire format, and none gives forward secrecy in the protocol sense.

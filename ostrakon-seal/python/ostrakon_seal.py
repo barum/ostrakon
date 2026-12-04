@@ -260,6 +260,27 @@ class DecryptionError(OstrakonSealError):
     """
 
 
+class CustodyError(OstrakonSealError):
+    """
+    The caller-supplied decapsulator failed (TSEAL-00059, whitepaper §11).
+
+    Raised only by ``decrypt_with_decapsulator()`` when the decapsulation
+    oracle — a KMS, HSM or other key custodian holding the ML-KEM-1024 key —
+    raises, or returns something other than a 32-byte shared secret. It is a
+    *custody* failure (transport down, access denied, PQ-TLS channel refused,
+    key disabled), distinct from both ``DecryptionError`` and ``BadKey``:
+
+      - It is not auth-class. FIPS 203 decapsulation of a ciphertext of the
+        right length never fails (implicit rejection), and the header pins
+        that length before the decapsulator is called, so a conforming
+        custodian's failure cannot depend on the secret key. Callers may
+        retry it; they must never retry a ``DecryptionError``.
+      - It is not ``BadKey``: the suite/key configuration was consistent.
+
+    The original exception is chained as ``__cause__`` for diagnostics.
+    """
+
+
 # ---------------------------------------------------------------------------
 # Key wrappers (opaque)
 # ---------------------------------------------------------------------------
@@ -964,7 +985,18 @@ def decrypt(
             f"private key suite 0x{recipient_priv.suite:02x} "
             f"!= envelope header suite 0x{h.suite:02x}"
         )
+    return _open(
+        envelope, h, lambda kem_ct: _decaps(h.suite, recipient_priv, kem_ct), expected_ad
+    )
 
+
+def _open(envelope: bytes, h: DecodedHeader, decaps, expected_ad: bytes) -> bytes:
+    """Steps 2-9 of decrypt, shared by decrypt() and decrypt_with_decapsulator().
+
+    ``decaps(kem_ct) -> ss_session`` may raise CustodyError, which propagates
+    unchanged; any other exception takes the synthetic-key path and ends in
+    DecryptionError.
+    """
     # 2. Verify total length matches what the header declares.
     expected_len = (
         HEADER_BYTES
@@ -1005,7 +1037,9 @@ def decrypt(
     # also yields a wrong session key. The subsequent AEAD/commit verify
     # catches both cases in constant time.
     try:
-        ss_session = _decaps(h.suite, recipient_priv, kem_ct)
+        ss_session = decaps(kem_ct)
+    except CustodyError:
+        raise
     except Exception:
         # Run synthetic schedule + synthetic AEAD verify to keep timing flat,
         # then raise the generic decrypt error.
@@ -1056,6 +1090,72 @@ def decrypt(
     if not (nonce_ok and ad_ok and commit_ok and aead_ok):
         raise DecryptionError("envelope failed authentication")
     return plaintext
+
+
+_DECAPSULATOR_SUITES = (SUITE_MLKEM1024_AESGCM, SUITE_MLKEM1024_CHACHA)
+
+
+def decrypt_with_decapsulator(
+    envelope: bytes,
+    decapsulate,
+    suite: int,
+    *,
+    expected_ad: bytes,
+) -> bytes:
+    """
+    Decrypt with a decapsulation oracle instead of a private key (TSEAL-00059).
+
+    ``decapsulate`` is any callable ``kem_ct: bytes -> shared_secret: bytes``
+    that runs FIPS 203 ML-KEM-1024 Decaps (with implicit rejection) under the
+    recipient's key — a KMS, an HSM, or ``cryptography``'s
+    ``MLKEM1024PrivateKey.decapsulate``. It receives the 1568-byte KEM
+    ciphertext and must return the 32-byte shared secret. This is the one
+    custody contract of whitepaper §11: KEM ciphertext in, 32-byte secret out;
+    the private key never enters this process.
+
+    ``suite`` is the suite of the custodian's key (0x01 or 0x02). The hybrid
+    suite 0x06 is not supported here (its X25519 half would also need
+    custody) and raises BadKey, as does an envelope whose header suite
+    differs from ``suite``.
+
+    Errors are exactly decrypt()'s (UnknownVariant, UnknownSuite,
+    InvalidLength, BadKey, DecryptionError), plus CustodyError when the
+    decapsulator raises or returns anything but 32 bytes. Structural checks
+    run first, so a malformed envelope never reaches the custodian.
+    Authentication failures go through the same uniform, constant-time path
+    as decrypt().
+    """
+    if suite not in _ALLOWED_SUITES:
+        raise UnknownSuite(f"suite 0x{suite:02x} is not allocated")
+    if suite not in _DECAPSULATOR_SUITES:
+        raise BadKey(
+            f"decrypt_with_decapsulator supports suites 0x01/0x02 only "
+            f"(got 0x{suite:02x})"
+        )
+    if not callable(decapsulate):
+        raise BadKey("decapsulate must be a callable kem_ct -> shared_secret")
+    if not isinstance(envelope, (bytes, bytearray)):
+        raise InvalidLength("envelope must be bytes-like")
+    envelope = bytes(envelope)
+    h = peek_header(envelope)
+    if h.suite != suite:
+        raise BadKey(
+            f"decapsulator suite 0x{suite:02x} "
+            f"!= envelope header suite 0x{h.suite:02x}"
+        )
+
+    def _custody_decaps(kem_ct: bytes) -> bytes:
+        try:
+            ss = decapsulate(bytes(kem_ct))
+        except Exception as e:
+            raise CustodyError("decapsulator failed") from e
+        if not isinstance(ss, (bytes, bytearray)) or len(ss) != MLKEM1024_SS_BYTES:
+            raise CustodyError(
+                f"decapsulator must return {MLKEM1024_SS_BYTES} bytes"
+            )
+        return bytes(ss)
+
+    return _open(envelope, h, _custody_decaps, expected_ad)
 
 
 # ---------------------------------------------------------------------------

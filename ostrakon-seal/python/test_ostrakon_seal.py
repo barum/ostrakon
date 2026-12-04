@@ -783,3 +783,148 @@ class TestKeyId:
             pub = ostrakon_seal.PublicKey(
                 bytes.fromhex(rec["public_key_hex"]), suite=rec["suite"])
             assert ostrakon_seal.key_id(pub).hex() == rec["expected_key_id_hex"], rec["name"]
+
+
+# ---------------------------------------------------------------------------
+# TSEAL-00059: decapsulator interface (remediation T6.5).
+# ---------------------------------------------------------------------------
+
+from cryptography.hazmat.primitives.asymmetric.mlkem import (  # noqa: E402
+    MLKEM1024PrivateKey as _ExternalMLKEM,
+)
+
+_ERROR_KIND = {
+    "DECRYPT_FAILED": DecryptionError,
+    "INVALID_LEN": InvalidLength,
+    "UNKNOWN_VARIANT": UnknownVariant,
+    "UNKNOWN_SUITE": UnknownSuite,
+    "BAD_KEY": BadKey,
+}
+
+
+def _decaps_only(seed_hex: str):
+    """A decapsulate-only shim: an ML-KEM-1024 key object outside
+    ostrakon_seal, reachable only through `kem_ct -> shared_secret`."""
+    key = _ExternalMLKEM.from_seed_bytes(bytes.fromhex(seed_hex)[:64])
+    calls = []
+
+    def decapsulate(kem_ct: bytes) -> bytes:
+        calls.append(len(kem_ct))
+        return key.decapsulate(kem_ct)
+
+    return decapsulate, calls
+
+
+def _never_called(kem_ct: bytes) -> bytes:
+    raise AssertionError("decapsulator reached on a keyless record")
+
+
+def _frozen_decrypt_records():
+    for name in sorted(os.listdir(_VECTORS)):
+        with open(os.path.join(_VECTORS, name)) as f:
+            records = json.load(f)
+        for rec in records:
+            if rec["op"] in ("decrypt", "decrypt_should_fail"):
+                yield name, rec
+
+
+class TestDecapsulator:
+    def test_every_frozen_decrypt_vector_through_decapsulator(self):
+        """CI shim: every frozen decrypt / decrypt_should_fail record runs
+        through decrypt_with_decapsulator with a decapsulate-only key and
+        gets the recorded outcome; hybrid 0x06 records are refused as
+        BadKey (the interface covers suites 0x01/0x02 only)."""
+        n = 0
+        for fname, rec in _frozen_decrypt_records():
+            suite = rec.get("suite", SUITE_MLKEM1024_AESGCM)
+            env = bytes.fromhex(rec["envelope_hex"])
+            ad = bytes.fromhex(rec.get("expected_ad_hex", ""))
+            if "private_key_seed_hex" in rec:
+                decaps, calls = _decaps_only(rec["private_key_seed_hex"])
+            else:
+                decaps, calls = _never_called, []
+            label = f"{fname}:{rec['name']}"
+            if suite == ostrakon_seal.SUITE_HYBRID_X25519_MLKEM1024_AESGCM:
+                with pytest.raises(BadKey):
+                    ostrakon_seal.decrypt_with_decapsulator(
+                        env, decaps, suite, expected_ad=ad)
+                assert calls == [], label
+            elif rec["op"] == "decrypt":
+                pt = ostrakon_seal.decrypt_with_decapsulator(
+                    env, decaps, suite, expected_ad=ad)
+                assert pt == bytes.fromhex(rec["expected_plaintext_hex"]), label
+                assert calls == [MLKEM1024_CT_BYTES], label
+            else:
+                kind = _ERROR_KIND[rec.get("error_kind", "DECRYPT_FAILED")]
+                with pytest.raises(OstrakonSealError) as ei:
+                    ostrakon_seal.decrypt_with_decapsulator(
+                        env, decaps, suite, expected_ad=ad)
+                assert type(ei.value) is kind, label
+                if kind is not DecryptionError:
+                    # Structural rejects never reach the custodian.
+                    assert calls == [], label
+            n += 1
+        # Every decrypt-class record in the frozen seal vectors.
+        assert n >= 39  # frozen decrypt-class records at TSEAL-00059 (append-only)
+
+    @pytest.mark.parametrize("suite", [SUITE_MLKEM1024_AESGCM, SUITE_MLKEM1024_CHACHA])
+    def test_roundtrip(self, suite, ostrakon_id_like_ad):
+        priv, pub = ostrakon_seal.generate_keypair(suite=suite)
+        env = ostrakon_seal.encrypt(
+            b"custody", pub, suite=suite, associated_data=ostrakon_id_like_ad)
+        decaps, _ = _decaps_only(priv.to_bytes().hex())
+        assert ostrakon_seal.decrypt_with_decapsulator(
+            env, decaps, suite, expected_ad=ostrakon_id_like_ad) == b"custody"
+        with pytest.raises(DecryptionError):
+            ostrakon_seal.decrypt_with_decapsulator(
+                env, decaps, suite, expected_ad=b"other")
+
+    def test_custody_failure_is_its_own_class(self, keypair):
+        _, pub = keypair
+        env = ostrakon_seal.encrypt(b"x", pub)
+
+        def down(kem_ct):
+            raise ConnectionError("kms unreachable")
+
+        with pytest.raises(ostrakon_seal.CustodyError) as ei:
+            ostrakon_seal.decrypt_with_decapsulator(
+                env, down, SUITE_MLKEM1024_AESGCM, expected_ad=b"")
+        assert isinstance(ei.value.__cause__, ConnectionError)
+        assert not isinstance(ei.value, (DecryptionError, BadKey))
+        assert issubclass(ostrakon_seal.CustodyError, OstrakonSealError)
+
+    @pytest.mark.parametrize("bad", [b"", b"\x00" * 31, b"\x00" * 33, None, "x" * 32])
+    def test_wrong_shared_secret_shape_is_custody_error(self, keypair, bad):
+        _, pub = keypair
+        env = ostrakon_seal.encrypt(b"x", pub)
+        with pytest.raises(ostrakon_seal.CustodyError):
+            ostrakon_seal.decrypt_with_decapsulator(
+                env, lambda ct: bad, SUITE_MLKEM1024_AESGCM, expected_ad=b"")
+
+    def test_wrong_key_is_decryption_error(self, keypair):
+        _, pub = keypair
+        other, _ = ostrakon_seal.generate_keypair()
+        env = ostrakon_seal.encrypt(b"x", pub)
+        decaps, _ = _decaps_only(other.to_bytes().hex())
+        with pytest.raises(DecryptionError):
+            ostrakon_seal.decrypt_with_decapsulator(
+                env, decaps, SUITE_MLKEM1024_AESGCM, expected_ad=b"")
+
+    def test_suite_mismatch_and_hybrid_are_badkey(self, keypair):
+        priv, pub = keypair
+        env = ostrakon_seal.encrypt(b"x", pub)
+        decaps, calls = _decaps_only(priv.to_bytes().hex())
+        with pytest.raises(BadKey):
+            ostrakon_seal.decrypt_with_decapsulator(
+                env, decaps, SUITE_MLKEM1024_CHACHA, expected_ad=b"")
+        with pytest.raises(BadKey):
+            ostrakon_seal.decrypt_with_decapsulator(
+                env, decaps, ostrakon_seal.SUITE_HYBRID_X25519_MLKEM1024_AESGCM,
+                expected_ad=b"")
+        with pytest.raises(UnknownSuite):
+            ostrakon_seal.decrypt_with_decapsulator(
+                env, decaps, 0x03, expected_ad=b"")
+        with pytest.raises(BadKey):
+            ostrakon_seal.decrypt_with_decapsulator(
+                env, None, SUITE_MLKEM1024_AESGCM, expected_ad=b"")
+        assert calls == []
