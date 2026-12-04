@@ -1,0 +1,14 @@
+# known_red.txt — checks allowed to be red in tools/check/all.sh, each with an owner and a deadline.
+#
+# One entry per line:  <check-id> <TICKET> <YYYY-MM-DD expiry> <reason>
+#   check-id  an id printed by `bash tools/check/all.sh --list`
+#   TICKET    the ticket that turns the check green (TID|THASH|TSEAL|TESS|TMARK-NNNNN)
+#   expiry    last day (UTC) the entry is honoured; afterwards the red check fails the verdict again
+#
+# A listed check that fails is reported as `known-red` and does not fail the verdict. A listed check
+# that passes fails the verdict as STALE-KNOWN-RED: delete the entry in the PR that fixed it. An entry
+# naming an unknown check id, or missing a ticket or expiry, fails the verdict.
+#
+# Empty as of TESS-00040 (2026-12-04): every check was green on the PR that introduced this file
+# (Java OstrakonSeal on JDK 27 was fixed by TSEAL-00052; the CPython seal extension builds against
+# OpenSSL >= 3.5 once all.sh exports OPENSSL_INCLUDE/OPENSSL_LIB).

@@ -3,12 +3,12 @@ name: ostrakon-conformance
 description: This skill should be used when the user wants to "run the conformance harness", "regenerate KAT vectors", "add a new conformance test", "debug a cross-language mismatch", "fix a failing conformance runner", "skip a language in conformance", "update conformance for a new variant", "add a hybrid_*.json vector", "flip a language to hybrid-supported", or any task that touches tools/conformance/, the per-language runners, or the JSON KAT vectors under ostrakon-id/conformance/vectors/, ostrakon-hash/conformance/vectors/, and ostrakon-seal/conformance/vectors/.
 version: 1.4.0
 created: 2026-05-20T00:00:00Z
-updated: 2026-12-04T15:00:00Z
+updated: 2026-12-04T18:00:00Z
 ---
 
 # ostrakon-conformance — Cross-language KAT harness
 
-The conformance harness is the single quality signal that catches polyglot drift. It's the automatic CI gate (`.github/workflows/conformance.yml` runs on every pull_request and push to main — the only auto-triggered workflow; the blocking step is the 4-language alpha run, the full-8 step is informational) and should be the first thing you run when changing wire/encoding/generator behavior. See umbrella discipline in [../../../CLAUDE.md](../../../CLAUDE.md).
+The conformance harness is the single quality signal that catches polyglot drift. It's part of the merge gate: `.github/workflows/conformance.yml` runs on every pull_request and push to main, its `cross-language` job runs the full eight-language harness via `bash tools/check/all.sh harness` (blocking, no `continue-on-error`), and the `verdict` job — the one required check — aggregates it with lint, validators and every port's unit suite (TESS-00040) and should be the first thing you run when changing wire/encoding/generator behavior. See umbrella discipline in [../../../CLAUDE.md](../../../CLAUDE.md).
 
 ## Layout
 
@@ -141,7 +141,7 @@ OstrakonHash op-name strings in the `op` field are `tessera_hash_*` (e.g. `tesse
 - Java toolchain not installed (`java`).
 - TypeScript deps not installed (`typescript`).
 
-**CI skip shape.** `.github/workflows/conformance.yml` uses `OSTRAKON_CONFORMANCE_SKIP="cpython java cpp typescript"` for its blocking alpha step (Python+C+Go+Rust) and runs the full 8 languages with no skips in the informational step. Never add skips to the blocking step beyond those four. Unknown skip tokens now produce a WARNING. The summary table has a SKIP column (doc pseudo-records + records a runner cannot execute).
+**CI skip shape.** `.github/workflows/conformance.yml` runs the harness with **no** skips: all eight languages, blocking (TESS-00040 removed the old alpha step and the `continue-on-error` full-8 step). Never add `OSTRAKON_CONFORMANCE_SKIP` to CI; a language that cannot be green yet goes in `tools/check/known_red.txt` with a ticket and an expiry. Locally, `OSTRAKON_CONFORMANCE_SKIP` or `bash tools/check/all.sh --langs "python go" harness` narrow a quick loop. Unknown skip tokens produce a WARNING. The summary table has a SKIP column (doc pseudo-records + records a runner cannot execute).
 
 ## When you're done
 

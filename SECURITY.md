@@ -43,9 +43,11 @@ believe is a security vulnerability.
 Only the latest release on `main` is supported. There are no maintained back-branches; fixes
 land on `main` and ship with the next tagged release.
 
-The reference surface is the four-language alpha gate (Python + C + Go + Rust) described in
-[CLAUDE.md](CLAUDE.md) — these four ports are what the branch-protection conformance gate runs
-against, and they are where a report gets the fastest turnaround.
+The required CI check, `verdict` (see the CI quick reference in [CLAUDE.md](CLAUDE.md)), runs
+every port's unit suite and the conformance harness for all eight languages. Within that, the
+OstrakonSeal conformance runners exist for Python, C, Go and Rust only — those four ports carry the
+full cross-language KAT contract for OstrakonSeal (including hybrid `0x06`) and are where a report
+gets the fastest turnaround.
 
 ## What counts as a vulnerability here
 

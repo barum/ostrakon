@@ -1,8 +1,13 @@
 name: conformance
 
-# Automatic gate restored 2026-06-10 (TESS-00006 / TP-013): runs on every PR and
-# every push to main, plus manual dispatch. This is the branch-protection gate;
-# the other 10 workflows stay manual-only (cost control).
+# The merge gate (TESS-00006 restored it; TESS-00040 / T1.3 made it complete).
+# Runs on every PR, every push to main, and manual dispatch. Every blocking job
+# calls tools/check/all.sh, so CI and a local `bash tools/check/all.sh` run the
+# same checks. The `verdict` job aggregates every job below and is the one
+# required status check; the `cross-language` job keeps its name so the old
+# required check stays satisfiable until branch protection switches to `verdict`.
+# The per-language and OstrakonSeal workflows stay manual-only (per-OS and
+# per-toolchain matrices, cost control).
 on:
   pull_request:
   push:
@@ -12,31 +17,133 @@ on:
 permissions:
   contents: read
 
-# Cross-language conformance gate: builds every implementation on a single
-# runner and runs the harness end-to-end against vectors from ostrakon-id/,
-# ostrakon-hash/, and ostrakon-seal/. The blocking gate is the alpha step below
-# (python + c + go + rust, which have OstrakonSeal runners); the full-8 step is
-# informational (continue-on-error) because cpp/typescript/java/cpython have no
-# OstrakonSeal runner yet and run OstrakonID + OstrakonHash only. The per-language
-# workflows (python.yml, c.yml, …) cover per-OS and per-toolchain variants
-# independently.
+concurrency:
+  group: conformance-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  PYTHONDONTWRITEBYTECODE: "1"
+  ACTIONLINT_VERSION: "1.7.12"
+  ACTIONLINT_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
+
 jobs:
-  cross-language:
+  # actionlint + shellcheck, and every validator in tools/scripts/ (doc vectors,
+  # lockfile registries, markdown links, vector freeze and pinned-total growth
+  # against the merge base, OstrakonSeal generator reproducibility).
+  lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      # TESS-00035: tools/conformance/expected.json pins per-language PASS/SKIP
-      # counts; on a PR they may only grow against the base branch.
-      - name: Pinned conformance totals only grow (PRs)
-        if: github.event_name == 'pull_request'
-        env:
-          BASE_REF: ${{ github.base_ref }}
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15"
+          cache: pip
+          cache-dependency-path: ostrakon-seal/python/requirements.txt
+      - name: Install Python deps (seal vector generator)
+        run: |
+          python3 -m pip install --upgrade pip setuptools
+          pip install -r ostrakon-seal/python/requirements.txt
+      - name: Install actionlint (pinned, checksum-verified)
         run: |
           set -euo pipefail
-          git fetch --no-tags --depth=1 origin "$BASE_REF"
-          bash tools/scripts/check-expected-growth.sh FETCH_HEAD
+          cd "$RUNNER_TEMP"
+          tgz="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -fsSLO "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/${tgz}"
+          echo "${ACTIONLINT_SHA256}  ${tgz}" | sha256sum -c -
+          tar xzf "$tgz" actionlint
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+          shellcheck --version | head -2
+      - name: Merge base for the freeze and growth checks
+        id: base
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = "pull_request" ]; then
+            base="$(git merge-base "origin/$BASE_REF" HEAD)"
+          elif [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ] &&
+               git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            base="$BEFORE"
+          else
+            base="$(git rev-parse HEAD~1)"
+          fi
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          echo "freeze/growth base: $base"
+      - name: tools/check/all.sh lint validators
+        env:
+          CHECK_BASE: ${{ steps.base.outputs.base }}
+        run: bash tools/check/all.sh lint validators
 
+  # Every port's unit suite, one leg per language.
+  unit:
+    name: unit (${{ matrix.lang }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        lang: [python, c, cpp, go, rust, typescript, java, cpython]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - if: matrix.lang == 'python' || matrix.lang == 'cpython'
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15"
+          cache: pip
+          cache-dependency-path: ostrakon-seal/python/requirements.txt
+      - if: matrix.lang == 'python'
+        name: Install Python deps (runtime + test-only; argon2-cffi for the seal plugin)
+        run: |
+          python3 -m pip install --upgrade pip setuptools
+          pip install -r ostrakon-seal/python/requirements.txt \
+                      -r ostrakon-id/python/requirements-dev.txt \
+                      -r ostrakon-hash/python/requirements-dev.txt \
+                      -r ostrakon-seal/python/requirements-dev.txt \
+                      "argon2-cffi>=25.1.0"
+      - if: matrix.lang == 'cpython'
+        run: python3 -m pip install --upgrade pip setuptools
+      - if: matrix.lang == 'c' || matrix.lang == 'cpp' || matrix.lang == 'cpython'
+        uses: ./.github/actions/setup-openssl
+      - if: matrix.lang == 'go'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27"
+          cache-dependency-path: "**/go.sum"
+      - if: matrix.lang == 'rust'
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: stable
+      - if: matrix.lang == 'rust'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - if: matrix.lang == 'typescript'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: "**/package-lock.json"
+      - if: matrix.lang == 'java'
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "27"
+      - name: tools/check/all.sh unit (${{ matrix.lang }})
+        env:
+          LANG_UNDER_TEST: ${{ matrix.lang }}
+        run: bash tools/check/all.sh --langs "$LANG_UNDER_TEST" unit
+
+  # The full eight-language conformance harness — blocking for every language
+  # (the old continue-on-error full-8 step is gone). Job name kept for branch
+  # protection continuity.
+  cross-language:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.15"
@@ -46,75 +153,42 @@ jobs:
         run: |
           python3 -m pip install --upgrade pip setuptools
           pip install -r ostrakon-seal/python/requirements.txt
-
-      # TSEAL-00053: the seal vectors must stay reproducible from the Python
-      # reference. Regenerates in memory and fails unless all shipped records
-      # match byte for byte. Writes nothing.
-      - name: OstrakonSeal vector generator reproduces shipped vectors
-        run: PYTHONDONTWRITEBYTECODE=1 python3 ostrakon-seal/conformance/scripts/generate.py --check
-
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.27"
           cache-dependency-path: "**/go.sum"
-
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26"
           cache: npm
           cache-dependency-path: "**/package-lock.json"
-
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: "27"
+      - uses: ./.github/actions/setup-openssl
+      - name: tools/check/all.sh harness (all 8 ports)
+        run: bash tools/check/all.sh harness
 
-      # The C seal reference needs EVP_PKEY "ML-KEM-1024" (OpenSSL 3.5+), and
-      # builds track the latest OpenSSL release rather than the runner's apt
-      # package. A container image would lose the 6 language toolchains this job
-      # needs from the runner image, so we
-      # build 4.1.1 from source once (configure no-docs no-tests, ~3-4 min) and
-      # cache the install keyed on the version (warm restores in seconds).
-      - name: Cache OpenSSL (TP-007)
-        id: cache-openssl
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+  # Informational only (T1.3 / T7.8): shared runners are too noisy for a timing
+  # gate to block merges. The report is uploaded; verdict ignores this job.
+  timing-histogram:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          path: ~/openssl
-          key: openssl-4.1.1-${{ runner.os }}-${{ runner.arch }}
-      - name: Build OpenSSL 4.1.1 from source (cache miss only)
-        if: steps.cache-openssl.outputs.cache-hit != 'true'
-        run: |
-          set -euo pipefail
-          curl -fsSLO https://github.com/openssl/openssl/releases/download/openssl-4.1.1/openssl-4.1.1.tar.gz
-          echo "cb6a1080edd2f71fd0cf785d57df479fe67998aa166151f407cb50e50db8fc62  openssl-4.1.1.tar.gz" | sha256sum -c -
-          tar xzf openssl-4.1.1.tar.gz
-          cd openssl-4.1.1
-          ./Configure --prefix="$HOME/openssl" --libdir=lib no-docs no-tests
-          make -s -j"$(nproc)"
-          make -s install_sw
-      - name: Point C builds at OpenSSL (Makefiles honor OPENSSL_PREFIX)
-        run: |
-          echo "OPENSSL_PREFIX=$HOME/openssl" >> "$GITHUB_ENV"
-          echo "LD_LIBRARY_PATH=$HOME/openssl/lib" >> "$GITHUB_ENV"
-      - name: Assert OpenSSL >= 3.5 (fail fast — ML-KEM requires 3.5+)
-        run: |
-          set -euo pipefail
-          "$HOME/openssl/bin/openssl" version
-          v="$("$HOME/openssl/bin/openssl" version | awk '{print $2}')"
-          case "$v" in
-            3.[5-9]*|3.[1-9][0-9]*|[4-9].*) echo "OpenSSL $v OK (>= 3.5)" ;;
-            *) echo "::error::OpenSSL $v < 3.5 — no ML-KEM provider; C seal leg would fail all positive decrypts"; exit 1 ;;
-          esac
-
-      - name: OstrakonSeal alpha conformance (Python + C + Go + Rust)
-        run: OSTRAKON_CONFORMANCE_SKIP="cpp typescript java cpython" bash tools/conformance/run.sh
-
-      - name: OstrakonSeal decrypt-path timing-histogram gate (TSEAL-00048, profile ci)
+          python-version: "3.15"
+          cache: pip
+          cache-dependency-path: ostrakon-seal/python/requirements.txt
+      - run: pip install -r ostrakon-seal/python/requirements.txt
+      - name: OstrakonSeal decrypt-path timing histogram (TSEAL-00048, profile ci; informational)
         run: |
           set -euo pipefail
           python3 tools/scripts/timing-histogram.py \
@@ -124,16 +198,100 @@ jobs:
           import json, sys
           r = json.load(open('timing-histogram-report.json'))
           assert r.get('schema_version') == 1
-          print('timing-histogram CI gate: verdict=%s gate_passed=%s primary_metric_ns=%.1f' % (r['verdict'], r['gate_passed'], r['primary_metric_ns']))
+          print('timing-histogram (informational): verdict=%s gate_passed=%s primary_metric_ns=%.1f' % (r['verdict'], r['gate_passed'], r['primary_metric_ns']))
           sys.exit(0 if r['gate_passed'] else r['exit_code'])
           "
-
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: timing-histogram-report
           path: timing-histogram-report.json
 
-      - name: Full cross-language conformance (all 8 ports)
-        run: bash tools/conformance/run.sh
-        continue-on-error: true
+  # T1.5: plant faults in a scratch copy and require all.sh to turn red for each.
+  # Runs on PRs that touch tools/** or .github/** and on manual dispatch; on
+  # other events the job passes without running (the scope step says why).
+  selftest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Scope (PR touches tools/** or .github/**?)
+        id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          run=false
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            run=true
+          elif [ "$EVENT" = "pull_request" ]; then
+            if git diff --name-only "origin/$BASE_REF...HEAD" | grep -qE '^(tools|\.github)/'; then
+              run=true
+            fi
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "self-test runs: $run (event: $EVENT)"
+      - if: steps.scope.outputs.run == 'true'
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15"
+          cache: pip
+          cache-dependency-path: ostrakon-seal/python/requirements.txt
+      - if: steps.scope.outputs.run == 'true'
+        name: Install Python deps (Python harness runner, seal vector generator)
+        run: |
+          python3 -m pip install --upgrade pip setuptools
+          pip install -r ostrakon-seal/python/requirements.txt
+      - if: steps.scope.outputs.run == 'true'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27"
+          cache-dependency-path: "**/go.sum"
+      - if: steps.scope.outputs.run == 'true'
+        name: Install actionlint (pinned, checksum-verified)
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          tgz="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -fsSLO "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/${tgz}"
+          echo "${ACTIONLINT_SHA256}  ${tgz}" | sha256sum -c -
+          tar xzf "$tgz" actionlint
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - if: steps.scope.outputs.run == 'true'
+        name: tools/check/selftest.sh
+        run: bash tools/check/selftest.sh
+
+  # The one required status check. Runs whatever happened above and fails
+  # unless every blocking job succeeded.
+  verdict:
+    if: always()
+    needs: [lint, unit, cross-language, timing-histogram, selftest]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Aggregate
+        env:
+          LINT: ${{ needs.lint.result }}
+          UNIT: ${{ needs.unit.result }}
+          HARNESS: ${{ needs.cross-language.result }}
+          SELFTEST: ${{ needs.selftest.result }}
+          TIMING: ${{ needs.timing-histogram.result }}
+        run: |
+          set -euo pipefail
+          echo "lint:             $LINT"
+          echo "unit:             $UNIT"
+          echo "cross-language:   $HARNESS"
+          echo "selftest:         $SELFTEST"
+          echo "timing-histogram: $TIMING (informational, not counted)"
+          red=0
+          for r in "$LINT" "$UNIT" "$HARNESS" "$SELFTEST"; do
+            [ "$r" = "success" ] || red=1
+          done
+          if [ "$red" -ne 0 ]; then
+            echo "::error::verdict RED — a blocking job did not succeed"
+            exit 1
+          fi
+          echo "verdict GREEN"
