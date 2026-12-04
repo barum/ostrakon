@@ -1,85 +1,125 @@
-# Export-Control Notice (ECCN 5D002 Self-Classification)
+# Export-control record (ECCN 5D002 self-classification)
 
-> **Status: ACTION REQUIRED — the one-time BIS/NSA notification email described below HAS NOT
-> BEEN SENT.** The maintainer must send it at or before the moment this repository becomes
-> publicly available, and keep a copy of the sent email on file. Until then, this document is
-> a prepared compliance artifact, not evidence of completed notification.
+> **Status: DETERMINATION PENDING COUNSEL.** Whether this repository needs a 15 CFR 742.15(b)(2)
+> notification has **not** been decided. No notification has been sent. This record states the
+> rule as the maintainer reads it, the facts counsel needs, and what happens after each answer.
+> It is a reading of the regulation, **not legal advice**; the determination is counsel's.
+>
+> Last revised: 2026-12-04 (TESS-00033, remediation plan task T0.2). Rule text checked on
+> 2026-12-04 against 15 CFR 742.15(b) as last amended by 89 FR 23885 (2024-04-04).
 
-## Self-classification
+## Record
 
-This repository (`tessera`, <https://github.com/barum/tessera>) contains working cryptographic
-source code in eight languages (Python, C, C++, Go, Rust, TypeScript, Java, CPython extension),
-including:
+| Field | Value |
+|-------|-------|
+| Rule | 15 CFR 742.15(b) (publicly available encryption source code); notice duty in 742.15(b)(2) |
+| Determination | **PENDING COUNSEL** — is any part of this repository "non-standard cryptography" (15 CFR 772.1)? |
+| Determination date | — (not yet made) |
+| Notification sent | **No** |
+| Notification date / message-id | — / — |
+| Repository visibility on 2026-12-04 | **Public** (`gh api repos/barum/tessera --jq .visibility` → `public`) |
+| Correct address (if a notice is sent) | `crypt@bis.doc.gov` **and** `enc@nsa.gov` |
 
-- **ML-KEM-1024** key encapsulation (FIPS 203) — TesseraSeal suites `0x01`, `0x02`, `0x06`
-- **AES-256-GCM** authenticated encryption — TesseraSeal suite `0x01`
-- **ChaCha20-Poly1305** authenticated encryption — TesseraSeal suite `0x02`
-- **X25519** key agreement — TesseraSeal hybrid suite `0x06`
-- **SHAKE-256 / Keccak** hashing — TesseraHash, key derivation and commitment in TesseraSeal
-- **Argon2id** password-based key derivation — TesseraSeal keyfile format
+The previous version of this file (and `docs/decisions/2026-06-13-go-live-checklist.md`) gave the
+BIS address as `crypto@bis.doc.gov`. That address is wrong; the regulation names
+`crypt@bis.doc.gov`. The previous version also said a notice is required for all publicly available
+5D002 source code. Since the 2021 amendments that is no longer the rule: the notice is required only
+for source code that implements "non-standard cryptography".
 
-This is encryption source code that the maintainer self-classifies as **ECCN 5D002** under the
-U.S. Export Administration Regulations (EAR), Commerce Control List Category 5, Part 2.
+## The rule (as the maintainer reads it)
 
-## Publicly-available exemption
+1. **742.15(b)(1).** Subject to the notice requirement in (b)(2), publicly available encryption
+   source code classified under ECCN 5D002 is **not subject to the EAR**.
+2. **742.15(b)(2) — notice for "non-standard cryptography" only.** If the source code implements
+   or performs "non-standard cryptography" as defined in part 772, the publisher must email BIS and
+   the ENC Encryption Request Coordinator the internet location of the code (or send each a copy),
+   before or when it becomes publicly available. For code posted online, a new notice is due each
+   time the **location** changes; updates to the code at an already-notified location do not need
+   a new notice.
+3. **Source code implementing only standard cryptography** has no notice duty under (b)(2).
+4. **"Non-standard cryptography" (part 772)** means an implementation of cryptography involving
+   proprietary or unpublished cryptographic functionality, including algorithms or protocols not
+   adopted or approved by a duly recognised international standards body (for example IEEE, IETF,
+   ISO, ITU, ETSI, 3GPP, TIA, GSMA) and not otherwise published.
 
-Under **15 CFR 734.3(b)(3)**, publicly available encryption source code classified under
-ECCN 5D002 is **not subject to the EAR** once the notification requirement of
-**15 CFR 742.15(b)** has been fulfilled (the same notification satisfies License Exception TSU,
-**15 CFR 740.13(e)**, where that pathway applies). The conditions are:
+Other EAR provisions (License Exception ENC, TSU, object-code and product obligations of anyone
+who ships compiled products built from this code) are outside this record.
 
-1. The source code is published and available to the public without restriction (this
-   repository is public on GitHub under the Apache-2.0 license — satisfied at publication).
-2. A **one-time email notification** is sent to the U.S. Bureau of Industry and Security (BIS)
-   and the NSA ENC Encryption Request Coordinator, providing the URL where the source code is
-   available (or a copy of the code), **at or before the time** the code is made publicly
-   available.
-3. An updated notification is sent if the URL changes (e.g. a repository rename or move) —
-   updates to the code itself at the same URL do **not** require re-notification.
+## Facts for counsel
 
-## One-time notification email — ready to send
+Cryptographic functionality in the repository, with the published standard each primitive comes
+from:
 
-Send the following from the maintainer's address and retain the sent copy (and any
-acknowledgement) permanently in the maintainer's records:
+| Primitive | Where | Published standard |
+|-----------|-------|--------------------|
+| ML-KEM-1024 | TesseraSeal suites `0x01`, `0x02`, `0x06` | NIST FIPS 203 |
+| AES-256-GCM | TesseraSeal suite `0x01`, keyfile wrap | NIST FIPS 197, SP 800-38D |
+| ChaCha20-Poly1305 | TesseraSeal suite `0x02` | IETF RFC 8439 |
+| X25519 | TesseraSeal hybrid suite `0x06` | IETF RFC 7748 |
+| SHAKE-256 / Keccak | TesseraHash; TesseraSeal key derivation, commitment, hybrid combiner | NIST FIPS 202 |
+| HKDF, HMAC | TesseraSeal nonce and key derivation | IETF RFC 5869, RFC 2104 |
+| Argon2id | TesseraSeal reference keyfile | IETF RFC 9106 |
+| FF1 format-preserving encryption | TesseraMark (variant `0x05`) | NIST SP 800-38G |
+| KMAC256 | TesseraMark | NIST SP 800-185 |
+
+Open questions only counsel can answer:
+
+- Every primitive above is a published standard. The project **composes** them in its own ways:
+  the TesseraSeal key-committing construction (UtC commitment tag), the SHAKE-256 hybrid combiner
+  (`"pqcrypt v1 hybrid combiner"`), and TesseraMark's keyed mark construction. These compositions
+  are published in this repository and its whitepapers but are not adopted by a standards body. Does
+  a novel composition of standard primitives count as "non-standard cryptography"?
+- TesseraSeal v2 (remediation plan Phase 3A, owner decision D10: build now) will add HPKE-based
+  stanzas (draft-ietf-hpke-pq, an Internet-Draft, not an RFC), ML-DSA, P-384 and SHA-2. Should the
+  determination cover v2 now, or be revisited when v2 lands?
+- The hub repository is already public. If a notice is required, it was due at publication; what is
+  the remedy for a late notice?
+- The generated mirror repositories (`tessera-vectors` and the language mirrors) each have their own
+  URL. If a notice is required, one notice may list several URLs; each new public URL needs one.
+
+## After the determination
+
+- **Counsel: no notice required** (standard cryptography only). Set the status line to
+  `DETERMINED — no notice required`, fill in the determination date and who made it, and keep the
+  primitive inventory current: adding a primitive or construction that is not standard reopens the
+  question.
+- **Counsel: notice required.** Send the notice below, then record the date sent and the
+  message-id in the table above. Send a new notice whenever a public URL is added or changes.
+
+### Notice template (send only if counsel says so)
 
 ```text
-To: crypto@bis.doc.gov, enc@nsa.gov
-From: Bahram Samani <bsamani@samani.com>
+To: crypt@bis.doc.gov, enc@nsa.gov
 Subject: 742.15(b) notification - publicly available encryption source code (Tessera)
 
-Pursuant to 15 CFR 742.15(b) (and, where applicable, License Exception TSU under
-15 CFR 740.13(e)), this is a one-time notification that publicly available encryption
-source code, self-classified under ECCN 5D002, is available at the following URL:
+Pursuant to 15 CFR 742.15(b)(2), this is notification that publicly available
+encryption source code classified under ECCN 5D002 is available at:
 
     https://github.com/barum/tessera
+    <one line per additional public URL, e.g. mirror repositories>
 
-Description: "Tessera" is a specification-first set of open-source reference
-implementations of post-quantum-era formats, including ML-KEM-1024 (FIPS 203) key
-encapsulation, AES-256-GCM and ChaCha20-Poly1305 authenticated encryption, X25519 key
-agreement, SHAKE-256 hashing, and Argon2id key derivation, implemented in Python, C,
-C++, Go, Rust, TypeScript, and Java. The source code is published without restriction
-under the Apache License 2.0.
+Description: "Tessera" is a set of open-source reference implementations of
+data formats using ML-KEM-1024 (FIPS 203), AES-256-GCM, ChaCha20-Poly1305,
+X25519, SHAKE-256, HKDF/HMAC, Argon2id, FF1 and KMAC256, implemented in Python,
+C, C++, Go, Rust, TypeScript and Java, published under the Apache License 2.0.
 
-Notifying party: Bahram Samani (project maintainer)
-Email: bsamani@samani.com
-Date of public availability: <YYYY-MM-DD - FILL IN BEFORE SENDING>
+Notifying party: <maintainer name and contact>
+Date of public availability: <YYYY-MM-DD>
 ```
 
-## Maintainer checklist
+## Checklist
 
-- [ ] **NOT DONE:** send the notification email above to `crypto@bis.doc.gov` and
-      `enc@nsa.gov` at/before public availability, with the date placeholder filled in.
-- [ ] File the sent email (and any reply) in permanent maintainer records.
-- [ ] If the repository URL ever changes, send an updated notification with the new URL.
-- [ ] Keep this document updated if new cryptographic primitives are added to the suite
-      (the existing notification covers updates at the same URL, but this inventory should
-      stay accurate).
+- [ ] Counsel's determination obtained and recorded above (owner action).
+- [ ] If required: notice sent to `crypt@bis.doc.gov` and `enc@nsa.gov`; date and message-id
+      recorded; sent copy filed in the maintainer's records.
+- [ ] If required: new notice for each new or changed public URL.
+- [ ] Primitive inventory updated whenever a primitive or construction is added.
 
 ## Caveats
 
-- This document records a **self-classification by the maintainer, who is not an export-control
-  attorney**. It is not legal advice. Distributors and downstream users in other jurisdictions
-  are responsible for their own compliance (e.g. EU dual-use Regulation 2021/821, national
-  import controls on cryptography).
-- The exemption covers the *source code as published*. Shipping compiled proprietary products
-  that incorporate this code may carry separate obligations for the shipper.
+- This record is maintained by the project maintainer, who is not an export-control attorney.
+  It is not legal advice.
+- Distributors and users in other jurisdictions are responsible for their own compliance (for
+  example EU dual-use Regulation 2021/821, national import controls on cryptography).
+- The 742.15(b) provisions cover the source code as published. Shipping compiled products that
+  include this code may carry separate obligations for whoever ships them.
