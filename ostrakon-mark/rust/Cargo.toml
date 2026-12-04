@@ -8,6 +8,9 @@ repository = "https://github.com/barum/ostrakon"
 readme = "../README.md"
 keywords = ["watermark", "forensic", "kmac", "fingerprint", "post-quantum"]
 categories = ["cryptography", "encoding"]
+# Unpublishable until remediation Phase 4 exits (TMARK-00003; see
+# docs/decisions/2026-12-04-tesseramark-admission.md). Do not flip without that exit.
+publish = false
 
 [dependencies]
 sha3 = "0.10"

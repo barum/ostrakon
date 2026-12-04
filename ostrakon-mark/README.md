@@ -1,5 +1,15 @@
 # ostrakon-mark — OstrakonMark (variant `0x05`)
 
+> [!CAUTION]
+> **v0, experimental. The accusation probability in [SPEC.md §5.2](SPEC.md) is invalid (see
+> remediation plan task T4.3). A decoded mark MUST NOT be used as the basis of an accusation, as
+> evidence, or to trigger any action against a person or account.** The wire, vectors and APIs are
+> pre-1.0 and may still change. Nothing is published to crates.io, npm or PyPI, and nothing is
+> tagged, until the Phase 4 exit criteria in
+> [docs/decisions/2026-12-04-tesseramark-admission.md](../docs/decisions/2026-12-04-tesseramark-admission.md)
+> are met. The Rust crate is `publish = false`, the npm package is `"private": true`, and there is
+> no Python package.
+
 Keyed compact forensic mark: a 24–64 bit keyed permutation of a per-asset allocation index, with
 a keyed check tag, server-side binding tag to the session OstrakonID, and a whitened A/B segment
 channel. See [SPEC.md](SPEC.md) and [RATIONALE.md](RATIONALE.md).
@@ -9,7 +19,9 @@ channel. See [SPEC.md](SPEC.md) and [RATIONALE.md](RATIONALE.md).
 | `rust/` | `ostrakon-mark` crate (KMAC256 on `sha3` cSHAKE, FF1 on `aes`) |
 | `typescript/` | `ostrakon-mark` package (own Keccak/KMAC; FF1 on `node:crypto` AES) |
 | `python/` | Reference prototype, vector generator and analysis |
-| `conformance/vectors/` | `context`, `allocate`, `ff1`, `invalid` JSON vectors |
+| `conformance/vectors/` | `context`, `allocate`, `ff1`, `invalid` JSON vectors (pre-1.0, not yet frozen; not yet read by `tools/conformance/run.sh`) |
+| [`CLAUDE.md`](CLAUDE.md) | Project invariants, build/test commands, Phase 4 status |
+| [`docs/release-notes/`](docs/release-notes/CHANGELOG.md) | Release notes index |
 
 ## Test
 

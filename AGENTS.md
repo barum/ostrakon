@@ -9,10 +9,13 @@ byte-identical polyglot reference implementations:
 - **[ostrakon-id/](ostrakon-id/)** — a 41-byte time-sortable identifier (Standard + HLC variants).
 - **[ostrakon-hash/](ostrakon-hash/)** — a 73-byte SHAKE-256 content hash.
 - **[ostrakon-seal/](ostrakon-seal/)** — a post-quantum encryption envelope (ML-KEM-1024 + AES-256-GCM + UtC commit).
+- **[ostrakon-mark/](ostrakon-mark/)** — a keyed compact forensic mark (16-byte storage record, variant `0x05`).
+  **Experimental, pre-1.0**: its accusation probability is invalid and a decoded mark MUST NOT be used
+  as the basis of an accusation; not in the harness or CI yet (remediation Phase 4).
 
 Repo-wide conventions and the full security-invariant list live in [CLAUDE.md](CLAUDE.md);
 per-project invariants live in each project's `CLAUDE.md`
-([ostrakon-id/CLAUDE.md](ostrakon-id/CLAUDE.md), [ostrakon-hash/CLAUDE.md](ostrakon-hash/CLAUDE.md), [ostrakon-seal/CLAUDE.md](ostrakon-seal/CLAUDE.md)).
+([ostrakon-id/CLAUDE.md](ostrakon-id/CLAUDE.md), [ostrakon-hash/CLAUDE.md](ostrakon-hash/CLAUDE.md), [ostrakon-seal/CLAUDE.md](ostrakon-seal/CLAUDE.md), [ostrakon-mark/CLAUDE.md](ostrakon-mark/CLAUDE.md)).
 Treat the project whitepaper → Python reference → C header as the authority order; never
 change the spec to match an outlier implementation.
 
@@ -22,10 +25,13 @@ and reference implementations as the source of truth:
 - [ostrakon-id/latex/OstrakonID_Whitepaper.pdf](ostrakon-id/latex/OstrakonID_Whitepaper.pdf), [ostrakon-id/python/ostrakon_id.py](ostrakon-id/python/ostrakon_id.py), [ostrakon-id/c/ostrakon_id.h](ostrakon-id/c/ostrakon_id.h)
 - [ostrakon-hash/latex/OstrakonHash_Whitepaper.pdf](ostrakon-hash/latex/OstrakonHash_Whitepaper.pdf), [ostrakon-hash/python/ostrakon_hash.py](ostrakon-hash/python/ostrakon_hash.py), [ostrakon-hash/c/ostrakon_hash.h](ostrakon-hash/c/ostrakon_hash.h)
 - [ostrakon-seal/latex/OstrakonSeal_Whitepaper.pdf](ostrakon-seal/latex/OstrakonSeal_Whitepaper.pdf), [ostrakon-seal/python/ostrakon_seal.py](ostrakon-seal/python/ostrakon_seal.py), [ostrakon-seal/c/ostrakon_seal.h](ostrakon-seal/c/ostrakon_seal.h)
+- [ostrakon-mark/SPEC.md](ostrakon-mark/SPEC.md) (no whitepaper or C header yet), [ostrakon-mark/python/ostrakon_mark.py](ostrakon-mark/python/ostrakon_mark.py)
 
 ## What To Preserve
 
 - Wire formats are fixed: OstrakonID 41 bytes, OstrakonHash 73 bytes, OstrakonSeal 16-byte header + variable body.
+  The OstrakonMark 16-byte record is the exception: it is pre-1.0 and may still change until its
+  vectors freeze (remediation T4.7).
 - **Shared variant-byte namespace** (offset 6 in OstrakonID/OstrakonHash; `VAR` byte in the OstrakonSeal header).
   Every project's decoder rejects every byte it does not own:
 
@@ -53,6 +59,9 @@ and reference implementations as the source of truth:
   CSPRNG (getrandom / getentropy / BCryptGenRandom / os.urandom / SecureRandom /
   crypto.getRandomValues / `/dev/urandom`). NO userspace PRNG fallback; CSPRNG failure surfaces
   an error and produces no output.
+- OstrakonMark check and binding tags are keyed and secret-correlated: compare them in constant time
+  (the current `==` comparisons are a known gap, remediation T4.5). Keep the crate `publish = false`
+  and the npm package `"private": true` until remediation Phase 4 exits.
 - OstrakonSeal invariants (key-committing AEAD, single `DecryptionError`, deterministic nonce, no
   "Kyber"/"ECDH"/"Curve25519" naming in public APIs) are detailed in
   [ostrakon-seal/CLAUDE.md](ostrakon-seal/CLAUDE.md) and [CLAUDE.md](CLAUDE.md) §Security invariants.
@@ -75,6 +84,9 @@ Per-language test/bench commands live in each project's `CLAUDE.md`. Examples:
 - OstrakonID Python: `cd ostrakon-id/python && python3 -m pytest test_ostrakon_id.py -v`
 - OstrakonHash Python: `cd ostrakon-hash/python && python3 -m pytest test_ostrakon_hash.py -v`
 - OstrakonSeal Python: `cd ostrakon-seal/python && python3 -m pytest test_ostrakon_seal.py -v`
+- OstrakonMark (not in the harness yet): `cargo test -p ostrakon-mark`;
+  `cd ostrakon-mark/typescript && npm ci && npm test`;
+  `cd ostrakon-mark/python && python3 -m unittest test_ostrakon_mark`
 - Conformance harness (all languages × all 3 projects): `bash tools/conformance/run.sh`
 
 ## Testing Signals

@@ -1,6 +1,26 @@
-# OstrakonMark — Keyed Compact Forensic Mark (v1)
+# OstrakonMark — Keyed Compact Forensic Mark (v0, experimental)
 
-> **Status: v1, 2026-10-23, under review.** Allocates variant byte `0x05` in the shared ostrakon
+> [!CAUTION]
+> **v0, experimental. The accusation probability in §5.2 (and the §5.5 threshold computed from
+> it) is invalid. A decoded mark MUST NOT be used as the basis of an accusation, as evidence, or to
+> trigger any action against a person or account.**
+>
+> The 2026-12-04 audit confirmed two high-severity design flaws. First (`mark-design-0`), the §5.2
+> union bound counts repeated cycles of the same `L`-bit word as independent observations, so it
+> overstates confidence. (Separately, TM32, the default profile, does not meet the `< 10⁻⁹`
+> threshold at `N = 10⁶`; see the §9 table.) Second (`mark-design-1`), the §4.4 whitening is the same for every session of an asset, so anyone
+> who has observed one cycle of a victim's segment stream can stamp the victim's mark onto other
+> content. The redesign is spec v0.2 (remediation plan task T4.3, owner decision D7 = option A):
+> per-session Tardos-family patterns, decoding only by scoring candidates, a corrected bound over
+> independent segments, and no keyless direct decode. Until v0.2 is accepted and the Phase 4 exit
+> criteria in
+> [docs/decisions/2026-12-04-tesseramark-admission.md](../docs/decisions/2026-12-04-tesseramark-admission.md)
+> are met, this document, its vectors and the reference implementations are pre-1.0. The wire may
+> still change, despite §13, and nothing is published or tagged. The `"TesseraMark v1 …"`
+> customization strings are frozen wire labels, not a version claim. (TMARK-00003)
+
+> **Status: v0 (pre-1.0, experimental). First merged 2026-10-23 (`298f8dd`) as "v1, under review".**
+> Allocates variant byte `0x05` in the shared ostrakon
 > namespace. OstrakonID, OstrakonHash and OstrakonSeal decoders already reject `0x05` (their
 > `invalid.json` vectors cover it). Reference implementations: Rust, TypeScript, Python.
 
@@ -139,6 +159,10 @@ from `KMAC256(K_tardos, index ...)` replaces the word. Length is `m = A · c₀�
 live-takedown one.
 
 ### 5.5 Accusation policy (normative for automated actions)
+
+> **Suspended in v0.** Condition (a) relies on the invalid §5.2 bound, so no v0 decode meets this
+> policy. A decoded mark MUST NOT be used as the basis of an accusation (see the banner at the top).
+
 An implementation that triggers external action (takedown, account action) MUST require all of:
 (a) false-match probability `< 10⁻⁹`, computed as the §5.2 union bound over the full candidate set
 (`false_match_probability(N, m, agreements)` in the reference implementations); (b) the keyed check

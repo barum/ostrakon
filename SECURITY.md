@@ -19,7 +19,7 @@ between you and the maintainer until a fix and coordinated disclosure are ready.
 **Fallback channel (if you cannot use GitHub):** email the maintainer directly at
 <bsamani@samani.com> with the subject line prefix `[OSTRAKON SECURITY]`. Please include:
 
-- the affected project(s) (`ostrakon-id/`, `ostrakon-hash/`, `ostrakon-seal/`, `common/`, `tools/`),
+- the affected project(s) (`ostrakon-id/`, `ostrakon-hash/`, `ostrakon-seal/`, `ostrakon-mark/`, `common/`, `tools/`),
 - the affected language port(s) and version/commit,
 - a minimal reproduction (a hex-encoded wire artifact or KAT-style input/output pair is ideal),
 - your assessment of impact (confidentiality / integrity / oracle / interoperability).
@@ -38,6 +38,7 @@ believe is a security vulnerability.
 | OstrakonID / OstrakonHash in **C++, TypeScript, Java, CPython ext** | Ports | **Best-effort** |
 | OstrakonSeal in **Java** | Partial — suites `0x01`/`0x02` only; hybrid `0x06` rejects `UNKNOWN_SUITE` | Best-effort until TSEAL-00033 lands |
 | OstrakonSeal in **C++, TypeScript, CPython ext** (suites `0x01`/`0x02`) | Library-level (no ostrakon-seal conformance runner) | Best-effort — in-suite tests; harness runs id + hash only |
+| OstrakonMark (`0x05`) in **Rust, TypeScript, Python** | **Experimental, pre-1.0** — not in the harness or CI; accusation math known invalid (`mark-design-0`, `mark-design-1`, remediation Phase 4) | Best-effort — reports welcome; no advisories for known Phase 4 issues; a decoded mark MUST NOT be used as evidence |
 | `tools/` conformance harness, build scripts, CI | Non-normative | Best-effort |
 
 Only the latest release on `main` is supported. There are no maintained back-branches; fixes
