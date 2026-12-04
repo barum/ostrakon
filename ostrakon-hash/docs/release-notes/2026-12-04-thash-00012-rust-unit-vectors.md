@@ -32,6 +32,10 @@ automatically; a new op must be added to `tests/vectors.rs` or `cargo test` fail
 ## Test plan
 
 - `cd ostrakon-hash/rust && cargo test --release`: 5 lib tests + 2 vector tests pass (all 8 files, every record).
+- `cargo mutants -p ostrakon-hash --test-workspace=false` (cargo-mutants 27.1.0): 185 mutants, 8 unviable;
+  caught **109 → 133** of 177 viable (missed 68 → 44). Most survivors sit in the generator, the test clock
+  hooks, `validate_min_timestamp` and `hash_at` range checks, which no frozen vector exercises yet
+  (generator-step vectors are T7.4).
 - `bash tools/scripts/check-vector-freeze.sh origin/main`: no vector changed.
 - `bash tools/check/all.sh lint validators`.
 
