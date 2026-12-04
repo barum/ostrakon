@@ -34,5 +34,10 @@ cargo build --release
 cargo test --release
 ```
 
+`cargo test` also runs [tests/vectors.rs](tests/vectors.rs), which loads every frozen vector file under
+[../conformance/vectors/](../conformance/vectors/) and checks each record (including the error class of invalid
+inputs); an unknown op, `input_kind` or error class fails the test (THASH-00012). `serde_json` is a
+dev-dependency for that test only.
+
 This crate is a member of the repo-root Cargo workspace; the shared `[profile.release]` lives in the root
 `Cargo.toml`.
