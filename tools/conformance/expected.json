@@ -13,7 +13,7 @@
       "skip_ids": []
     },
     "ostrakon-hash/conformance/vectors/tessera_hash_decode_crockford.json": {
-      "pass": 30,
+      "pass": 37,
       "skip": 0,
       "skip_ids": []
     },
@@ -28,7 +28,7 @@
       "skip_ids": []
     },
     "ostrakon-hash/conformance/vectors/tessera_hash_hash_only.json": {
-      "pass": 7,
+      "pass": 13,
       "skip": 1,
       "skip_ids": [
         "doc"
@@ -40,7 +40,7 @@
       "skip_ids": []
     },
     "ostrakon-hash/conformance/vectors/tessera_hash_verify.json": {
-      "pass": 14,
+      "pass": 43,
       "skip": 1,
       "skip_ids": [
         "doc"
@@ -167,7 +167,7 @@
       "skip_ids": []
     },
     "ostrakon-hash/conformance/vectors/tessera_hash_decode_crockford.json": {
-      "pass": 30,
+      "pass": 37,
       "skip": 0,
       "skip_ids": []
     },
@@ -182,7 +182,7 @@
       "skip_ids": []
     },
     "ostrakon-hash/conformance/vectors/tessera_hash_hash_only.json": {
-      "pass": 7,
+      "pass": 13,
       "skip": 1,
       "skip_ids": [
         "doc"
@@ -194,7 +194,7 @@
       "skip_ids": []
     },
     "ostrakon-hash/conformance/vectors/tessera_hash_verify.json": {
-      "pass": 14,
+      "pass": 43,
       "skip": 1,
       "skip_ids": [
         "doc"
@@ -266,7 +266,7 @@
       "skip_ids": []
     },
     "ostrakon-hash/conformance/vectors/tessera_hash_decode_crockford.json": {
-      "pass": 30,
+      "pass": 37,
       "skip": 0,
       "skip_ids": []
     },
@@ -281,7 +281,7 @@
       "skip_ids": []
     },
     "ostrakon-hash/conformance/vectors/tessera_hash_hash_only.json": {
-      "pass": 7,
+      "pass": 13,
       "skip": 1,
       "skip_ids": [
         "doc"
@@ -293,7 +293,7 @@
       "skip_ids": []
     },
     "ostrakon-hash/conformance/vectors/tessera_hash_verify.json": {
-      "pass": 14,
+      "pass": 43,
       "skip": 1,
       "skip_ids": [
         "doc"
@@ -370,7 +370,7 @@
       "skip_ids": []
     },
     "ostrakon-hash/conformance/vectors/tessera_hash_decode_crockford.json": {
-      "pass": 30,
+      "pass": 37,
       "skip": 0,
       "skip_ids": []
     },
@@ -385,7 +385,7 @@
       "skip_ids": []
     },
     "ostrakon-hash/conformance/vectors/tessera_hash_hash_only.json": {
-      "pass": 7,
+      "pass": 13,
       "skip": 1,
       "skip_ids": [
         "doc"
@@ -397,7 +397,7 @@
       "skip_ids": []
     },
     "ostrakon-hash/conformance/vectors/tessera_hash_verify.json": {
-      "pass": 14,
+      "pass": 43,
       "skip": 1,
       "skip_ids": [
         "doc"
@@ -524,7 +524,7 @@
       "skip_ids": []
     },
     "ostrakon-hash/conformance/vectors/tessera_hash_decode_crockford.json": {
-      "pass": 30,
+      "pass": 37,
       "skip": 0,
       "skip_ids": []
     },
@@ -539,7 +539,7 @@
       "skip_ids": []
     },
     "ostrakon-hash/conformance/vectors/tessera_hash_hash_only.json": {
-      "pass": 7,
+      "pass": 13,
       "skip": 1,
       "skip_ids": [
         "doc"
@@ -551,7 +551,7 @@
       "skip_ids": []
     },
     "ostrakon-hash/conformance/vectors/tessera_hash_verify.json": {
-      "pass": 14,
+      "pass": 43,
       "skip": 1,
       "skip_ids": [
         "doc"
@@ -623,7 +623,7 @@
       "skip_ids": []
     },
     "ostrakon-hash/conformance/vectors/tessera_hash_decode_crockford.json": {
-      "pass": 30,
+      "pass": 37,
       "skip": 0,
       "skip_ids": []
     },
@@ -638,7 +638,7 @@
       "skip_ids": []
     },
     "ostrakon-hash/conformance/vectors/tessera_hash_hash_only.json": {
-      "pass": 7,
+      "pass": 13,
       "skip": 1,
       "skip_ids": [
         "doc"
@@ -650,7 +650,7 @@
       "skip_ids": []
     },
     "ostrakon-hash/conformance/vectors/tessera_hash_verify.json": {
-      "pass": 14,
+      "pass": 43,
       "skip": 1,
       "skip_ids": [
         "doc"
@@ -777,7 +777,7 @@
       "skip_ids": []
     },
     "ostrakon-hash/conformance/vectors/tessera_hash_decode_crockford.json": {
-      "pass": 30,
+      "pass": 37,
       "skip": 0,
       "skip_ids": []
     },
@@ -792,7 +792,7 @@
       "skip_ids": []
     },
     "ostrakon-hash/conformance/vectors/tessera_hash_hash_only.json": {
-      "pass": 7,
+      "pass": 13,
       "skip": 1,
       "skip_ids": [
         "doc"
@@ -804,7 +804,7 @@
       "skip_ids": []
     },
     "ostrakon-hash/conformance/vectors/tessera_hash_verify.json": {
-      "pass": 14,
+      "pass": 43,
       "skip": 1,
       "skip_ids": [
         "doc"
@@ -931,7 +931,7 @@
       "skip_ids": []
     },
     "ostrakon-hash/conformance/vectors/tessera_hash_decode_crockford.json": {
-      "pass": 30,
+      "pass": 37,
       "skip": 0,
       "skip_ids": []
     },
@@ -946,7 +946,7 @@
       "skip_ids": []
     },
     "ostrakon-hash/conformance/vectors/tessera_hash_hash_only.json": {
-      "pass": 7,
+      "pass": 13,
       "skip": 1,
       "skip_ids": [
         "doc"
@@ -958,7 +958,7 @@
       "skip_ids": []
     },
     "ostrakon-hash/conformance/vectors/tessera_hash_verify.json": {
-      "pass": 14,
+      "pass": 43,
       "skip": 1,
       "skip_ids": [
         "doc"
