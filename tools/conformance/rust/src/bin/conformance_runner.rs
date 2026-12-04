@@ -210,6 +210,10 @@ fn run_hlc_overflow(r: &Record) -> Result<(), String> {
     }
 
     let p = result.map_err(|e| format!("new_id: {:?}", e))?;
+    // TID-00026: an HLC generator emits variant 0x02, never 0x01.
+    if p.variant() != VARIANT_HLC {
+        return Err(format!("HLC output variant 0x{:02x}, want 0x02", p.variant()));
+    }
     let exp = r.expected.as_ref().unwrap();
     let exp_l = exp["l_new"].as_i64().unwrap();
     let exp_c = exp["c_new"].as_i64().unwrap() as u16;

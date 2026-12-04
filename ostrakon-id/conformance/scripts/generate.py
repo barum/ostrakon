@@ -150,6 +150,55 @@ def build_decode_crockford_vectors() -> list:
         "input_str": s_confused,
         "expected_hex": hex_of(raw),
     })
+    out.extend(build_crockford_confusable_vectors())
+    return out
+
+
+def build_crockford_confusable_vectors() -> list:
+    """TID-00026 (T7.2, seed_id-15): confusables that actually occur.
+
+    The ``crockford_confusables_ilo`` record above is frozen, but its
+    ``replace("1", ...)`` calls are no-ops on a fixture with no "1", so it
+    only ever carried one leading "O". These records substitute each of
+    I, L, O and i, l, o for a "1" or "0" of a canonical string built to
+    contain both digits, one character class per record plus one record
+    with every class at once. Each MUST decode to the canonical bytes.
+    """
+    # Counter 0x0421 and random 0x21 put plenty of "1" and "0" digits in the
+    # Crockford form while keeping the final character "0".
+    raw = make_ostrakon_id(1_700_000_000_000, 0x01, 0x0421, 0x21)
+    s = ostrakon_id.encode_b32(raw)
+    ones = [i for i, ch in enumerate(s[:-1]) if ch == "1"]
+    zeros = [i for i, ch in enumerate(s[:-1]) if ch == "0"]
+    assert len(ones) >= 3 and len(zeros) >= 3, s
+
+    def sub(text: str, pos: int, ch: str) -> str:
+        return text[:pos] + ch + text[pos + 1:]
+
+    cases = [
+        ("crockford_confusable_upper_i", [(ones[0], "I")]),
+        ("crockford_confusable_upper_l", [(ones[1], "L")]),
+        ("crockford_confusable_upper_o", [(zeros[1], "O")]),
+        ("crockford_confusable_lower_i", [(ones[0], "i")]),
+        ("crockford_confusable_lower_l", [(ones[1], "l")]),
+        ("crockford_confusable_lower_o", [(zeros[1], "o")]),
+        ("crockford_confusable_all_ilo", [
+            (ones[0], "I"), (ones[1], "L"), (ones[2], "l"),
+            (zeros[0], "O"), (zeros[1], "o"), (ones[-1], "i"),
+        ]),
+    ]
+    out = []
+    for name, subs in cases:
+        t = s
+        for pos, ch in subs:
+            t = sub(t, pos, ch)
+        assert t != s and ostrakon_id.decode_b32(t) == raw, name
+        out.append({
+            "name": name,
+            "op": "decode_crockford",
+            "input_str": t,
+            "expected_hex": hex_of(raw),
+        })
     return out
 
 
@@ -364,6 +413,218 @@ def build_invalid_vectors() -> list:
         "input_str": valid_b32[:5] + "\u00df" + valid_b32[6:64] + "\u00df" + valid_b32[65:],
         "expected_error": "InvalidEncoding",
     })
+    out.extend(build_text_form_gap_vectors(valid_raw, valid_b64, valid_b32))
+    return out
+
+
+def build_text_form_gap_vectors(valid_raw: bytes, valid_b64: str, valid_b32: str) -> list:
+    """TID-00026 (T7.2, seed_id-15): text-form records the set lacked.
+
+    * Text forms carrying the sibling-owned variant bytes 0x03 (OstrakonHash)
+      and 0x04 (OstrakonSeal) and the last reserved byte 0xFE: the TP-028
+      records only covered 0x00, 0x05 and 0xFF.
+    * Crockford: lowercase "u" (U is excluded in either case), hyphen and
+      space (Crockford's optional hyphen separators are NOT accepted by
+      OstrakonID), and a 67-character string.
+    * Base64URL: the standard-alphabet characters "+" and "/" (aliases of
+      "-" and "_" in a permissive decoder) and "=" padding.
+
+    Every record is checked against the Python reference before it is
+    emitted, so a generator run fails loudly if the reference disagrees.
+    """
+    out = []
+    for variant in (0x03, 0x04, 0xFE):
+        bad_raw = valid_raw[:6] + bytes([variant]) + valid_raw[7:]
+        out.append({
+            "name": f"b64_variant_0x{variant:02x}",
+            "op": "validate_invalid",
+            "input_kind": "b64",
+            "input_str": ostrakon_id.encode_b64(bad_raw),
+            "expected_error": "UnknownVariant",
+        })
+        out.append({
+            "name": f"crockford_variant_0x{variant:02x}",
+            "op": "validate_invalid",
+            "input_kind": "crockford",
+            "input_str": ostrakon_id.encode_b32(bad_raw),
+            "expected_error": "UnknownVariant",
+        })
+
+    # Crockford character-class and length rejections. Position 10 sits in
+    # the counter/random region, well away from the final pad-bit character.
+    for name, s in (
+        ("crockford_lowercase_u", valid_b32[:10] + "u" + valid_b32[11:]),
+        ("crockford_hyphen", valid_b32[:10] + "-" + valid_b32[11:]),
+        ("crockford_hyphen_separator_67", valid_b32[:10] + "-" + valid_b32[10:]),
+        ("crockford_space", valid_b32[:10] + " " + valid_b32[11:]),
+        ("crockford_long_67", valid_b32 + "0"),
+    ):
+        out.append({
+            "name": name,
+            "op": "validate_invalid",
+            "input_kind": "crockford",
+            "input_str": s,
+            "expected_error": "InvalidEncoding",
+        })
+
+    # Base64URL standard-alphabet aliases. A fixture with random byte 0xFB
+    # encodes to a string containing both "-" (62) and "_" (63); swapping
+    # them for "+" and "/" gives strings a lax decoder maps to the same bytes.
+    alias_raw = make_ostrakon_id(1_700_000_000_000, 0x01, 1, 0xFB)
+    alias_b64 = ostrakon_id.encode_b64(alias_raw)
+    i_dash = alias_b64.index("-")
+    i_us = alias_b64.index("_")
+    for name, s in (
+        ("b64_plus_for_dash", alias_b64[:i_dash] + "+" + alias_b64[i_dash + 1:]),
+        ("b64_slash_for_underscore", alias_b64[:i_us] + "/" + alias_b64[i_us + 1:]),
+        ("b64_equals_final_char", valid_b64[:54] + "="),
+        ("b64_padded_56", valid_b64 + "="),
+    ):
+        out.append({
+            "name": name,
+            "op": "validate_invalid",
+            "input_kind": "b64",
+            "input_str": s,
+            "expected_error": "InvalidEncoding",
+        })
+
+    import warnings
+    for rec in out:
+        decoder = ostrakon_id.decode_b64 if rec["input_kind"] == "b64" else ostrakon_id.decode_b32
+        want = getattr(ostrakon_id, rec["expected_error"])
+        with warnings.catch_warnings():
+            # urlsafe_b64decode warns on "+" / "/" before the re-encode check
+            # rejects them; the warning is not the rejection under test.
+            warnings.simplefilter("ignore", FutureWarning)
+            try:
+                decoder(rec["input_str"])
+            except want:
+                continue
+        raise AssertionError(f"Python reference accepted {rec['name']}")
+    return out
+
+
+def build_hlc_merge_vectors() -> list:
+    """TID-00026 (T7.2, harness-core-8): the HLC merge-rule lattice.
+
+    Uses the existing ``hlc_overflow`` op and record shape (see
+    build_hlc_drift_vectors). Every expected state is computed by driving
+    the Python reference under a frozen clock AND checked against the
+    hand-written expectation in the table, so the record pins the rule as
+    the spec states it rather than whatever the reference happens to do.
+    """
+    P = 1_700_000_000_000
+    D = ostrakon_id.HLC_MAX_DRIFT_MS
+    M = ostrakon_id.MAX_COUNTER
+    assert D == 60_000 and M == 0xFFFF
+    DRIFT = "HLC_DRIFT"
+
+    # name, (l_old, c_old), pt, observe (l_msg, c_msg) or None, expected (l, c) or DRIFT
+    table = [
+        # --- no observation: l_new = max(l_old, pt) -----------------------
+        ("noobs_fresh_generator", (0, 0), P, None, (P, 0)),
+        ("noobs_pt_advances_counter_resets", (P - 1, 5), P, None, (P, 0)),
+        ("noobs_pt_advances_from_max_counter", (P - 1, M), P, None, (P, 0)),
+        ("noobs_same_ms_increments", (P, 5), P, None, (P, 6)),
+        ("noobs_same_ms_reaches_max", (P, M - 1), P, None, (P, M)),
+        ("noobs_clock_behind_keeps_l", (P + 10, 5), P, None, (P + 10, 6)),
+        ("noobs_clock_behind_max_counter", (P + 10, M), P, None, (P + 11, 0)),
+        # --- l_new == l_old == l_msg: c = max(c_old, c_msg) + 1 ------------
+        ("all_equal_msg_counter_larger", (P, 5), P, (P, 9), (P, 10)),
+        ("all_equal_old_counter_larger", (P, 9), P, (P, 5), (P, 10)),
+        ("all_equal_counters_equal", (P, 7), P, (P, 7), (P, 8)),
+        ("old_eq_msg_ahead_of_pt_msg_larger", (P + 100, 2), P, (P + 100, 40), (P + 100, 41)),
+        ("old_eq_msg_ahead_of_pt_old_larger", (P + 100, 40), P, (P + 100, 2), (P + 100, 41)),
+        ("old_eq_msg_old_max_minus_1", (P, M - 1), P, (P, 3), (P, M)),
+        ("old_eq_msg_msg_max_minus_1", (P, 3), P, (P, M - 1), (P, M)),
+        ("old_eq_msg_msg_max_overflows", (P, 3), P, (P, M), (P + 1, 0)),
+        ("old_eq_msg_old_max_overflows", (P, M), P, (P, 0), (P + 1, 0)),
+        # --- l_new == l_old > l_msg: c = c_old + 1 (msg counter ignored) ---
+        ("old_ahead_msg_older", (P + 100, 5), P, (P + 50, 1000), (P + 100, 6)),
+        ("old_ahead_msg_at_pt_max_counter", (P + 1, 2), P, (P, M), (P + 1, 3)),
+        ("old_eq_pt_msg_older_max_counter", (P, 5), P, (P - 1, M), (P, 6)),
+        ("old_eq_pt_msg_older_old_max", (P, M), P, (P - 1, 0), (P + 1, 0)),
+        # --- l_new == l_msg > l_old: c = c_msg + 1 (old counter ignored) ---
+        ("msg_ahead_old_counter_ignored", (P - 5, 100), P, (P + 10, 3), (P + 10, 4)),
+        ("msg_eq_pt_old_older", (P - 1, 500), P, (P, 7), (P, 8)),
+        ("msg_ahead_reaches_max", (P, 9), P, (P + 10, M - 1), (P + 10, M)),
+        ("msg_ahead_max_overflows", (P, 9), P, (P + 10, M), (P + 11, 0)),
+        ("msg_at_drift_bound", (P, 9), P, (P + D, 0), (P + D, 1)),
+        ("msg_at_drift_bound_max_counter", (P, 9), P, (P + D, M), (P + D + 1, 0)),
+        ("old_eq_msg_at_drift_bound_max_counter", (P + D, 4), P, (P + D, M), (P + D + 1, 0)),
+        # --- pt > l_old and pt > l_msg: c = 0 -----------------------------
+        ("pt_ahead_of_both", (P - 10, 5), P, (P - 5, 9), (P, 0)),
+        ("pt_ahead_both_max_counters", (P - 1, M), P, (P - 1, M), (P, 0)),
+        ("pt_ahead_msg_zero", (0, 0), P, (0, 0), (P, 0)),
+        # --- the drift check is one-sided: a peer far BEHIND is accepted ---
+        ("msg_far_behind_accepted", (P - 1, 3), P, (P - 1_000_000_000, 77), (P, 0)),
+        ("msg_drift_bound_behind_plus_1_accepted", (P, 3), P, (P - D - 1, 77), (P, 4)),
+        ("old_ahead_of_msg_at_drift_bound", (P + D + 5, 2), P, (P + D, M), (P + D + 5, 3)),
+        # --- drift is measured against pt, strictly > 60_000 -------------
+        ("drift_plus_60001_max_counter_rejected", (P, 3), P, (P + D + 1, M), DRIFT),
+        ("drift_far_ahead_rejected", (P, 3), P, (P + 1_000_000_000, 0), DRIFT),
+        ("drift_measured_from_pt_not_l_old", (P + 50_000, 3), P, (P + D + 1, 0), DRIFT),
+        ("drift_rejected_even_when_old_ahead", (P + D + 1, 0), P, (P + D + 1, 0), DRIFT),
+        ("drift_small_pt_boundary_accepted", (0, 0), 1000, (1000 + D, 5), (1000 + D, 6)),
+        ("drift_small_pt_plus_60001_rejected", (0, 0), 1000, (1000 + D + 1, 5), DRIFT),
+        ("drift_pt_zero_plus_60001_rejected", (0, 0), 0, (D + 1, 0), DRIFT),
+    ]
+
+    def _peer(l_msg: int, c_msg: int) -> bytes:
+        return (
+            l_msg.to_bytes(6, "big") + bytes([0x02]) + c_msg.to_bytes(2, "big") + b"\x00" * 32
+        )
+
+    out = [{
+        "name": "doc",
+        "op": "hlc_overflow",
+        "doc": (
+            "HLC merge-rule lattice (TID-00026, T7.2). Same op and shape as "
+            "hlc_overflow.json and hlc_drift.json: set the generator state to "
+            "start (l_old, c_old), pin physical time to physical_time_ms, "
+            "generate once (observing an HLC peer with (l_msg, c_msg) when "
+            "observe is not null) and compare the output's (timestamp, "
+            "counter) with expected (l_new, c_new), or require the HLC drift "
+            "error for expects_error = \"HLC_DRIFT\". Rule: reject iff "
+            "l_msg - pt > 60000 (one-sided, strict, never clamp); l_new = "
+            "max(l_old, l_msg, pt); c_new = max(c_old, c_msg)+1 if l_new == "
+            "l_old == l_msg, c_old+1 if l_new == l_old only, c_msg+1 if "
+            "l_new == l_msg only, else 0; without an observation l_new = "
+            "max(l_old, pt) and c_new = c_old+1 if l_new == l_old else 0; "
+            "c_new > 0xFFFF bumps l_new by 1 and sets c_new = 0. Runners "
+            "also assert the output variant byte is 0x02."
+        ),
+    }]
+    orig = ostrakon_id._now_ms
+    try:
+        for name, (l_old, c_old), pt, obs, want in table:
+            ostrakon_id._now_ms = lambda pt=pt: pt
+            g = ostrakon_id.HLCGenerator()
+            g._state.l, g._state.c = l_old, c_old
+            rec = {
+                "name": name,
+                "op": "hlc_overflow",
+                "start": {"l_old": l_old, "c_old": c_old},
+                "physical_time_ms": pt,
+                "observe": None if obs is None else {"l_msg": obs[0], "c_msg": obs[1]},
+            }
+            try:
+                raw = g.new(observe=None if obs is None else _peer(*obs))
+            except ostrakon_id.HLCDriftError:
+                assert want == DRIFT, f"{name}: reference raised HLCDriftError"
+                assert (g._state.l, g._state.c) == (l_old, c_old), f"{name}: state mutated"
+                rec["expects_error"] = DRIFT
+            else:
+                d = ostrakon_id.decode(raw)
+                got = (d.timestamp_ms, d.counter)
+                assert d.variant == 0x02, f"{name}: variant 0x{d.variant:02x}"
+                assert got == want, f"{name}: reference gave {got}, table says {want}"
+                rec["expected"] = {"l_new": got[0], "c_new": got[1]}
+            out.append(rec)
+    finally:
+        ostrakon_id._now_ms = orig
+    names = [r["name"] for r in out]
+    assert len(names) == len(set(names))
     return out
 
 
@@ -613,6 +874,7 @@ def main(argv: list | None = None) -> None:
               ensure_ascii=False)
     emit_json(VECTORS_DIR / "hlc_overflow.json", build_hlc_overflow_vectors(), args.write)
     emit_json(VECTORS_DIR / "hlc_drift.json", build_hlc_drift_vectors(), args.write)
+    emit_json(VECTORS_DIR / "hlc_merge.json", build_hlc_merge_vectors(), args.write)
     emit_json(VECTORS_DIR / "min_timestamp.json", build_min_timestamp_vectors(), args.write)
     if not args.write:
         print("dry run complete — re-run with --write to apply")

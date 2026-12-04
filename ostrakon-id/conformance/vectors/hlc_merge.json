@@ -1,0 +1,648 @@
+[
+  {
+    "name": "doc",
+    "op": "hlc_overflow",
+    "doc": "HLC merge-rule lattice (TID-00026, T7.2). Same op and shape as hlc_overflow.json and hlc_drift.json: set the generator state to start (l_old, c_old), pin physical time to physical_time_ms, generate once (observing an HLC peer with (l_msg, c_msg) when observe is not null) and compare the output's (timestamp, counter) with expected (l_new, c_new), or require the HLC drift error for expects_error = \"HLC_DRIFT\". Rule: reject iff l_msg - pt > 60000 (one-sided, strict, never clamp); l_new = max(l_old, l_msg, pt); c_new = max(c_old, c_msg)+1 if l_new == l_old == l_msg, c_old+1 if l_new == l_old only, c_msg+1 if l_new == l_msg only, else 0; without an observation l_new = max(l_old, pt) and c_new = c_old+1 if l_new == l_old else 0; c_new > 0xFFFF bumps l_new by 1 and sets c_new = 0. Runners also assert the output variant byte is 0x02."
+  },
+  {
+    "name": "noobs_fresh_generator",
+    "op": "hlc_overflow",
+    "start": {
+      "l_old": 0,
+      "c_old": 0
+    },
+    "physical_time_ms": 1700000000000,
+    "observe": null,
+    "expected": {
+      "l_new": 1700000000000,
+      "c_new": 0
+    }
+  },
+  {
+    "name": "noobs_pt_advances_counter_resets",
+    "op": "hlc_overflow",
+    "start": {
+      "l_old": 1699999999999,
+      "c_old": 5
+    },
+    "physical_time_ms": 1700000000000,
+    "observe": null,
+    "expected": {
+      "l_new": 1700000000000,
+      "c_new": 0
+    }
+  },
+  {
+    "name": "noobs_pt_advances_from_max_counter",
+    "op": "hlc_overflow",
+    "start": {
+      "l_old": 1699999999999,
+      "c_old": 65535
+    },
+    "physical_time_ms": 1700000000000,
+    "observe": null,
+    "expected": {
+      "l_new": 1700000000000,
+      "c_new": 0
+    }
+  },
+  {
+    "name": "noobs_same_ms_increments",
+    "op": "hlc_overflow",
+    "start": {
+      "l_old": 1700000000000,
+      "c_old": 5
+    },
+    "physical_time_ms": 1700000000000,
+    "observe": null,
+    "expected": {
+      "l_new": 1700000000000,
+      "c_new": 6
+    }
+  },
+  {
+    "name": "noobs_same_ms_reaches_max",
+    "op": "hlc_overflow",
+    "start": {
+      "l_old": 1700000000000,
+      "c_old": 65534
+    },
+    "physical_time_ms": 1700000000000,
+    "observe": null,
+    "expected": {
+      "l_new": 1700000000000,
+      "c_new": 65535
+    }
+  },
+  {
+    "name": "noobs_clock_behind_keeps_l",
+    "op": "hlc_overflow",
+    "start": {
+      "l_old": 1700000000010,
+      "c_old": 5
+    },
+    "physical_time_ms": 1700000000000,
+    "observe": null,
+    "expected": {
+      "l_new": 1700000000010,
+      "c_new": 6
+    }
+  },
+  {
+    "name": "noobs_clock_behind_max_counter",
+    "op": "hlc_overflow",
+    "start": {
+      "l_old": 1700000000010,
+      "c_old": 65535
+    },
+    "physical_time_ms": 1700000000000,
+    "observe": null,
+    "expected": {
+      "l_new": 1700000000011,
+      "c_new": 0
+    }
+  },
+  {
+    "name": "all_equal_msg_counter_larger",
+    "op": "hlc_overflow",
+    "start": {
+      "l_old": 1700000000000,
+      "c_old": 5
+    },
+    "physical_time_ms": 1700000000000,
+    "observe": {
+      "l_msg": 1700000000000,
+      "c_msg": 9
+    },
+    "expected": {
+      "l_new": 1700000000000,
+      "c_new": 10
+    }
+  },
+  {
+    "name": "all_equal_old_counter_larger",
+    "op": "hlc_overflow",
+    "start": {
+      "l_old": 1700000000000,
+      "c_old": 9
+    },
+    "physical_time_ms": 1700000000000,
+    "observe": {
+      "l_msg": 1700000000000,
+      "c_msg": 5
+    },
+    "expected": {
+      "l_new": 1700000000000,
+      "c_new": 10
+    }
+  },
+  {
+    "name": "all_equal_counters_equal",
+    "op": "hlc_overflow",
+    "start": {
+      "l_old": 1700000000000,
+      "c_old": 7
+    },
+    "physical_time_ms": 1700000000000,
+    "observe": {
+      "l_msg": 1700000000000,
+      "c_msg": 7
+    },
+    "expected": {
+      "l_new": 1700000000000,
+      "c_new": 8
+    }
+  },
+  {
+    "name": "old_eq_msg_ahead_of_pt_msg_larger",
+    "op": "hlc_overflow",
+    "start": {
+      "l_old": 1700000000100,
+      "c_old": 2
+    },
+    "physical_time_ms": 1700000000000,
+    "observe": {
+      "l_msg": 1700000000100,
+      "c_msg": 40
+    },
+    "expected": {
+      "l_new": 1700000000100,
+      "c_new": 41
+    }
+  },
+  {
+    "name": "old_eq_msg_ahead_of_pt_old_larger",
+    "op": "hlc_overflow",
+    "start": {
+      "l_old": 1700000000100,
+      "c_old": 40
+    },
+    "physical_time_ms": 1700000000000,
+    "observe": {
+      "l_msg": 1700000000100,
+      "c_msg": 2
+    },
+    "expected": {
+      "l_new": 1700000000100,
+      "c_new": 41
+    }
+  },
+  {
+    "name": "old_eq_msg_old_max_minus_1",
+    "op": "hlc_overflow",
+    "start": {
+      "l_old": 1700000000000,
+      "c_old": 65534
+    },
+    "physical_time_ms": 1700000000000,
+    "observe": {
+      "l_msg": 1700000000000,
+      "c_msg": 3
+    },
+    "expected": {
+      "l_new": 1700000000000,
+      "c_new": 65535
+    }
+  },
+  {
+    "name": "old_eq_msg_msg_max_minus_1",
+    "op": "hlc_overflow",
+    "start": {
+      "l_old": 1700000000000,
+      "c_old": 3
+    },
+    "physical_time_ms": 1700000000000,
+    "observe": {
+      "l_msg": 1700000000000,
+      "c_msg": 65534
+    },
+    "expected": {
+      "l_new": 1700000000000,
+      "c_new": 65535
+    }
+  },
+  {
+    "name": "old_eq_msg_msg_max_overflows",
+    "op": "hlc_overflow",
+    "start": {
+      "l_old": 1700000000000,
+      "c_old": 3
+    },
+    "physical_time_ms": 1700000000000,
+    "observe": {
+      "l_msg": 1700000000000,
+      "c_msg": 65535
+    },
+    "expected": {
+      "l_new": 1700000000001,
+      "c_new": 0
+    }
+  },
+  {
+    "name": "old_eq_msg_old_max_overflows",
+    "op": "hlc_overflow",
+    "start": {
+      "l_old": 1700000000000,
+      "c_old": 65535
+    },
+    "physical_time_ms": 1700000000000,
+    "observe": {
+      "l_msg": 1700000000000,
+      "c_msg": 0
+    },
+    "expected": {
+      "l_new": 1700000000001,
+      "c_new": 0
+    }
+  },
+  {
+    "name": "old_ahead_msg_older",
+    "op": "hlc_overflow",
+    "start": {
+      "l_old": 1700000000100,
+      "c_old": 5
+    },
+    "physical_time_ms": 1700000000000,
+    "observe": {
+      "l_msg": 1700000000050,
+      "c_msg": 1000
+    },
+    "expected": {
+      "l_new": 1700000000100,
+      "c_new": 6
+    }
+  },
+  {
+    "name": "old_ahead_msg_at_pt_max_counter",
+    "op": "hlc_overflow",
+    "start": {
+      "l_old": 1700000000001,
+      "c_old": 2
+    },
+    "physical_time_ms": 1700000000000,
+    "observe": {
+      "l_msg": 1700000000000,
+      "c_msg": 65535
+    },
+    "expected": {
+      "l_new": 1700000000001,
+      "c_new": 3
+    }
+  },
+  {
+    "name": "old_eq_pt_msg_older_max_counter",
+    "op": "hlc_overflow",
+    "start": {
+      "l_old": 1700000000000,
+      "c_old": 5
+    },
+    "physical_time_ms": 1700000000000,
+    "observe": {
+      "l_msg": 1699999999999,
+      "c_msg": 65535
+    },
+    "expected": {
+      "l_new": 1700000000000,
+      "c_new": 6
+    }
+  },
+  {
+    "name": "old_eq_pt_msg_older_old_max",
+    "op": "hlc_overflow",
+    "start": {
+      "l_old": 1700000000000,
+      "c_old": 65535
+    },
+    "physical_time_ms": 1700000000000,
+    "observe": {
+      "l_msg": 1699999999999,
+      "c_msg": 0
+    },
+    "expected": {
+      "l_new": 1700000000001,
+      "c_new": 0
+    }
+  },
+  {
+    "name": "msg_ahead_old_counter_ignored",
+    "op": "hlc_overflow",
+    "start": {
+      "l_old": 1699999999995,
+      "c_old": 100
+    },
+    "physical_time_ms": 1700000000000,
+    "observe": {
+      "l_msg": 1700000000010,
+      "c_msg": 3
+    },
+    "expected": {
+      "l_new": 1700000000010,
+      "c_new": 4
+    }
+  },
+  {
+    "name": "msg_eq_pt_old_older",
+    "op": "hlc_overflow",
+    "start": {
+      "l_old": 1699999999999,
+      "c_old": 500
+    },
+    "physical_time_ms": 1700000000000,
+    "observe": {
+      "l_msg": 1700000000000,
+      "c_msg": 7
+    },
+    "expected": {
+      "l_new": 1700000000000,
+      "c_new": 8
+    }
+  },
+  {
+    "name": "msg_ahead_reaches_max",
+    "op": "hlc_overflow",
+    "start": {
+      "l_old": 1700000000000,
+      "c_old": 9
+    },
+    "physical_time_ms": 1700000000000,
+    "observe": {
+      "l_msg": 1700000000010,
+      "c_msg": 65534
+    },
+    "expected": {
+      "l_new": 1700000000010,
+      "c_new": 65535
+    }
+  },
+  {
+    "name": "msg_ahead_max_overflows",
+    "op": "hlc_overflow",
+    "start": {
+      "l_old": 1700000000000,
+      "c_old": 9
+    },
+    "physical_time_ms": 1700000000000,
+    "observe": {
+      "l_msg": 1700000000010,
+      "c_msg": 65535
+    },
+    "expected": {
+      "l_new": 1700000000011,
+      "c_new": 0
+    }
+  },
+  {
+    "name": "msg_at_drift_bound",
+    "op": "hlc_overflow",
+    "start": {
+      "l_old": 1700000000000,
+      "c_old": 9
+    },
+    "physical_time_ms": 1700000000000,
+    "observe": {
+      "l_msg": 1700000060000,
+      "c_msg": 0
+    },
+    "expected": {
+      "l_new": 1700000060000,
+      "c_new": 1
+    }
+  },
+  {
+    "name": "msg_at_drift_bound_max_counter",
+    "op": "hlc_overflow",
+    "start": {
+      "l_old": 1700000000000,
+      "c_old": 9
+    },
+    "physical_time_ms": 1700000000000,
+    "observe": {
+      "l_msg": 1700000060000,
+      "c_msg": 65535
+    },
+    "expected": {
+      "l_new": 1700000060001,
+      "c_new": 0
+    }
+  },
+  {
+    "name": "old_eq_msg_at_drift_bound_max_counter",
+    "op": "hlc_overflow",
+    "start": {
+      "l_old": 1700000060000,
+      "c_old": 4
+    },
+    "physical_time_ms": 1700000000000,
+    "observe": {
+      "l_msg": 1700000060000,
+      "c_msg": 65535
+    },
+    "expected": {
+      "l_new": 1700000060001,
+      "c_new": 0
+    }
+  },
+  {
+    "name": "pt_ahead_of_both",
+    "op": "hlc_overflow",
+    "start": {
+      "l_old": 1699999999990,
+      "c_old": 5
+    },
+    "physical_time_ms": 1700000000000,
+    "observe": {
+      "l_msg": 1699999999995,
+      "c_msg": 9
+    },
+    "expected": {
+      "l_new": 1700000000000,
+      "c_new": 0
+    }
+  },
+  {
+    "name": "pt_ahead_both_max_counters",
+    "op": "hlc_overflow",
+    "start": {
+      "l_old": 1699999999999,
+      "c_old": 65535
+    },
+    "physical_time_ms": 1700000000000,
+    "observe": {
+      "l_msg": 1699999999999,
+      "c_msg": 65535
+    },
+    "expected": {
+      "l_new": 1700000000000,
+      "c_new": 0
+    }
+  },
+  {
+    "name": "pt_ahead_msg_zero",
+    "op": "hlc_overflow",
+    "start": {
+      "l_old": 0,
+      "c_old": 0
+    },
+    "physical_time_ms": 1700000000000,
+    "observe": {
+      "l_msg": 0,
+      "c_msg": 0
+    },
+    "expected": {
+      "l_new": 1700000000000,
+      "c_new": 0
+    }
+  },
+  {
+    "name": "msg_far_behind_accepted",
+    "op": "hlc_overflow",
+    "start": {
+      "l_old": 1699999999999,
+      "c_old": 3
+    },
+    "physical_time_ms": 1700000000000,
+    "observe": {
+      "l_msg": 1699000000000,
+      "c_msg": 77
+    },
+    "expected": {
+      "l_new": 1700000000000,
+      "c_new": 0
+    }
+  },
+  {
+    "name": "msg_drift_bound_behind_plus_1_accepted",
+    "op": "hlc_overflow",
+    "start": {
+      "l_old": 1700000000000,
+      "c_old": 3
+    },
+    "physical_time_ms": 1700000000000,
+    "observe": {
+      "l_msg": 1699999939999,
+      "c_msg": 77
+    },
+    "expected": {
+      "l_new": 1700000000000,
+      "c_new": 4
+    }
+  },
+  {
+    "name": "old_ahead_of_msg_at_drift_bound",
+    "op": "hlc_overflow",
+    "start": {
+      "l_old": 1700000060005,
+      "c_old": 2
+    },
+    "physical_time_ms": 1700000000000,
+    "observe": {
+      "l_msg": 1700000060000,
+      "c_msg": 65535
+    },
+    "expected": {
+      "l_new": 1700000060005,
+      "c_new": 3
+    }
+  },
+  {
+    "name": "drift_plus_60001_max_counter_rejected",
+    "op": "hlc_overflow",
+    "start": {
+      "l_old": 1700000000000,
+      "c_old": 3
+    },
+    "physical_time_ms": 1700000000000,
+    "observe": {
+      "l_msg": 1700000060001,
+      "c_msg": 65535
+    },
+    "expects_error": "HLC_DRIFT"
+  },
+  {
+    "name": "drift_far_ahead_rejected",
+    "op": "hlc_overflow",
+    "start": {
+      "l_old": 1700000000000,
+      "c_old": 3
+    },
+    "physical_time_ms": 1700000000000,
+    "observe": {
+      "l_msg": 1701000000000,
+      "c_msg": 0
+    },
+    "expects_error": "HLC_DRIFT"
+  },
+  {
+    "name": "drift_measured_from_pt_not_l_old",
+    "op": "hlc_overflow",
+    "start": {
+      "l_old": 1700000050000,
+      "c_old": 3
+    },
+    "physical_time_ms": 1700000000000,
+    "observe": {
+      "l_msg": 1700000060001,
+      "c_msg": 0
+    },
+    "expects_error": "HLC_DRIFT"
+  },
+  {
+    "name": "drift_rejected_even_when_old_ahead",
+    "op": "hlc_overflow",
+    "start": {
+      "l_old": 1700000060001,
+      "c_old": 0
+    },
+    "physical_time_ms": 1700000000000,
+    "observe": {
+      "l_msg": 1700000060001,
+      "c_msg": 0
+    },
+    "expects_error": "HLC_DRIFT"
+  },
+  {
+    "name": "drift_small_pt_boundary_accepted",
+    "op": "hlc_overflow",
+    "start": {
+      "l_old": 0,
+      "c_old": 0
+    },
+    "physical_time_ms": 1000,
+    "observe": {
+      "l_msg": 61000,
+      "c_msg": 5
+    },
+    "expected": {
+      "l_new": 61000,
+      "c_new": 6
+    }
+  },
+  {
+    "name": "drift_small_pt_plus_60001_rejected",
+    "op": "hlc_overflow",
+    "start": {
+      "l_old": 0,
+      "c_old": 0
+    },
+    "physical_time_ms": 1000,
+    "observe": {
+      "l_msg": 61001,
+      "c_msg": 5
+    },
+    "expects_error": "HLC_DRIFT"
+  },
+  {
+    "name": "drift_pt_zero_plus_60001_rejected",
+    "op": "hlc_overflow",
+    "start": {
+      "l_old": 0,
+      "c_old": 0
+    },
+    "physical_time_ms": 0,
+    "observe": {
+      "l_msg": 60001,
+      "c_msg": 0
+    },
+    "expects_error": "HLC_DRIFT"
+  }
+]

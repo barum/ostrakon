@@ -482,6 +482,11 @@ static int op_hlc_overflow(const char *rec, char *err) {
         return 0;
     }
     if (rc != OSTRAKON_ID_OK) { snprintf(err, 256, "rc=%d", rc); return 0; }
+    /* TID-00026: an HLC generator emits variant 0x02, never 0x01. */
+    if (out[OSTRAKON_ID_VARIANT_OFFSET] != OSTRAKON_ID_VARIANT_HLC) {
+        snprintf(err, 256, "HLC output variant 0x%02x, want 0x02", out[OSTRAKON_ID_VARIANT_OFFSET]);
+        return 0;
+    }
     int64_t got_l = (int64_t)ostrakon_id_timestamp_ms(out);
     int64_t got_c = (int64_t)ostrakon_id_counter(out);
     if (got_l != exp_l || got_c != exp_c) {

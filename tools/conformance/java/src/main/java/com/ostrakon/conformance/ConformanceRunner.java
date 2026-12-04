@@ -482,6 +482,11 @@ public final class ConformanceRunner {
         if (expectsError != null) {
             return new Result(false, "expected HLC_DRIFT error, got success");
         }
+        // TID-00026: an HLC generator emits variant 0x02, never 0x01.
+        if (out.variant() != (byte) 0x02) {
+            return new Result(false, String.format("HLC output variant 0x%02x, want 0x02",
+                out.variant() & 0xFF));
+        }
         if (out.timestampMs() != expL || (out.counter() & 0xFFFF) != expC) {
             return new Result(false, String.format("got=(l=%d, c=%d) want=(l=%d, c=%d)",
                 out.timestampMs(), out.counter() & 0xFFFF, expL, expC));

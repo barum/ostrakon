@@ -161,6 +161,10 @@ function runHLCOverflow(r: Record): Result {
     return { ok: false, detail: "expected HLC_DRIFT error, got success" };
   }
   const d = decode(raw);
+  // TID-00026: an HLC generator emits variant 0x02, never 0x01.
+  if (d.variant !== VARIANT_HLC) {
+    return { ok: false, detail: `HLC output variant 0x${d.variant.toString(16).padStart(2, "0")}, want 0x02` };
+  }
   if (d.timestampMs !== r.expected.l_new || d.counter !== r.expected.c_new) {
     return {
       ok: false,

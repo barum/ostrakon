@@ -161,6 +161,9 @@ def run_hlc_overflow(rec: dict) -> tuple[bool, str]:
         return False, f"expected {expects_error} error, got success"
 
     d = ostrakon_id.decode(raw)
+    # TID-00026: an HLC generator emits variant 0x02, never 0x01.
+    if d.variant != 0x02:
+        return False, f"HLC output variant 0x{d.variant:02x}, want 0x02"
     exp = rec["expected"]
     if d.timestamp_ms != exp["l_new"] or d.counter != exp["c_new"]:
         return False, (

@@ -57,7 +57,7 @@
       "skip_ids": []
     },
     "ostrakon-id/conformance/vectors/decode_crockford.json": {
-      "pass": 21,
+      "pass": 28,
       "skip": 0,
       "skip_ids": []
     },
@@ -78,6 +78,13 @@
         "doc"
       ]
     },
+    "ostrakon-id/conformance/vectors/hlc_merge.json": {
+      "pass": 40,
+      "skip": 1,
+      "skip_ids": [
+        "doc"
+      ]
+    },
     "ostrakon-id/conformance/vectors/hlc_overflow.json": {
       "pass": 3,
       "skip": 1,
@@ -86,7 +93,7 @@
       ]
     },
     "ostrakon-id/conformance/vectors/invalid.json": {
-      "pass": 30,
+      "pass": 45,
       "skip": 0,
       "skip_ids": []
     },
@@ -211,7 +218,7 @@
       "skip_ids": []
     },
     "ostrakon-id/conformance/vectors/decode_crockford.json": {
-      "pass": 21,
+      "pass": 28,
       "skip": 0,
       "skip_ids": []
     },
@@ -232,6 +239,13 @@
         "doc"
       ]
     },
+    "ostrakon-id/conformance/vectors/hlc_merge.json": {
+      "pass": 40,
+      "skip": 1,
+      "skip_ids": [
+        "doc"
+      ]
+    },
     "ostrakon-id/conformance/vectors/hlc_overflow.json": {
       "pass": 3,
       "skip": 1,
@@ -240,7 +254,7 @@
       ]
     },
     "ostrakon-id/conformance/vectors/invalid.json": {
-      "pass": 30,
+      "pass": 45,
       "skip": 0,
       "skip_ids": []
     },
@@ -310,7 +324,7 @@
       "skip_ids": []
     },
     "ostrakon-id/conformance/vectors/decode_crockford.json": {
-      "pass": 21,
+      "pass": 28,
       "skip": 0,
       "skip_ids": []
     },
@@ -333,6 +347,53 @@
         "drift_60001ms_rejected"
       ]
     },
+    "ostrakon-id/conformance/vectors/hlc_merge.json": {
+      "pass": 0,
+      "skip": 41,
+      "skip_ids": [
+        "all_equal_counters_equal",
+        "all_equal_msg_counter_larger",
+        "all_equal_old_counter_larger",
+        "doc",
+        "drift_far_ahead_rejected",
+        "drift_measured_from_pt_not_l_old",
+        "drift_plus_60001_max_counter_rejected",
+        "drift_pt_zero_plus_60001_rejected",
+        "drift_rejected_even_when_old_ahead",
+        "drift_small_pt_boundary_accepted",
+        "drift_small_pt_plus_60001_rejected",
+        "msg_ahead_max_overflows",
+        "msg_ahead_old_counter_ignored",
+        "msg_ahead_reaches_max",
+        "msg_at_drift_bound",
+        "msg_at_drift_bound_max_counter",
+        "msg_drift_bound_behind_plus_1_accepted",
+        "msg_eq_pt_old_older",
+        "msg_far_behind_accepted",
+        "noobs_clock_behind_keeps_l",
+        "noobs_clock_behind_max_counter",
+        "noobs_fresh_generator",
+        "noobs_pt_advances_counter_resets",
+        "noobs_pt_advances_from_max_counter",
+        "noobs_same_ms_increments",
+        "noobs_same_ms_reaches_max",
+        "old_ahead_msg_at_pt_max_counter",
+        "old_ahead_msg_older",
+        "old_ahead_of_msg_at_drift_bound",
+        "old_eq_msg_ahead_of_pt_msg_larger",
+        "old_eq_msg_ahead_of_pt_old_larger",
+        "old_eq_msg_at_drift_bound_max_counter",
+        "old_eq_msg_msg_max_minus_1",
+        "old_eq_msg_msg_max_overflows",
+        "old_eq_msg_old_max_minus_1",
+        "old_eq_msg_old_max_overflows",
+        "old_eq_pt_msg_older_max_counter",
+        "old_eq_pt_msg_older_old_max",
+        "pt_ahead_both_max_counters",
+        "pt_ahead_msg_zero",
+        "pt_ahead_of_both"
+      ]
+    },
     "ostrakon-id/conformance/vectors/hlc_overflow.json": {
       "pass": 0,
       "skip": 4,
@@ -344,7 +405,7 @@
       ]
     },
     "ostrakon-id/conformance/vectors/invalid.json": {
-      "pass": 30,
+      "pass": 45,
       "skip": 0,
       "skip_ids": []
     },
@@ -414,7 +475,7 @@
       "skip_ids": []
     },
     "ostrakon-id/conformance/vectors/decode_crockford.json": {
-      "pass": 21,
+      "pass": 28,
       "skip": 0,
       "skip_ids": []
     },
@@ -435,6 +496,13 @@
         "doc"
       ]
     },
+    "ostrakon-id/conformance/vectors/hlc_merge.json": {
+      "pass": 40,
+      "skip": 1,
+      "skip_ids": [
+        "doc"
+      ]
+    },
     "ostrakon-id/conformance/vectors/hlc_overflow.json": {
       "pass": 3,
       "skip": 1,
@@ -443,7 +511,7 @@
       ]
     },
     "ostrakon-id/conformance/vectors/invalid.json": {
-      "pass": 30,
+      "pass": 45,
       "skip": 0,
       "skip_ids": []
     },
@@ -568,7 +636,7 @@
       "skip_ids": []
     },
     "ostrakon-id/conformance/vectors/decode_crockford.json": {
-      "pass": 21,
+      "pass": 28,
       "skip": 0,
       "skip_ids": []
     },
@@ -589,6 +657,13 @@
         "doc"
       ]
     },
+    "ostrakon-id/conformance/vectors/hlc_merge.json": {
+      "pass": 40,
+      "skip": 1,
+      "skip_ids": [
+        "doc"
+      ]
+    },
     "ostrakon-id/conformance/vectors/hlc_overflow.json": {
       "pass": 3,
       "skip": 1,
@@ -597,7 +672,7 @@
       ]
     },
     "ostrakon-id/conformance/vectors/invalid.json": {
-      "pass": 30,
+      "pass": 45,
       "skip": 0,
       "skip_ids": []
     },
@@ -667,7 +742,7 @@
       "skip_ids": []
     },
     "ostrakon-id/conformance/vectors/decode_crockford.json": {
-      "pass": 21,
+      "pass": 28,
       "skip": 0,
       "skip_ids": []
     },
@@ -688,6 +763,13 @@
         "doc"
       ]
     },
+    "ostrakon-id/conformance/vectors/hlc_merge.json": {
+      "pass": 40,
+      "skip": 1,
+      "skip_ids": [
+        "doc"
+      ]
+    },
     "ostrakon-id/conformance/vectors/hlc_overflow.json": {
       "pass": 3,
       "skip": 1,
@@ -696,7 +778,7 @@
       ]
     },
     "ostrakon-id/conformance/vectors/invalid.json": {
-      "pass": 30,
+      "pass": 45,
       "skip": 0,
       "skip_ids": []
     },
@@ -821,7 +903,7 @@
       "skip_ids": []
     },
     "ostrakon-id/conformance/vectors/decode_crockford.json": {
-      "pass": 21,
+      "pass": 28,
       "skip": 0,
       "skip_ids": []
     },
@@ -842,6 +924,13 @@
         "doc"
       ]
     },
+    "ostrakon-id/conformance/vectors/hlc_merge.json": {
+      "pass": 40,
+      "skip": 1,
+      "skip_ids": [
+        "doc"
+      ]
+    },
     "ostrakon-id/conformance/vectors/hlc_overflow.json": {
       "pass": 3,
       "skip": 1,
@@ -850,7 +939,7 @@
       ]
     },
     "ostrakon-id/conformance/vectors/invalid.json": {
-      "pass": 30,
+      "pass": 45,
       "skip": 0,
       "skip_ids": []
     },
@@ -975,7 +1064,7 @@
       "skip_ids": []
     },
     "ostrakon-id/conformance/vectors/decode_crockford.json": {
-      "pass": 21,
+      "pass": 28,
       "skip": 0,
       "skip_ids": []
     },
@@ -996,6 +1085,13 @@
         "doc"
       ]
     },
+    "ostrakon-id/conformance/vectors/hlc_merge.json": {
+      "pass": 40,
+      "skip": 1,
+      "skip_ids": [
+        "doc"
+      ]
+    },
     "ostrakon-id/conformance/vectors/hlc_overflow.json": {
       "pass": 3,
       "skip": 1,
@@ -1004,7 +1100,7 @@
       ]
     },
     "ostrakon-id/conformance/vectors/invalid.json": {
-      "pass": 30,
+      "pass": 45,
       "skip": 0,
       "skip_ids": []
     },

@@ -375,6 +375,10 @@ func runHLCOverflow(r Record) (bool, string) {
 	if err != nil {
 		return false, fmt.Sprintf("decode error: %v", err)
 	}
+	// TID-00026: an HLC generator emits variant 0x02, never 0x01.
+	if d.Variant != ostrakonid.VariantHLC {
+		return false, fmt.Sprintf("HLC output variant 0x%02x, want 0x02", d.Variant)
+	}
 	exp := r.expectedAsMap()
 	if exp == nil {
 		return false, "no expected object"

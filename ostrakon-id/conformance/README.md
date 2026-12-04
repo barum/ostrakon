@@ -22,6 +22,9 @@ CPython extension) MUST decode, encode, and validate them byte-identically.
       hlc_drift.json           # HLC drift-bound KATs (TESS-00009/TP-043): peer exactly +60_000 ms
                                # is ACCEPTED (strict > comparison); +60_001 ms must raise the HLC
                                # drift error. Uses the hlc_overflow op with an `expects_error` field.
+      hlc_merge.json           # HLC merge-rule lattice (TID-00026): every branch of the merge rule,
+                               # counter overflow, observing (pt+60000, 0xFFFF), one-sided and
+                               # pt-relative drift checks. Same hlc_overflow op and shape.
       min_timestamp.json       # MIN_TIMESTAMP_MS helper vectors (added in OstrakonID-00013)
 
 ## Vector record schema
@@ -38,7 +41,8 @@ Op-specific fields are documented in each vector file's first record.
 `hlc_overflow`-op records come in two shapes: with an `expected` object
 (`{l_new, c_new}` — generation must succeed and land on that state) or with
 `"expects_error": "HLC_DRIFT"` (generation MUST fail with the language's HLC
-drift error and produce no output; success is a FAIL). Runners that cannot
+drift error and produce no output; success is a FAIL). On success every runner
+also asserts that the generated ID carries variant byte `0x02` (TID-00026). Runners that cannot
 stage the scenario (the CPython extension has no HLC state/clock hooks) emit
 an explicit SKIP, never a fake PASS.
 
