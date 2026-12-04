@@ -136,7 +136,7 @@ rewritten brief and marked non-normative:
 | A | Shared variant-byte registry | umbrella `latex/sec03_shared_namespace.tex` | Normative appendix |
 
 **Excluded from extraction:** `sec10_side_channels.tex` (implementation guidance — remains
-[tessera-seal/docs/side-channel-disclaimer.md](../../tessera-seal/docs/side-channel-disclaimer.md),
+[tessera-seal/docs/side-channel-disclaimer.md](../../ostrakon-seal/docs/side-channel-disclaimer.md),
 referenced non-normatively), `sec11_plugin_protocol.tex` (out of wire-spec scope),
 `sec13_comparison.tex` (positioning), `sec14_appendices.tex` (only individually-vetted normative
 residue, e.g. the size tables, gets folded into §3–§9).

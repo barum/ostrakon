@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"os"
 
-	tesserahash "github.com/barum/tessera/tessera-hash/go"
-	tesseraid "github.com/barum/tessera/tessera-id/go"
+	ostrakonhash "github.com/barum/ostrakon/ostrakon-hash/go"
+	ostrakonid "github.com/barum/ostrakon/ostrakon-id/go"
 )
 
 type Record struct {
@@ -53,14 +53,14 @@ func (r Record) expectedAsBool() (bool, bool) {
 	return b, true
 }
 
-func hexToArr(s string) ([tesseraid.SizeBytes]byte, error) {
-	var a [tesseraid.SizeBytes]byte
+func hexToArr(s string) ([ostrakonid.SizeBytes]byte, error) {
+	var a [ostrakonid.SizeBytes]byte
 	b, err := hex.DecodeString(s)
 	if err != nil {
 		return a, err
 	}
-	if len(b) != tesseraid.SizeBytes {
-		return a, fmt.Errorf("hex len %d != %d", len(b), tesseraid.SizeBytes)
+	if len(b) != ostrakonid.SizeBytes {
+		return a, fmt.Errorf("hex len %d != %d", len(b), ostrakonid.SizeBytes)
 	}
 	copy(a[:], b)
 	return a, nil
@@ -71,7 +71,7 @@ func runDecode(r Record) (bool, string) {
 	if err != nil {
 		return false, fmt.Sprintf("bad hex: %v", err)
 	}
-	d, err := tesseraid.Decode(b)
+	d, err := ostrakonid.Decode(b)
 	if err != nil {
 		return false, fmt.Sprintf("Decode error: %v", err)
 	}
@@ -100,7 +100,7 @@ func runValidateMinTimestamp(r Record) (bool, string) {
 	if err != nil {
 		return false, fmt.Sprintf("bad hex: %v", err)
 	}
-	got := tesseraid.ValidateMinTimestamp(raw)
+	got := ostrakonid.ValidateMinTimestamp(raw)
 	want, ok := r.expectedAsBool()
 	if !ok {
 		return false, "no expected bool"
@@ -116,7 +116,7 @@ func runEncodeB64(r Record) (bool, string) {
 	if err != nil {
 		return false, err.Error()
 	}
-	s := tesseraid.EncodeBase64URL(arr)
+	s := ostrakonid.EncodeBase64URL(arr)
 	if s != r.ExpectedStr {
 		return false, fmt.Sprintf("got=%q want=%q", s, r.ExpectedStr)
 	}
@@ -124,7 +124,7 @@ func runEncodeB64(r Record) (bool, string) {
 }
 
 func runDecodeB64(r Record) (bool, string) {
-	arr, err := tesseraid.DecodeBase64URL(r.InputStr)
+	arr, err := ostrakonid.DecodeBase64URL(r.InputStr)
 	if err != nil {
 		return false, fmt.Sprintf("error: %v", err)
 	}
@@ -140,7 +140,7 @@ func runEncodeCrockford(r Record) (bool, string) {
 	if err != nil {
 		return false, err.Error()
 	}
-	s := tesseraid.EncodeCrockford(arr)
+	s := ostrakonid.EncodeCrockford(arr)
 	if s != r.ExpectedStr {
 		return false, fmt.Sprintf("got=%q want=%q", s, r.ExpectedStr)
 	}
@@ -148,7 +148,7 @@ func runEncodeCrockford(r Record) (bool, string) {
 }
 
 func runDecodeCrockford(r Record) (bool, string) {
-	arr, err := tesseraid.DecodeCrockford(r.InputStr)
+	arr, err := ostrakonid.DecodeCrockford(r.InputStr)
 	if err != nil {
 		return false, fmt.Sprintf("error: %v", err)
 	}
@@ -166,17 +166,17 @@ func runValidateInvalid(r Record) (bool, string) {
 		if err != nil {
 			return true, "" // hex parse failure also counts as reject
 		}
-		if _, err := tesseraid.Decode(b); err != nil {
+		if _, err := ostrakonid.Decode(b); err != nil {
 			return true, ""
 		}
 		return false, "expected error, got success"
 	case "b64":
-		if _, err := tesseraid.DecodeBase64URL(r.InputStr); err != nil {
+		if _, err := ostrakonid.DecodeBase64URL(r.InputStr); err != nil {
 			return true, ""
 		}
 		return false, "expected error, got success"
 	case "crockford":
-		if _, err := tesseraid.DecodeCrockford(r.InputStr); err != nil {
+		if _, err := ostrakonid.DecodeCrockford(r.InputStr); err != nil {
 			return true, ""
 		}
 		return false, "expected error, got success"
@@ -184,12 +184,12 @@ func runValidateInvalid(r Record) (bool, string) {
 	return false, fmt.Sprintf("unknown input_kind %q", r.InputKind)
 }
 
-func runTesseraHashHashOnly(r Record) (bool, string) {
+func runOstrakonHashHashOnly(r Record) (bool, string) {
 	content, err := hex.DecodeString(r.InputHex)
 	if err != nil {
 		return false, fmt.Sprintf("bad hex: %v", err)
 	}
-	tail := tesserahash.HashOnly(content)
+	tail := ostrakonhash.HashOnly(content)
 	got := hex.EncodeToString(tail[:])
 	if got != r.ExpectedTailHex {
 		return false, fmt.Sprintf("got=%s want=%s", got, r.ExpectedTailHex)
@@ -197,12 +197,12 @@ func runTesseraHashHashOnly(r Record) (bool, string) {
 	return true, ""
 }
 
-func runTesseraHashDecode(r Record) (bool, string) {
+func runOstrakonHashDecode(r Record) (bool, string) {
 	raw, err := hex.DecodeString(r.InputHex)
 	if err != nil {
 		return false, fmt.Sprintf("bad hex: %v", err)
 	}
-	d, err := tesserahash.Decode(raw)
+	d, err := ostrakonhash.Decode(raw)
 	if err != nil {
 		return false, fmt.Sprintf("decode: %v", err)
 	}
@@ -226,22 +226,22 @@ func runTesseraHashDecode(r Record) (bool, string) {
 	return true, ""
 }
 
-func runTesseraHashEncodeB64(r Record) (bool, string) {
+func runOstrakonHashEncodeB64(r Record) (bool, string) {
 	raw, err := hex.DecodeString(r.InputHex)
 	if err != nil {
 		return false, fmt.Sprintf("bad hex: %v", err)
 	}
-	var arr [tesserahash.SizeBytes]byte
+	var arr [ostrakonhash.SizeBytes]byte
 	copy(arr[:], raw)
-	got := tesserahash.EncodeBase64URL(arr)
+	got := ostrakonhash.EncodeBase64URL(arr)
 	if got != r.ExpectedStr {
 		return false, fmt.Sprintf("got=%q want=%q", got, r.ExpectedStr)
 	}
 	return true, ""
 }
 
-func runTesseraHashDecodeB64(r Record) (bool, string) {
-	arr, err := tesserahash.DecodeBase64URL(r.InputStr)
+func runOstrakonHashDecodeB64(r Record) (bool, string) {
+	arr, err := ostrakonhash.DecodeBase64URL(r.InputStr)
 	if err != nil {
 		return false, fmt.Sprintf("decode: %v", err)
 	}
@@ -252,22 +252,22 @@ func runTesseraHashDecodeB64(r Record) (bool, string) {
 	return true, ""
 }
 
-func runTesseraHashEncodeCrockford(r Record) (bool, string) {
+func runOstrakonHashEncodeCrockford(r Record) (bool, string) {
 	raw, err := hex.DecodeString(r.InputHex)
 	if err != nil {
 		return false, fmt.Sprintf("bad hex: %v", err)
 	}
-	var arr [tesserahash.SizeBytes]byte
+	var arr [ostrakonhash.SizeBytes]byte
 	copy(arr[:], raw)
-	got := tesserahash.EncodeCrockford(arr)
+	got := ostrakonhash.EncodeCrockford(arr)
 	if got != r.ExpectedStr {
 		return false, fmt.Sprintf("got=%q want=%q", got, r.ExpectedStr)
 	}
 	return true, ""
 }
 
-func runTesseraHashDecodeCrockford(r Record) (bool, string) {
-	arr, err := tesserahash.DecodeCrockford(r.InputStr)
+func runOstrakonHashDecodeCrockford(r Record) (bool, string) {
+	arr, err := ostrakonhash.DecodeCrockford(r.InputStr)
 	if err != nil {
 		return false, fmt.Sprintf("decode: %v", err)
 	}
@@ -278,24 +278,24 @@ func runTesseraHashDecodeCrockford(r Record) (bool, string) {
 	return true, ""
 }
 
-func runTesseraHashValidateInvalid(r Record) (bool, string) {
+func runOstrakonHashValidateInvalid(r Record) (bool, string) {
 	switch r.InputKind {
 	case "binary_hex":
 		raw, err := hex.DecodeString(r.InputHex)
 		if err != nil {
 			return true, ""
 		}
-		if _, err := tesserahash.Decode(raw); err != nil {
+		if _, err := ostrakonhash.Decode(raw); err != nil {
 			return true, ""
 		}
 		return false, "expected error, got success"
 	case "b64":
-		if _, err := tesserahash.DecodeBase64URL(r.InputStr); err != nil {
+		if _, err := ostrakonhash.DecodeBase64URL(r.InputStr); err != nil {
 			return true, ""
 		}
 		return false, "expected error, got success"
 	case "crockford":
-		if _, err := tesserahash.DecodeCrockford(r.InputStr); err != nil {
+		if _, err := ostrakonhash.DecodeCrockford(r.InputStr); err != nil {
 			return true, ""
 		}
 		return false, "expected error, got success"
@@ -303,7 +303,7 @@ func runTesseraHashValidateInvalid(r Record) (bool, string) {
 	return false, fmt.Sprintf("unknown input_kind %q", r.InputKind)
 }
 
-func runTesseraHashVerify(r Record) (bool, string) {
+func runOstrakonHashVerify(r Record) (bool, string) {
 	raw, err := hex.DecodeString(r.InputHex)
 	if err != nil {
 		return false, fmt.Sprintf("bad hex: %v", err)
@@ -312,7 +312,7 @@ func runTesseraHashVerify(r Record) (bool, string) {
 	if err != nil {
 		return false, fmt.Sprintf("bad content_hex: %v", err)
 	}
-	got := tesserahash.Verify(raw, content)
+	got := ostrakonhash.Verify(raw, content)
 	var want bool
 	if err := json.Unmarshal(r.Expected, &want); err != nil {
 		return false, "no expected bool"
@@ -331,18 +331,18 @@ func runHLCOverflow(r Record) (bool, string) {
 	// (l_new, c_new); records with "expects_error": "HLC_DRIFT" assert that
 	// generation fails with ErrHLCDrift and produces no output — success is
 	// a FAIL.
-	g := &tesseraid.HLCGenerator{}
+	g := &ostrakonid.HLCGenerator{}
 	g.SetHLCStateForTesting(r.Start["l_old"], uint16(r.Start["c_old"]))
 
-	restore := tesseraid.SetNowMSForTesting(func() int64 { return r.PhysicalTimeMs })
-	defer tesseraid.SetNowMSForTesting(restore)
+	restore := ostrakonid.SetNowMSForTesting(func() int64 { return r.PhysicalTimeMs })
+	defer ostrakonid.SetNowMSForTesting(restore)
 
-	var out [tesseraid.SizeBytes]byte
+	var out [ostrakonid.SizeBytes]byte
 	var err error
 	if r.Observe == nil {
 		out, err = g.New(nil)
 	} else {
-		var peer [tesseraid.SizeBytes]byte
+		var peer [ostrakonid.SizeBytes]byte
 		lMsg := r.Observe["l_msg"]
 		cMsg := uint16(r.Observe["c_msg"])
 		peer[0] = byte(lMsg >> 40)
@@ -351,7 +351,7 @@ func runHLCOverflow(r Record) (bool, string) {
 		peer[3] = byte(lMsg >> 16)
 		peer[4] = byte(lMsg >> 8)
 		peer[5] = byte(lMsg)
-		peer[6] = tesseraid.VariantHLC
+		peer[6] = ostrakonid.VariantHLC
 		peer[7] = byte(cMsg >> 8)
 		peer[8] = byte(cMsg)
 		out, err = g.New(&peer)
@@ -363,7 +363,7 @@ func runHLCOverflow(r Record) (bool, string) {
 		if err == nil {
 			return false, "expected HLC_DRIFT error, got success"
 		}
-		if !errors.Is(err, tesseraid.ErrHLCDrift) {
+		if !errors.Is(err, ostrakonid.ErrHLCDrift) {
 			return false, fmt.Sprintf("expected ErrHLCDrift, got: %v", err)
 		}
 		return true, ""
@@ -371,7 +371,7 @@ func runHLCOverflow(r Record) (bool, string) {
 	if err != nil {
 		return false, fmt.Sprintf("error: %v", err)
 	}
-	d, err := tesseraid.Decode(out[:])
+	d, err := ostrakonid.Decode(out[:])
 	if err != nil {
 		return false, fmt.Sprintf("decode error: %v", err)
 	}
@@ -407,21 +407,21 @@ func dispatch(r Record) (bool, string) {
 	case "validate_min_timestamp":
 		return runValidateMinTimestamp(r)
 	case "tessera_hash_hash_only":
-		return runTesseraHashHashOnly(r)
+		return runOstrakonHashHashOnly(r)
 	case "tessera_hash_decode":
-		return runTesseraHashDecode(r)
+		return runOstrakonHashDecode(r)
 	case "tessera_hash_encode_b64":
-		return runTesseraHashEncodeB64(r)
+		return runOstrakonHashEncodeB64(r)
 	case "tessera_hash_decode_b64":
-		return runTesseraHashDecodeB64(r)
+		return runOstrakonHashDecodeB64(r)
 	case "tessera_hash_encode_crockford":
-		return runTesseraHashEncodeCrockford(r)
+		return runOstrakonHashEncodeCrockford(r)
 	case "tessera_hash_decode_crockford":
-		return runTesseraHashDecodeCrockford(r)
+		return runOstrakonHashDecodeCrockford(r)
 	case "tessera_hash_validate_invalid":
-		return runTesseraHashValidateInvalid(r)
+		return runOstrakonHashValidateInvalid(r)
 	case "tessera_hash_verify":
-		return runTesseraHashVerify(r)
+		return runOstrakonHashVerify(r)
 	}
 	return false, fmt.Sprintf("unknown op %q", r.Op)
 }

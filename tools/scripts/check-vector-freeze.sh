@@ -11,15 +11,61 @@ REF="${1:-HEAD}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
 
+# Project-directory moves: the vector files moved with their project directory, contents and file names
+# unchanged (explicit freeze exception "paths moved, contents identical"). When REF predates a move, a
+# vector at <new>/... is compared with <old>/... at REF, and every vector file shipped at REF must still
+# exist at its mapped path. TESS-00039 (2026-12-04): the Tessera -> Ostrakon rename.
+DIR_MOVES=(
+  "ostrakon-id:tessera-id"     # pre-rename name kept on purpose
+  "ostrakon-hash:tessera-hash" # pre-rename name kept on purpose
+  "ostrakon-seal:tessera-seal" # pre-rename name kept on purpose
+  "ostrakon-mark:tessera-mark" # pre-rename name kept on purpose
+)
+
+# old_path NEW -> the path the file had at REF (NEW itself if it exists there), or "" if it is new.
+old_path() {
+  local f="$1" m new old cand
+  if git cat-file -e "$REF:$f" 2>/dev/null; then echo "$f"; return; fi
+  for m in "${DIR_MOVES[@]}"; do
+    new="${m%%:*}"; old="${m#*:}"
+    case "$f" in
+      "$new"/*)
+        cand="$old/${f#"$new"/}"
+        if git cat-file -e "$REF:$cand" 2>/dev/null; then echo "$cand"; return; fi ;;
+    esac
+  done
+  echo ""
+}
+
+# new_path OLD -> where a vector file shipped at REF lives in the working tree after any directory move.
+new_path() {
+  local f="$1" m new old
+  for m in "${DIR_MOVES[@]}"; do
+    new="${m%%:*}"; old="${m#*:}"
+    case "$f" in "$old"/*) echo "$new/${f#"$old"/}"; return ;; esac
+  done
+  echo "$f"
+}
+
 fail=0
+
+# Every vector file shipped at REF must still exist (at its mapped path).
+while IFS= read -r g; do
+  if [ ! -f "$(new_path "$g")" ]; then
+    echo "FROZEN-VECTOR VIOLATION: $g (shipped at $REF) no longer exists at $(new_path "$g")"
+    fail=1
+  fi
+done < <(git ls-tree -r --name-only "$REF" | grep -E '^[^/]+/conformance/vectors/.*\.json$' || true)
+
 while IFS= read -r f; do
-  if ! git cat-file -e "$REF:$f" 2>/dev/null; then
+  rf="$(old_path "$f")"
+  if [ -z "$rf" ]; then
     continue # new file — always allowed
   fi
-  out=$(python3 - "$f" "$REF" <<'PYEOF'
+  out=$(python3 - "$f" "$REF" "$rf" <<'PYEOF'
 import json, subprocess, sys
-path, ref = sys.argv[1], sys.argv[2]
-old = json.loads(subprocess.run(["git", "show", f"{ref}:{path}"], capture_output=True, check=True).stdout)
+path, ref, ref_path = sys.argv[1], sys.argv[2], sys.argv[3]
+old = json.loads(subprocess.run(["git", "show", f"{ref}:{ref_path}"], capture_output=True, check=True).stdout)
 new = json.load(open(path))
 
 def records(doc):

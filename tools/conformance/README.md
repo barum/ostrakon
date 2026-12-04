@@ -1,13 +1,13 @@
 # tools/conformance — Cross-language KAT harness
 
 Single entrypoint: [`run.sh`](run.sh). It builds every per-language runner and feeds every
-`*/conformance/vectors/*.json` file (tessera-id, tessera-hash, tessera-seal) to each language,
+`*/conformance/vectors/*.json` file (ostrakon-id, ostrakon-hash, ostrakon-seal) to each language,
 enforcing exit codes AND a per-file record-count reconciliation (`PASS+FAIL+SKIP == record count`,
 TESS-00007 / TP-020) so a crashed or undercounting runner can never contribute a silent `0/0`.
 
 ```bash
 bash tools/conformance/run.sh                                         # all 8 languages
-TESSERA_CONFORMANCE_SKIP="cpython java cpp typescript" bash tools/conformance/run.sh   # alpha quick loop
+OSTRAKON_CONFORMANCE_SKIP="cpython java cpp typescript" bash tools/conformance/run.sh   # alpha quick loop
 ```
 
 ## Pinned totals and SKIP allow-list (TESS-00035)
@@ -36,7 +36,7 @@ Re-pin after appending vector records or files (the update refuses when anything
 diff before committing):
 
 ```bash
-TESSERA_CONFORMANCE_UPDATE_EXPECTED=1 bash tools/conformance/run.sh
+OSTRAKON_CONFORMANCE_UPDATE_EXPECTED=1 bash tools/conformance/run.sh
 ```
 
 Pins may only grow: [`tools/scripts/check-expected-growth.sh <base-ref>`](../scripts/check-expected-growth.sh)
@@ -58,29 +58,29 @@ test.
 
 | project | file | records |
 |---------|------|--------:|
-| tessera-id | decode.json | 10 |
-| tessera-id | encode_b64url.json / decode_b64url.json | 10 / 10 |
-| tessera-id | encode_crockford.json / decode_crockford.json | 10 / 21 |
-| tessera-id | invalid.json | 23 |
-| tessera-id | hlc_overflow.json | 4 |
-| tessera-id | hlc_drift.json | 3 |
-| tessera-id | min_timestamp.json | 6 |
-| tessera-hash | tessera_hash_hash_only.json | 8 |
-| tessera-hash | tessera_hash_decode.json | 16 |
-| tessera-hash | tessera_hash_encode_b64.json / tessera_hash_decode_b64.json | 15 / 15 |
-| tessera-hash | tessera_hash_encode_crockford.json / tessera_hash_decode_crockford.json | 15 / 30 |
-| tessera-hash | tessera_hash_invalid.json | 24 |
-| tessera-hash | tessera_hash_verify.json | 15 |
-| tessera-seal | decrypt.json | 9 |
-| tessera-seal | peek_header.json | 5 |
-| tessera-seal | invalid.json | 32 |
-| tessera-seal | kyberslash_regression.json | 1 |
-| tessera-seal | ad_binding.json | 6 |
-| tessera-seal | commitment.json | 3 |
-| tessera-seal | min_timestamp.json | 4 |
-| tessera-seal | hybrid_decrypt.json / hybrid_ad_binding.json / hybrid_peek_header.json | 4 / 4 / 1 |
+| ostrakon-id | decode.json | 10 |
+| ostrakon-id | encode_b64url.json / decode_b64url.json | 10 / 10 |
+| ostrakon-id | encode_crockford.json / decode_crockford.json | 10 / 21 |
+| ostrakon-id | invalid.json | 23 |
+| ostrakon-id | hlc_overflow.json | 4 |
+| ostrakon-id | hlc_drift.json | 3 |
+| ostrakon-id | min_timestamp.json | 6 |
+| ostrakon-hash | tessera_hash_hash_only.json | 8 |
+| ostrakon-hash | tessera_hash_decode.json | 16 |
+| ostrakon-hash | tessera_hash_encode_b64.json / tessera_hash_decode_b64.json | 15 / 15 |
+| ostrakon-hash | tessera_hash_encode_crockford.json / tessera_hash_decode_crockford.json | 15 / 30 |
+| ostrakon-hash | tessera_hash_invalid.json | 24 |
+| ostrakon-hash | tessera_hash_verify.json | 15 |
+| ostrakon-seal | decrypt.json | 9 |
+| ostrakon-seal | peek_header.json | 5 |
+| ostrakon-seal | invalid.json | 32 |
+| ostrakon-seal | kyberslash_regression.json | 1 |
+| ostrakon-seal | ad_binding.json | 6 |
+| ostrakon-seal | commitment.json | 3 |
+| ostrakon-seal | min_timestamp.json | 4 |
+| ostrakon-seal | hybrid_decrypt.json / hybrid_ad_binding.json / hybrid_peek_header.json | 4 / 4 / 1 |
 
-Totals: tessera-id 97, tessera-hash 138, tessera-seal 68 (58 standard + 9 hybrid + 1 kyberslash).
+Totals: ostrakon-id 97, ostrakon-hash 138, ostrakon-seal 68 (58 standard + 9 hybrid + 1 kyberslash).
 Hybrid `hybrid_*.json` files are filtered per language by `hybrid_supported()` in `run.sh`
 (python/go/rust/c today).
 
@@ -95,7 +95,7 @@ Hybrid `hybrid_*.json` files are filtered per language by `hybrid_supported()` i
   `+60_000 ms` ahead is ACCEPTED (strict `>` comparison); `+60_001 ms` MUST fail with the
   language's HLC drift error. Records with `"expects_error": "HLC_DRIFT"` use the existing
   `hlc_overflow` op; every runner treats generation success on such a record as FAIL.
-- **TesseraSeal truncation + boundary KATs** (TP-045/TP-046): `invalid.json` (+4: mid-KEM_CT,
+- **OstrakonSeal truncation + boundary KATs** (TP-045/TP-046): `invalid.json` (+4: mid-KEM_CT,
   mid-AEAD_CT, one byte short of the commit tag, and a wrong-`KEM_CT_LEN`-with-valid-header
   record — all `INVALID_LEN`), `decrypt.json` (+2: 64 KiB plaintext, `MAX_AD_LEN` = 65536 AD),
   `peek_header.json` (+1: `ctr=0xFFFF`).
@@ -106,16 +106,16 @@ Each project has one generator script; all three take `--write` (TP-113) and def
 **dry run** that only reports what would change:
 
 ```bash
-python3 tessera-id/conformance/scripts/generate.py [--write]
-python3 tessera-hash/conformance/scripts/generate_tessera_hash.py [--write]
-python3 tessera-seal/conformance/scripts/generate.py [--write]
+python3 ostrakon-id/conformance/scripts/generate.py [--write]
+python3 ostrakon-hash/conformance/scripts/generate_ostrakon_hash.py [--write]
+python3 ostrakon-seal/conformance/scripts/generate.py [--write]
 ```
 
 After any `--write`, run `bash tools/scripts/check-vector-freeze.sh` — committed records are
-frozen append-only. The TesseraSeal generator also takes `--check`, which regenerates in memory
+frozen append-only. The OstrakonSeal generator also takes `--check`, which regenerates in memory
 and fails unless every shipped record reproduces byte for byte (69/69 since TSEAL-00053; run by
 `conformance.yml`).
 
-See also: [.claude/skills/tessera-conformance/SKILL.md](../../.claude/skills/tessera-conformance/SKILL.md),
-[tessera-id/conformance/README.md](../../tessera-id/conformance/README.md),
-[tessera-seal/conformance/README.md](../../tessera-seal/conformance/README.md).
+See also: [.claude/skills/ostrakon-conformance/SKILL.md](../../.claude/skills/ostrakon-conformance/SKILL.md),
+[ostrakon-id/conformance/README.md](../../ostrakon-id/conformance/README.md),
+[ostrakon-seal/conformance/README.md](../../ostrakon-seal/conformance/README.md).

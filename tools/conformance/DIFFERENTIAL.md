@@ -2,7 +2,7 @@
 
 `tools/scripts/differential-fuzz.sh` (TESS-00016 / TP-097) is a cryptofuzz-style
 differential oracle layered on top of the existing cross-language conformance
-runners. It exists because Tessera has something almost no other greenfield
+runners. It exists because Ostrakon has something almost no other greenfield
 format project has: **eight first-party reference implementations of the same
 normative wire format.** That redundancy is a correctness asset — feed the same
 structured input to all eight and any disagreement is, by definition, a bug in
@@ -11,8 +11,8 @@ at least one of them.
 ## What it does
 
 1. **Generate** `N` random *structured* inputs from the **Python reference**
-   (the repo authority after the whitepaper): random valid TesseraIDs and
-   TesseraHashes, plus targeted mutations —
+   (the repo authority after the whitepaper): random valid OstrakonIDs and
+   OstrakonHashes, plus targeted mutations —
    - wrong / reserved variant byte (`0x00`, `0x03`–`0xFF` as appropriate),
    - truncated and over-long binary buffers,
    - non-canonical Base64URL pad bits (low 2 bits of the final char set),
@@ -25,7 +25,7 @@ at least one of them.
    an expectation Python doesn't actually produce. If a mutation Python happens
    to accept slips through, it is dropped rather than mislabeled.
 3. **Write** the records to a single throwaway vector file under `$TMPDIR`
-   (e.g. `/tmp/tessera-differential.XXXXXX/differential.json`). **This is never
+   (e.g. `/tmp/ostrakon-differential.XXXXXX/differential.json`). **This is never
    written to a repo `conformance/vectors/` directory** — the shipped KAT
    vectors are the frozen, append-only compatibility contract
    (`tools/scripts/check-vector-freeze.sh`); differential inputs are disposable
@@ -45,7 +45,7 @@ for inspection.
 ## Surface covered
 
 The differential covers the decode surfaces **all eight** implementations share
-— TesseraID and TesseraHash:
+— OstrakonID and OstrakonHash:
 
 | op | what it differentiates |
 |----|------------------------|
@@ -54,10 +54,10 @@ The differential covers the decode surfaces **all eight** implementations share
 | `decode_crockford` / `tessera_hash_decode_crockford` | Crockford decode + confusable folding + pad-bit guard |
 | `validate_invalid` / `tessera_hash_validate_invalid` | reject-path agreement (variant, length, non-canonical encodings) |
 
-TesseraSeal is intentionally **out of differential scope** here: only four
-languages (Python, C, Go, Rust) ship a `tessera_seal_runner`, and the seal
+OstrakonSeal is intentionally **out of differential scope** here: only four
+languages (Python, C, Go, Rust) ship a `ostrakon_seal_runner`, and the seal
 decode path is exercised by the per-language structured fuzzers instead
-(`tessera-seal/{rust/fuzz,go/fuzz_test.go,c/fuzz_decrypt.c}`, TP-096). A 4-way
+(`ostrakon-seal/{rust/fuzz,go/fuzz_test.go,c/fuzz_decrypt.c}`, TP-096). A 4-way
 seal differential is a natural follow-up once the C++/TS/Java/CPython seal ports
 land (TSEAL-00030 series).
 
@@ -71,18 +71,18 @@ bash tools/scripts/differential-fuzz.sh
 N=500 bash tools/scripts/differential-fuzz.sh
 
 # Reproducible: pin the seed (printed on every run)
-TESSERA_DIFF_SEED=20260610 bash tools/scripts/differential-fuzz.sh
+OSTRAKON_DIFF_SEED=20260610 bash tools/scripts/differential-fuzz.sh
 
 # Subset of languages (quick local loop)
-TESSERA_DIFF_LANGS="python go rust" bash tools/scripts/differential-fuzz.sh
+OSTRAKON_DIFF_LANGS="python go rust" bash tools/scripts/differential-fuzz.sh
 
 # Skip slow toolchains
-TESSERA_DIFF_SKIP="cpython java" bash tools/scripts/differential-fuzz.sh
+OSTRAKON_DIFF_SKIP="cpython java" bash tools/scripts/differential-fuzz.sh
 ```
 
 The seed is **logged on every run** and is the only state needed to reproduce a
 campaign — there are no hidden fixed seeds (cf. TP-101). Re-run with
-`TESSERA_DIFF_SEED=<printed value>` to regenerate the exact same inputs.
+`OSTRAKON_DIFF_SEED=<printed value>` to regenerate the exact same inputs.
 
 ## When it finds a divergence
 
@@ -91,7 +91,7 @@ and prints the path. To reproduce one language in isolation, feed that file to
 the language's runner the same way `run.sh` does, e.g.:
 
 ```bash
-python3 tools/conformance/python/python_runner.py /tmp/tessera-differential.XXXX/repro.json
+python3 tools/conformance/python/python_runner.py /tmp/ostrakon-differential.XXXX/repro.json
 node    tools/conformance/typescript/dist/conformance_runner.js /tmp/.../repro.json
 target/release/conformance_runner /tmp/.../repro.json
 ```

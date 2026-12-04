@@ -125,12 +125,12 @@ version = "1.3.1"
 dependencies = [
  "hex",
  "hmac",
+ "ostrakon-hash",
+ "ostrakon-id",
+ "ostrakon-seal",
  "serde",
  "serde_json",
  "sha3 0.11.0",
- "tessera-hash",
- "tessera-id",
- "tessera-seal",
 ]
 
 [[package]]
@@ -422,6 +422,54 @@ dependencies = [
 ]
 
 [[package]]
+name = "ostrakon-hash"
+version = "1.3.1"
+dependencies = [
+ "base64",
+ "sha3 0.11.0",
+]
+
+[[package]]
+name = "ostrakon-id"
+version = "1.3.1"
+dependencies = [
+ "base64",
+ "getrandom",
+ "hex",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "ostrakon-mark"
+version = "0.1.0"
+dependencies = [
+ "aes",
+ "hex",
+ "serde_json",
+ "sha3 0.10.9",
+ "zeroize",
+]
+
+[[package]]
+name = "ostrakon-seal"
+version = "1.3.1"
+dependencies = [
+ "aes-gcm",
+ "chacha20poly1305",
+ "getrandom",
+ "hex",
+ "hkdf",
+ "hmac",
+ "ml-kem",
+ "serde",
+ "serde_json",
+ "sha3 0.11.0",
+ "x25519-dalek",
+ "zeroize",
+]
+
+[[package]]
 name = "pkcs8"
 version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -624,54 +672,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "unicode-ident",
-]
-
-[[package]]
-name = "tessera-hash"
-version = "1.3.1"
-dependencies = [
- "base64",
- "sha3 0.11.0",
-]
-
-[[package]]
-name = "tessera-id"
-version = "1.3.1"
-dependencies = [
- "base64",
- "getrandom",
- "hex",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "tessera-mark"
-version = "0.1.0"
-dependencies = [
- "aes",
- "hex",
- "serde_json",
- "sha3 0.10.9",
- "zeroize",
-]
-
-[[package]]
-name = "tessera-seal"
-version = "1.3.1"
-dependencies = [
- "aes-gcm",
- "chacha20poly1305",
- "getrandom",
- "hex",
- "hkdf",
- "hmac",
- "ml-kem",
- "serde",
- "serde_json",
- "sha3 0.11.0",
- "x25519-dalek",
- "zeroize",
 ]
 
 [[package]]

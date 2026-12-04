@@ -27,16 +27,16 @@ jobs:
       - name: Build and run conformance runner
         run: |
           cargo build --release --locked --bin conformance_runner
-          for f in tessera-id/conformance/vectors/*.json tessera-hash/conformance/vectors/*.json; do
+          for f in ostrakon-id/conformance/vectors/*.json ostrakon-hash/conformance/vectors/*.json; do
             ./target/release/conformance_runner "$f"
           done
       # GNU `timeout` does not exist on macOS runners (exit 127). The harness
       # takes an iteration budget as argv[1], which bounds the runtime portably
       # (TP-009).
       # Honest naming (TP-101): this harness is a seeded random-input replay
-      # loop (fixed default seed 20260519; override via TESSERA_ID_FUZZ_SEED),
+      # loop (fixed default seed 20260519; override via OSTRAKON_ID_FUZZ_SEED),
       # not coverage-guided fuzzing (the Go native fuzz tier is).
-      - name: TesseraID randomized regression replay (5M iterations)
+      - name: OstrakonID randomized regression replay (5M iterations)
         run: |
           cargo build --release --locked --bin fuzz_decode
           ./target/release/fuzz_decode 5000000

@@ -19,7 +19,7 @@ jobs:
             cc: gcc
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # tools/conformance/c `make` also compiles the TesseraSeal C reference,
+      # tools/conformance/c `make` also compiles the OstrakonSeal C reference,
       # which needs OpenSSL 3.5+ (ML-KEM). Builds use the latest OpenSSL release
       # rather than whatever the runner's apt ships: build 4.1.1 from source once
       # and cache it (TP-007). macOS uses Homebrew openssl@4 via OPENSSL_PREFIX.
@@ -70,19 +70,19 @@ jobs:
             3.[5-9]*|3.[1-9][0-9]*|[4-9].*) echo "OpenSSL $v OK (>= 3.5)" ;;
             *) echo "::error::OpenSSL $v < 3.5 — no ML-KEM provider"; exit 1 ;;
           esac
-      - name: TesseraID C build and test
+      - name: OstrakonID C build and test
         env:
           CC: ${{ matrix.cc }}
         run: |
-          cd tessera-id/c
+          cd ostrakon-id/c
           make clean
           make all
-          ./test_tessera_id
-      - name: TesseraHash C build and test
+          ./test_ostrakon_id
+      - name: OstrakonHash C build and test
         env:
           CC: ${{ matrix.cc }}
         run: |
-          cd tessera-hash/c
+          cd ostrakon-hash/c
           make clean
           make test
       - name: Build conformance runner
@@ -93,7 +93,7 @@ jobs:
           make
       - name: Run conformance vectors against C runner
         run: |
-          for f in tessera-id/conformance/vectors/*.json tessera-hash/conformance/vectors/*.json; do
+          for f in ostrakon-id/conformance/vectors/*.json ostrakon-hash/conformance/vectors/*.json; do
             tools/conformance/c/conformance_runner "$f"
           done
       # GNU `timeout` does not exist on macOS runners (exit 127). The harness
@@ -101,10 +101,10 @@ jobs:
       # (TP-009): 5M iterations measured ~1 s on an M-class laptop.
       # Honest naming (TP-101): this harness is a seeded random-input replay
       # loop, not coverage-guided fuzzing (the Go native fuzz tier is).
-      - name: TesseraID randomized regression replay (5M iterations)
+      - name: OstrakonID randomized regression replay (5M iterations)
         env:
           CC: ${{ matrix.cc }}
         run: |
-          cd tessera-id/c
+          cd ostrakon-id/c
           make fuzz_decode
           ./fuzz_decode 5000000

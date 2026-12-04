@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""timing-histogram.py — automated TesseraSeal decrypt-path timing regression.
+"""timing-histogram.py — automated OstrakonSeal decrypt-path timing regression.
 
 TSEAL-00048 / TP-150 (security-audit-v1.2.md open item #1). Measures N good-vs-bad decrypt
-pairs against the Python reference (tessera-seal/python/tessera_seal.py) and asserts that
+pairs against the Python reference (ostrakon-seal/python/ostrakon_seal.py) and asserts that
 the bad (authentication-failure) path is not timing-distinguishable from the good path:
 
   * good  = decrypt of a valid envelope (returns plaintext),
@@ -35,14 +35,14 @@ statistics, exit_code, gate_passed, and the verdict for CI parsers and trend tra
 
 Optionally (--c-runner auto|PATH|skip, default skip) a COARSE, informational-only C-port
 comparison runs through the prebuilt conformance runner at
-tools/conformance/c/tessera_seal_runner: K duplicated decrypt records vs K duplicated
+tools/conformance/c/ostrakon_seal_runner: K duplicated decrypt records vs K duplicated
 decrypt_should_fail records, timed at process granularity over R repetitions, per-record
 delta = (median(T_bad) - median(T_good)) / K. Process spawn noise dominates at the
 nanosecond scale, so the C numbers NEVER affect the exit status.
 
 Wired as a blocking step in .github/workflows/conformance.yml (--profile ci) and as a
-dispatch step in .github/workflows/tessera-seal.yml (default profile, manual only).
-No timing assertion lives under tessera-seal/conformance/vectors/ — KyberSlash-class
+dispatch step in .github/workflows/ostrakon-seal.yml (default profile, manual only).
+No timing assertion lives under ostrakon-seal/conformance/vectors/ — KyberSlash-class
 coverage uses kyberslash_regression.json for functional rejection; timing flatness is
 this script's job.
 
@@ -66,7 +66,7 @@ from typing import List, Optional, Tuple
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.dirname(os.path.dirname(SCRIPT_DIR))
-sys.path.insert(0, os.path.join(REPO_ROOT, "tessera-seal", "python"))
+sys.path.insert(0, os.path.join(REPO_ROOT, "ostrakon-seal", "python"))
 
 SCHEMA_VERSION = 1
 CROP_PCT = 0.95   # pair survives only if BOTH measurements are below their p95
@@ -76,7 +76,7 @@ PROFILES = {
     "ci": {"warn_ns": 10_000.0, "fail_ns": 50_000.0, "pairs": 5000},
 }
 AD = b"timing-histogram TSEAL-00048"
-DEFAULT_C_RUNNER = os.path.join(REPO_ROOT, "tools", "conformance", "c", "tessera_seal_runner")
+DEFAULT_C_RUNNER = os.path.join(REPO_ROOT, "tools", "conformance", "c", "ostrakon_seal_runner")
 
 
 def p99(values: List[int]) -> float:
@@ -233,7 +233,7 @@ def main() -> int:
     ap.add_argument("--fail-ns", type=float, default=None,
                     help="override FAIL threshold on |cropped median per-pair delta| (nanoseconds)")
     ap.add_argument("--suite", type=lambda s: int(s, 0), default=0x01,
-                    help="TesseraSeal suite byte (default 0x01)")
+                    help="OstrakonSeal suite byte (default 0x01)")
     ap.add_argument("--warmup", type=int, default=100, help="warmup pairs (default 100)")
     ap.add_argument("--envelopes", type=int, default=64,
                     help="distinct envelopes cycled through (default 64)")
@@ -243,13 +243,13 @@ def main() -> int:
                     help="treat the WARN band (>50 ns, <=500 ns) as a failure (exit 1)")
     ap.add_argument("--c-runner", default="skip", metavar="auto|PATH|skip",
                     help="optional coarse C-port comparison via the conformance runner "
-                         "binary; 'auto' probes tools/conformance/c/tessera_seal_runner "
+                         "binary; 'auto' probes tools/conformance/c/ostrakon_seal_runner "
                          "(default: skip)")
     ap.add_argument("--c-batch", type=int, default=200, help="records per C batch file")
     ap.add_argument("--c-reps", type=int, default=9, help="C runner repetitions per file")
     args = ap.parse_args()
 
-    import tessera_seal as ts  # noqa: E402 — path injected above
+    import ostrakon_seal as ts  # noqa: E402 — path injected above
 
     prof = PROFILES[args.profile]
     pairs = args.pairs if args.pairs is not None else prof["pairs"]

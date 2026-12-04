@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""cross-check-mlkem-vectors.py — TesseraSeal ML-KEM-1024 second-source vector cross-check.
+"""cross-check-mlkem-vectors.py — OstrakonSeal ML-KEM-1024 second-source vector cross-check.
 
-TSEAL-00048 / TP-146. The shipped TesseraSeal conformance vectors are generated solely via
+TSEAL-00048 / TP-146. The shipped OstrakonSeal conformance vectors are generated solely via
 kyber-py's deterministic-DRBG path. This script validates those vectors against a SECOND,
 independent ML-KEM-1024 implementation: Go 1.26's stdlib ``crypto/mlkem`` plus the exported
 ``crypto/mlkem/mlkemtest`` derandomized-encapsulation hook (verified exported on Go 1.26:
@@ -10,7 +10,7 @@ ML-KEM.Encaps_internal / Algorithm 17 with caller-supplied 32-byte randomness �
 internal-package pivot to decapsulation-only checking was required, though decapsulation
 cross-checking is ALSO performed, per check 4 below).
 
-For every TesseraSeal KAT record that carries an ML-KEM private key (decrypt.json,
+For every OstrakonSeal KAT record that carries an ML-KEM private key (decrypt.json,
 hybrid_decrypt.json, ad_binding.json, hybrid_ad_binding.json, invalid.json), four checks run:
 
   1. KEY DERIVATION  — kyber-py ``key_derive(d||z)`` and Go ``NewDecapsulationKey1024(d||z)``
@@ -33,7 +33,7 @@ Records whose envelope cannot yield a full 1568-byte ML-KEM ciphertext (truncati
 non-KEM structural KATs) skip check 4 only and are reported as SKIP with a reason.
 
 Requirements: Go >= 1.26 on PATH; ``kyber-py >= 1.0`` importable (same dependency as the
-Python reference, see tessera-seal/python/requirements.txt). Read-only over the vectors —
+Python reference, see ostrakon-seal/python/requirements.txt). Read-only over the vectors —
 this script never writes to */conformance/vectors/.
 
 Usage:
@@ -54,7 +54,7 @@ from typing import Dict, List, Optional, Tuple
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.dirname(os.path.dirname(SCRIPT_DIR))
-DEFAULT_VECTORS_DIR = os.path.join(REPO_ROOT, "tessera-seal", "conformance", "vectors")
+DEFAULT_VECTORS_DIR = os.path.join(REPO_ROOT, "ostrakon-seal", "conformance", "vectors")
 GO_HELPER = os.path.join(SCRIPT_DIR, "cross_check_mlkem.go")
 
 # Vector files that carry ML-KEM private keys (and, usually, envelopes).
@@ -73,7 +73,7 @@ MLKEM_EK_BYTES = 1568
 MLKEM_DK_BYTES = 3168
 MLKEM_CT_BYTES = 1568
 
-M_DOMAIN = b"TESSERA-SEAL TSEAL-00048 mlkem cross-check m"
+M_DOMAIN = b"TESSERA-SEAL TSEAL-00048 mlkem cross-check m"  # frozen wire label (pre-rename name kept on purpose)
 
 
 def derive_m(seed: bytes) -> bytes:
@@ -82,7 +82,7 @@ def derive_m(seed: bytes) -> bytes:
 
 
 def extract_ml_kem_ct(envelope: bytes) -> Tuple[Optional[bytes], str]:
-    """Pull the ML-KEM-1024 ciphertext out of a TesseraSeal envelope, defensively.
+    """Pull the ML-KEM-1024 ciphertext out of an OstrakonSeal envelope, defensively.
 
     Wire layout: TS(6) || VAR(1) || SUITE(1) || CTR(2) || KEM_CT_LEN(2) || AD_LEN(4),
     then KEM_CT at offset 16. Hybrid KEM_CT (1600 B) = ml_kem_ct(1568) || x25519_eph_pk(32).
@@ -132,7 +132,7 @@ def run_go_helper(jobs: List[dict]) -> Dict[str, dict]:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--vectors-dir", default=DEFAULT_VECTORS_DIR,
-                    help="TesseraSeal conformance vector directory (read-only)")
+                    help="OstrakonSeal conformance vector directory (read-only)")
     ap.add_argument("-v", "--verbose", action="store_true", help="print every check")
     args = ap.parse_args()
 

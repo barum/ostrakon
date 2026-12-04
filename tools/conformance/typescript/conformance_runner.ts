@@ -7,14 +7,14 @@ import {
   decode, HLCGenerator, HLCDriftError,
   setNowMsForTesting,
   validateMinTimestamp,
-} from "tessera-id";
+} from "ostrakon-id";
 import {
   SIZE_BYTES as HASH_SIZE_BYTES,
   hashOnly,
   decode as hashDecode, verify as hashVerify,
   encodeBase64URL as hashEncodeBase64URL, decodeBase64URL as hashDecodeBase64URL,
   encodeCrockford as hashEncodeCrockford, decodeCrockford as hashDecodeCrockford,
-} from "tessera-hash";
+} from "ostrakon-hash";
 
 interface Record {
   name: string;
@@ -178,7 +178,7 @@ function runValidateMinTimestamp(r: Record): Result {
   return { ok: true };
 }
 
-function runTesseraHashHashOnly(r: Record): Result {
+function runOstrakonHashHashOnly(r: Record): Result {
   const content = hexToBytes(r.input_hex!);
   const tail = hashOnly(content);
   const got = bytesToHex(tail);
@@ -186,7 +186,7 @@ function runTesseraHashHashOnly(r: Record): Result {
   return { ok: true };
 }
 
-function runTesseraHashDecode(r: Record): Result {
+function runOstrakonHashDecode(r: Record): Result {
   const raw = hexToBytes(r.input_hex!);
   try {
     const d = hashDecode(raw);
@@ -202,14 +202,14 @@ function runTesseraHashDecode(r: Record): Result {
   }
 }
 
-function runTesseraHashEncodeB64(r: Record): Result {
+function runOstrakonHashEncodeB64(r: Record): Result {
   const raw = hexToBytes(r.input_hex!);
   const s = hashEncodeBase64URL(raw);
   if (s !== r.expected_str) return { ok: false, detail: `got=${s} want=${r.expected_str}` };
   return { ok: true };
 }
 
-function runTesseraHashDecodeB64(r: Record): Result {
+function runOstrakonHashDecodeB64(r: Record): Result {
   try {
     const raw = hashDecodeBase64URL(r.input_str!);
     const got = bytesToHex(raw);
@@ -220,14 +220,14 @@ function runTesseraHashDecodeB64(r: Record): Result {
   }
 }
 
-function runTesseraHashEncodeCrockford(r: Record): Result {
+function runOstrakonHashEncodeCrockford(r: Record): Result {
   const raw = hexToBytes(r.input_hex!);
   const s = hashEncodeCrockford(raw);
   if (s !== r.expected_str) return { ok: false, detail: `got=${s} want=${r.expected_str}` };
   return { ok: true };
 }
 
-function runTesseraHashDecodeCrockford(r: Record): Result {
+function runOstrakonHashDecodeCrockford(r: Record): Result {
   try {
     const raw = hashDecodeCrockford(r.input_str!);
     const got = bytesToHex(raw);
@@ -238,7 +238,7 @@ function runTesseraHashDecodeCrockford(r: Record): Result {
   }
 }
 
-function runTesseraHashValidateInvalid(r: Record): Result {
+function runOstrakonHashValidateInvalid(r: Record): Result {
   try {
     if (r.input_kind === "binary_hex") {
       const h = r.input_hex!;
@@ -257,7 +257,7 @@ function runTesseraHashValidateInvalid(r: Record): Result {
   }
 }
 
-function runTesseraHashVerify(r: Record): Result {
+function runOstrakonHashVerify(r: Record): Result {
   const raw = hexToBytes(r.input_hex!);
   const content = hexToBytes(r.content_hex!);
   const got = hashVerify(raw, content);
@@ -276,14 +276,14 @@ function dispatch(r: Record): Result {
     case "validate_invalid": return runValidateInvalid(r);
     case "hlc_overflow": return runHLCOverflow(r);
     case "validate_min_timestamp": return runValidateMinTimestamp(r);
-    case "tessera_hash_hash_only": return runTesseraHashHashOnly(r);
-    case "tessera_hash_decode": return runTesseraHashDecode(r);
-    case "tessera_hash_encode_b64": return runTesseraHashEncodeB64(r);
-    case "tessera_hash_decode_b64": return runTesseraHashDecodeB64(r);
-    case "tessera_hash_encode_crockford": return runTesseraHashEncodeCrockford(r);
-    case "tessera_hash_decode_crockford": return runTesseraHashDecodeCrockford(r);
-    case "tessera_hash_validate_invalid": return runTesseraHashValidateInvalid(r);
-    case "tessera_hash_verify": return runTesseraHashVerify(r);
+    case "tessera_hash_hash_only": return runOstrakonHashHashOnly(r);
+    case "tessera_hash_decode": return runOstrakonHashDecode(r);
+    case "tessera_hash_encode_b64": return runOstrakonHashEncodeB64(r);
+    case "tessera_hash_decode_b64": return runOstrakonHashDecodeB64(r);
+    case "tessera_hash_encode_crockford": return runOstrakonHashEncodeCrockford(r);
+    case "tessera_hash_decode_crockford": return runOstrakonHashDecodeCrockford(r);
+    case "tessera_hash_validate_invalid": return runOstrakonHashValidateInvalid(r);
+    case "tessera_hash_verify": return runOstrakonHashVerify(r);
   }
   return { ok: false, detail: `unknown op ${r.op}` };
 }

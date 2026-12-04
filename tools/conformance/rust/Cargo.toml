@@ -3,14 +3,14 @@ name = "conformance_runner"
 version = "1.3.1"
 edition = "2024"
 license = "Apache-2.0"
-description = "Tessera cross-language conformance harness runner (internal tool, never published)"
-repository = "https://github.com/barum/tessera"
+description = "Ostrakon cross-language conformance harness runner (internal tool, never published)"
+repository = "https://github.com/barum/ostrakon"
 publish = false
 
 [dependencies]
-tessera-id   = { path = "../../../tessera-id/rust" }
-tessera-hash = { path = "../../../tessera-hash/rust" }
-tessera-seal = { path = "../../../tessera-seal/rust" }
+ostrakon-id   = { path = "../../../ostrakon-id/rust" }
+ostrakon-hash = { path = "../../../ostrakon-hash/rust" }
+ostrakon-seal = { path = "../../../ostrakon-seal/rust" }
 serde   = { version = "1", features = ["derive"] }
 serde_json = "1"
 hex     = "0.4"
@@ -22,5 +22,5 @@ name = "conformance_runner"
 path = "src/bin/conformance_runner.rs"
 
 [[bin]]
-name = "tessera_seal_runner"
-path = "src/bin/tessera_seal_runner.rs"
+name = "ostrakon_seal_runner"
+path = "src/bin/ostrakon_seal_runner.rs"

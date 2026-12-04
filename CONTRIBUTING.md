@@ -1,6 +1,6 @@
-# Contributing to Tessera
+# Contributing to Ostrakon
 
-Thanks for your interest in contributing. Tessera is a **specification-first, polyglot
+Thanks for your interest in contributing. Ostrakon is a **specification-first, polyglot
 monorepo**: each project ships a normative wire format, a whitepaper, and reference
 implementations in up to eight languages that must stay byte-identical on the wire. That
 discipline shapes every rule below. The deep, authoritative version of these conventions lives
@@ -10,7 +10,7 @@ in [CLAUDE.md](CLAUDE.md) and the per-project `CLAUDE.md` files — when in doub
 
 - **Security issues are never filed publicly.** See [SECURITY.md](SECURITY.md) for the private
   reporting channel, supported scope, and disclosure SLA.
-- **One project per PR.** Don't mix `tessera-id/`, `tessera-hash/`, and `tessera-seal/` changes
+- **One project per PR.** Don't mix `ostrakon-id/`, `ostrakon-hash/`, and `ostrakon-seal/` changes
   unless the change is genuinely cross-cutting (e.g. a `common/` extraction).
 - **PRs are squash-merged** — one logical change per PR.
 - **Never change wire behavior casually.** Wire bytes, frozen KDF labels (anything starting
@@ -28,11 +28,11 @@ When implementations disagree, fix the outlier — never bend the spec to match 
 
 ## Branch, commit, and PR conventions
 
-- Branch from `main` using `<type>/<short-description>`, e.g. `feat/tessera-hash-keccak-vendoring`.
+- Branch from `main` using `<type>/<short-description>`, e.g. `feat/ostrakon-hash-keccak-vendoring`.
 - Commit messages and PR titles: `<type>(<TICKET>) - <short description>`.
   - Types: `feat | fix | docs | refactor | chore | sec`
-  - Ticket prefixes name the project: **`TID-NNNNN`** (TesseraID), **`THASH-NNNNN`**
-    (TesseraHash), **`TSEAL-NNNNN`** (TesseraSeal), **`TMARK-NNNNN`** (TesseraMark),
+  - Ticket prefixes name the project: **`TID-NNNNN`** (OstrakonID), **`THASH-NNNNN`**
+    (OstrakonHash), **`TSEAL-NNNNN`** (OstrakonSeal), **`TMARK-NNNNN`** (OstrakonMark),
     **`TESS-NNNNN`** (umbrella/repo-wide).
   - Example: `fix(TSEAL-00042) - reject suite byte 0x05 in Go decoder`
 - Enable the repo's commit-message lint hook once per clone: `git config core.hooksPath .githooks`
@@ -58,12 +58,12 @@ behavior is identical and the KAT vectors still pass**.
 
 ```bash
 bash tools/conformance/run.sh                                # all languages x all projects
-TESSERA_CONFORMANCE_SKIP="cpython java cpp typescript" \
-  bash tools/conformance/run.sh                              # TesseraSeal alpha quick loop
+OSTRAKON_CONFORMANCE_SKIP="cpython java cpp typescript" \
+  bash tools/conformance/run.sh                              # OstrakonSeal alpha quick loop
 ```
 
 Run this locally before pushing any wire/encoding/generator change. CI runs the same harness;
-the branch-protection gate for TesseraSeal is the four-language alpha run (Python + C + Go +
+the branch-protection gate for OstrakonSeal is the four-language alpha run (Python + C + Go +
 Rust). A red harness blocks merge — no exceptions.
 
 ## Documentation moves with the code

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# commit-msg — enforce the Tessera conventional commit-subject pattern
+# commit-msg — enforce the Ostrakon conventional commit-subject pattern
 # (CONTRIBUTING.md "Branch, commit, and PR conventions"; TESS-00017;
 # TMARK prefix registered by TMARK-00002).
 #
@@ -23,7 +23,7 @@ fi
 
 if [[ ! "$subject" =~ $pattern ]]; then
   {
-    echo "commit-msg: subject does not match the Tessera commit convention:"
+    echo "commit-msg: subject does not match the Ostrakon commit convention:"
     echo "  ${subject}"
     echo ""
     echo "Expected: <type>(<TICKET>) - <short description>"

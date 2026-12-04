@@ -1,9 +1,0 @@
-TesseraID C benchmarks (gcc -O3, single thread)
-------------------------------------------
-
-  Standard generation                      1065013 ops/sec   (   939 ns/op)
-  HLC generation (no observe)              1054035 ops/sec   (   949 ns/op)
-  encode Base64URL                        98974623 ops/sec   (    10 ns/op)
-  encode Crockford Base32                 86533636 ops/sec   (    12 ns/op)
-  decode Base64URL                        81519524 ops/sec   (    12 ns/op)
-  decode Crockford Base32                 76380190 ops/sec   (    13 ns/op)

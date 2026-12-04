@@ -5,10 +5,10 @@ JAVA  ?= java
 
 REPO_ROOT  := ../../..
 COMMON_SRC := $(REPO_ROOT)/common/java
-TESSERA_ID_SRC   := $(REPO_ROOT)/tessera-id/java/src/main/java/com/tessera/id
-TESSERA_HASH_SRC := $(REPO_ROOT)/tessera-hash/java/src/main/java/com/tessera/hash
+OSTRAKON_ID_SRC   := $(REPO_ROOT)/ostrakon-id/java/src/main/java/com/ostrakon/id
+OSTRAKON_HASH_SRC := $(REPO_ROOT)/ostrakon-hash/java/src/main/java/com/ostrakon/hash
 
-SRC_MAIN := src/main/java/com/tessera/conformance
+SRC_MAIN := src/main/java/com/ostrakon/conformance
 BUILD    := build
 
 .PHONY: build run clean
@@ -16,17 +16,17 @@ BUILD    := build
 build:
 	@mkdir -p $(BUILD)
 	$(JAVAC) -d $(BUILD) -implicit:none \
-		$(COMMON_SRC)/com/tessera/common/Keccak.java \
-		$(TESSERA_ID_SRC)/TesseraId.java \
-		$(TESSERA_ID_SRC)/Codec.java \
-		$(TESSERA_ID_SRC)/StandardGenerator.java \
-		$(TESSERA_ID_SRC)/HLCGenerator.java \
-		$(TESSERA_HASH_SRC)/TesseraHash.java \
-		$(TESSERA_HASH_SRC)/TesseraHashCodec.java \
+		$(COMMON_SRC)/com/ostrakon/common/Keccak.java \
+		$(OSTRAKON_ID_SRC)/OstrakonId.java \
+		$(OSTRAKON_ID_SRC)/Codec.java \
+		$(OSTRAKON_ID_SRC)/StandardGenerator.java \
+		$(OSTRAKON_ID_SRC)/HLCGenerator.java \
+		$(OSTRAKON_HASH_SRC)/OstrakonHash.java \
+		$(OSTRAKON_HASH_SRC)/OstrakonHashCodec.java \
 		$(SRC_MAIN)/ConformanceRunner.java
 
 run: build
-	$(JAVA) -cp $(BUILD) com.tessera.conformance.ConformanceRunner $(ARGS)
+	$(JAVA) -cp $(BUILD) com.ostrakon.conformance.ConformanceRunner $(ARGS)
 
 clean:
 	rm -rf $(BUILD)

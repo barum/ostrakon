@@ -1,6 +1,6 @@
 # Cross-project C++ conformance runner.
 #
-# Links the header-only TesseraID and TesseraHash libraries plus shared Keccak (C).
+# Links the header-only OstrakonID and OstrakonHash libraries plus shared Keccak (C).
 
 CXX      ?= g++
 CC       ?= gcc
@@ -9,18 +9,18 @@ CFLAGS   ?= -O3 -Wall -std=c11
 LDFLAGS  ?=
 
 REPO_ROOT       := ../../..
-TESSERA_ID_DIR   := $(REPO_ROOT)/tessera-id/cpp
-TESSERA_HASH_DIR := $(REPO_ROOT)/tessera-hash/cpp
+OSTRAKON_ID_DIR   := $(REPO_ROOT)/ostrakon-id/cpp
+OSTRAKON_HASH_DIR := $(REPO_ROOT)/ostrakon-hash/cpp
 COMMON          := $(REPO_ROOT)/common/c
 
-CXXFLAGS += -I$(TESSERA_ID_DIR) -I$(TESSERA_HASH_DIR) -I$(COMMON)
+CXXFLAGS += -I$(OSTRAKON_ID_DIR) -I$(OSTRAKON_HASH_DIR) -I$(COMMON)
 
 all: conformance_runner
 
 keccak.o: $(COMMON)/keccak.c $(COMMON)/keccak.h
 	$(CC) $(CFLAGS) -c $(COMMON)/keccak.c -o keccak.o
 
-conformance_runner: conformance_runner.cpp $(TESSERA_ID_DIR)/tessera_id.hpp $(TESSERA_HASH_DIR)/tessera_hash.hpp keccak.o
+conformance_runner: conformance_runner.cpp $(OSTRAKON_ID_DIR)/ostrakon_id.hpp $(OSTRAKON_HASH_DIR)/ostrakon_hash.hpp keccak.o
 	$(CXX) $(CXXFLAGS) conformance_runner.cpp keccak.o -o conformance_runner $(LDFLAGS)
 
 clean:

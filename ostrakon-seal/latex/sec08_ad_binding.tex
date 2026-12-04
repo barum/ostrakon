@@ -1,0 +1,33 @@
+\section{The OstrakonID-as-AD Canonical Pattern}
+\label{sec:ad-binding}
+
+\pqcrypt{}'s existence as a sibling of \pqid{} and \pqhash{} in the same monorepo is not aesthetic --- it is structural. The canonical usage pattern is to bind a \pqid{} as the AEAD's associated data:
+
+\begin{lstlisting}[language=Python]
+record_id = ostrakon_id.new_hlc()                         # 41 bytes
+envelope  = ostrakon_seal.encrypt(plaintext, recipient_pub,
+                            associated_data=record_id)
+# ... later, after delivery ...
+plaintext = ostrakon_seal.decrypt(envelope, recipient_priv,
+                            expected_ad=record_id)       # MUST match
+\end{lstlisting}
+
+\textbf{What this defends: re-pointing.} An attacker who presents an existing envelope as belonging to a different \pqid{} cannot get it to decrypt: AEAD tag verification fails (AD mismatch) and the decryption path returns the generic \texttt{DecryptionError} (\cref{sec:failure-modes}). This holds only when the receiver supplies \code{expected\_ad} from its own record of which identifier it asked for; \code{peek\_ad} returns whatever AD the sender chose and pins nothing.
+
+\textbf{What this does not defend: minting.} \pqcrypt{} v1 has no sender authentication. Anyone who holds the recipient's public key can seal arbitrary plaintext under any AD, including the legitimate \pqid{}, and the result decrypts. An identifier as AD stops re-pointing, not minting. Stopping minting or content substitution needs an \emph{authenticated} pin held by the receiver: a signature over the content digest from an established signer (SSHSIG, CMS or OpenPGP), or a digest obtained over an authenticated channel, compared after decryption.
+
+\textbf{Visibility.} The AD is carried in cleartext on the wire (\cref{sec:wire-format}), so the \pqid{} --- and its timestamp --- are visible to every observer of the envelope.
+
+\textbf{Cost.} Free. Every AEAD's AD path is computed at no marginal cost beyond the bytes being mixed into the MAC. \pqcrypt{}'s bench measurement \texttt{encrypt\_with\_ostrakon\_id\_ad} confirms this experimentally (\cref{sec:appendices}).
+
+\textbf{Other AD choices.}
+\begin{itemize}
+\item A concatenation of a \pqid{} and a recipient identifier, for envelopes addressed to a specific (record, recipient) pair.
+\item A protocol-level domain separator (e.g., \texttt{"ostrakon-seal-app-v1-records"}) plus the \pqid{}.
+\end{itemize}
+
+\textbf{Not an AD choice: a hash of the plaintext.} Earlier versions of this section listed ``a \pqhash{} of the plaintext'' as an AD that binds the envelope to its content. That recommendation is withdrawn. Because the AD travels in cleartext, it publishes an unkeyed fingerprint of the plaintext (a guess of low-entropy content can be confirmed, and envelopes carrying the same content become linkable). It also stops no substitution: whoever substitutes the content computes the matching hash and uses it as AD. To bind content, decrypt and compare the 64-byte SHAKE-256 tail of the plaintext in constant time against an authenticated pin, or pin SHAKE-256 of the whole envelope over an authenticated channel and check it before decrypting. Any binding stops substitution only when the receiver holds an authenticated pin.
+
+\textbf{Status: prose only.} No library composes \pqcrypt{} with \pqid{} or \pqhash{}, and no conformance vector exercises such a composition; composition vectors and a signer covering the plaintext digest are planned (remediation plan items V2.3 and V2.7).
+
+\textbf{Conformance.} The KAT file \texttt{ostrakon-seal/conformance/vectors/ad\_binding.json} exercises generic AD binding: positive cases (envelope decrypts with the matching AD) and negative cases (a substituted AD, a single-bit AD change, or a truncated AD causes a generic \texttt{DECRYPT\_FAILED}). Its ADs are 41-byte placeholders (the byte sequences \code{00..28} and \code{01..29}) that have the length of a \pqid{} but are not valid \pqid{}s. The KAT asserts the error class only; decrypt-path timing posture is described in \cref{sec:failure-modes} and \cref{sec:side-channels}.

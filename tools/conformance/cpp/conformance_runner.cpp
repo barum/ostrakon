@@ -3,8 +3,8 @@
 // Uses a tiny string-search JSON reader (records have a fixed schema, so a
 // real parser is overkill). The C runner uses the same approach.
 
-#include "tessera_id.hpp"
-#include "tessera_hash.hpp"
+#include "ostrakon_id.hpp"
+#include "ostrakon_hash.hpp"
 
 #include <cstdint>
 #include <cstdio>
@@ -18,7 +18,7 @@
 #include <string>
 #include <string_view>
 
-using namespace tessera_id;
+using namespace ostrakon_id;
 
 static std::string slurp(const char* path) {
     std::ifstream f(path, std::ios::binary);
@@ -186,7 +186,7 @@ static Result op_decode(const std::string& rec) {
     if (!hex) return {false, "no input_hex"};
     auto raw = hex_to_bytes(*hex);
     if (raw.size() != kSize) return {false, "bad len"};
-    TesseraId p;
+    OstrakonId p;
     std::memcpy(p.bytes.data(), raw.data(), kSize);
     auto want_variant = get_nested_int(rec, "expected", "variant").value_or(-1);
     auto want_ts      = get_nested_int(rec, "expected", "timestamp_ms").value_or(-1);
@@ -208,7 +208,7 @@ static Result op_encode_b64(const std::string& rec) {
     auto want = get_str(rec, "expected_str");
     if (!hex || !want) return {false, "missing fields"};
     auto raw = hex_to_bytes(*hex);
-    TesseraId p; std::memcpy(p.bytes.data(), raw.data(), kSize);
+    OstrakonId p; std::memcpy(p.bytes.data(), raw.data(), kSize);
     auto s = encode_b64url(p);
     if (s != *want) return {false, "got=" + s + " want=" + *want};
     return {true, ""};
@@ -233,7 +233,7 @@ static Result op_encode_crockford(const std::string& rec) {
     auto want = get_str(rec, "expected_str");
     if (!hex || !want) return {false, "missing fields"};
     auto raw = hex_to_bytes(*hex);
-    TesseraId p; std::memcpy(p.bytes.data(), raw.data(), kSize);
+    OstrakonId p; std::memcpy(p.bytes.data(), raw.data(), kSize);
     auto s = encode_crockford(p);
     if (s != *want) return {false, "got=" + s + " want=" + *want};
     return {true, ""};
@@ -262,7 +262,7 @@ static Result op_validate_invalid(const std::string& rec) {
             auto raw = hex_to_bytes(hex);
             uint8_t v = raw[kVariantOffset];
             if (v != kVariantStandard && v != kVariantHLC) {
-                throw TesseraIdError("UnknownVariant");
+                throw OstrakonIdError("UnknownVariant");
             }
             return {false, "expected error, got success"};
         } else if (kind == "b64") {
@@ -284,7 +284,7 @@ static Result op_validate_min_timestamp(const std::string& rec) {
     auto hex = get_str(rec, "input_hex");
     if (!hex) return {false, "no input_hex"};
     auto raw = hex_to_bytes(*hex);
-    TesseraId p; std::memcpy(p.bytes.data(), raw.data(), kSize);
+    OstrakonId p; std::memcpy(p.bytes.data(), raw.data(), kSize);
     bool got = validate_min_timestamp(p);
     std::regex re("\"expected\"\\s*:\\s*(true|false)");
     std::smatch m;
@@ -294,29 +294,29 @@ static Result op_validate_min_timestamp(const std::string& rec) {
     return {true, ""};
 }
 
-// ---- TesseraHash ops ----
+// ---- OstrakonHash ops ----
 
-static Result op_tessera_hash_hash_only(const std::string& rec) {
+static Result op_ostrakon_hash_hash_only(const std::string& rec) {
     auto hex = get_str(rec, "input_hex");
     auto want = get_str(rec, "expected_tail_hex");
     if (!hex || !want) return {false, "missing fields"};
     auto content = hex_to_bytes(*hex);
     auto want_bytes = hex_to_bytes(*want);
     if (want_bytes.size() != 64) return {false, "expected_tail_hex bad size"};
-    auto tail = tessera_hash::hash_only(content.data(), content.size());
+    auto tail = ostrakon_hash::hash_only(content.data(), content.size());
     if (std::memcmp(tail.data(), want_bytes.data(), 64) != 0) return {false, "tail mismatch"};
     return {true, ""};
 }
 
-static Result op_tessera_hash_decode(const std::string& rec) {
+static Result op_ostrakon_hash_decode(const std::string& rec) {
     auto hex = get_str(rec, "input_hex");
     if (!hex) return {false, "no input_hex"};
     auto raw = hex_to_bytes(*hex);
-    if (raw.size() != tessera_hash::kSize) return {false, "bad len"};
-    tessera_hash::TesseraHash p;
-    std::memcpy(p.bytes.data(), raw.data(), tessera_hash::kSize);
+    if (raw.size() != ostrakon_hash::kSize) return {false, "bad len"};
+    ostrakon_hash::OstrakonHash p;
+    std::memcpy(p.bytes.data(), raw.data(), ostrakon_hash::kSize);
     try {
-        auto d = tessera_hash::decode(p);
+        auto d = ostrakon_hash::decode(p);
         auto want_variant = get_nested_int(rec, "expected", "variant").value_or(-1);
         auto want_ts      = get_nested_int(rec, "expected", "timestamp_ms").value_or(-1);
         auto want_ctr     = get_nested_int(rec, "expected", "counter").value_or(-1);
@@ -332,25 +332,25 @@ static Result op_tessera_hash_decode(const std::string& rec) {
     return {true, ""};
 }
 
-static Result op_tessera_hash_encode_b64(const std::string& rec) {
+static Result op_ostrakon_hash_encode_b64(const std::string& rec) {
     auto hex = get_str(rec, "input_hex");
     auto want = get_str(rec, "expected_str");
     if (!hex || !want) return {false, "missing fields"};
     auto raw = hex_to_bytes(*hex);
-    tessera_hash::TesseraHash p;
-    std::memcpy(p.bytes.data(), raw.data(), tessera_hash::kSize);
-    auto s = tessera_hash::encode_b64url(p);
+    ostrakon_hash::OstrakonHash p;
+    std::memcpy(p.bytes.data(), raw.data(), ostrakon_hash::kSize);
+    auto s = ostrakon_hash::encode_b64url(p);
     if (s != *want) return {false, "got=" + s + " want=" + *want};
     return {true, ""};
 }
 
-static Result op_tessera_hash_decode_b64(const std::string& rec) {
+static Result op_ostrakon_hash_decode_b64(const std::string& rec) {
     auto in = get_str(rec, "input_str");
     auto want = get_str(rec, "expected_hex");
     if (!in || !want) return {false, "missing fields"};
     try {
-        auto p = tessera_hash::decode_b64url(*in);
-        auto got = bytes_to_hex(p.bytes.data(), tessera_hash::kSize);
+        auto p = ostrakon_hash::decode_b64url(*in);
+        auto got = bytes_to_hex(p.bytes.data(), ostrakon_hash::kSize);
         if (got != *want) return {false, "got=" + got + " want=" + *want};
     } catch (const std::exception& e) {
         return {false, std::string("error: ") + e.what()};
@@ -358,25 +358,25 @@ static Result op_tessera_hash_decode_b64(const std::string& rec) {
     return {true, ""};
 }
 
-static Result op_tessera_hash_encode_crockford(const std::string& rec) {
+static Result op_ostrakon_hash_encode_crockford(const std::string& rec) {
     auto hex = get_str(rec, "input_hex");
     auto want = get_str(rec, "expected_str");
     if (!hex || !want) return {false, "missing fields"};
     auto raw = hex_to_bytes(*hex);
-    tessera_hash::TesseraHash p;
-    std::memcpy(p.bytes.data(), raw.data(), tessera_hash::kSize);
-    auto s = tessera_hash::encode_crockford(p);
+    ostrakon_hash::OstrakonHash p;
+    std::memcpy(p.bytes.data(), raw.data(), ostrakon_hash::kSize);
+    auto s = ostrakon_hash::encode_crockford(p);
     if (s != *want) return {false, "got=" + s + " want=" + *want};
     return {true, ""};
 }
 
-static Result op_tessera_hash_decode_crockford(const std::string& rec) {
+static Result op_ostrakon_hash_decode_crockford(const std::string& rec) {
     auto in = get_str(rec, "input_str");
     auto want = get_str(rec, "expected_hex");
     if (!in || !want) return {false, "missing fields"};
     try {
-        auto p = tessera_hash::decode_crockford(*in);
-        auto got = bytes_to_hex(p.bytes.data(), tessera_hash::kSize);
+        auto p = ostrakon_hash::decode_crockford(*in);
+        auto got = bytes_to_hex(p.bytes.data(), ostrakon_hash::kSize);
         if (got != *want) return {false, "got=" + got + " want=" + *want};
     } catch (const std::exception& e) {
         return {false, std::string("error: ") + e.what()};
@@ -384,26 +384,26 @@ static Result op_tessera_hash_decode_crockford(const std::string& rec) {
     return {true, ""};
 }
 
-static Result op_tessera_hash_validate_invalid(const std::string& rec) {
+static Result op_ostrakon_hash_validate_invalid(const std::string& rec) {
     auto kind = get_str(rec, "input_kind").value_or("");
     try {
         if (kind == "binary_hex") {
             auto hex = get_str(rec, "input_hex").value_or("");
-            if (hex.size() != 2 * tessera_hash::kSize) return {true, ""};
+            if (hex.size() != 2 * ostrakon_hash::kSize) return {true, ""};
             auto raw = hex_to_bytes(hex);
-            if (raw[tessera_hash::kVariantOffset] != tessera_hash::kVariant) {
-                throw tessera_hash::TesseraHashError("UnknownVariant");
+            if (raw[ostrakon_hash::kVariantOffset] != ostrakon_hash::kVariant) {
+                throw ostrakon_hash::OstrakonHashError("UnknownVariant");
             }
             return {false, "expected error, got success"};
         } else if (kind == "b64") {
             auto js = get_str_json(rec, "input_str");
             if (!js) return {false, "no input_str"};
-            (void)tessera_hash::decode_b64url(*js);
+            (void)ostrakon_hash::decode_b64url(*js);
             return {false, "expected error, got success"};
         } else if (kind == "crockford") {
             auto js = get_str_json(rec, "input_str");
             if (!js) return {false, "no input_str"};
-            (void)tessera_hash::decode_crockford(*js);
+            (void)ostrakon_hash::decode_crockford(*js);
             return {false, "expected error, got success"};
         }
     } catch (const std::exception&) {
@@ -412,15 +412,15 @@ static Result op_tessera_hash_validate_invalid(const std::string& rec) {
     return {false, "unknown input_kind " + kind};
 }
 
-static Result op_tessera_hash_verify(const std::string& rec) {
+static Result op_ostrakon_hash_verify(const std::string& rec) {
     auto hex = get_str(rec, "input_hex");
     auto content_hex = get_str(rec, "content_hex");
     if (!hex || !content_hex) return {false, "missing fields"};
     auto raw = hex_to_bytes(*hex);
     auto content = hex_to_bytes(*content_hex);
-    tessera_hash::TesseraHash p;
-    std::memcpy(p.bytes.data(), raw.data(), tessera_hash::kSize);
-    bool got = tessera_hash::verify(p, content.data(), content.size());
+    ostrakon_hash::OstrakonHash p;
+    std::memcpy(p.bytes.data(), raw.data(), ostrakon_hash::kSize);
+    bool got = ostrakon_hash::verify(p, content.data(), content.size());
     std::regex re("\"expected\"\\s*:\\s*(true|false)");
     std::smatch m;
     if (!std::regex_search(rec, m, re)) return {false, "no expected"};
@@ -453,7 +453,7 @@ static Result op_hlc_overflow(const std::string& rec) {
     g.set_state_for_testing(*l_old, static_cast<uint16_t>(*c_old));
     set_now_ms_for_testing(*pt);
 
-    TesseraId out;
+    OstrakonId out;
     try {
         if (has_null_field(rec, "observe")) {
             out = g.next();
@@ -518,14 +518,14 @@ int main(int argc, char** argv) {
         else if (op == "validate_invalid")  r = op_validate_invalid(rec);
         else if (op == "hlc_overflow")      r = op_hlc_overflow(rec);
         else if (op == "validate_min_timestamp") r = op_validate_min_timestamp(rec);
-        else if (op == "tessera_hash_hash_only")       r = op_tessera_hash_hash_only(rec);
-        else if (op == "tessera_hash_decode")          r = op_tessera_hash_decode(rec);
-        else if (op == "tessera_hash_encode_b64")      r = op_tessera_hash_encode_b64(rec);
-        else if (op == "tessera_hash_decode_b64")      r = op_tessera_hash_decode_b64(rec);
-        else if (op == "tessera_hash_encode_crockford") r = op_tessera_hash_encode_crockford(rec);
-        else if (op == "tessera_hash_decode_crockford") r = op_tessera_hash_decode_crockford(rec);
-        else if (op == "tessera_hash_validate_invalid") r = op_tessera_hash_validate_invalid(rec);
-        else if (op == "tessera_hash_verify")          r = op_tessera_hash_verify(rec);
+        else if (op == "tessera_hash_hash_only")       r = op_ostrakon_hash_hash_only(rec);
+        else if (op == "tessera_hash_decode")          r = op_ostrakon_hash_decode(rec);
+        else if (op == "tessera_hash_encode_b64")      r = op_ostrakon_hash_encode_b64(rec);
+        else if (op == "tessera_hash_decode_b64")      r = op_ostrakon_hash_decode_b64(rec);
+        else if (op == "tessera_hash_encode_crockford") r = op_ostrakon_hash_encode_crockford(rec);
+        else if (op == "tessera_hash_decode_crockford") r = op_ostrakon_hash_decode_crockford(rec);
+        else if (op == "tessera_hash_validate_invalid") r = op_ostrakon_hash_validate_invalid(rec);
+        else if (op == "tessera_hash_verify")          r = op_ostrakon_hash_verify(rec);
 
         if (r.ok) std::printf("PASS %s\n", name.c_str());
         else { std::printf("FAIL %s %s\n", name.c_str(), r.detail.c_str()); ++failures; }

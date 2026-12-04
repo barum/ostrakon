@@ -1,42 +1,42 @@
 cff-version: 1.2.0
-message: "If you use Tessera or cite its specifications, please cite this repository as below."
-title: "Tessera: spec-first polyglot reference implementations for TesseraID, TesseraHash, and TesseraSeal"
+message: "If you use Ostrakon or cite its specifications, please cite this repository as below."
+title: "Ostrakon: spec-first polyglot reference implementations for OstrakonID, OstrakonHash, and OstrakonSeal"
 type: software
 authors:
   - family-names: Samani
     given-names: Bahram
-repository-code: "https://github.com/barum/tessera"
+repository-code: "https://github.com/barum/ostrakon"
 license: Apache-2.0
 date-released: "2026-06-08"
 abstract: >-
-  Tessera is a specification-first monorepo housing three post-quantum-era wire formats with
-  byte-identical reference implementations in eight languages: TesseraID (a 41-byte sortable
-  identifier with Standard and Hybrid-Logical-Clock variants), TesseraHash (a 73-byte SHAKE-256
-  content hash), and TesseraSeal (an ML-KEM-1024 + AES-256-GCM encryption envelope with a
+  Ostrakon is a specification-first monorepo housing three post-quantum-era wire formats with
+  byte-identical reference implementations in eight languages: OstrakonID (a 41-byte sortable
+  identifier with Standard and Hybrid-Logical-Clock variants), OstrakonHash (a 73-byte SHAKE-256
+  content hash), and OstrakonSeal (an ML-KEM-1024 + AES-256-GCM encryption envelope with a
   key-committing UtC tag). Each project ships a normative whitepaper, a canonical Python
   reference, a canonical C ABI, and a cross-language known-answer-test conformance harness.
 references:
   - type: report
-    title: "Tessera Umbrella Whitepaper"
+    title: "Ostrakon Umbrella Whitepaper"
     authors:
       - family-names: Samani
         given-names: Bahram
-    url: "https://github.com/barum/tessera/blob/main/Tessera_Whitepaper.pdf"
+    url: "https://github.com/barum/ostrakon/blob/main/Ostrakon_Whitepaper.pdf"
   - type: report
-    title: "TesseraID Whitepaper"
+    title: "OstrakonID Whitepaper"
     authors:
       - family-names: Samani
         given-names: Bahram
-    url: "https://github.com/barum/tessera/blob/main/tessera-id/latex/TesseraID_Whitepaper.pdf"
+    url: "https://github.com/barum/ostrakon/blob/main/ostrakon-id/latex/OstrakonID_Whitepaper.pdf"
   - type: report
-    title: "TesseraHash Whitepaper"
+    title: "OstrakonHash Whitepaper"
     authors:
       - family-names: Samani
         given-names: Bahram
-    url: "https://github.com/barum/tessera/blob/main/tessera-hash/latex"
+    url: "https://github.com/barum/ostrakon/blob/main/ostrakon-hash/latex"
   - type: report
-    title: "TesseraSeal Whitepaper"
+    title: "OstrakonSeal Whitepaper"
     authors:
       - family-names: Samani
         given-names: Bahram
-    url: "https://github.com/barum/tessera/blob/main/tessera-seal/latex"
+    url: "https://github.com/barum/ostrakon/blob/main/ostrakon-seal/latex"

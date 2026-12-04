@@ -1,0 +1,1023 @@
+"""
+generate.py — Produce OstrakonSeal conformance vectors from the Python reference.
+
+Run from the repo root:
+    cd ostrakon-seal && python3 conformance/scripts/generate.py
+
+Writes JSON vector files into ostrakon-seal/conformance/vectors/. Files are
+committed verbatim; re-running this script on the same source must produce
+byte-identical JSON. If it does not, that is a determinism bug — fix it
+before merging.
+
+Vector files:
+  - decrypt.json           - known envelopes -> known plaintexts
+                             (envelope is whatever the reference produced at
+                              generation time; KEM randomness is captured)
+  - peek_header.json       - header parsing, deterministic header bytes
+  - invalid.json           - bad variant byte, bad suite byte, truncation
+  - kyberslash_regression.json - KyberSlash-class ML-KEM decaps negative KAT (append-only)
+  - ad_binding.json        - OstrakonID-as-AD positive / negative
+  - commitment.json        - UtC commit-tag KATs independent of AEAD path
+  - min_timestamp.json     - validate_min_timestamp helper
+
+Schema (each file is a JSON array of records):
+  {
+    "name": "human-readable id, unique within file",
+    "op":   "decrypt | peek_header | validate | validate_min_timestamp |
+             utc_commit | invalid_decode",
+    ...op-specific fields...
+  }
+
+Modes:
+  (default)  dry run: report per file whether a write would change it
+  --write    rewrite vectors/*.json (then run tools/scripts/check-vector-freeze.sh)
+  --check    regenerate in memory, compare every shipped record byte for byte,
+             exit 1 on any difference (TSEAL-00053; run by conformance.yml)
+
+Determinism: ML-KEM-1024 randomness comes from kyber-py's seeded DRBG
+(re-seeded per generator function), the clock is frozen at KAT_TS_MS, and
+every encrypt() passes an explicit sender_counter so no record depends on
+the module-level SenderContext state left by earlier calls. The X25519
+ephemeral of the hybrid suite is the one input the reference cannot draw
+from a seeded source; the ephemeral public keys of the shipped hybrid
+records are pinned in _PINNED_HYBRID_EPH_PK and every other envelope byte
+is re-derived. All 69 shipped records reproduce byte for byte.
+
+Every runner is checked against these envelopes by decryption: the Python
+reference is the source of truth, and vectors are accepted iff every other
+language decrypts them identically.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+
+# Make the python/ reference importable.
+HERE = Path(__file__).resolve()
+PROJECT_ROOT = HERE.parent.parent.parent  # ostrakon-seal/
+sys.path.insert(0, str(PROJECT_ROOT / "python"))
+
+import ostrakon_seal  # noqa: E402
+
+
+VECTORS_DIR = PROJECT_ROOT / "conformance" / "vectors"
+
+# Deterministic timestamp for header-stability vectors.
+KAT_TS_MS = 1_700_000_000_000
+
+# Deterministic ML-KEM-1024 entropy source for reproducible vectors. We use
+# kyber-py's DRBG seeding so every regeneration produces byte-identical
+# envelopes. If kyber-py is replaced, the replacement must offer the same
+# deterministic mode or the vectors lose stability and must be re-pinned.
+# 48 bytes — NIST AES-256-CTR-DRBG entropy input length per kyber-py.
+_KAT_DRBG_SEED = bytes.fromhex(
+    "000000000000000000000000000000000000000000000000"
+    "000000000000000000000000000000000000000000000001"
+)
+
+
+def _kp_seed(index: int) -> bytes:
+    """Deterministic 64-byte ML-KEM-1024 keypair seed for KAT record `index`."""
+    out = bytearray(64)
+    out[28:32] = index.to_bytes(4, "big")
+    return bytes(out)
+
+
+def _hybrid_seed(index: int) -> bytes:
+    """Deterministic 96-byte hybrid keypair seed (64 ML-KEM || 32 X25519).
+
+    The ML-KEM half follows the _kp_seed pattern (index biased to avoid
+    collision with non-hybrid records); the X25519 half is just the index
+    big-endian-encoded so different records yield different X25519 keys.
+    """
+    pq_seed = _kp_seed(900_000 + index)
+    x_scalar = bytearray(32)
+    x_scalar[28:32] = index.to_bytes(4, "big")
+    return pq_seed + bytes(x_scalar)
+
+
+def _reset_kat_drbg() -> None:
+    """Re-seed the ML-KEM DRBG with the KAT seed. Call before each vector
+    generation function so the function's output is independent of prior
+    calls' randomness consumption."""
+    ostrakon_seal.MLKem1024.set_drbg_seed(_KAT_DRBG_SEED)
+
+
+def _freeze_kat_clock() -> None:
+    """Freeze the timestamp source to KAT_TS_MS so the header bytes are
+    stable across runs. (The ML-KEM DRBG is reseeded via _reset_kat_drbg
+    independently.) Pair this call with set_now_ms_for_testing(None) in a
+    finally-block at the caller."""
+    ostrakon_seal.set_now_ms_for_testing(KAT_TS_MS)
+
+
+def _hex(b: bytes) -> str:
+    return b.hex()
+
+
+# ---------------------------------------------------------------------------
+# Hybrid suite 0x06: pinned X25519 ephemeral public keys (TSEAL-00053).
+#
+# The reference's hybrid encaps draws the X25519 ephemeral from the OS CSPRNG
+# (as it must in production), so the 32-byte ephemeral public key inside every
+# shipped hybrid envelope was fresh randomness at original generation time and
+# its private scalar was never recorded. Those 32 bytes per envelope are
+# therefore *captured inputs*, exactly like the seeds above: the generator
+# pins them here and re-derives every other byte. The recipient's X25519
+# private key is seed-derived and known, so the X25519 shared secret is
+# recomputed as DH(recipient_sk, eph_pk) — the same value the sender's
+# DH(eph_sk, recipient_pk) produced — and the combiner, HKDF nonce/keys, AEAD
+# ciphertext, tag and commit tag all follow from it. Nothing else in the
+# envelope is taken from the shipped files.
+#
+# New hybrid records should pin an ephemeral too (e.g. the public key of a
+# fixed X25519 scalar) so they are reproducible from day one.
+_PINNED_HYBRID_EPH_PK = {
+    "hybrid_empty": "ccc9e8847382cabf8f44eb29c0e42806f69a10e87d3ca4a8c8a79d3180d07f48",
+    "hybrid_short": "65e790e2c90838b0c704a2d61d5c551628f9011b14cf9a3de2b85319495fb915",
+    "hybrid_with_ad": "47a24b52deb37656dce46bf274ea08b2e48b7d749fe0451753e8dacb1a6f547d",
+    "hybrid_medium": "42dc568c262dc7f0b9f2c43861e7891de771f4c28cffe1c1db946b01e6d7ff46",
+    "hybrid_ad_binding_a": "dfc236772d5059a352ba74d5b76e26b50a9c90021b2986dd44487aa730379e44",
+    "hybrid_ad_binding_b": "8b75a0c53d856a6e187dfdfdfa57330e392a4b12a48a01a1fcb28c30857b476b",
+}
+
+
+def _hybrid_encrypt_pinned(pt, pub, priv, *, associated_data, sender_counter, eph_pk_hex):
+    """Hybrid encrypt with a pinned X25519 ephemeral public key.
+
+    Runs the reference `encrypt()` unchanged except that its KEM step uses
+    the pinned ephemeral: ML-KEM-1024 encaps still comes from the seeded DRBG,
+    and the X25519 shared secret is DH(recipient_sk, eph_pk). The reference's
+    own `_encaps` is restored before returning.
+    """
+    from cryptography.hazmat.primitives.asymmetric.x25519 import (
+        X25519PrivateKey, X25519PublicKey,
+    )
+
+    suite = ostrakon_seal.SUITE_HYBRID_X25519_MLKEM1024_AESGCM
+    eph_pk = bytes.fromhex(eph_pk_hex)
+    x_sk = priv.to_bytes()[ostrakon_seal.MLKEM1024_SK_BYTES:]
+    ml_kem_pk = pub.to_bytes()[: ostrakon_seal.MLKEM1024_PK_BYTES]
+    real_encaps = ostrakon_seal._encaps
+
+    def pinned_encaps(enc_suite, recipient_pub):
+        assert enc_suite == suite and recipient_pub.to_bytes() == pub.to_bytes()
+        ss_mlkem, ml_kem_ct = ostrakon_seal.MLKem1024.encaps(ml_kem_pk)
+        x_ss = X25519PrivateKey.from_private_bytes(x_sk).exchange(
+            X25519PublicKey.from_public_bytes(eph_pk)
+        )
+        return ostrakon_seal._hybrid_combine(ss_mlkem, x_ss, ml_kem_ct, eph_pk), ml_kem_ct + eph_pk
+
+    ostrakon_seal._encaps = pinned_encaps
+    try:
+        return ostrakon_seal.encrypt(
+            pt, pub, suite=suite, associated_data=associated_data,
+            sender_counter=sender_counter,
+        )
+    finally:
+        ostrakon_seal._encaps = real_encaps
+
+
+# TESS-00009 / TP-113: module-level write switch. False = dry run (default);
+# main() flips it only when --write is passed, so an accidental invocation
+# (or `--help`) can never silently rewrite frozen vectors.
+_WRITE = False
+
+# TSEAL-00053: --check mode. When True, _write() compares every generated
+# record with the shipped record of the same position and name and collects
+# the result in _CHECK_RESULTS instead of writing anything.
+_CHECK = False
+_CHECK_RESULTS: list = []  # (file, shipped_count, identical, mismatched_names, extra, file_identical)
+
+
+def _check(path: Path, records: list) -> None:
+    rel = path.relative_to(PROJECT_ROOT)
+    shipped = json.loads(path.read_text()) if path.exists() else []
+    identical = 0
+    mismatched = []
+    for i, rec in enumerate(shipped):
+        gen = records[i] if i < len(records) else None
+        if gen == rec:
+            identical += 1
+        else:
+            mismatched.append(rec.get("name", f"#{i}"))
+    extra = [r.get("name") for r in records[len(shipped):]]
+    # Whole-file byte identity (formatting included), not only record equality.
+    content = json.dumps(records, indent=2) + "\n"
+    file_identical = path.exists() and path.read_text() == content
+    _CHECK_RESULTS.append((str(rel), len(shipped), identical, mismatched, extra, file_identical))
+    status = "identical" if file_identical else "DIFFERS"
+    print(f"check {rel}: {identical}/{len(shipped)} shipped record(s) identical, file {status}")
+    for name in mismatched:
+        print(f"  MISMATCH {name}")
+    for name in extra:
+        print(f"  NOT SHIPPED (generator has extra record) {name}")
+
+
+def _write(path: Path, records: list) -> None:
+    if _CHECK:
+        _check(path, records)
+        return
+    content = json.dumps(records, indent=2) + "\n"
+    if path.exists():
+        status = "unchanged" if path.read_text() == content else "WOULD CHANGE"
+    else:
+        status = "NEW FILE"
+    rel = path.relative_to(PROJECT_ROOT)
+    if _WRITE:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("w") as f:
+            f.write(content)
+        print(f"wrote {rel} ({len(records)} record(s), was {status})")
+    else:
+        print(f"dry-run {rel} ({len(records)} record(s), {status})")
+
+
+# ---------------------------------------------------------------------------
+
+
+def make_decrypt_vectors():
+    """
+    A KAT pair: (private_key, envelope) -> plaintext.
+
+    Each record carries the recipient private key (hex), the envelope (hex),
+    the expected_ad, and the expected plaintext. The Python reference produced
+    the envelope at generation time; every other language MUST decrypt the
+    same envelope back to the same plaintext.
+    """
+    _reset_kat_drbg()
+    records = []
+    cases = [
+        ("empty_aesgcm", b"", b"", ostrakon_seal.SUITE_MLKEM1024_AESGCM),
+        ("short_aesgcm", b"hello world", b"", ostrakon_seal.SUITE_MLKEM1024_AESGCM),
+        ("ad_aesgcm", b"with AD", b"pqid-like-41-byte-string-padded___........", ostrakon_seal.SUITE_MLKEM1024_AESGCM),
+        ("medium_aesgcm", b"X" * 256, b"", ostrakon_seal.SUITE_MLKEM1024_AESGCM),
+        ("empty_chacha", b"", b"", ostrakon_seal.SUITE_MLKEM1024_CHACHA),
+        ("short_chacha", b"hello chacha", b"", ostrakon_seal.SUITE_MLKEM1024_CHACHA),
+        ("ad_chacha", b"chacha + AD", b"pqid-like-41-byte-string-padded___........", ostrakon_seal.SUITE_MLKEM1024_CHACHA),
+        # TESS-00009 / TP-046 boundary KATs. APPENDED at the end of the list
+        # so the DRBG draw order (and therefore every earlier record's bytes)
+        # is unchanged — the committed records are frozen. The explicit
+        # sender_counter values keep the module-level SenderContext state
+        # untouched too (implicit-counter encrypts would shift the ctr field
+        # of every later implicit envelope, mutating frozen records).
+        #   - 64 KiB plaintext (vectors previously maxed out at 256 B).
+        #   - AD at exactly the MAX_AD_LEN = 65_536 cap (previously <= 41 B).
+        ("pt_64kib_aesgcm", bytes(range(256)) * 256, b"", ostrakon_seal.SUITE_MLKEM1024_AESGCM, 7),
+        ("ad_max_65536_aesgcm", b"boundary: max-length AD", b"A" * ostrakon_seal.MAX_AD_LEN, ostrakon_seal.SUITE_MLKEM1024_AESGCM, 8),
+    ]
+    for idx, case in enumerate(cases):
+        name, pt, ad, suite = case[:4]
+        # TSEAL-00053: the first seven records were generated with implicit
+        # counters from the module-level SenderContext (0..6 in list order).
+        # Pin them explicitly so this function's output no longer depends on
+        # the sender state left behind by earlier encrypt() calls.
+        counter = case[4] if len(case) > 4 else idx
+        seed = _kp_seed(100 + idx)
+        priv, pub = ostrakon_seal.generate_keypair_from_seed(seed, suite=suite)
+        env = ostrakon_seal.encrypt(
+            pt, pub, suite=suite, associated_data=ad, sender_counter=counter
+        )
+        # Sanity: round-trip locally.
+        assert ostrakon_seal.decrypt(env, priv, expected_ad=ad) == pt
+        records.append(
+            {
+                "name": name,
+                "op": "decrypt",
+                "suite": suite,
+                "private_key_seed_hex": _hex(seed),
+                "private_key_hex": _hex(priv.to_bytes()),
+                "envelope_hex": _hex(env),
+                "expected_ad_hex": _hex(ad),
+                "expected_plaintext_hex": _hex(pt),
+            }
+        )
+    _write(VECTORS_DIR / "decrypt.json", records)
+
+
+def make_peek_header_vectors():
+    """
+    Deterministic header bytes for a frozen (ts, counter) pair.
+
+    The first 16 bytes of the envelope are deterministic given:
+        ts, variant=0x04, suite, counter, kem_ct_len, ad_len.
+    KEM_CT_LEN and AD_LEN depend on inputs the test selects; ML-KEM-1024
+    ciphertext is always 1568 bytes for the v1 suites, so kem_ct_len is
+    constant at 1568 here.
+    """
+    # Clock is frozen by main(); do not reset it here.
+    _reset_kat_drbg()
+    records = []
+    for idx, (name, suite, counter, ad_len) in enumerate([
+        ("aesgcm_ctr0_ad0", ostrakon_seal.SUITE_MLKEM1024_AESGCM, 0, 0),
+        ("aesgcm_ctr7_ad41", ostrakon_seal.SUITE_MLKEM1024_AESGCM, 7, 41),
+        ("chacha_ctr0_ad0", ostrakon_seal.SUITE_MLKEM1024_CHACHA, 0, 0),
+        ("chacha_ctr0xFFFE_ad8", ostrakon_seal.SUITE_MLKEM1024_CHACHA, 0xFFFE, 8),
+        # TESS-00009 / TP-046: counter saturated at the 16-bit maximum.
+        # APPENDED at the end so earlier records' DRBG draw order is unchanged.
+        ("aesgcm_ctr0xFFFF_ad0", ostrakon_seal.SUITE_MLKEM1024_AESGCM, 0xFFFF, 0),
+    ]):
+        _, pub = ostrakon_seal.generate_keypair_from_seed(_kp_seed(400 + idx), suite=suite)
+        env = ostrakon_seal.encrypt(
+            b"x", pub, suite=suite, associated_data=b"A" * ad_len, sender_counter=counter
+        )
+        header_hex = _hex(env[: ostrakon_seal.HEADER_BYTES])
+        records.append(
+            {
+                "name": name,
+                "op": "peek_header",
+                "header_hex": header_hex,
+                "expected": {
+                    "timestamp_ms": KAT_TS_MS,
+                    "variant": 0x04,
+                    "suite": suite,
+                    "counter": counter,
+                    "kem_ct_len": 1568,
+                    "ad_len": ad_len,
+                },
+            }
+        )
+    _write(VECTORS_DIR / "peek_header.json", records)
+
+
+def make_invalid_vectors():
+    """
+    Structural and authentication failure cases. Each record either:
+      - Asserts a specific structural error class (UnknownVariant /
+        UnknownSuite / InvalidLength) on peek_header(), or
+      - Asserts DecryptionError on decrypt() with a captured private key.
+    """
+    records = []
+
+    # 1. Header bytes representing each reserved/non-allocated variant.
+    for variant in [0x00, 0x01, 0x02, 0x03, 0x05, 0x10, 0x7F, 0xFE, 0xFF]:
+        # Construct a header with valid suite (0x01) but wrong variant.
+        header = bytes(
+            [
+                0x00,  # ts msb
+                0x00,
+                0x00,
+                0x00,
+                0x00,
+                0x00,
+                variant,
+                0x01,  # suite
+                0x00,
+                0x00,  # ctr
+                0x06,
+                0x20,  # kem_ct_len = 1568
+                0x00,
+                0x00,
+                0x00,
+                0x00,  # ad_len = 0
+            ]
+        )
+        records.append(
+            {
+                "name": f"variant_0x{variant:02x}_rejected",
+                "op": "peek_header_should_fail",
+                "envelope_hex": _hex(header + b"\x00" * 1568 + b"\x00" * 12 + b"\x00" * 16 + b"\x00" * 32),
+                "error_kind": "UNKNOWN_VARIANT",
+            }
+        )
+
+    # 2. Headers representing non-allocated suites (variant=0x04, suite invalid).
+    # 0x05 is the first reserved-future suite byte (boundary-adjacent to the
+    # 0x01/0x02 allocations); every decoder MUST reject it as UNKNOWN_SUITE.
+    # (0x06 is NOT listed here: it is the hybrid suite, accepted by hybrid-
+    # capable languages, so it cannot be a universal-rejection vector.)
+    for suite in [0x00, 0x03, 0x04, 0x05, 0x10, 0x7F, 0xFE, 0xFF]:
+        header = bytes(
+            [
+                0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                0x04,    # variant (valid OstrakonSeal)
+                suite,   # suite (invalid)
+                0x00, 0x00,  # ctr
+                0x06, 0x20,  # kem_ct_len = 1568
+                0x00, 0x00, 0x00, 0x00,  # ad_len = 0
+            ]
+        )
+        records.append(
+            {
+                "name": f"suite_0x{suite:02x}_rejected",
+                "op": "peek_header_should_fail",
+                "envelope_hex": _hex(header + b"\x00" * 1568 + b"\x00" * 12 + b"\x00" * 16 + b"\x00" * 32),
+                "error_kind": "UNKNOWN_SUITE",
+            }
+        )
+
+    # 3. Truncated envelopes.
+    records.append(
+        {
+            "name": "empty",
+            "op": "decrypt_should_fail",
+            "envelope_hex": "",
+            "error_kind": "INVALID_LEN",
+        }
+    )
+    records.append(
+        {
+            "name": "header_only",
+            "op": "decrypt_should_fail",
+            "envelope_hex": "00" * ostrakon_seal.HEADER_BYTES,
+            "error_kind": "UNKNOWN_VARIANT",
+        }
+    )
+    records.append(
+        {
+            "name": "header_with_bad_variant_truncated",
+            "op": "decrypt_should_fail",
+            "envelope_hex": "00" * ostrakon_seal.HEADER_BYTES + "ff" * 100,
+            "error_kind": "UNKNOWN_VARIANT",
+        }
+    )
+
+    # 4. A captured well-formed envelope with one-bit flips in critical positions.
+    _reset_kat_drbg()
+    seed = _kp_seed(200)
+    priv, pub = ostrakon_seal.generate_keypair_from_seed(seed)
+    # Counter 7 = the implicit SenderContext value at original generation
+    # time; pinned explicitly since TSEAL-00053.
+    env = ostrakon_seal.encrypt(b"tamper", pub, associated_data=b"ad1", sender_counter=7)
+    priv_seed_hex = _hex(seed)
+    priv_hex = _hex(priv.to_bytes())
+    # Positions whose flip MUST cause DecryptionError (not structural error):
+    flip_targets = {
+        "flip_kem_ct_byte500": ostrakon_seal.HEADER_BYTES + 500,
+        "flip_ad_byte0": ostrakon_seal.HEADER_BYTES + 1568,
+        "flip_nonce_byte0": ostrakon_seal.HEADER_BYTES + 1568 + 3,  # ad is 3 bytes
+        "flip_aead_ct_first": ostrakon_seal.HEADER_BYTES + 1568 + 3 + 12,
+        "flip_aead_tag_last": len(env) - 32 - 1,
+        "flip_commit_last": len(env) - 1,
+    }
+    for name, idx in flip_targets.items():
+        tampered = bytearray(env)
+        tampered[idx] ^= 0x01
+        records.append(
+            {
+                "name": name,
+                "op": "decrypt_should_fail",
+                "private_key_seed_hex": priv_seed_hex,
+                "private_key_hex": priv_hex,
+                "envelope_hex": _hex(bytes(tampered)),
+                "expected_ad_hex": _hex(b"ad1"),
+                "error_kind": "DECRYPT_FAILED",
+            }
+        )
+
+    # 5. Suite/key consistency (whitepaper sec02/sec09, BAD_KEY). A well-formed
+    # suite 0x02 (ChaCha) envelope decrypted with a private key TAGGED as suite
+    # 0x01 must reject as BAD_KEY (structural), not auth-class. The key bytes
+    # are valid for the envelope (same seed-derived ML-KEM-1024 key); ONLY the
+    # suite tag mismatches the header, so the lone reason for rejection is the
+    # suite/key-consistency check. Every port's runner tags the reconstructed
+    # private key with the record's `suite` field, so the mismatch is exercised
+    # uniformly. Go/Rust already enforced this; Python/C now enforce it too.
+    _reset_kat_drbg()
+    bk_seed = _kp_seed(250)
+    bk_priv, bk_pub = ostrakon_seal.generate_keypair_from_seed(
+        bk_seed, suite=ostrakon_seal.SUITE_MLKEM1024_CHACHA
+    )
+    bk_env = ostrakon_seal.encrypt(
+        b"suite-key-mismatch", bk_pub,
+        suite=ostrakon_seal.SUITE_MLKEM1024_CHACHA, associated_data=b"",
+        sender_counter=8,  # implicit value at original generation (TSEAL-00053)
+    )
+    records.append(
+        {
+            "name": "bad_key_suite_mismatch",
+            "op": "decrypt_should_fail",
+            # Key tagged 0x01; the envelope header is 0x02 -> BAD_KEY.
+            "suite": ostrakon_seal.SUITE_MLKEM1024_AESGCM,
+            "private_key_seed_hex": _hex(bk_seed),
+            "private_key_hex": _hex(bk_priv.to_bytes()),
+            "envelope_hex": _hex(bk_env),
+            "expected_ad_hex": "",
+            "error_kind": "BAD_KEY",
+        }
+    )
+
+    # 6. Truncation classes (TESS-00009 / TP-045). A well-formed envelope cut
+    # short MUST fail the total-length-vs-declared-lengths check with the
+    # INVALID_LEN class — never auth-class. The private key is included so
+    # every runner exercises decrypt() (the truncated envelopes still carry a
+    # perfectly valid 16-byte header, so a key-less record would degrade to a
+    # peek_header call that succeeds). Cut points:
+    #   - mid-KEM_CT          (700 bytes into the 1568-byte KEM ciphertext)
+    #   - mid-AEAD_CT         (3 bytes into the AEAD ciphertext)
+    #   - one byte short of the commit tag (empty-plaintext envelope, so the
+    #     missing byte provably falls inside the 32-byte commit region)
+    # All three land below HEADER + kem_ct_len + ad_len + NONCE + TAG + COMMIT.
+    # Explicit sender_counter values: implicit-counter encrypts would advance
+    # the module-level SenderContext and shift the ctr field of every later
+    # implicit envelope (mutating frozen records downstream).
+    _reset_kat_drbg()
+    tr_seed = _kp_seed(260)
+    tr_priv, tr_pub = ostrakon_seal.generate_keypair_from_seed(tr_seed)
+    tr_ad = b"ad"
+    tr_env = ostrakon_seal.encrypt(
+        b"truncation-target", tr_pub, associated_data=tr_ad, sender_counter=0
+    )
+    e_seed = _kp_seed(261)
+    e_priv, e_pub = ostrakon_seal.generate_keypair_from_seed(e_seed)
+    e_ad = b"ad3"
+    e_env = ostrakon_seal.encrypt(b"", e_pub, associated_data=e_ad, sender_counter=1)
+    truncations = [
+        ("trunc_mid_kem_ct", tr_seed, tr_priv, tr_ad,
+         tr_env[: ostrakon_seal.HEADER_BYTES + 700]),
+        ("trunc_mid_aead_ct", tr_seed, tr_priv, tr_ad,
+         tr_env[: ostrakon_seal.HEADER_BYTES + ostrakon_seal.MLKEM1024_CT_BYTES
+                + len(tr_ad) + ostrakon_seal.AEAD_NONCE_BYTES + 3]),
+        ("trunc_one_byte_short_of_commit", e_seed, e_priv, e_ad, e_env[:-1]),
+    ]
+    for name, seed, priv, ad, env in truncations:
+        # Pin the class against the Python reference at generation time.
+        try:
+            ostrakon_seal.decrypt(env, priv, expected_ad=ad)
+            raise AssertionError(f"{name}: truncated envelope decrypted")
+        except ostrakon_seal.InvalidLength:
+            pass
+        records.append(
+            {
+                "name": name,
+                "op": "decrypt_should_fail",
+                "private_key_seed_hex": _hex(seed),
+                "private_key_hex": _hex(priv.to_bytes()),
+                "envelope_hex": _hex(env),
+                "expected_ad_hex": _hex(ad),
+                "error_kind": "INVALID_LEN",
+            }
+        )
+
+    # 7. Wrong KEM_CT_LEN under an otherwise valid header (TESS-00009 /
+    # TP-046). The field value 4096 == MAX_KEM_CT_LEN is within the structural
+    # field cap but declares more KEM ciphertext than the envelope carries, so
+    # decrypt MUST reject with INVALID_LEN — uniformly in every port. Since
+    # TSEAL-00049 the rejection happens already in peek_header (KEM_CT_LEN is
+    # pinned to the suite's ciphertext size); the frozen record and its
+    # INVALID_LEN class are unchanged by that.
+    _reset_kat_drbg()
+    wk_seed = _kp_seed(262)
+    wk_priv, wk_pub = ostrakon_seal.generate_keypair_from_seed(wk_seed)
+    wk_env = bytearray(
+        ostrakon_seal.encrypt(b"x", wk_pub, associated_data=b"", sender_counter=0)
+    )
+    wk_env[ostrakon_seal.KEM_CT_LEN_OFFSET : ostrakon_seal.KEM_CT_LEN_OFFSET + 2] = (
+        ostrakon_seal.MAX_KEM_CT_LEN
+    ).to_bytes(2, "big")
+    wk_env = bytes(wk_env)
+    # TSEAL-00053: this used to assert that peek_header *accepts* the header,
+    # which TSEAL-00049 made false (peek_header now pins KEM_CT_LEN to 1568 for
+    # suite 0x01) and crashed the generator. Check the raw field instead, and
+    # pin that peek_header now rejects it with the same INVALID_LEN class.
+    assert (
+        int.from_bytes(
+            wk_env[ostrakon_seal.KEM_CT_LEN_OFFSET : ostrakon_seal.KEM_CT_LEN_OFFSET + 2], "big"
+        )
+        == ostrakon_seal.MAX_KEM_CT_LEN
+    )
+    try:
+        ostrakon_seal.peek_header(wk_env)
+        raise AssertionError("wrong-kem_ct_len header accepted by peek_header")
+    except ostrakon_seal.InvalidLength:
+        pass
+    try:
+        ostrakon_seal.decrypt(wk_env, wk_priv, expected_ad=b"")
+        raise AssertionError("wrong-kem_ct_len envelope decrypted")
+    except ostrakon_seal.InvalidLength:
+        pass
+    records.append(
+        {
+            "name": "wrong_kem_ct_len_valid_header",
+            "op": "decrypt_should_fail",
+            "private_key_seed_hex": _hex(wk_seed),
+            "private_key_hex": _hex(wk_priv.to_bytes()),
+            "envelope_hex": _hex(wk_env),
+            "expected_ad_hex": "",
+            "error_kind": "INVALID_LEN",
+        }
+    )
+
+    # 8. KEM_CT_LEN smaller than the suite's ciphertext size (TSEAL-00049).
+    # Appended to invalid.json by hand in TSEAL-00049; generated here since
+    # TSEAL-00053 so the file is reproducible. A 76-byte envelope (header +
+    # zeroed nonce/tag/commit, no KEM ciphertext) whose header declares
+    # KEM_CT_LEN = 0 under suite 0x01. Before the pin, the C port accepted it
+    # and read 1568 bytes past the buffer (CWE-125). peek_header MUST reject
+    # it with INVALID_LEN before any decapsulation.
+    small_header = bytes(
+        [
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00,  # ts = 0
+            0x04,        # variant (valid OstrakonSeal)
+            0x01,        # suite 0x01
+            0x00, 0x00,  # ctr
+            0x00, 0x00,  # kem_ct_len = 0 (suite requires 1568)
+            0x00, 0x00, 0x00, 0x00,  # ad_len = 0
+        ]
+    )
+    small_env = small_header + bytes(
+        ostrakon_seal.AEAD_NONCE_BYTES + ostrakon_seal.AEAD_TAG_BYTES + ostrakon_seal.COMMIT_BYTES
+    )
+    try:
+        ostrakon_seal.peek_header(small_env)
+        raise AssertionError("kem_ct_len=0 header accepted by peek_header")
+    except ostrakon_seal.InvalidLength:
+        pass
+    records.append(
+        {
+            "name": "kem_ct_len_too_small_valid_header",
+            "op": "peek_header_should_fail",
+            "envelope_hex": _hex(small_env),
+            "error_kind": "INVALID_LEN",
+        }
+    )
+
+    _write(VECTORS_DIR / "invalid.json", records)
+
+
+def make_kyberslash_regression_vectors():
+    """
+    KyberSlash-class ML-KEM decaps regression vectors (append-only negative KAT).
+
+    Each record is a well-formed suite 0x01 envelope with a corrupted ML-KEM-1024
+    ciphertext that forces the full decaps path. Post-patch libraries must reject
+    with DecryptionError; decrypt-path timing flatness is checked separately by
+    tools/scripts/timing-histogram.py.
+    """
+    path = VECTORS_DIR / "kyberslash_regression.json"
+
+    # TSEAL-00053: every record is regenerated from its inputs (append new
+    # cases at the end of this list). The earlier version copied existing
+    # records out of the shipped file and only generated missing ones, so a
+    # dry run or --check could never detect a drifted record.
+    new_records = []
+    cases = [
+        # Byte 768 inside KEM_CT — mid-body decaps (distinct from invalid.json
+        # flip_kem_ct_byte500). Dedicated seed namespace 910_001+.
+        # (name, seed index, KEM_CT offset, xor mask, sender counter)
+        ("mlkem_ct_corrupt_byte768", 910_001, 768, 0x42, 0),
+    ]
+    for name, seed_index, kem_rel, xor_byte, counter in cases:
+        _reset_kat_drbg()
+        seed = _kp_seed(seed_index)
+        priv, pub = ostrakon_seal.generate_keypair_from_seed(seed)
+        env = ostrakon_seal.encrypt(
+            b"kyberslash regression KAT", pub, suite=ostrakon_seal.SUITE_MLKEM1024_AESGCM,
+            associated_data=b"", sender_counter=counter,
+        )
+        tampered = bytearray(env)
+        off = ostrakon_seal.HEADER_BYTES + kem_rel
+        tampered[off] ^= xor_byte
+        try:
+            ostrakon_seal.decrypt(bytes(tampered), priv, expected_ad=b"")
+        except ostrakon_seal.DecryptionError:
+            pass
+        else:
+            raise SystemExit(f"kyberslash regression record {name!r} unexpectedly decrypted")
+        new_records.append(
+            {
+                "name": name,
+                "op": "decrypt_should_fail",
+                "suite": ostrakon_seal.SUITE_MLKEM1024_AESGCM,
+                "private_key_seed_hex": _hex(seed),
+                "private_key_hex": _hex(priv.to_bytes()),
+                "envelope_hex": _hex(bytes(tampered)),
+                "expected_ad_hex": "",
+                "error_kind": "DECRYPT_FAILED",
+            }
+        )
+
+    _write(path, new_records)
+
+
+def make_ad_binding_vectors():
+    """
+    Positive and negative cases for the canonical OstrakonID-as-AD pattern.
+
+    Each record carries (private_key, envelope, the AD it was encrypted with).
+    Positive cases pass `expected_ad = bound_ad` and assert decrypt succeeds.
+    Negative cases pass a different `expected_ad` and assert DecryptionError.
+    """
+    _reset_kat_drbg()
+    records = []
+
+    seed = _kp_seed(300)
+    priv, pub = ostrakon_seal.generate_keypair_from_seed(seed)
+    priv_seed_hex = _hex(seed)
+    priv_hex = _hex(priv.to_bytes())
+    # Simulate a 41-byte OstrakonID.
+    ostrakon_id_a = bytes(range(41))
+    ostrakon_id_b = bytes(range(1, 42))  # differs in every byte
+
+    # TSEAL-00053: counters 8 and 9 are the implicit SenderContext values at
+    # original generation, before bad_key_suite_mismatch (PQCK-00035) added
+    # an implicit encrypt earlier in the run and shifted them to 9 and 10 —
+    # which is why this file stopped reproducing. Pinned explicitly now.
+    env_a = ostrakon_seal.encrypt(b"payload-A", pub, associated_data=ostrakon_id_a, sender_counter=8)
+    env_b = ostrakon_seal.encrypt(b"payload-B", pub, associated_data=ostrakon_id_b, sender_counter=9)
+
+    def _record(name, op, env, ad, extra=None):
+        r = {
+            "name": name,
+            "op": op,
+            "private_key_seed_hex": priv_seed_hex,
+            "private_key_hex": priv_hex,
+            "envelope_hex": _hex(env),
+            "expected_ad_hex": _hex(ad),
+        }
+        if extra:
+            r.update(extra)
+        return r
+
+    records.append(_record("positive_pqid_a", "decrypt", env_a, ostrakon_id_a,
+                           {"expected_plaintext_hex": _hex(b"payload-A")}))
+    records.append(_record("positive_pqid_b", "decrypt", env_b, ostrakon_id_b,
+                           {"expected_plaintext_hex": _hex(b"payload-B")}))
+    records.append(_record("negative_a_with_b", "decrypt_should_fail", env_a, ostrakon_id_b,
+                           {"error_kind": "DECRYPT_FAILED"}))
+    records.append(_record("negative_b_with_a", "decrypt_should_fail", env_b, ostrakon_id_a,
+                           {"error_kind": "DECRYPT_FAILED"}))
+    ostrakon_id_a_flipped = bytearray(ostrakon_id_a)
+    ostrakon_id_a_flipped[0] ^= 0x01
+    records.append(_record("negative_a_one_bit_flip", "decrypt_should_fail",
+                           env_a, bytes(ostrakon_id_a_flipped),
+                           {"error_kind": "DECRYPT_FAILED"}))
+    records.append(_record("negative_a_short_ad", "decrypt_should_fail",
+                           env_a, ostrakon_id_a[:-1],
+                           {"error_kind": "DECRYPT_FAILED"}))
+
+    _write(VECTORS_DIR / "ad_binding.json", records)
+
+
+def make_commitment_vectors():
+    """
+    UtC commit tag KATs: given (K_commit, header, kem_ct, ad, aead_ct),
+    the COMMIT is uniquely determined as HMAC-SHA3-256 over the concatenation.
+
+    This file pins the HMAC-SHA3-256 binding so language ports cannot
+    silently substitute a different commitment scheme.
+    """
+    records = []
+    cases = [
+        ("zero_key_empty_msg", bytes(32), b"", b"", b"", b""),
+        (
+            "tiny_inputs",
+            bytes(range(32)),
+            b"hdr-16-byte-pqcryp",  # 18-byte stand-in for header
+            b"kem-ct-stand-in",
+            b"ad",
+            b"ct",
+        ),
+        (
+            "large_msg",
+            bytes(reversed(range(32))),
+            b"\x00" * 16,
+            b"K" * 1568,
+            b"D" * 41,
+            b"C" * 1024,
+        ),
+    ]
+    for name, k_commit, hdr, kem_ct, ad, ct in cases:
+        commit = ostrakon_seal._utc_commit(k_commit, hdr, kem_ct, ad, ct)
+        records.append(
+            {
+                "name": name,
+                "op": "utc_commit",
+                "k_commit_hex": _hex(k_commit),
+                "header_hex": _hex(hdr),
+                "kem_ct_hex": _hex(kem_ct),
+                "ad_hex": _hex(ad),
+                "aead_ct_hex": _hex(ct),
+                "expected_commit_hex": _hex(commit),
+            }
+        )
+    _write(VECTORS_DIR / "commitment.json", records)
+
+
+def make_min_timestamp_vectors():
+    """validate_min_timestamp parallels ostrakon-id/ostrakon-hash analogues."""
+    _reset_kat_drbg()
+    records = []
+    _, pub = ostrakon_seal.generate_keypair_from_seed(_kp_seed(500))
+    env = ostrakon_seal.encrypt(b"x", pub, sender_counter=0)
+    for name, min_ms, expected in [
+        ("min_lt_ts", KAT_TS_MS - 1, True),
+        ("min_eq_ts", KAT_TS_MS, True),
+        ("min_gt_ts", KAT_TS_MS + 1, False),
+        ("min_far_future", KAT_TS_MS * 2, False),
+    ]:
+        records.append(
+            {
+                "name": name,
+                "op": "validate_min_timestamp",
+                "envelope_hex": _hex(env),
+                "min_ms": min_ms,
+                "expected": expected,
+            }
+        )
+    _write(VECTORS_DIR / "min_timestamp.json", records)
+
+
+def make_hybrid_decrypt_vectors():
+    """KAT pairs for the v1.2 hybrid suite 0x06.
+
+    Each record carries:
+      - private_key_seed_hex: 96-byte hybrid seed (FIPS 203 64 || X25519 32)
+      - private_key_hex:       3200-byte expanded form (ML-KEM-1024 sk || X25519 sk)
+      - envelope_hex
+      - expected_ad_hex, expected_plaintext_hex
+
+    Languages that don't yet support suite 0x06 should skip this file.
+    """
+    _reset_kat_drbg()
+    records = []
+    cases = [
+        ("hybrid_empty", b"", b""),
+        ("hybrid_short", b"hello hybrid", b""),
+        ("hybrid_with_ad", b"with AD", b"pqid-like-41-byte-string-padded___........"),
+        ("hybrid_medium", b"X" * 256, b""),
+    ]
+    suite = ostrakon_seal.SUITE_HYBRID_X25519_MLKEM1024_AESGCM
+    for idx, (name, pt, ad) in enumerate(cases):
+        seed = _hybrid_seed(idx)
+        priv, pub = ostrakon_seal.generate_keypair_from_seed(seed, suite=suite)
+        # Counters 10..13: implicit SenderContext values at original
+        # generation, pinned since TSEAL-00053; ephemeral pinned (see
+        # _PINNED_HYBRID_EPH_PK).
+        env = _hybrid_encrypt_pinned(
+            pt, pub, priv, associated_data=ad, sender_counter=10 + idx,
+            eph_pk_hex=_PINNED_HYBRID_EPH_PK[name],
+        )
+        assert ostrakon_seal.decrypt(env, priv, expected_ad=ad) == pt
+        records.append({
+            "name": name,
+            "op": "decrypt",
+            "suite": suite,
+            "private_key_seed_hex": _hex(seed),
+            "private_key_hex": _hex(priv.to_bytes()),
+            "public_key_hex": _hex(pub.to_bytes()),
+            "envelope_hex": _hex(env),
+            "expected_ad_hex": _hex(ad),
+            "expected_plaintext_hex": _hex(pt),
+        })
+    _write(VECTORS_DIR / "hybrid_decrypt.json", records)
+
+
+def make_hybrid_ad_binding_vectors():
+    """OstrakonID-as-AD positive/negative for the hybrid suite."""
+    _reset_kat_drbg()
+    records = []
+    suite = ostrakon_seal.SUITE_HYBRID_X25519_MLKEM1024_AESGCM
+    seed = _hybrid_seed(100)
+    priv, pub = ostrakon_seal.generate_keypair_from_seed(seed, suite=suite)
+    seed_hex = _hex(seed)
+    priv_hex = _hex(priv.to_bytes())
+    ostrakon_id_a = bytes(range(41))
+    ostrakon_id_b = bytes(range(1, 42))
+    # Counters 14/15 and the ephemerals are pinned (TSEAL-00053), as in
+    # make_hybrid_decrypt_vectors.
+    env_a = _hybrid_encrypt_pinned(
+        b"payload-A", pub, priv, associated_data=ostrakon_id_a, sender_counter=14,
+        eph_pk_hex=_PINNED_HYBRID_EPH_PK["hybrid_ad_binding_a"],
+    )
+    env_b = _hybrid_encrypt_pinned(
+        b"payload-B", pub, priv, associated_data=ostrakon_id_b, sender_counter=15,
+        eph_pk_hex=_PINNED_HYBRID_EPH_PK["hybrid_ad_binding_b"],
+    )
+    assert ostrakon_seal.decrypt(env_a, priv, expected_ad=ostrakon_id_a) == b"payload-A"
+    assert ostrakon_seal.decrypt(env_b, priv, expected_ad=ostrakon_id_b) == b"payload-B"
+
+    def _rec(name, op, env, ad, extra=None):
+        r = {
+            "name": name, "op": op, "suite": suite,
+            "private_key_seed_hex": seed_hex,
+            "private_key_hex": priv_hex,
+            "envelope_hex": _hex(env),
+            "expected_ad_hex": _hex(ad),
+        }
+        if extra:
+            r.update(extra)
+        return r
+
+    records.append(_rec("hybrid_positive_a", "decrypt", env_a, ostrakon_id_a,
+                        {"expected_plaintext_hex": _hex(b"payload-A")}))
+    records.append(_rec("hybrid_positive_b", "decrypt", env_b, ostrakon_id_b,
+                        {"expected_plaintext_hex": _hex(b"payload-B")}))
+    records.append(_rec("hybrid_neg_a_with_b", "decrypt_should_fail", env_a, ostrakon_id_b,
+                        {"error_kind": "DECRYPT_FAILED"}))
+    records.append(_rec("hybrid_neg_flip_x25519_eph", "decrypt_should_fail",
+                        bytes(bytearray(env_a)[:ostrakon_seal.HEADER_BYTES + ostrakon_seal.MLKEM1024_CT_BYTES + 5]
+                              + bytes([env_a[ostrakon_seal.HEADER_BYTES + ostrakon_seal.MLKEM1024_CT_BYTES + 5] ^ 0x01])
+                              + bytearray(env_a)[ostrakon_seal.HEADER_BYTES + ostrakon_seal.MLKEM1024_CT_BYTES + 6:]),
+                        ostrakon_id_a, {"error_kind": "DECRYPT_FAILED"}))
+    _write(VECTORS_DIR / "hybrid_ad_binding.json", records)
+
+
+def make_hybrid_peek_header_vectors():
+    """Hybrid header parsing — kem_ct_len should report 1600."""
+    _reset_kat_drbg()
+    records = []
+    suite = ostrakon_seal.SUITE_HYBRID_X25519_MLKEM1024_AESGCM
+    _, pub = ostrakon_seal.generate_keypair_from_seed(_hybrid_seed(200), suite=suite)
+    env = ostrakon_seal.encrypt(b"x", pub, suite=suite, associated_data=b"", sender_counter=0)
+    records.append({
+        "name": "hybrid_ctr0_ad0",
+        "op": "peek_header",
+        "header_hex": _hex(env[:ostrakon_seal.HEADER_BYTES]),
+        "expected": {
+            "timestamp_ms": KAT_TS_MS,
+            "variant": 0x04,
+            "suite": suite,
+            "counter": 0,
+            "kem_ct_len": 1600,
+            "ad_len": 0,
+        },
+    })
+    _write(VECTORS_DIR / "hybrid_peek_header.json", records)
+
+
+def main(argv=None):
+    global _WRITE, _CHECK
+    parser = argparse.ArgumentParser(
+        description=(
+            "Regenerate the OstrakonSeal conformance vectors from the Python "
+            "reference. Default is a dry run that only reports what would "
+            "change; pass --write to actually rewrite vectors/*.json, or "
+            "--check to compare every generated record with the shipped one "
+            "and exit non-zero on any difference. Committed vector records "
+            "are FROZEN append-only — verify with "
+            "tools/scripts/check-vector-freeze.sh after any --write. Every "
+            "shipped record is reproducible byte for byte (TSEAL-00053); the "
+            "only captured inputs besides seeds and counters are the X25519 "
+            "ephemeral public keys of the 8 hybrid envelope records "
+            "(_PINNED_HYBRID_EPH_PK)."
+        )
+    )
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--write",
+        action="store_true",
+        help="actually write the vector files (default: dry run, no writes)",
+    )
+    mode.add_argument(
+        "--check",
+        action="store_true",
+        help=(
+            "regenerate in memory and compare with the shipped vectors/*.json "
+            "record by record and byte for byte; exit 1 on any difference"
+        ),
+    )
+    args = parser.parse_args(argv)
+    _WRITE = args.write
+    _CHECK = args.check
+
+    if not _CHECK:
+        VECTORS_DIR.mkdir(parents=True, exist_ok=True)
+    ostrakon_seal.set_now_ms_for_testing(KAT_TS_MS)
+    try:
+        make_decrypt_vectors()
+        make_peek_header_vectors()
+        make_invalid_vectors()
+        make_kyberslash_regression_vectors()
+        make_ad_binding_vectors()
+        make_commitment_vectors()
+        make_min_timestamp_vectors()
+        # v1.2 hybrid (PQCK-00021)
+        make_hybrid_decrypt_vectors()
+        make_hybrid_ad_binding_vectors()
+        make_hybrid_peek_header_vectors()
+    finally:
+        ostrakon_seal.set_now_ms_for_testing(None)
+    if _CHECK:
+        return _report_check()
+    if _WRITE:
+        print(f"\nAll vectors written under {VECTORS_DIR}.")
+    else:
+        print("\ndry run complete — re-run with --write to apply, or --check to verify")
+    return 0
+
+
+def _report_check() -> int:
+    covered = {Path(f).name for f, *_ in _CHECK_RESULTS}
+    uncovered = sorted(p.name for p in VECTORS_DIR.glob("*.json") if p.name not in covered)
+    shipped = sum(r[1] for r in _CHECK_RESULTS)
+    identical = sum(r[2] for r in _CHECK_RESULTS)
+    extra = sum(len(r[4]) for r in _CHECK_RESULTS)
+    files_differ = [r[0] for r in _CHECK_RESULTS if not r[5]]
+    print(f"\n{identical}/{shipped} shipped records reproduced byte for byte")
+    for name in uncovered:
+        print(f"  SHIPPED FILE NOT PRODUCED BY THE GENERATOR: {name}")
+    if extra:
+        print(f"  {extra} generated record(s) not in the shipped files")
+    for name in files_differ:
+        print(f"  FILE NOT BYTE-IDENTICAL: {name}")
+    ok = identical == shipped and not uncovered and not extra and not files_differ
+    print("check: OK" if ok else "check: FAILED")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

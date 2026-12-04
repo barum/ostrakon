@@ -18,15 +18,15 @@ outside CI with the leak surface documented.
 
 ### Property-based testing (TP-095)
 
-- NEW [tessera-id/python/test_properties.py](../../tessera-id/python/test_properties.py) — 11 properties:
+- NEW [tessera-id/python/test_properties.py](../../ostrakon-id/python/test_properties.py) — 11 properties:
   decode∘encode identity over the full field domain (Base64URL + Crockford), byte-sort ≅
   (ts, ctr, random) tuple order, HLC merge model-check + strict monotonicity + idempotence +
   drift rejection (state unpolluted on `HLCDriftError`), non-canonical pad bits / lengths /
   variants always rejected, decode-bijection on accepted strings.
-- NEW [tessera-hash/python/test_properties.py](../../tessera-hash/python/test_properties.py) — 10 properties:
+- NEW [tessera-hash/python/test_properties.py](../../ostrakon-hash/python/test_properties.py) — 10 properties:
   `hash_at` roundtrip across all forms, identity over arbitrary 64-byte tails, variant rejection in
   all three decoders + `verify()`, `hash_at` determinism / tail purity, pad-bit + length rejection.
-- NEW [tessera-seal/python/test_properties.py](../../tessera-seal/python/test_properties.py) — 4 properties:
+- NEW [tessera-seal/python/test_properties.py](../../ostrakon-seal/python/test_properties.py) — 4 properties:
   encrypt∘decrypt identity over suites 0x01/0x02/0x06 × random AD × random plaintext (sizes capped
   at 2 KiB/128 B for pure-Python ML-KEM speed), wrong-key → `DecryptionError`, cross-suite key →
   `BadKey`, AD bit-flip/truncate/extend → `DecryptionError` with the original AD still decrypting.
@@ -38,7 +38,7 @@ outside CI with the leak surface documented.
 
 ### Concurrency (TP-098)
 
-- [tessera-id/python/test_tessera_id.py](../../tessera-id/python/test_tessera_id.py) — NEW
+- [tessera-id/python/test_tessera_id.py](../../ostrakon-id/python/test_ostrakon_id.py) — NEW
   `test_hlc_threads_global_uniqueness_and_monotonicity`: 8 threads × 5 000 IDs against ONE shared
   `HLCGenerator`; asserts global (l, c) uniqueness and per-thread strict monotonicity.
 - [.github/workflows/go.yml](../../.github/workflows/go.yml) — Go test steps are now
@@ -51,7 +51,7 @@ outside CI with the leak surface documented.
 
 ### Fuzz-loop honesty (TP-101)
 
-- [tessera-id/python/fuzz/fuzz_decode.py](../../tessera-id/python/fuzz/fuzz_decode.py) — renamed in
+- [tessera-id/python/fuzz/fuzz_decode.py](../../ostrakon-id/python/fuzz/fuzz_decode.py) — renamed in
   docs to "randomized regression replay" (it has no coverage feedback, corpus, or mutation engine);
   seed now comes from `TESSERA_FUZZ_SEED` (new) or `TESSERA_ID_FUZZ_SEED` (legacy alias), else
   **time-derived** — no more constant replay. The seed and an exact reproduction command are
@@ -87,10 +87,10 @@ outside CI with the leak surface documented.
   `Cargo.lock`); comment documents the committed-lockfile policy.
 - [rust.yml](../../.github/workflows/rust.yml): all cargo invocations now `--locked` — CI fails
   instead of silently re-resolving.
-- [tessera-seal/typescript/package.json](../../tessera-seal/typescript/package.json): caret ranges →
+- [tessera-seal/typescript/package.json](../../ostrakon-seal/typescript/package.json): caret ranges →
   exact pins read from the lockfile: `@noble/ciphers 1.3.0`, `@noble/hashes 1.8.0`,
   `@noble/post-quantum 0.5.4`.
-- [tessera-seal/typescript/package-lock.json](../../tessera-seal/typescript/package-lock.json)
+- [tessera-seal/typescript/package-lock.json](../../ostrakon-seal/typescript/package-lock.json)
   regenerated. **Provenance note:** this machine's system PAC proxy MITMs `registry.npmjs.org` and
   serves JFrog-virtual-repo packuments, so freshly generated `resolved` URLs pointed at
   `jfrogrepo24.jfrog.io`. They were canonicalized back to `https://registry.npmjs.org/` and every
@@ -109,13 +109,13 @@ outside CI with the leak surface documented.
 
 ### Plugin env-passphrase hardening (TP-106, `sec`)
 
-- [tessera-seal/plugin/tessera_seal_plugin_file.py](../../tessera-seal/plugin/tessera_seal_plugin_file.py):
+- [tessera-seal/plugin/tessera_seal_plugin_file.py](../../ostrakon-seal/plugin/ostrakon_seal_plugin_file.py):
   `TESSERA_SEAL_PASSPHRASE` keeps working, but outside CI a one-line stderr warning names the leak
   surface; suppress with `TESSERA_SEAL_ALLOW_ENV_PASSPHRASE=1` (exactly `"1"`) or any truthy `CI`
   env (GitHub Actions sets it). The module docstring now documents the env-var leak surface:
   `/proc/<pid>/environ`, inherited child environments, crash dumps/core files, shell history and
   CI logs — and recommends the interactive prompt or a future fd/agent channel for production.
-- [tessera-seal/plugin/test_plugin_keyfile.py](../../tessera-seal/plugin/test_plugin_keyfile.py):
+- [tessera-seal/plugin/test_plugin_keyfile.py](../../ostrakon-seal/plugin/test_plugin_keyfile.py):
   5 new tests (warning emitted, ack suppression, CI suppression, non-`"1"` ack still warns,
   prompt fallback).
 

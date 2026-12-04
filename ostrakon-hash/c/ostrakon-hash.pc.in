@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+# pkg-config template for the OstrakonHash C reference implementation.
+# @PREFIX@ and @VERSION@ are substituted by `make ostrakon-hash.pc` (see Makefile).
+prefix=@PREFIX@
+includedir=${prefix}/include/ostrakon
+libdir=${prefix}/lib
+
+Name: ostrakon-hash
+Description: OstrakonHash 73-byte SHAKE-256 content hash - C reference implementation
+URL: https://github.com/barum/ostrakon
+Version: @VERSION@
+Cflags: -I${includedir}
+Libs: -L${libdir} -lostrakon_hash

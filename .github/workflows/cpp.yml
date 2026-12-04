@@ -19,19 +19,19 @@ jobs:
             cxx: g++
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: TesseraID C++ build and test
+      - name: OstrakonID C++ build and test
         env:
           CXX: ${{ matrix.cxx }}
         run: |
-          cd tessera-id/cpp
+          cd ostrakon-id/cpp
           make clean
           make all
-          ./test_tessera_id
-      - name: TesseraHash C++ build and test
+          ./test_ostrakon_id
+      - name: OstrakonHash C++ build and test
         env:
           CXX: ${{ matrix.cxx }}
         run: |
-          cd tessera-hash/cpp
+          cd ostrakon-hash/cpp
           make clean
           make test
       - name: Build conformance runner
@@ -42,16 +42,16 @@ jobs:
           make
       - name: Run conformance vectors against C++ runner
         run: |
-          for f in tessera-id/conformance/vectors/*.json tessera-hash/conformance/vectors/*.json; do
+          for f in ostrakon-id/conformance/vectors/*.json ostrakon-hash/conformance/vectors/*.json; do
             tools/conformance/cpp/conformance_runner "$f"
           done
       # GNU `timeout` does not exist on macOS runners (exit 127). The harness
       # takes an iteration budget as argv[1], which bounds the runtime portably
       # (TP-009).
-      - name: TesseraID fuzz smoke (5M iterations)
+      - name: OstrakonID fuzz smoke (5M iterations)
         env:
           CXX: ${{ matrix.cxx }}
         run: |
-          cd tessera-id/cpp
+          cd ostrakon-id/cpp
           make fuzz_decode
           ./fuzz_decode 5000000

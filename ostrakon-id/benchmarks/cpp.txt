@@ -1,0 +1,9 @@
+OstrakonID C++ benchmarks (g++ -O3, single thread)
+--------------------------------------------
+
+  Standard generation                      1082867 ops/sec   (   923 ns/op)
+  HLC generation (no observe)              1076871 ops/sec   (   929 ns/op)
+  encode Base64URL                        23432726 ops/sec   (    43 ns/op)
+  encode Crockford Base32                 23472333 ops/sec   (    43 ns/op)
+  decode Base64URL                        79656098 ops/sec   (    13 ns/op)
+  decode Crockford Base32                 71792191 ops/sec   (    14 ns/op)

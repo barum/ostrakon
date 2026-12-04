@@ -1,12 +1,12 @@
 go 1.27.4
 
 use (
-	./tessera-hash/examples/go
-	./tessera-hash/go
-	./tessera-id/examples/go
-	./tessera-id/go
-	./tessera-seal/examples/go
-	./tessera-seal/go
+	./ostrakon-hash/examples/go
+	./ostrakon-hash/go
+	./ostrakon-id/examples/go
+	./ostrakon-id/go
+	./ostrakon-seal/examples/go
+	./ostrakon-seal/go
 	./tools/conformance/go
-	./tools/conformance/go/tessera_seal_runner
+	./tools/conformance/go/ostrakon_seal_runner
 )

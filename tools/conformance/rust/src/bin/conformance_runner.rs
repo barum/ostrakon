@@ -4,10 +4,10 @@ use std::env;
 use std::fs;
 use std::process::ExitCode;
 
-use tessera_id::{
-    set_now_ms_for_testing, HlcGenerator, TesseraId, VARIANT_HLC, SIZE_BYTES,
+use ostrakon_id::{
+    set_now_ms_for_testing, HlcGenerator, OstrakonId, VARIANT_HLC, SIZE_BYTES,
 };
-use tessera_hash::{self, TesseraHash, TESSERA_HASH_SIZE_BYTES};
+use ostrakon_hash::{self, OstrakonHash, OSTRAKON_HASH_SIZE_BYTES};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -53,7 +53,7 @@ fn hex_to_arr(s: &str) -> Result<[u8; SIZE_BYTES], String> {
 
 fn run_decode(r: &Record) -> Result<(), String> {
     let arr = hex_to_arr(r.input_hex.as_ref().unwrap())?;
-    let p = TesseraId::from_bytes(&arr).map_err(|e| format!("from_bytes: {:?}", e))?;
+    let p = OstrakonId::from_bytes(&arr).map_err(|e| format!("from_bytes: {:?}", e))?;
     let exp = r.expected.as_ref().unwrap();
     let want_variant = exp["variant"].as_i64().unwrap() as u8;
     let want_ts = exp["timestamp_ms"].as_i64().unwrap();
@@ -77,7 +77,7 @@ fn run_decode(r: &Record) -> Result<(), String> {
 
 fn run_encode_b64(r: &Record) -> Result<(), String> {
     let arr = hex_to_arr(r.input_hex.as_ref().unwrap())?;
-    let p = TesseraId(arr);
+    let p = OstrakonId(arr);
     let s = p.to_base64url();
     let want = r.expected_str.as_ref().unwrap();
     if &s != want {
@@ -87,7 +87,7 @@ fn run_encode_b64(r: &Record) -> Result<(), String> {
 }
 
 fn run_decode_b64(r: &Record) -> Result<(), String> {
-    let p = TesseraId::from_base64url(r.input_str.as_ref().unwrap())
+    let p = OstrakonId::from_base64url(r.input_str.as_ref().unwrap())
         .map_err(|e| format!("from_base64url: {:?}", e))?;
     let got = hex::encode(p.as_bytes());
     let want = r.expected_hex.as_ref().unwrap();
@@ -99,7 +99,7 @@ fn run_decode_b64(r: &Record) -> Result<(), String> {
 
 fn run_encode_crockford(r: &Record) -> Result<(), String> {
     let arr = hex_to_arr(r.input_hex.as_ref().unwrap())?;
-    let p = TesseraId(arr);
+    let p = OstrakonId(arr);
     let s = p.to_crockford();
     let want = r.expected_str.as_ref().unwrap();
     if &s != want {
@@ -109,7 +109,7 @@ fn run_encode_crockford(r: &Record) -> Result<(), String> {
 }
 
 fn run_decode_crockford(r: &Record) -> Result<(), String> {
-    let p = TesseraId::from_crockford(r.input_str.as_ref().unwrap())
+    let p = OstrakonId::from_crockford(r.input_str.as_ref().unwrap())
         .map_err(|e| format!("from_crockford: {:?}", e))?;
     let got = hex::encode(p.as_bytes());
     let want = r.expected_hex.as_ref().unwrap();
@@ -128,16 +128,16 @@ fn run_validate_invalid(r: &Record) -> Result<(), String> {
                 Ok(b) => b,
                 Err(_) => return Ok(()),
             };
-            match TesseraId::from_bytes(&bytes) {
+            match OstrakonId::from_bytes(&bytes) {
                 Ok(_) => Err("expected error, got success".into()),
                 Err(_) => Ok(()),
             }
         }
-        "b64" => match TesseraId::from_base64url(r.input_str.as_ref().unwrap()) {
+        "b64" => match OstrakonId::from_base64url(r.input_str.as_ref().unwrap()) {
             Ok(_) => Err("expected error, got success".into()),
             Err(_) => Ok(()),
         },
-        "crockford" => match TesseraId::from_crockford(r.input_str.as_ref().unwrap()) {
+        "crockford" => match OstrakonId::from_crockford(r.input_str.as_ref().unwrap()) {
             Ok(_) => Err("expected error, got success".into()),
             Err(_) => Ok(()),
         },
@@ -147,7 +147,7 @@ fn run_validate_invalid(r: &Record) -> Result<(), String> {
 
 fn run_validate_min_timestamp(r: &Record) -> Result<(), String> {
     let arr = hex_to_arr(r.input_hex.as_ref().unwrap())?;
-    let p = tessera_id::TesseraId(arr);
+    let p = ostrakon_id::OstrakonId(arr);
     let got = p.validate_min_timestamp();
     let want = r.expected.as_ref().and_then(|v| v.as_bool())
         .ok_or_else(|| "no expected bool".to_string())?;
@@ -184,7 +184,7 @@ fn run_hlc_overflow(r: &Record) -> Result<(), String> {
             peer[6] = VARIANT_HLC;
             peer[7] = (c_msg >> 8) as u8;
             peer[8] = c_msg as u8;
-            let p = TesseraId(peer);
+            let p = OstrakonId(peer);
             g.new_id(Some(&p))
         }
     } else {
@@ -204,7 +204,7 @@ fn run_hlc_overflow(r: &Record) -> Result<(), String> {
         }
         return match result {
             Ok(_) => Err("expected HLC_DRIFT error, got success".to_string()),
-            Err(tessera_id::Error::HlcDrift { .. }) => Ok(()),
+            Err(ostrakon_id::Error::HlcDrift { .. }) => Ok(()),
             Err(e) => Err(format!("expected HlcDrift, got: {:?}", e)),
         };
     }
@@ -225,19 +225,19 @@ fn run_hlc_overflow(r: &Record) -> Result<(), String> {
     Ok(())
 }
 
-fn tessera_hash_from_hex(hex_s: &str) -> Result<TesseraHash, String> {
+fn ostrakon_hash_from_hex(hex_s: &str) -> Result<OstrakonHash, String> {
     let bytes = hex::decode(hex_s).map_err(|e| e.to_string())?;
-    if bytes.len() != TESSERA_HASH_SIZE_BYTES {
-        return Err(format!("len {} != {}", bytes.len(), TESSERA_HASH_SIZE_BYTES));
+    if bytes.len() != OSTRAKON_HASH_SIZE_BYTES {
+        return Err(format!("len {} != {}", bytes.len(), OSTRAKON_HASH_SIZE_BYTES));
     }
-    let mut arr = [0u8; TESSERA_HASH_SIZE_BYTES];
+    let mut arr = [0u8; OSTRAKON_HASH_SIZE_BYTES];
     arr.copy_from_slice(&bytes);
-    Ok(TesseraHash(arr))
+    Ok(OstrakonHash(arr))
 }
 
-fn run_tessera_hash_hash_only(r: &Record) -> Result<(), String> {
+fn run_ostrakon_hash_hash_only(r: &Record) -> Result<(), String> {
     let content = hex::decode(r.input_hex.as_ref().unwrap()).map_err(|e| e.to_string())?;
-    let tail = tessera_hash::hash_only(&content);
+    let tail = ostrakon_hash::hash_only(&content);
     let got = hex::encode(tail);
     let want = r.expected_tail_hex.as_ref().ok_or("no expected_tail_hex")?;
     if &got != want {
@@ -246,8 +246,8 @@ fn run_tessera_hash_hash_only(r: &Record) -> Result<(), String> {
     Ok(())
 }
 
-fn run_tessera_hash_decode(r: &Record) -> Result<(), String> {
-    let p = tessera_hash_from_hex(r.input_hex.as_ref().unwrap())?;
+fn run_ostrakon_hash_decode(r: &Record) -> Result<(), String> {
+    let p = ostrakon_hash_from_hex(r.input_hex.as_ref().unwrap())?;
     let exp = r.expected.as_ref().ok_or("no expected")?;
     if p.variant() as i64 != exp["variant"].as_i64().unwrap() {
         return Err("variant".into());
@@ -266,16 +266,16 @@ fn run_tessera_hash_decode(r: &Record) -> Result<(), String> {
     Ok(())
 }
 
-fn run_tessera_hash_encode_b64(r: &Record) -> Result<(), String> {
-    let p = tessera_hash_from_hex(r.input_hex.as_ref().unwrap())?;
+fn run_ostrakon_hash_encode_b64(r: &Record) -> Result<(), String> {
+    let p = ostrakon_hash_from_hex(r.input_hex.as_ref().unwrap())?;
     let s = p.to_base64url();
     let want = r.expected_str.as_ref().unwrap();
     if &s != want { return Err(format!("got={} want={}", s, want)); }
     Ok(())
 }
 
-fn run_tessera_hash_decode_b64(r: &Record) -> Result<(), String> {
-    let p = TesseraHash::from_base64url(r.input_str.as_ref().unwrap())
+fn run_ostrakon_hash_decode_b64(r: &Record) -> Result<(), String> {
+    let p = OstrakonHash::from_base64url(r.input_str.as_ref().unwrap())
         .map_err(|e| format!("{:?}", e))?;
     let got = hex::encode(p.as_bytes());
     let want = r.expected_hex.as_ref().unwrap();
@@ -283,16 +283,16 @@ fn run_tessera_hash_decode_b64(r: &Record) -> Result<(), String> {
     Ok(())
 }
 
-fn run_tessera_hash_encode_crockford(r: &Record) -> Result<(), String> {
-    let p = tessera_hash_from_hex(r.input_hex.as_ref().unwrap())?;
+fn run_ostrakon_hash_encode_crockford(r: &Record) -> Result<(), String> {
+    let p = ostrakon_hash_from_hex(r.input_hex.as_ref().unwrap())?;
     let s = p.to_crockford();
     let want = r.expected_str.as_ref().unwrap();
     if &s != want { return Err(format!("got={} want={}", s, want)); }
     Ok(())
 }
 
-fn run_tessera_hash_decode_crockford(r: &Record) -> Result<(), String> {
-    let p = TesseraHash::from_crockford(r.input_str.as_ref().unwrap())
+fn run_ostrakon_hash_decode_crockford(r: &Record) -> Result<(), String> {
+    let p = OstrakonHash::from_crockford(r.input_str.as_ref().unwrap())
         .map_err(|e| format!("{:?}", e))?;
     let got = hex::encode(p.as_bytes());
     let want = r.expected_hex.as_ref().unwrap();
@@ -300,7 +300,7 @@ fn run_tessera_hash_decode_crockford(r: &Record) -> Result<(), String> {
     Ok(())
 }
 
-fn run_tessera_hash_validate_invalid(r: &Record) -> Result<(), String> {
+fn run_ostrakon_hash_validate_invalid(r: &Record) -> Result<(), String> {
     let kind = r.input_kind.as_ref().unwrap().as_str();
     match kind {
         "binary_hex" => {
@@ -309,16 +309,16 @@ fn run_tessera_hash_validate_invalid(r: &Record) -> Result<(), String> {
                 Ok(b) => b,
                 Err(_) => return Ok(()),
             };
-            match TesseraHash::from_bytes(&bytes) {
+            match OstrakonHash::from_bytes(&bytes) {
                 Ok(_) => Err("expected error, got success".into()),
                 Err(_) => Ok(()),
             }
         }
-        "b64" => match TesseraHash::from_base64url(r.input_str.as_ref().unwrap()) {
+        "b64" => match OstrakonHash::from_base64url(r.input_str.as_ref().unwrap()) {
             Ok(_) => Err("expected error, got success".into()),
             Err(_) => Ok(()),
         },
-        "crockford" => match TesseraHash::from_crockford(r.input_str.as_ref().unwrap()) {
+        "crockford" => match OstrakonHash::from_crockford(r.input_str.as_ref().unwrap()) {
             Ok(_) => Err("expected error, got success".into()),
             Err(_) => Ok(()),
         },
@@ -326,8 +326,8 @@ fn run_tessera_hash_validate_invalid(r: &Record) -> Result<(), String> {
     }
 }
 
-fn run_tessera_hash_verify(r: &Record) -> Result<(), String> {
-    let p = tessera_hash_from_hex(r.input_hex.as_ref().unwrap())?;
+fn run_ostrakon_hash_verify(r: &Record) -> Result<(), String> {
+    let p = ostrakon_hash_from_hex(r.input_hex.as_ref().unwrap())?;
     let content = hex::decode(r.content_hex.as_ref().unwrap()).map_err(|e| e.to_string())?;
     let got = p.verify(&content);
     let want = r.expected.as_ref().and_then(|v| v.as_bool())
@@ -346,14 +346,14 @@ fn dispatch(r: &Record) -> Result<(), String> {
         "validate_invalid" => run_validate_invalid(r),
         "hlc_overflow" => run_hlc_overflow(r),
         "validate_min_timestamp" => run_validate_min_timestamp(r),
-        "tessera_hash_hash_only" => run_tessera_hash_hash_only(r),
-        "tessera_hash_decode" => run_tessera_hash_decode(r),
-        "tessera_hash_encode_b64" => run_tessera_hash_encode_b64(r),
-        "tessera_hash_decode_b64" => run_tessera_hash_decode_b64(r),
-        "tessera_hash_encode_crockford" => run_tessera_hash_encode_crockford(r),
-        "tessera_hash_decode_crockford" => run_tessera_hash_decode_crockford(r),
-        "tessera_hash_validate_invalid" => run_tessera_hash_validate_invalid(r),
-        "tessera_hash_verify" => run_tessera_hash_verify(r),
+        "tessera_hash_hash_only" => run_ostrakon_hash_hash_only(r),
+        "tessera_hash_decode" => run_ostrakon_hash_decode(r),
+        "tessera_hash_encode_b64" => run_ostrakon_hash_encode_b64(r),
+        "tessera_hash_decode_b64" => run_ostrakon_hash_decode_b64(r),
+        "tessera_hash_encode_crockford" => run_ostrakon_hash_encode_crockford(r),
+        "tessera_hash_decode_crockford" => run_ostrakon_hash_decode_crockford(r),
+        "tessera_hash_validate_invalid" => run_ostrakon_hash_validate_invalid(r),
+        "tessera_hash_verify" => run_ostrakon_hash_verify(r),
         other => Err(format!("unknown op {:?}", other)),
     }
 }

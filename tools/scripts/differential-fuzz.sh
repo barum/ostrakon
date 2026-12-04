@@ -5,7 +5,7 @@
 # conformance runners. It:
 #
 #   1. Generates N random STRUCTURED inputs from the Python reference —
-#      random valid TesseraIDs/TesseraHashes plus targeted mutations
+#      random valid OstrakonIDs/OstrakonHashes plus targeted mutations
 #      (wrong variant, truncation, non-canonical Base64URL/Crockford pad
 #      bits, bad alphabet). Python is the authority (repo authority order:
 #      whitepaper -> Python -> C -> rest), so each record's EXPECTED result
@@ -25,8 +25,8 @@
 # Usage:
 #   bash tools/conformance/../scripts/differential-fuzz.sh                 # 200 inputs, all 8 langs
 #   N=500 bash tools/scripts/differential-fuzz.sh                          # more inputs
-#   TESSERA_DIFF_SEED=20260610 bash tools/scripts/differential-fuzz.sh     # pin the seed (reproducible)
-#   TESSERA_DIFF_LANGS="python go rust" bash tools/scripts/differential-fuzz.sh   # subset
+#   OSTRAKON_DIFF_SEED=20260610 bash tools/scripts/differential-fuzz.sh     # pin the seed (reproducible)
+#   OSTRAKON_DIFF_LANGS="python go rust" bash tools/scripts/differential-fuzz.sh   # subset
 #
 # See tools/conformance/DIFFERENTIAL.md for the full design and the repro
 # workflow when a divergence is found.
@@ -37,17 +37,17 @@ ROOT="$(cd "$HERE/../.." && pwd)"                 # repo root
 CONF="$ROOT/tools/conformance"
 
 N="${N:-200}"
-SEED="${TESSERA_DIFF_SEED:-$(date +%s)$$}"
-LANGS="${TESSERA_DIFF_LANGS:-python c cpp go rust typescript java cpython}"
-SKIP="${TESSERA_DIFF_SKIP:-}"
+SEED="${OSTRAKON_DIFF_SEED:-$(date +%s)$$}"
+LANGS="${OSTRAKON_DIFF_LANGS:-python c cpp go rust typescript java cpython}"
+SKIP="${OSTRAKON_DIFF_SKIP:-}"
 
-WORK="$(mktemp -d /tmp/tessera-differential.XXXXXX)"
+WORK="$(mktemp -d /tmp/ostrakon-differential.XXXXXX)"
 VECTOR="$WORK/differential.json"
 REPRO="$WORK/repro.json"
 
-echo "=== tessera differential fuzzer (TP-097) ==="
+echo "=== ostrakon differential fuzzer (TP-097) ==="
 echo "inputs:    $N"
-echo "seed:      $SEED   (re-run with TESSERA_DIFF_SEED=$SEED to reproduce)"
+echo "seed:      $SEED   (re-run with OSTRAKON_DIFF_SEED=$SEED to reproduce)"
 echo "languages: $LANGS"
 echo "vector:    $VECTOR   (throwaway — NOT a repo KAT vector)"
 echo
@@ -60,10 +60,10 @@ import sys
 from pathlib import Path
 
 vector_path, n, seed, root = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
-sys.path.insert(0, str(Path(root) / "tessera-id" / "python"))
-sys.path.insert(0, str(Path(root) / "tessera-hash" / "python"))
-import tessera_id
-import tessera_hash
+sys.path.insert(0, str(Path(root) / "ostrakon-id" / "python"))
+sys.path.insert(0, str(Path(root) / "ostrakon-hash" / "python"))
+import ostrakon_id
+import ostrakon_hash
 
 rng = random.Random(seed)
 B64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
@@ -87,7 +87,7 @@ def rand_hash():
 
 
 def id_decode_record(name, raw):
-    d = tessera_id.decode(raw)
+    d = ostrakon_id.decode(raw)
     records.append({
         "name": name, "op": "decode", "input_hex": raw.hex(),
         "expected": {"variant": d.variant, "timestamp_ms": d.timestamp_ms,
@@ -98,11 +98,11 @@ def id_decode_record(name, raw):
 def id_text_record(name, raw, kind):
     if kind == "b64":
         records.append({"name": name, "op": "decode_b64",
-                        "input_str": tessera_id.encode_b64(raw),
+                        "input_str": ostrakon_id.encode_b64(raw),
                         "expected_hex": raw.hex()})
     else:
         records.append({"name": name, "op": "decode_crockford",
-                        "input_str": tessera_id.encode_b32(raw),
+                        "input_str": ostrakon_id.encode_b32(raw),
                         "expected_hex": raw.hex()})
 
 
@@ -112,12 +112,12 @@ def id_invalid_record(name, kind, value):
     decode/text record so the oracle stays truthful."""
     try:
         if kind == "binary_hex":
-            tessera_id.decode(bytes.fromhex(value))
+            ostrakon_id.decode(bytes.fromhex(value))
         elif kind == "b64":
-            tessera_id.decode(tessera_id.decode_b64(value))
+            ostrakon_id.decode(ostrakon_id.decode_b64(value))
         elif kind == "crockford":
-            tessera_id.decode(tessera_id.decode_b32(value))
-    except tessera_id.TesseraIDError:
+            ostrakon_id.decode(ostrakon_id.decode_b32(value))
+    except ostrakon_id.OstrakonIDError:
         rec = {"name": name, "op": "validate_invalid", "input_kind": kind,
                "expected_error": "rejected"}
         rec["input_hex" if kind == "binary_hex" else "input_str"] = value
@@ -127,7 +127,7 @@ def id_invalid_record(name, kind, value):
 
 
 def hash_decode_record(name, raw):
-    d = tessera_hash.decode(raw)
+    d = ostrakon_hash.decode(raw)
     records.append({
         "name": name, "op": "tessera_hash_decode", "input_hex": raw.hex(),
         "expected": {"variant": d.variant, "timestamp_ms": d.timestamp_ms,
@@ -138,23 +138,23 @@ def hash_decode_record(name, raw):
 def hash_text_record(name, raw, kind):
     if kind == "b64":
         records.append({"name": name, "op": "tessera_hash_decode_b64",
-                        "input_str": tessera_hash.encode_b64(raw),
+                        "input_str": ostrakon_hash.encode_b64(raw),
                         "expected_hex": raw.hex()})
     else:
         records.append({"name": name, "op": "tessera_hash_decode_crockford",
-                        "input_str": tessera_hash.encode_b32(raw),
+                        "input_str": ostrakon_hash.encode_b32(raw),
                         "expected_hex": raw.hex()})
 
 
 def hash_invalid_record(name, kind, value):
     try:
         if kind == "binary_hex":
-            tessera_hash.decode(bytes.fromhex(value))
+            ostrakon_hash.decode(bytes.fromhex(value))
         elif kind == "b64":
-            tessera_hash.decode(tessera_hash.decode_b64(value))
+            ostrakon_hash.decode(ostrakon_hash.decode_b64(value))
         elif kind == "crockford":
-            tessera_hash.decode(tessera_hash.decode_b32(value))
-    except tessera_hash.TesseraHashError:
+            ostrakon_hash.decode(ostrakon_hash.decode_b32(value))
+    except ostrakon_hash.OstrakonHashError:
         rec = {"name": name, "op": "tessera_hash_validate_invalid", "input_kind": kind,
                "expected_error": "rejected"}
         rec["input_hex" if kind == "binary_hex" else "input_str"] = value
@@ -197,11 +197,11 @@ while len(records) < n:
             id_invalid_record(f"{nm}_id_badlen", "binary_hex", raw[:cut].hex() if cut <= 41 else (raw + raw[:cut - 41]).hex())
         elif choice == 6:
             # Non-canonical Base64URL pad bits.
-            s = tessera_id.encode_b64(rand_id(0x01))
+            s = ostrakon_id.encode_b64(rand_id(0x01))
             id_invalid_record(f"{nm}_id_b64pad", "b64", flip_pad_b64(s, B64_ALPHABET))
         elif choice == 7:
             # Non-canonical Crockford pad bits.
-            s = tessera_id.encode_b32(rand_id(0x01))
+            s = ostrakon_id.encode_b32(rand_id(0x01))
             id_invalid_record(f"{nm}_id_crockpad", "crockford", flip_pad_crock(s))
         elif choice == 8:
             hash_decode_record(f"{nm}_hash", rand_hash())
@@ -220,7 +220,7 @@ while len(records) < n:
                 raw = rand_hash()
                 hash_invalid_record(f"{nm}_hash_badlen", "binary_hex", raw[:rng.choice([0, 72])].hex())
             else:
-                s = tessera_hash.encode_b32(rand_hash())
+                s = ostrakon_hash.encode_b32(rand_hash())
                 hash_invalid_record(f"{nm}_hash_crockpad", "crockford", flip_pad_crock(s))
     except Exception as e:  # generator bug — fail loudly, never emit a bad vector
         print(f"generator error on {nm}: {type(e).__name__}: {e}", file=sys.stderr)
@@ -250,7 +250,7 @@ runner_cmd() {
         go)         echo "$CONF/go/conformance_runner" ;;
         rust)       echo "$ROOT/target/release/conformance_runner" ;;
         typescript) echo "node $CONF/typescript/dist/conformance_runner.js" ;;
-        java)       echo "java -cp $CONF/java/build com.tessera.conformance.ConformanceRunner" ;;
+        java)       echo "java -cp $CONF/java/build com.ostrakon.conformance.ConformanceRunner" ;;
         cpython)    echo "python3 $CONF/cpython/conformance_runner.py" ;;
         *)          return 1 ;;
     esac
@@ -264,12 +264,12 @@ build_lang() {
         go)         ( cd "$CONF/go"  && go build -o conformance_runner . ) ;;
         rust)       ( cd "$CONF/rust" && cargo build --release --bin conformance_runner --quiet ) ;;
         typescript) (
-                        cd "$ROOT/tessera-id/typescript" && { [ -d node_modules ] || npm install --silent; } && npx tsc &&
-                        cd "$ROOT/tessera-hash/typescript" && { [ -d node_modules ] || npm install --silent; } && npx tsc &&
+                        cd "$ROOT/ostrakon-id/typescript" && { [ -d node_modules ] || npm install --silent; } && npx tsc &&
+                        cd "$ROOT/ostrakon-hash/typescript" && { [ -d node_modules ] || npm install --silent; } && npx tsc &&
                         cd "$CONF/typescript" && { [ -d node_modules ] || npm install --silent; } && npx tsc
                     ) ;;
         java)       ( cd "$CONF/java" && make -s build ) ;;
-        cpython)    ( cd "$ROOT/tessera-id/cpython" && python3 setup.py build_ext --inplace >/dev/null 2>&1 ) ;;
+        cpython)    ( cd "$ROOT/ostrakon-id/cpython" && python3 setup.py build_ext --inplace >/dev/null 2>&1 ) ;;
         *)          return 1 ;;
     esac
 }

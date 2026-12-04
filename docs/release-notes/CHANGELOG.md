@@ -8,11 +8,12 @@ whitepaper, repo-wide doc/git hygiene. Per-project changes live in
 reference the former PQToolkit / PQID / PQHash / PQCrypt names are a historical
 ledger — kept verbatim; see TESS-00001 for the rename.)
 
+- 2026-12-04 — [TESS-00039 — Rename the project family from Tessera to Ostrakon: directories, packages, symbols, docs; wire bytes, frozen labels and vector contents/file names unchanged (refactor)](2026-12-04-tess-00039-rename-to-ostrakon.md)
 - 2026-12-04 — [TESS-00037 — Owner decisions D1–D4: IP record closed on the owner's statement, rename to Ostrakon planned, hub publishing (docs)](2026-12-04-tess-00037-owner-decisions.md)
 - 2026-12-04 — [TESS-00033 — Export-control record corrected against 15 CFR 742.15(b)(2) (determination pending counsel); repository security settings recorded (docs)](2026-12-04-tess-00033-export-record-and-security-settings.md)
 - 2026-12-04 — [TESS-00034 — Name-clearance addendum (transparency-dev/tessera), three-condition publication gate, C2SP v1 submission withdrawn (docs)](2026-12-04-tess-00034-name-addendum-and-publication-gate.md)
 - 2026-12-04 — [TESS-00036 — Withdraw canonical Pattern 2 (TesseraHash-as-AD); Pattern 1 stops re-pointing not minting; Pattern 5 names SSHSIG/CMS/OpenPGP; patterns marked prose only (sec)](2026-12-04-tess-00036-withdraw-pattern-2.md)
-- 2026-12-04 — [TSEAL-00054 (seal-owned) — root README and umbrella whitepaper sources (sec01b, sec07) restate TesseraSeal claims conditionally: harvest-now resistance, no sender auth / forward secrecy, no FIPS/CNSA compliance (docs)](../../tessera-seal/docs/release-notes/2026-12-04-tseal-00054-claims.md)
+- 2026-12-04 — [TSEAL-00054 (seal-owned) — root README and umbrella whitepaper sources (sec01b, sec07) restate TesseraSeal claims conditionally: harvest-now resistance, no sender auth / forward secrecy, no FIPS/CNSA compliance (docs)](../../ostrakon-seal/docs/release-notes/2026-12-04-tseal-00054-claims.md)
 - 2026-12-04 — [TESS-00035 — Conformance harness: pinned per-file totals + SKIP allow-list, unknown-op failure, no build masking, private per-run scratch dir; totals removed from prose (fix)](2026-12-04-tess-00035-harness-totals-and-build-masking.md)
 - 2026-12-04 — [TESS-00031 — Upgrade every dependency, toolchain and CI action to the latest release; invariant 7 pins moved (sec)](2026-12-04-tess-00031-upgrade-latest.md)
 - 2026-06-20 — [TESS-00027/28/29/30 — tessera-vectors v1.3.2 propagation to all 8 mirrors; mirror-generator Java Makefile, freeze-gate ROOT, and cpp gitignore fixes (chore/fix)](2026-06-20-tess-00027-vectors-v1.3.2-propagation.md)

@@ -1,7 +1,7 @@
 {
   "name": "conformance_runner",
   "version": "1.3.1",
-  "description": "Tessera cross-language conformance harness runner (internal tool, never published)",
+  "description": "Ostrakon cross-language conformance harness runner (internal tool, never published)",
   "license": "Apache-2.0",
   "private": true,
   "type": "module",
@@ -13,8 +13,8 @@
     "run": "node dist/conformance_runner.js"
   },
   "dependencies": {
-    "tessera-id":   "file:../../../tessera-id/typescript",
-    "tessera-hash": "file:../../../tessera-hash/typescript"
+    "ostrakon-id":   "file:../../../ostrakon-id/typescript",
+    "ostrakon-hash": "file:../../../ostrakon-hash/typescript"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",

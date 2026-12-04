@@ -17,7 +17,7 @@
 | Determination date | — (not yet made) |
 | Notification sent | **No** |
 | Notification date / message-id | — / — |
-| Repository visibility on 2026-12-04 | **Public** (`gh api repos/barum/tessera --jq .visibility` → `public`) |
+| Repository visibility on 2026-12-04 | **Public** (`gh api repos/barum/ostrakon --jq .visibility` → `public`) |
 | Correct address (if a notice is sent) | `crypt@bis.doc.gov` **and** `enc@nsa.gov` |
 
 The previous version of this file (and `docs/decisions/2026-06-13-go-live-checklist.md`) gave the
@@ -52,29 +52,29 @@ from:
 
 | Primitive | Where | Published standard |
 |-----------|-------|--------------------|
-| ML-KEM-1024 | TesseraSeal suites `0x01`, `0x02`, `0x06` | NIST FIPS 203 |
-| AES-256-GCM | TesseraSeal suite `0x01`, keyfile wrap | NIST FIPS 197, SP 800-38D |
-| ChaCha20-Poly1305 | TesseraSeal suite `0x02` | IETF RFC 8439 |
-| X25519 | TesseraSeal hybrid suite `0x06` | IETF RFC 7748 |
-| SHAKE-256 / Keccak | TesseraHash; TesseraSeal key derivation, commitment, hybrid combiner | NIST FIPS 202 |
-| HKDF, HMAC | TesseraSeal nonce and key derivation | IETF RFC 5869, RFC 2104 |
-| Argon2id | TesseraSeal reference keyfile | IETF RFC 9106 |
-| FF1 format-preserving encryption | TesseraMark (variant `0x05`) | NIST SP 800-38G |
-| KMAC256 | TesseraMark | NIST SP 800-185 |
+| ML-KEM-1024 | OstrakonSeal suites `0x01`, `0x02`, `0x06` | NIST FIPS 203 |
+| AES-256-GCM | OstrakonSeal suite `0x01`, keyfile wrap | NIST FIPS 197, SP 800-38D |
+| ChaCha20-Poly1305 | OstrakonSeal suite `0x02` | IETF RFC 8439 |
+| X25519 | OstrakonSeal hybrid suite `0x06` | IETF RFC 7748 |
+| SHAKE-256 / Keccak | OstrakonHash; OstrakonSeal key derivation, commitment, hybrid combiner | NIST FIPS 202 |
+| HKDF, HMAC | OstrakonSeal nonce and key derivation | IETF RFC 5869, RFC 2104 |
+| Argon2id | OstrakonSeal reference keyfile | IETF RFC 9106 |
+| FF1 format-preserving encryption | OstrakonMark (variant `0x05`) | NIST SP 800-38G |
+| KMAC256 | OstrakonMark | NIST SP 800-185 |
 
 Open questions only counsel can answer:
 
 - Every primitive above is a published standard. The project **composes** them in its own ways:
-  the TesseraSeal key-committing construction (UtC commitment tag), the SHAKE-256 hybrid combiner
-  (`"pqcrypt v1 hybrid combiner"`), and TesseraMark's keyed mark construction. These compositions
+  the OstrakonSeal key-committing construction (UtC commitment tag), the SHAKE-256 hybrid combiner
+  (`"pqcrypt v1 hybrid combiner"`), and OstrakonMark's keyed mark construction. These compositions
   are published in this repository and its whitepapers but are not adopted by a standards body. Does
   a novel composition of standard primitives count as "non-standard cryptography"?
-- TesseraSeal v2 (remediation plan Phase 3A, owner decision D10: build now) will add HPKE-based
+- OstrakonSeal v2 (remediation plan Phase 3A, owner decision D10: build now) will add HPKE-based
   stanzas (draft-ietf-hpke-pq, an Internet-Draft, not an RFC), ML-DSA, P-384 and SHA-2. Should the
   determination cover v2 now, or be revisited when v2 lands?
 - The hub repository is already public. If a notice is required, it was due at publication; what is
   the remedy for a late notice?
-- The generated mirror repositories (`tessera-vectors` and the language mirrors) each have their own
+- The generated mirror repositories (`ostrakon-vectors` and the language mirrors) each have their own
   URL. If a notice is required, one notice may list several URLs; each new public URL needs one.
 
 ## After the determination
@@ -90,15 +90,15 @@ Open questions only counsel can answer:
 
 ```text
 To: crypt@bis.doc.gov, enc@nsa.gov
-Subject: 742.15(b) notification - publicly available encryption source code (Tessera)
+Subject: 742.15(b) notification - publicly available encryption source code (Ostrakon)
 
 Pursuant to 15 CFR 742.15(b)(2), this is notification that publicly available
 encryption source code classified under ECCN 5D002 is available at:
 
-    https://github.com/barum/tessera
+    https://github.com/barum/ostrakon
     <one line per additional public URL, e.g. mirror repositories>
 
-Description: "Tessera" is a set of open-source reference implementations of
+Description: "Ostrakon" is a set of open-source reference implementations of
 data formats using ML-KEM-1024 (FIPS 203), AES-256-GCM, ChaCha20-Poly1305,
 X25519, SHAKE-256, HKDF/HMAC, Argon2id, FF1 and KMAC256, implemented in Python,
 C, C++, Go, Rust, TypeScript and Java, published under the Apache License 2.0.

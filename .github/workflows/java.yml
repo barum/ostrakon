@@ -20,25 +20,25 @@ jobs:
         with:
           distribution: temurin
           java-version: ${{ matrix.java }}
-      - name: TesseraID Java build and test
-        working-directory: tessera-id/java
+      - name: OstrakonID Java build and test
+        working-directory: ostrakon-id/java
         run: |
           make build
           make test
-      - name: TesseraHash Java build
-        working-directory: tessera-hash/java
+      - name: OstrakonHash Java build
+        working-directory: ostrakon-hash/java
         run: make build
       - name: Build conformance runner
         working-directory: tools/conformance/java
         run: make build
       - name: Run conformance runner
         run: |
-          for f in tessera-id/conformance/vectors/*.json tessera-hash/conformance/vectors/*.json; do
-            java -cp tools/conformance/java/build com.tessera.conformance.ConformanceRunner "$f"
+          for f in ostrakon-id/conformance/vectors/*.json ostrakon-hash/conformance/vectors/*.json; do
+            java -cp tools/conformance/java/build com.ostrakon.conformance.ConformanceRunner "$f"
           done
       # GNU `timeout` does not exist on macOS runners (exit 127). The harness
       # takes an iteration budget as args[0], which bounds the runtime portably
       # (TP-009).
-      - name: TesseraID fuzz smoke (1M iterations)
-        working-directory: tessera-id/java
-        run: java -cp build com.tessera.id.FuzzDecode 1000000
+      - name: OstrakonID fuzz smoke (1M iterations)
+        working-directory: ostrakon-id/java
+        run: java -cp build com.ostrakon.id.FuzzDecode 1000000

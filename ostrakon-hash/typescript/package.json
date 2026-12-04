@@ -1,0 +1,37 @@
+{
+  "name": "ostrakon-hash",
+  "version": "1.3.1",
+  "description": "OstrakonHash: 73-byte SHAKE-256 content hash format - TypeScript reference implementation",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/barum/ostrakon.git",
+    "directory": "ostrakon-hash/typescript"
+  },
+  "private": false,
+  "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "main": "./dist/ostrakon_hash.js",
+  "types": "./dist/ostrakon_hash.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/ostrakon_hash.d.ts",
+      "default": "./dist/ostrakon_hash.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "test": "tsc && node dist/test_ostrakon_hash.js",
+    "prepare": "npm run build"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2"
+  }
+}

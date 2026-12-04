@@ -11,9 +11,9 @@ refer to the remediation plan; per-item detail lives there.
 - **Readiness:** UNBLOCKED. CI builds OpenSSL 3.5+ (TESS-00006), which already exposes X25519 via
   `EVP_PKEY` — zero new dependencies. Python/Rust/Go hybrid KATs are frozen and consumable today.
 - **First step:** follow the porting playbook in
-  [.claude/skills/tessera-seal-impl/SKILL.md](../.claude/skills/tessera-seal-impl/SKILL.md)
-  ("How to port hybrid suite 0x06 to a new language"): separate `tessera_seal_pub_hybrid_t`/
-  `tessera_seal_priv_hybrid_t` structs + dedicated entry points, preserving the v1.0/v1.1 ABI.
+  [.claude/skills/ostrakon-seal-impl/SKILL.md](../.claude/skills/ostrakon-seal-impl/SKILL.md)
+  ("How to port hybrid suite 0x06 to a new language"): separate `ostrakon_seal_pub_hybrid_t`/
+  `ostrakon_seal_priv_hybrid_t` structs + dedicated entry points, preserving the v1.0/v1.1 ABI.
 - **Blocked by:** nothing technical; maintainer prioritization only. EU-regulator order says C first.
 
 ## TP-122 — Hybrid suite 0x06: Java port (TSEAL-00032)
@@ -38,7 +38,7 @@ refer to the remediation plan; per-item detail lives there.
   8/8 hybrid matrix and retires the "really 4+4" honesty gap in `hybrid_supported()`.
 - **First step:** after TP-121, surface the hybrid structs/entry points in C++ and the ext, flip
   both `hybrid_supported()` entries, run the full-8 harness.
-- **Blocked by:** TP-121 (hard dependency — they compile against `c/tessera_seal.c`).
+- **Blocked by:** TP-121 (hard dependency — they compile against `c/ostrakon_seal.c`).
 
 ## TP-125 — ASCII armor for envelopes
 
@@ -66,7 +66,7 @@ refer to the remediation plan; per-item detail lives there.
   chained commitment, 4 GiB cap removed; supersede the chunking recipe.
 - **Blocked by:** TP-126 (same v2 variant-byte design effort; do them as one spec).
 
-## TP-128 — TesseraSign: ML-DSA-87 detached-signature envelope
+## TP-128 — OstrakonSign: ML-DSA-87 detached-signature envelope
 
 - **Readiness:** every pinned library family already ships ML-DSA (OpenSSL 3.5+, JDK 24+,
   RustCrypto, @noble); CNSA 2.0's binding 2025–2027 milestones are signing-centric. New project,
@@ -75,7 +75,7 @@ refer to the remediation plan; per-item detail lives there.
   table per language; then whitepaper + Python reference + vectors.
 - **Blocked by:** TP-119 (registry should be externally citable before allocating into it).
 
-## TP-130 — age-plugin-tessera + sops keysource
+## TP-130 — age-plugin-ostrakon + sops keysource
 
 - **Readiness:** the existing plugin protocol deliberately imitates age's; Python packaging (TP-070)
   landed, so a plugin binary has a home. Pitch: "age gives hybrid-768 without commitment; this
@@ -84,19 +84,19 @@ refer to the remediation plan; per-item detail lives there.
   age encrypt/decrypt round-trip through the plugin; then a sops keysource PR.
 - **Blocked by:** TP-006 (plugin name is user-facing); publication posture (TP-085).
 
-## TP-131 — Unified `tessera` CLI + Homebrew
+## TP-131 — Unified `ostrakon` CLI + Homebrew
 
 - **Readiness:** per-project Python CLIs shipped (TID-00022) as the ergonomic floor; the killer-CLI
   vehicle (one static Go or Rust binary: seal/unseal, id new/decode, hash sum/verify) is unstarted.
 - **First step:** pick Go vs Rust (recommend Go: stdlib mlkem + ecdh, single static binary), scaffold
-  `tessera` with the three verb families, reuse conformance vectors as CLI integration tests.
+  `ostrakon` with the three verb families, reuse conformance vectors as CLI integration tests.
 - **Blocked by:** TP-006/TP-085 (publishing channel + name); TP-125 for `--armor` parity.
 
-## TP-132 — Postgres extension for TesseraID
+## TP-132 — Postgres extension for OstrakonID
 
 - **Readiness:** highest-leverage ID adoption move (Postgres 18's `uuidv7()` proves DB-native
   generation is the lever). C reference is warning-clean and ABI-stable — wrappable today.
-- **First step:** scaffold a `tesseraid` extension: native 41-byte type + btree opclass, server-side
+- **First step:** scaffold a `ostrakonid` extension: native 41-byte type + btree opclass, server-side
   standard/HLC generators, timestamp extraction, casts to/from both text forms; PK demo + index
   benchmark vs uuid.
 - **Blocked by:** TP-006 (extension name is public); otherwise ready.
@@ -119,7 +119,7 @@ refer to the remediation plan; per-item detail lives there.
 
 ## TP-136 — Masked-timestamp variant
 
-- **Readiness:** addresses the timestamp-leak critique TesseraID inherits from UUIDv7 (cleartext
+- **Readiness:** addresses the timestamp-leak critique OstrakonID inherits from UUIDv7 (cleartext
   48-bit creation time). Brooker-style `unix_ts_ms XOR H(key, ts >> N)` design sketch exists in the
   plan; needs a NEW variant byte — security-relevant, whitepaper + registry update.
 - **First step:** spec memo: keying model, window size N trade-off, sortability scope, registry
@@ -129,12 +129,12 @@ refer to the remediation plan; per-item detail lives there.
 ## TP-138 — Multicodec + in-toto DigestSet bridges
 
 - **Readiness:** both are permissionless one-PR integrations: a multicodec code registration makes
-  TesseraHash content IPFS-pinnable (lossless ↔ multihash/CIDv1 converter); a `tesseraHash`
+  OstrakonHash content IPFS-pinnable (lossless ↔ multihash/CIDv1 converter); a `ostrakonHash`
   DigestSet algorithm name + cosign attestation example buys supply-chain relevance.
 - **First step:** draft the multiformats/multicodec table PR + write the two converters with KATs.
 - **Blocked by:** TP-006 (registered names are permanent); publication (registrations cite the repo).
 
-## TP-139 — TesseraHash streaming/Merkle tree variant
+## TP-139 — OstrakonHash streaming/Merkle tree variant
 
 - **Readiness:** the streaming gap is documented honestly in the whitepaper (one-shot today,
   TP-067). Disqualifying gap vs BLAKE3/bao and CID DAGs for large artifacts. Needs a future variant
@@ -146,13 +146,13 @@ refer to the remediation plan; per-item detail lives there.
 ## TP-140 — Evidence-manifest flagship application
 
 - **Readiness:** the anchor-application thesis (RFC 6920's failure = formats without a flagship
-  deployment go nowhere). Targets the legal/regulated-archive niche: TesseraHash digests +
+  deployment go nowhere). Targets the legal/regulated-archive niche: OstrakonHash digests +
   RFC 3161/Roughtime timestamps + Merkle transparency log.
 - **First step:** one-page product memo (ingest → manifest → timestamp → log → verify), then CLI
   verbs inside TP-131's binary.
 - **Blocked by:** TP-131 (vehicle) and TP-138 (interop bridges) land first.
 
-## TP-141 — tessera-vectors standalone + CCTV contribution
+## TP-141 — ostrakon-vectors standalone + CCTV contribution
 
 - **Readiness:** HIGH — the vectors are already frozen append-only (`check-vector-freeze.sh`),
   schema-stable, and runner-protocol-documented; making them a standalone versioned artifact is
@@ -166,14 +166,14 @@ refer to the remediation plan; per-item detail lives there.
 - **Readiness:** all interop claims remain self-attested (one author, 8 implementations). The
   recruiting kit is effectively done: frozen vectors, truthful spec, porting playbooks.
 - **First step:** once public, pitch one external implementer (the age/rage dynamic) on a single
-  format — TesseraID is the smallest surface — and feature their repo as the interop proof.
+  format — OstrakonID is the smallest surface — and feature their repo as the interop proof.
 - **Blocked by:** EXTERNAL — requires a public repo (TP-085/TP-116) and a willing third party;
   TP-141's standalone vector kit is the enabler.
 
 ## TP-143 — Third-party security audit (~$50k)
 
 - **Readiness:** honesty debt is burned down (TP-031/TP-050 done) — an auditor no longer finds the
-  docs lying, which was the precondition. Scope memo target: Python + C TesseraSeal references.
+  docs lying, which was the precondition. Scope memo target: Python + C OstrakonSeal references.
 - **First step:** write the audit RFP (scope, threat model pointer, frozen commit); pursue funding
   routes — OpenSats/Sovereign Tech Fund-style grants or a single corporate sponsor (noble/libsodium
   playbook). Publish the report verbatim when done.
@@ -181,7 +181,7 @@ refer to the remediation plan; per-item detail lives there.
 
 ## TP-144 — Machine-checked composition proof (Tamarin / hax)
 
-- **Readiness:** cheaper than the code audit and independent of publication: model the TesseraSeal
+- **Readiness:** cheaper than the code audit and independent of publication: model the OstrakonSeal
   composition (KEM + HKDF + AEAD + UtC commit) and state precisely what is/isn't proven. 2026
   differentiation — even liboqs has only primitive-level proofs.
 - **First step:** choose Tamarin vs hax/F* (recommend Tamarin for protocol-level composition),
@@ -190,9 +190,9 @@ refer to the remediation plan; per-item detail lives there.
 
 ## TP-148 — IETF Independent-Submission I-Ds
 
-- **Readiness:** sequenced explicitly after C2SP (TP-119): an I-D for the TesseraID wire format +
+- **Readiness:** sequenced explicitly after C2SP (TP-119): an I-D for the OstrakonID wire format +
   variant registry (the ULID lesson — informal specs get displaced by RFCs), and a short
-  TesseraHash "verification profile" I-D (one algorithm, one length, mandatory reject —
+  OstrakonHash "verification profile" I-D (one algorithm, one length, mandatory reject —
   WireGuard's no-agility precedent).
 - **First step:** after the C2SP spec freezes, convert it with kramdown-rfc and submit to the
   Independent Stream.

@@ -22,13 +22,13 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: npm
           cache-dependency-path: "**/package-lock.json"
-      - name: TesseraID TypeScript test
-        working-directory: tessera-id/typescript
+      - name: OstrakonID TypeScript test
+        working-directory: ostrakon-id/typescript
         run: |
           npm install
           npm test
-      - name: TesseraHash TypeScript build
-        working-directory: tessera-hash/typescript
+      - name: OstrakonHash TypeScript build
+        working-directory: ostrakon-hash/typescript
         run: |
           npm install
           npm run build
@@ -38,12 +38,12 @@ jobs:
           npm install
           npm run build
           cd ../../..
-          for f in tessera-id/conformance/vectors/*.json tessera-hash/conformance/vectors/*.json; do
+          for f in ostrakon-id/conformance/vectors/*.json ostrakon-hash/conformance/vectors/*.json; do
             node tools/conformance/typescript/dist/conformance_runner.js "$f"
           done
       # GNU `timeout` does not exist on macOS runners (exit 127). The harness
       # takes an iteration budget as argv[2], which bounds the runtime portably
       # (TP-009). 200k is the harness default smoke budget.
-      - name: TesseraID fuzz smoke (200k iterations)
-        working-directory: tessera-id/typescript
+      - name: OstrakonID fuzz smoke (200k iterations)
+        working-directory: ostrakon-id/typescript
         run: node dist/fuzz/fuzz_decode.js 200000

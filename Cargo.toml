@@ -1,6 +1,6 @@
-# Cargo workspace for the Tessera monorepo.
+# Cargo workspace for the Ostrakon monorepo.
 #
-# Each project (tessera-id/, tessera-hash/, tessera-seal/) is an independent
+# Each project (ostrakon-id/, ostrakon-hash/, ostrakon-seal/) is an independent
 # crate; tools/conformance/rust/ is a binary that depends on all three. The
 # workspace unifies builds so a single `cargo build` from the root compiles
 # everything.
@@ -12,10 +12,10 @@
 [workspace]
 resolver = "3"
 members = [
-    "tessera-id/rust",
-    "tessera-seal/rust",
-    "tessera-hash/rust",
-    "tessera-mark/rust",
+    "ostrakon-id/rust",
+    "ostrakon-seal/rust",
+    "ostrakon-hash/rust",
+    "ostrakon-mark/rust",
     "tools/conformance/rust",
 ]
 
