@@ -13,8 +13,10 @@ categories = ["cryptography", "encoding"]
 publish = false
 
 [dependencies]
-sha3 = "0.10"
-aes = "0.9"
+# `zeroize` features wipe the Keccak sponge state and the AES-256 key schedule on drop
+# (TMARK-00006, mark-impl-7). They add no crate: `zeroize` is already a direct dependency.
+sha3 = { version = "0.10", features = ["zeroize"] }
+aes = { version = "0.9", features = ["zeroize"] }
 zeroize = "1"
 
 [dev-dependencies]

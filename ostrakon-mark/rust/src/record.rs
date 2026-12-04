@@ -11,7 +11,7 @@ const CROCKFORD: &[u8; 37] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ*~$=U";
 
 /// 6-byte public routing tag of an asset.
 pub fn asset_tag(asset_id: &[u8]) -> [u8; 6] {
-    let mut x = b"TesseraMark v1 asset tag".to_vec();  // frozen wire label (pre-rename name kept on purpose)
+    let mut x = b"TesseraMark v1 asset tag".to_vec(); // frozen wire label (pre-rename name kept on purpose)
     x.extend(encode_string(asset_id));
     let mut out = [0u8; 6];
     out.copy_from_slice(&shake256(&x, 6));
@@ -104,13 +104,23 @@ pub fn to_text(p: Profile, code: u64) -> Result<String, MarkError> {
     ))
 }
 
-/// Parses the text form (case-insensitive, `I/L→1`, `O→0`).
+/// Parses the text form under the SPEC §7 grammar (`mark-impl-6`):
+///
+/// 1. Any non-ASCII character → `BAD_TEXT`. No Unicode case mapping or whitespace is applied.
+/// 2. Leading and trailing SP, HT, LF and CR are removed; nothing else is trimmed.
+/// 3. ASCII letters are upper-cased, then `O → 0` and `I`, `L → 1`.
+/// 4. Exactly three `-`-separated fields, a known profile name, `ceil(n/5)` body symbols from
+///    the 32 Crockford data symbols and a one-character check field; otherwise `BAD_TEXT`.
+/// 5. Non-zero pad bits → `NONCANONICAL`.
+/// 6. A check field that is not the expected mod-37 symbol → `BAD_CHECK`.
 pub fn from_text(text: &str) -> Result<(Profile, u64), MarkError> {
+    if !text.is_ascii() {
+        return Err(MarkError::BadText);
+    }
     let t: String = text
-        .trim()
-        .to_ascii_uppercase()
+        .trim_matches([' ', '\t', '\n', '\r'])
         .chars()
-        .map(|c| match c {
+        .map(|c| match c.to_ascii_uppercase() {
             'O' => '0',
             'I' | 'L' => '1',
             other => other,
@@ -146,9 +156,19 @@ pub fn from_text(text: &str) -> Result<(Profile, u64), MarkError> {
 
 /// Union-bound false-match probability for maximum-likelihood accusation (SPEC §5.2):
 /// `min(1, candidates · P[Bin(observations, 1/2) >= agreements])`.
-pub fn false_match_probability(candidates: u64, observations: u64, agreements: u64) -> f64 {
-    if agreements == 0 || observations == 0 {
-        return 1.0;
+///
+/// Returns `None` when `agreements > observations` (`mark-design-9`): such input is a caller
+/// error (for example agreements summed over repeated cycles but observations counted once), and
+/// it must not pass an accusation gate as a probability of 0. SPEC §10 has no code for it.
+///
+/// This is the v0 bound, which is invalid for accusation (`mark-design-0`, SPEC banner): a
+/// decoded mark MUST NOT be used as the basis of an accusation.
+pub fn false_match_probability(candidates: u64, observations: u64, agreements: u64) -> Option<f64> {
+    if agreements > observations {
+        return None;
+    }
+    if agreements == 0 {
+        return Some(1.0);
     }
     let ln_half_m = observations as f64 * core::f64::consts::LN_2;
     let mut ln_choose = 0.0f64;
@@ -163,5 +183,5 @@ pub fn false_match_probability(candidates: u64, observations: u64, agreements: u
             ln_c += ((observations - k) as f64).ln() - ((k + 1) as f64).ln();
         }
     }
-    (candidates as f64 * tail).min(1.0)
+    Some((candidates as f64 * tail).min(1.0))
 }

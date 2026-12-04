@@ -5,6 +5,7 @@ pre-1.0 until the Phase 4 exit criteria in
 [docs/decisions/2026-12-04-tesseramark-admission.md](../../../docs/decisions/2026-12-04-tesseramark-admission.md)
 are met.
 
+- 2026-12-04 — [TMARK-00006 — Rust port: constant-time check/binding tags and `verify_binding`, range checks, checked `sequence()`, `false_match_probability` argument check, SPEC §7 text grammar, zeroisation, `BAD_PROFILE` removed (sec)](2026-12-04-tmark-00006-rust-hardening.md)
 - 2026-12-04 — [TMARK-00003 — Onboard OstrakonMark into the family's documentation (project CLAUDE.md, skill, umbrella rows, invariants 2 and 7, unpublishable crate/npm); experimental banner on SPEC.md and README (docs)](2026-12-04-tmark-00003-onboard-mark.md)
 - 2026-12-04 — [TMARK-00002 — Register the TMARK ticket prefix; retroactive TesseraMark admission record (D7 = option A, Phase 4 conditions) (docs)](2026-12-04-tmark-00002-register-tesseramark.md)
 - 2026-10-23 — [TMARK-00001 — Initial TesseraMark: keyed compact forensic mark, variant 0x05 (`298f8dd`; entry backfilled 2026-12-04 by TMARK-00003) (feat)](2026-10-23-tmark-00001-initial-tesseramark.md)

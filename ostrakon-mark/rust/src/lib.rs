@@ -6,6 +6,8 @@
 //! The variant byte appears only in the 16-byte storage [`Record`], never in the embedded word.
 //! Normative text: `ostrakon-mark/SPEC.md`.
 
+#![forbid(unsafe_code)]
+
 mod error;
 mod ff1;
 pub mod kmac;
