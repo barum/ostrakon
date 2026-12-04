@@ -8,6 +8,7 @@ whitepaper, repo-wide doc/git hygiene. Per-project changes live in
 reference the former PQToolkit / PQID / PQHash / PQCrypt names are a historical
 ledger — kept verbatim; see TESS-00001 for the rename.)
 
+- 2026-12-04 — [TESS-00051 — Root docs and skills catch up with wave 3: invariants 2/8/9 (constant-time status, decapsulator contract, spec v0.2 and no FIPS mode), mark/seal/conformance skills, REGISTRY v0.2 note, project-count wording in the OstrakonID/OstrakonHash LaTeX (docs)](2026-12-04-tess-00051-wave3-root-docs.md)
 - 2026-12-04 — [TESS-00049 — Post-quantum guard runs in the merge gate as `validator:pq-invariant`; requirements.txt X25519 allow-listed for hybrid `0x06`; `verdict` is the required check; mirror.yml dropped from CLAUDE.md (sec)](2026-12-04-tess-00049-pq-guard-in-gate.md)
 - 2026-12-04 — [TESS-00040 — One required check `verdict` aggregating lint, validators, every port's unit suite and the blocking eight-language harness via `tools/check/all.sh`; `known_red` list; seeded-fault self-test; timing histogram informational; CLAUDE.md CI reference rewritten (fix)](2026-12-04-tess-00040-verdict-gate.md)
 - 2026-12-04 — [TESS-00041 — Vector-freeze check rewritten as a path-independent record-set check (dict-shaped files, moves, exceptions file); OstrakonMark vectors explicitly pre-1.0/unfrozen (fix)](2026-12-04-tess-00041-vector-freeze.md)

@@ -3,7 +3,7 @@
 
 \ostrakonhash{} is a 73-byte, lexicographically-sortable \textbf{content identifier} with a 512-bit SHAKE-256 \citep{fips202} hash tail and 9 bytes of provenance metadata (48-bit millisecond timestamp, variant byte, 16-bit counter). It is \emph{not} a hash function, \emph{not} a MAC, \emph{not} a signature, and \emph{not} an encryption envelope. It is a \emph{content identifier} that carries hash-derived collision resistance plus enough metadata to make the identifier itself sortable and traceable to a generator and time.
 
-\ostrakonhash{} is the second of three projects in the \ostrakon{} monorepo. It shares its 9-byte header layout with \ostrakonid{} (41-byte identifier, variants \code{0x01}/\code{0x02}) and only the variant-byte position (offset 6) with \ostrakonseal{} (ML-KEM-1024 \citep{fips203} encryption envelope, variant \code{0x04}); \ostrakonhash{} owns variant byte \code{0x03}. Cross-project decoders reject every byte they do not own, by KAT contract.
+\ostrakonhash{} is one of the formats in the \ostrakon{} monorepo. It shares its 9-byte header layout with \ostrakonid{} (41-byte identifier, variants \code{0x01}/\code{0x02}) and only the variant-byte position (offset 6) with \ostrakonseal{} (ML-KEM-1024 \citep{fips203} encryption envelope, variant \code{0x04}); \ostrakonhash{} owns variant byte \code{0x03}. Cross-project decoders reject every byte they do not own, by KAT contract.
 
 \textbf{Wire layout (73 bytes total):}
 \begin{lstlisting}[language=Pseudocode]

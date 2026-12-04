@@ -141,7 +141,7 @@ The first 12 characters (\code{06FB6VBCF80G}) are identical across all 12: those
 \section{The \texorpdfstring{\ostrakon{}}{ostrakon} Monorepo Context}
 \label{sec:appendix-monorepo}
 
-OstrakonID v1 is the first of three projects under the \ostrakon{} monorepo. Each project ships an independent normative wire format, its own whitepaper, and byte-identical polyglot reference implementations across the same eight languages (Python, C, C++, Go, Rust, TypeScript, Java, CPython extension). The projects share a single variant-byte namespace and a single cross-language conformance harness.
+OstrakonID v1 is one of the formats in the \ostrakon{} monorepo. Each project ships an independent normative wire format, its own specification, and polyglot reference implementations that must agree byte for byte; OstrakonID ships them in eight languages (Python, C, C++, Go, Rust, TypeScript, Java, CPython extension). The projects share a single variant-byte namespace and a single cross-language conformance harness.
 
 \subsection*{Project relationship}
 
@@ -179,7 +179,7 @@ When an OstrakonID identifies a record whose \emph{content bytes} need an integr
 
 \subsection*{Shared discipline}
 
-All three projects share:
+The projects share:
 
 \begin{itemize}
 \item One specification-first methodology: whitepaper LaTeX is normative, Python is the readable reference, C pins the canonical ABI, every other language ports byte-identical.

@@ -33,7 +33,7 @@ below.
 | `0x02` | OstrakonID | HLC generator (41-byte ID) | assigned | v1.0 |
 | `0x03` | OstrakonHash | SHAKE-256, 64-byte digest (73-byte hash) | assigned | v1.0 |
 | `0x04` | OstrakonSeal | Encryption envelope v1 (suite byte at offset 7, below) | assigned | v1.0 |
-| `0x05` | OstrakonMark | Keyed forensic mark, 16-byte storage record only (never embedded in the mark channel) — [ostrakon-mark/SPEC.md](ostrakon-mark/SPEC.md) §6 | assigned | 2026-10-23 |
+| `0x05` | OstrakonMark | Keyed forensic mark, 16-byte storage record only (never embedded in the mark channel) — [ostrakon-mark/docs/spec-v0.md](ostrakon-mark/docs/spec-v0.md) §6 (shipped v0); [ostrakon-mark/SPEC.md](ostrakon-mark/SPEC.md) §6 (v0.2 draft) | assigned | 2026-10-23 |
 | `0x06` | OstrakonSeal | Envelope v2 (HPKE-PQ stanzas + committing chunked payload; remediation plan V2.1, owner decision D13) | **draft** | 2026-12-04 |
 | `0x07`–`0xFE` | — | Available for new formats | reserved-future | — |
 | `0xFF` | — | Defensive: an all-ones buffer never validates | permanently reserved | v1.0 |
@@ -89,6 +89,12 @@ header beyond it:
 | OstrakonHash | TS (48-bit ms) | VARIANT | CTR (bytes 7–8) | 64-byte digest |
 | OstrakonSeal v1 | TS (48-bit ms) | VARIANT | SUITE | CTR (8–9), KEM_CT_LEN, AD_LEN, body |
 | OstrakonMark record | ATAG (asset tag, not a time) | VARIANT | PROFILE | CODE (8 bytes) |
+
+The OstrakonMark rows above (PROFILE values and the record layout) describe the shipped v0 wire
+([ostrakon-mark/docs/spec-v0.md](ostrakon-mark/docs/spec-v0.md)). Spec v0.2
+([ostrakon-mark/SPEC.md](ostrakon-mark/SPEC.md), draft, TMARK-00004) changes them when it is
+implemented: the record becomes `ATAG(6) ‖ VARIANT ‖ PROFILE ‖ MODE ‖ EPOCH(2) ‖ CODE(5)`, profile
+`0x06` is MS40 and `0x01`–`0x05` are retired, never reused. Until then the rows stay as they are.
 
 OstrakonID and OstrakonHash happen to share the 9-byte `TS ‖ VARIANT ‖ CTR` prefix; OstrakonSeal
 puts its counter at offset 8, and OstrakonMark has no timestamp or counter at all. Code that reads a
