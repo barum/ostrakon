@@ -4,8 +4,8 @@ name: conformance
 # Runs on every PR, every push to main, and manual dispatch. Every blocking job
 # calls tools/check/all.sh, so CI and a local `bash tools/check/all.sh` run the
 # same checks. The `verdict` job aggregates every job below and is the one
-# required status check; the `cross-language` job keeps its name so the old
-# required check stays satisfiable until branch protection switches to `verdict`.
+# required status check on `main` (branch protection switched to it on
+# 2026-12-04, TESS-00049).
 # The per-language and OstrakonSeal workflows stay manual-only (per-OS and
 # per-toolchain matrices, cost control).
 on:
@@ -29,7 +29,8 @@ env:
 jobs:
   # actionlint + shellcheck, and every validator in tools/scripts/ (doc vectors,
   # lockfile registries, markdown links, vector freeze and pinned-total growth
-  # against the merge base, OstrakonSeal generator reproducibility).
+  # against the merge base, OstrakonSeal generator reproducibility, the 256-value
+  # variant-registry sweep, the post-quantum invariant guard).
   lint:
     runs-on: ubuntu-latest
     timeout-minutes: 15

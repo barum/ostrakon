@@ -7,8 +7,9 @@
 #               then ShellCheck at -S warning over every tracked *.sh file
 #   validators  tools/scripts/check-doc-vectors.sh, check-lockfile-registry.sh,
 #               check-md-links.sh, check-vector-freeze.sh <base>,
-#               check-expected-growth.sh <base>, and the OstrakonSeal vector
-#               generator's --check (shipped seal vectors reproduce byte for byte)
+#               check-expected-growth.sh <base>, the OstrakonSeal vector
+#               generator's --check (shipped seal vectors reproduce byte for byte),
+#               tools/registry/test_variant_registry.py and check-pq-invariant.sh
 #   unit        every port's unit suite (python c cpp go rust typescript java cpython)
 #   harness     the full cross-language conformance harness (tools/conformance/run.sh)
 #
