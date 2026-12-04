@@ -7,8 +7,9 @@
 #               then ShellCheck at -S warning over every tracked *.sh file
 #   validators  tools/scripts/check-doc-vectors.sh, check-lockfile-registry.sh,
 #               check-md-links.sh, check-vector-freeze.sh <base>,
-#               check-expected-growth.sh <base>, and the OstrakonSeal vector
-#               generator's --check (shipped seal vectors reproduce byte for byte)
+#               check-expected-growth.sh <base>, the OstrakonSeal vector
+#               generator's --check (shipped seal vectors reproduce byte for byte),
+#               tools/registry/test_variant_registry.py and check-pq-invariant.sh
 #   unit        every port's unit suite (python c cpp go rust typescript java cpython)
 #   harness     the full cross-language conformance harness (tools/conformance/run.sh)
 #
@@ -103,6 +104,7 @@ validators - validator:vector-freeze bash tools/scripts/check-vector-freeze.sh "
 validators - validator:expected-growth bash tools/scripts/check-expected-growth.sh "$BASE"
 validators - validator:seal-generator python3 ostrakon-seal/conformance/scripts/generate.py --check
 validators - validator:variant-registry python3 -B tools/registry/test_variant_registry.py
+validators - validator:pq-invariant bash tools/scripts/check-pq-invariant.sh
 unit python unit:python:ostrakon-id cd ostrakon-id/python && python3 -m pytest -q -p no:cacheprovider test_ostrakon_id.py test_properties.py
 unit python unit:python:ostrakon-hash cd ostrakon-hash/python && python3 -m pytest -q -p no:cacheprovider test_ostrakon_hash.py test_properties.py
 unit python unit:python:ostrakon-seal cd ostrakon-seal/python && python3 -m pytest -q -p no:cacheprovider test_ostrakon_seal.py test_properties.py

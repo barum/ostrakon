@@ -24,6 +24,7 @@
 #   shell-lint        a shellcheck warning in a tracked script                     -> lint
 #   known-red-bad     a malformed known_red.txt entry                              -> validators
 #   known-red-stale   a known_red.txt entry for a check that is green              -> validators
+#   pq-classical      an ECDSA use added to a non-hybrid source file               -> validators
 #
 # Usage: bash tools/check/selftest.sh            (needs python3, go, a C++ compiler,
 #                                                 actionlint and shellcheck, like all.sh)
@@ -116,6 +117,7 @@ PY
     known-red-bad)   printf 'validator:md-links NOT-A-TICKET someday planted by selftest\n' >>"$S/tools/check/known_red.txt" ;;
     known-red-stale) printf 'validator:md-links TESS-00040 2099-12-31 planted by selftest (check is green)\n' \
                        >>"$S/tools/check/known_red.txt" ;;
+    pq-classical)    printf '\n# selftest planted: sign with ECDSA\n' >>"$S/ostrakon-id/python/ostrakon_id.py" ;;
     *) echo "unknown fault $1" >&2; return 1 ;;
   esac
 }
@@ -123,7 +125,7 @@ PY
 stages_for() {
   case "$1" in
     doc-rename|empty-vectors|flipped-byte) echo "--langs python harness" ;;
-    freeze-edit|known-red-bad|known-red-stale) echo "validators" ;;
+    freeze-edit|known-red-bad|known-red-stale|pq-classical) echo "validators" ;;
     go-syntax|run-sh-and) echo "--langs go harness" ;;
     cpp-accept-all) echo "--langs cpp harness" ;;
     red-unit-suite) echo "--langs go unit" ;;
@@ -132,7 +134,7 @@ stages_for() {
 }
 
 FAULTS="doc-rename empty-vectors flipped-byte freeze-edit go-syntax cpp-accept-all run-sh-and
-        red-unit-suite workflow-lint shell-lint known-red-bad known-red-stale"
+        red-unit-suite workflow-lint shell-lint known-red-bad known-red-stale pq-classical"
 
 echo
 echo "=== planted faults: all.sh must exit 1 for each ==="
