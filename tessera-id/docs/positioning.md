@@ -18,8 +18,9 @@ The arithmetic behind that disclaimer for UUIDv7: the layout is a 48-bit ms time
 (`rand_a` 12 + `rand_b` 62, RFC 9562 §5.7, <https://www.rfc-editor.org/rfc/rfc9562#section-5.7>) — and the optional
 monotonic-counter methods of §6.2 spend some of those 74 bits on a counter. A creation timestamp is routinely
 observable or guessable to the millisecond, so the effective secret is at most 2^74 — far below the ~128-bit floor
-expected of bearer secrets. TesseraID's tail is **256 random bits** from the OS CSPRNG: capability-grade with margin,
-even under the conservative Grover-style accounting (~128-bit post-quantum) the whitepaper uses.
+expected of bearer secrets. TesseraID's tail is **256 random bits** from the OS CSPRNG: capability-grade with margin.
+(Earlier whitepaper revisions also quoted a "~128-bit post-quantum" figure; TID-00025 withdrew it — Grover
+has no oracle against a random ID, so quantum computers change none of these numbers.)
 
 Among portable sortable formats, nothing else occupies this point:
 

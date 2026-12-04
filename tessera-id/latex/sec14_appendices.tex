@@ -69,8 +69,8 @@ Random tail width           & 256 bits (32 bytes) \\
 Base64URL length            & 55 chars (no padding) \\
 Crockford Base32 length     & 66 chars (no padding) \\
 Time range                  & through year 10889 (8{,}919-year forward) \\
-Classical PQ security       & 128 bits \\
-Quantum (Grover) security   & 128 bits (second-preimage) \\
+Security claim              & unguessability, collision margin (classical) \\
+Post-quantum claim          & none (no oracle; \S\ref{sec:security-quantum}) \\
 HLC drift bound             & 60{,}000 ms (normative max and default; tighten-only) \\
 Max counter step            & 16 (random in [1,16]) \\
 \bottomrule
@@ -106,27 +106,27 @@ The first 12 characters (\code{06FB6VBCF80G}) are identical across all 12: those
 
 \textbf{Base64URL.} The URL-and-filename-safe variant of Base64 (RFC 4648 §5), using \code{A--Z}, \code{a--z}, \code{0--9}, \code{-}, \code{\_}. TesseraID's canonical text encoding.
 
-\textbf{BHT (Brassard--H{\o}yer--Tapp).} A 1997 quantum collision-finding algorithm. Costs $\sim 2^{n/3}$ operations for an $n$-bit space, vs $\sim 2^{n/2}$ classically.
+\textbf{BHT (Brassard--H{\o}yer--Tapp).} A 1997 quantum algorithm for finding collisions in a function the attacker can evaluate, in $\sim 2^{n/3}$ evaluations for an $n$-bit output. It does not apply to independently drawn random identifiers, which are not the output of any function.
 
-\textbf{Birthday bound.} The expected number of generations before a collision in a random sample. Classically $\sqrt{\pi/2} \cdot 2^{n/2}$ for an $n$-bit space.
+\textbf{Birthday bound.} The expected number of draws before a collision in a single $n$-bit random space, $\approx \sqrt{\pi/2} \cdot 2^{n/2}$. For time-prefixed formats only draws in the same timestamp bucket can collide; see \S\ref{sec:security-birthday} and \code{tessera-id/benchmarks/collision.py}.
 
-\textbf{Crockford Base32.} Douglas Crockford's Base32 alphabet (\code{0--9} then \code{A--Z} minus \code{I/L/O/U}). Case-insensitive on decode, with I/L→1 and O→0 confusables canonicalized. ASCII-sort-preserving.
+\textbf{Crockford Base32.} Douglas Crockford's Base32 alphabet (\code{0--9} then \code{A--Z} minus \code{I/L/O/U}). Case-insensitive on decode, with I/L→1 and O→0 confusables canonicalized, so the decoder is not a bijection: one value has many accepted spellings, and only the canonical (encoder) output is unique. ASCII-sort-preserving for canonical strings.
 
 \textbf{CSPRNG.} Cryptographically Secure Pseudo-Random Number Generator. The OS source TesseraID generators draw from: \code{getrandom(2)} on Linux, \code{arc4random\_buf(3)} on macOS/BSD, \code{BCryptGenRandom} on Windows.
 
 \textbf{Drift bound.} The maximum amount by which an HLC's logical time may exceed local physical time before generation is rejected. TesseraID: 60{,}000 ms, the normative maximum and default; per-generator overrides may only tighten it (§\ref{sec:spec}).
 
-\textbf{Grover's algorithm.} A 1996 quantum search algorithm that reduces unstructured search from $O(N)$ to $O(\sqrt{N})$. Reduces second-preimage cost on an $n$-bit field from $2^n$ to $2^{n/2}$.
+\textbf{Grover's algorithm.} A 1996 quantum search algorithm that reduces unstructured search from $O(N)$ to $O(\sqrt{N})$. Applies to search against a function the attacker can evaluate (for example a hash or a cipher); it does not apply to guessing a randomly drawn identifier, where each guess must be checked by the system holding it.
 
 \textbf{HLC (Hybrid Logical Clock).} A clock combining physical time with a logical counter, preserving causal ordering across nodes that exchange clock values. TesseraID's variant 0x02. \citet{kulkarni2014hlc}.
 
 \textbf{KSUID.} K-Sortable Globally Unique ID. 20-byte time-sortable identifier, 32-bit second timestamp + 128-bit random tail. Segment, 2017.
 
-\textbf{ML-DSA, ML-KEM.} NIST's 2024 post-quantum cryptographic standards (FIPS 204 / FIPS 203). Reference points for TesseraID's 128-bit security target.
+\textbf{ML-DSA, ML-KEM.} NIST's 2024 post-quantum cryptographic standards (FIPS 204 / FIPS 203). TesseraSeal uses ML-KEM-1024; TesseraID uses neither.
 
-\textbf{Post-Quantum Security.} The cryptographic security level retained against quantum-equipped adversaries. For an $n$-bit random field: $n/2$ bits against second-preimage (Grover); $n/3$ against collision (BHT).
+\textbf{Post-Quantum Security.} The security level a cryptographic primitive retains against quantum-equipped adversaries. It is a property of primitives such as KEMs, signatures and hash functions; a random identifier has no such level because there is nothing for a quantum algorithm to evaluate. In the \tessera{} family only \tesseraseal{} makes a post-quantum claim.
 
-\textbf{Second Preimage.} The cost of finding a specific value in a random space (vs any colliding pair). The relevant threat model for identifier formats.
+\textbf{Second Preimage.} For a hash function, finding a different input with the same output as a given input. Not meaningful for a random identifier: an adversary who wants a known ID simply copies it.
 
 \textbf{Snowflake.} Twitter's 2010 64-bit identifier: 41-bit ms timestamp + 10-bit machine ID + 12-bit sequence. Requires coordinated machine-ID assignment.
 
@@ -151,7 +151,7 @@ TesseraID v1 is the first of three projects under the \tessera{} monorepo. Each 
 \toprule
 \textbf{Project} & \textbf{Concern} & \textbf{Variant byte} & \textbf{Wire size (bytes)} \\
 \midrule
-\tesseraid{}    & Post-quantum-era identifier            & \code{0x01} (Standard), \code{0x02} (HLC) & 41 \\
+\tesseraid{}    & Time-sortable identifier               & \code{0x01} (Standard), \code{0x02} (HLC) & 41 \\
 \tesserahash{}  & SHAKE-256 content hash                  & \code{0x03}                              & 73 \\
 \tesseraseal{} & ML-KEM-1024 encryption envelope         & \code{0x04}, suite byte \code{0x01}/\code{0x02}/\code{0x06} & variable (header 16 + body) \\
 \bottomrule

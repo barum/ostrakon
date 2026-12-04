@@ -1,4 +1,4 @@
-// tessera_id.hpp — Post-Quantum Identifier C++20 reference implementation.
+// tessera_id.hpp — TesseraID time-sortable identifier, C++20 reference implementation.
 //
 // Single-header library: include and use. Provides a strongly-typed
 // TesseraId wrapper, RAII generators, and total-correctness encoding/decoding.

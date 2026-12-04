@@ -1,5 +1,6 @@
-// Package tesseraid provides Post-Quantum Identifiers — 41-byte time-sortable
-// identifiers with 256 bits of post-quantum-resistant randomness.
+// Package tesseraid provides TesseraIDs — 41-byte time-sortable identifiers
+// with a 256-bit CSPRNG random tail (unguessability and collision margin; no
+// post-quantum claim).
 //
 // Two variants share the same wire format:
 //

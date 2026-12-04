@@ -127,7 +127,7 @@ If any language disagrees, that language is wrong — Python (matching the spec)
 - Don't add internal locking to `StandardGenerator`. It is deliberate; see `tessera-id/python/tessera_id.py:96-104`.
 - Don't "fix" the random-step counter increment to be `+1`. It's `1 + (rand & 0x0F)` on purpose, to make counter values opaque to outside observers.
 - Don't relax the Crockford 2-bit overflow check. A 66-char Crockford string carries 330 bits; the high 2 must be zero or the input doesn't correspond to a 41-byte TesseraID.
-- Don't replace `os.urandom` / `getrandom` / OS-CSRNG calls with a userspace PRNG, even a fast one. The 256-bit random tail is what gives TesseraID its post-quantum security claim.
+- Don't replace `os.urandom` / `getrandom` / OS-CSRNG calls with a userspace PRNG, even a fast one. The 256-bit random tail is what makes TesseraIDs unguessable and gives the collision margin (TesseraID makes no post-quantum claim — TID-00025; collision figures come from `tessera-id/benchmarks/collision.py`, never hand-edited).
 - Don't widen the variant set without a whitepaper update. New variants are not free — they are an ABI break.
 
 ## When you're done

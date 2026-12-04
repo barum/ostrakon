@@ -4,7 +4,7 @@ Project-specific guidance for the TesseraID identifier format. The repo-wide umb
 
 ## What this project is
 
-TesseraID is a **41-byte sortable, post-quantum-era identifier**. The wire format is normative; the per-language code is a reference implementation. Authoritative sources, in order:
+TesseraID is a **41-byte time-sortable identifier with a 256-bit random tail** (unguessability and collision margin; it makes no post-quantum claim and does not make records unforgeable — TID-00025). The wire format is normative; the per-language code is a reference implementation. Authoritative sources, in order:
 
 1. The whitepaper PDF at [latex/TesseraID_Whitepaper.pdf](latex/TesseraID_Whitepaper.pdf) and its LaTeX source at [latex/](latex/). (The repo root publishes the umbrella [../Tessera_Whitepaper.pdf](../Tessera_Whitepaper.pdf), not this project's PDF.)
 2. The Python reference at [python/tessera_id.py](python/tessera_id.py) and the C header at [c/tessera_id.h](c/tessera_id.h) — these define the canonical API shape.
@@ -18,7 +18,7 @@ These are checked by tests in every language. Breaking them in one implementatio
 
 - **41 bytes total**, laid out as `TS(6) || VARIANT(1) || CTR(2) || RANDOM(32)`, big-endian.
 - **Variant byte**: `0x01` = Standard, `0x02` = HLC. Any other value is a decode error (`UnknownVariant` / `TESSERA_ID_E_UNKNOWN_VARIANT`). `0x00` and `0xFF` are **permanently reserved** and MUST NOT be assigned in future revisions (they defensively prevent zero-filled / all-ones buffers from passing validation). `0x03`–`0xFE` are reserved-future.
-- **Canonical encodings**: Base64URL → exactly 55 chars, no padding. Crockford Base32 → exactly 66 chars, case-insensitive on decode (ASCII-only: any non-ASCII character is `InvalidEncoding`, checked before case folding — TID-00024), `I/L→1`, `O→0` confusables accepted.
+- **Canonical encodings**: Base64URL → exactly 55 chars, no padding. Crockford Base32 → exactly 66 chars, case-insensitive on decode (ASCII-only: any non-ASCII character is `InvalidEncoding`, checked before case folding — TID-00024), `I/L→1`, `O→0` confusables accepted (so Crockford decode is **not** a bijection; only encoder output is canonical).
 - **Crockford decode** must reject inputs whose 2 stream-trailing pad bits — the low 2 bits of the final character — are non-zero — the 41-byte payload occupies only 328 bits.
 - **HLC drift bound**: `HLC_MAX_DRIFT_MS = 60_000`. Observing a peer HLC more than 60s ahead of local physical time is a hard error (`HLCDriftError`), not a silent clamp.
 - **Locking contract**:

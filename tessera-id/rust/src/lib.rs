@@ -1,7 +1,7 @@
-//! # TesseraID — Post-Quantum Identifier (Rust implementation)
+//! # TesseraID — time-sortable identifier (Rust implementation)
 //!
-//! 41-byte time-sortable identifiers with 256 bits of post-quantum-resistant
-//! randomness. Two variants share the same wire format:
+//! 41-byte time-sortable identifiers with a 256-bit CSPRNG random tail
+//! (unguessability and collision margin; no post-quantum claim). Two variants share the same wire format:
 //!
 //! * Variant `0x01` — Standard wall-clock + monotonic counter
 //! * Variant `0x02` — Hybrid Logical Clock (HLC) for distributed causality
@@ -81,7 +81,7 @@ impl From<getrandom::Error> for Error {
     }
 }
 
-/// A 41-byte Post-Quantum Identifier.
+/// A 41-byte TesseraID.
 #[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct TesseraId(pub [u8; SIZE_BYTES]);
 

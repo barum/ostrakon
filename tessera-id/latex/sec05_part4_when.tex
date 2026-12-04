@@ -11,13 +11,13 @@ This part is the practical decision guide. We work through the question ``should
 Use TesseraID when one or more of the following apply:
 
 \begin{itemize}
-  \item \textbf{Long horizon.} The identifier may need to remain unforgeable for ten years or longer, in a world where cryptographically-relevant quantum computers may exist by 2045--2050. This includes audit logs, financial records, training-corpus records, archival keys, and compliance artifacts.
+  \item \textbf{Long-lived, high-volume identifiers of record.} The identifier must stay unique and unguessable across many independent generators for ten years or longer: training-corpus records, archival keys, financial records, and the record keys of audit logs. TesseraID does \emph{not} make such records unforgeable or prove when or by whom they were made; anyone can mint, copy or back-date a valid TesseraID. Tamper evidence needs signatures and an append-only log with independent witnesses (\S\ref{sec:ai-audit}).
   \item \textbf{Distributed-systems semantics.} Multiple nodes generate identifiers and the order of events across nodes matters for correctness. This is the HLC variant's home turf.
   \item \textbf{Heterogeneous implementations.} A deployment spans multiple languages or frameworks, and you need a guarantee that all of them produce sortable identifiers regardless of library choice. UUIDv7's optional intra-millisecond ordering breaks this; TesseraID's mandatory counter does not.
   \item \textbf{Large scale.} Identifier streams reach $10^9$ IDs/sec or beyond, where birthday-bound math on 80- or 128-bit fields starts to matter even classically.
 \end{itemize}
 
-Don't use TesseraID when bytes are at an absolute premium. The 41-byte size is the cost of post-quantum margins; if your use case fits comfortably inside 16 or 20 bytes (because identifier counts are modest, security horizons are short, and storage cost dominates) then UUIDv7 or ULID is fine.
+Don't use TesseraID when bytes are at an absolute premium. The 41-byte size is the cost of the 256-bit random tail; if your use case fits comfortably inside 16 or 20 bytes (because identifier counts are modest, security horizons are short, and storage cost dominates) then UUIDv7 or ULID is fine.
 
 \subsection{Choosing between Standard and HLC}
 
@@ -41,9 +41,9 @@ In all of these cases, the HLC variant's causal-ordering property comes from a d
 Part \ref{sec:compare} works through each of these in feature-level detail; the one-line verdicts:
 
 \begin{itemize}
-  \item \textbf{UUIDv4} for throwaway operational IDs where you need broad library compatibility and don't care about ordering or post-quantum margins.
-  \item \textbf{UUIDv7} for time-ordered UUIDs where being in RFC 9562 outweighs the 37-bit post-quantum margin, and where you control all generators (so they all use Method 3 of RFC 9562 §6.2 rather than the optional non-monotonic Method 2).
-  \item \textbf{ULID} for 16-byte time-ordered identifiers with a community spec, broad ecosystem support, and a tolerable 40-bit post-quantum margin.
+  \item \textbf{UUIDv4} for throwaway operational IDs where you need broad library compatibility and don't care about ordering.
+  \item \textbf{UUIDv7} for time-ordered UUIDs where being in RFC 9562 outweighs the narrower collision margin at very high aggregate rates (\S\ref{sec:security-birthday}), and where you control all generators (so they all use Method 3 of RFC 9562 §6.2 rather than the optional non-monotonic Method 2).
+  \item \textbf{ULID} for 16-byte time-ordered identifiers with a community spec, broad ecosystem support, and an 80-bit random field that is ample below roughly $10^{9}$ aggregate IDs/s.
   \item \textbf{KSUID} for a 20-byte identifier with the largest possible random tail when second-granularity ordering is good enough.
   \item \textbf{Snowflake} when bytes are at an absolute premium, you can run a coordination service for unique machine IDs, and you accept that uniqueness depends on machine-ID assignment correctness rather than cryptographic randomness.
   \item \textbf{BIGSERIAL or auto-increment integers} when the data lives in exactly one database, you don't care about portability, and you want the smallest, fastest possible primary key.
@@ -55,7 +55,7 @@ Part \ref{sec:compare} works through each of these in feature-level detail; the 
 In practice, large systems often use multiple identifier formats simultaneously. A reasonable layering:
 
 \begin{itemize}
-  \item \textbf{TesseraID} for archival, audit, and identifier-of-record use cases where post-quantum margins matter and ten-year defensibility is required.
+  \item \textbf{TesseraID} for archival and identifier-of-record use cases (including audit-log record keys, with the log itself providing tamper evidence) where the identifier must stay unique and unguessable for a decade or more across uncoordinated generators.
   \item \textbf{UUIDv7} or \textbf{ULID} for operational identifiers (request IDs, span IDs, trace IDs) where 16 bytes is preferable and the identifier's lifetime is measured in seconds to days.
   \item \textbf{Snowflake} or \textbf{BIGSERIAL} for purely intra-database keys where the system controls all generators.
 \end{itemize}

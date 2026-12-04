@@ -6,7 +6,7 @@ license = "Apache-2.0"
 description = "TesseraID: 41-byte sortable identifier (Standard + HLC variants) - Rust reference implementation"
 repository = "https://github.com/barum/tessera"
 readme = "README.md"
-keywords = ["identifier", "uuid", "sortable", "hlc", "post-quantum"]
+keywords = ["identifier", "uuid", "sortable", "hlc"]
 categories = ["data-structures", "encoding"]
 # Publish-ready, not yet published: registry publication is gated on the
 # name-clearance decision (docs/decisions/2026-06-10-name-clearance.md).

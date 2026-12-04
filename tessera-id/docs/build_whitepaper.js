@@ -45,7 +45,7 @@ const children = [
 // ── Build document ────────────────────────────────────────────────────────
 const doc = new Document({
   creator: "TesseraID Working Group",
-  title: "TesseraID — Post-Quantum Identifier",
+  title: "TesseraID — Time-Sortable Identifier",
   description: "Specification, rationale, and reference implementations for the TesseraID identifier format",
 
   styles: {
@@ -108,7 +108,7 @@ const doc = new Document({
           new Paragraph({
             alignment: AlignmentType.RIGHT,
             children: [new TextRun({
-              text: "TesseraID — Post-Quantum Identifier",
+              text: "TesseraID — Time-Sortable Identifier",
               size: 18, color: COLORS.muted, italics: true,
             })],
           }),

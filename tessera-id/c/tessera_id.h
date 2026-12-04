@@ -1,8 +1,8 @@
 /*
- * tessera_id.h — Post-Quantum Identifier reference implementation in C.
+ * tessera_id.h — TesseraID time-sortable identifier reference implementation in C.
  *
- * 41-byte time-sortable identifier with 256-bit random tail for ~128-bit
- * post-quantum security. See whitepaper for full specification.
+ * 41-byte time-sortable identifier with a 256-bit CSPRNG random tail
+ * (unguessability and collision margin; no post-quantum claim). See whitepaper for full specification.
  */
 #ifndef TESSERA_ID_H
 #define TESSERA_ID_H
