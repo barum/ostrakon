@@ -1,7 +1,7 @@
 # Decision record: IP provenance and copyright ownership (TP-115)
 
 **Date:** 2026-06-10
-**Status:** OPEN — maintainer action required before public publication
+**Status:** CLOSED 2026-12-04 — owner statement recorded below
 **Owner:** Bahram Samani
 
 ## Context
@@ -37,5 +37,15 @@ deployment"). Provenance facts on file:
 
 ## Decision
 
-Pending maintainer action. This file is the single place to record the outcome; do not publish artifacts
-(registries, signed releases) until items 1-2 are closed.
+**2026-12-04 — closed on the owner's statement.** The owner, Bahram Samani, states that there is no
+employer: the work is his own, and no employer holds or can assert a claim to it. The copyright holder is
+Bahram Samani personally (item 2). The AI co-authorship trailers stay as they are (item 3).
+
+For the record, the history still shows the facts above: 66 of 95 commits at the time of closing were
+authored under the `bahrams@jfrog.com` address, and 29 under `barumsumni@gmail.com`. This record relies on
+the owner's statement and contains no third-party acknowledgment. All new commits use the personal
+address (repo-local git configuration).
+
+Consequences: the repository and its public satellites stay public (remediation-plan decision D1);
+publication of artifacts is no longer blocked by this record, but remains subject to the publication gate
+in `docs/decisions/2026-06-10-distribution-posture.md`.
