@@ -35,5 +35,10 @@ cargo test --release
 cargo run --release --bin bench
 ```
 
+`cargo test` also runs [tests/vectors.rs](tests/vectors.rs), which loads every frozen vector file under
+[../conformance/vectors/](../conformance/vectors/) and checks each record: encoders, decoders (with
+round-trips), `validate_min_timestamp`, the HLC overflow/drift/merge lattice through the test clock hook, and
+the error class of invalid inputs. An unknown op, `input_kind` or error class fails the test (TID-00028).
+
 This crate is a member of the repo-root Cargo workspace; the shared `[profile.release]` lives in the root
 `Cargo.toml`.

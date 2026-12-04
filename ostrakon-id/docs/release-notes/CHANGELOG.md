@@ -2,6 +2,7 @@
 
 Reverse-chronological. One entry per PR (or per logical change shipped together).
 
+- 2026-12-04 — [TID-00028 — Rust unit suite checks every frozen vector file; unknown ops fail (fix)](2026-12-04-tid-00028-rust-unit-vectors.md)
 - 2026-12-04 — [TID-00026 — Append the missing conformance records: HLC merge lattice, text-form variants 0x03/0x04/0xFE, Crockford confusables (fix)](2026-12-04-tid-00026-missing-records.md)
 - 2026-12-04 — [TID-00023 — CPython ext: `tessera_hash_hash_at` status check + range-checked arguments (sec)](2026-12-04-tid-00023-cpython-hash-at.md)
 - 2026-12-04 — [TID-00024 — Python Crockford decoder is ASCII-only; non-ASCII invalid vectors (sec)](2026-12-04-tid-00024-crockford-ascii.md)
