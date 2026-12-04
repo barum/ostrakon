@@ -3,6 +3,8 @@
  *
  * Runs the pinned subsets under tools/upstream-vectors/data/ against:
  *   - keccak.c     ostrakon_id_shake256   NIST ACVP SHAKE-256 (AFT, VOT, MCT)
+ *                                         and the local, NON-upstream
+ *                                         rate-boundary cases (see below)
  *   - hkdf_sha3.c  ostrakon_sha3_256      NIST ACVP SHA3-256 (AFT, MCT)
  *   - hkdf_sha3.c  ostrakon_hmac_sha3_256 Wycheproof hmac_sha3_256
  *     (valid and invalid tags; a short tag is a truncated MAC)
@@ -11,6 +13,12 @@
  * SHA3-256 cases exercise that copy and the SHAKE-256 cases exercise
  * keccak.c. No upstream HKDF-SHA3-256 vectors exist (RFC 5869 uses SHA-256);
  * HKDF is HMAC composed twice, so the HMAC cases cover its PRF.
+ *
+ * The ACVP SHAKE-256 subset has no message (and no output) whose length is a
+ * non-zero multiple of the 136-byte rate: its short AFT messages stop at 135
+ * bytes and its long ones are k*136 + small. The exact-rate cases for
+ * keccak.c come from local-shake-256-rate-boundary.txt, whose expected values
+ * are hashlib.shake_256 output (cross-checked against pycryptodome), not NIST.
  *
  * Usage: test_upstream_kat [DATA_DIR]   (default ../../tools/upstream-vectors/data)
  * Exit 0 when every record passes; prints one summary line per file.
@@ -122,14 +130,14 @@ static void run_sha3_256(const char *dir) {
     report(file, pass, fail);
 }
 
-static void run_shake_256(const char *dir) {
-    const char *file = "acvp-shake-256.txt";
+static void run_shake_256(const char *dir, const char *file) {
     char *buf = slurp(dir, file), *cur = buf, *f[8];
     int pass = 0, fail = 0, nf;
     size_t mlen, wlen, lo = 0, hi = 0, out_len = 0, prev_len = 0;
     uint8_t *prev = NULL;
     while ((nf = next_record(&cur, f)) > 0) {
-        if ((strcmp(f[0], "aft") == 0 || strcmp(f[0], "vot") == 0) && nf == 5) {
+        if ((strcmp(f[0], "aft") == 0 || strcmp(f[0], "vot") == 0 ||
+             strcmp(f[0], "rb") == 0) && nf == 5) {
             uint8_t *msg = unhex(f[2], &mlen), *want = unhex(f[4], &wlen);
             size_t n = (size_t)strtoul(f[3], NULL, 10);
             uint8_t *out = malloc(n + 1);
@@ -196,7 +204,8 @@ static void run_hmac_sha3_256(const char *dir) {
 int main(int argc, char **argv) {
     const char *dir = argc > 1 ? argv[1] : "../../tools/upstream-vectors/data";
     run_sha3_256(dir);
-    run_shake_256(dir);
+    run_shake_256(dir, "acvp-shake-256.txt");
+    run_shake_256(dir, "local-shake-256-rate-boundary.txt");
     run_hmac_sha3_256(dir);
     if (total_fail) {
         printf("upstream KAT: %d failure(s)\n", total_fail);

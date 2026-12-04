@@ -13,7 +13,10 @@ import java.util.List;
  *
  * Runs the pinned NIST ACVP SHAKE-256 subset
  * (tools/upstream-vectors/data/acvp-shake-256.txt: AFT, VOT and the Monte
- * Carlo test) through {@link Keccak#shake256(byte[], int)}. The Java ports
+ * Carlo test) and the local, NON-upstream rate-boundary cases
+ * (local-shake-256-rate-boundary.txt: messages and outputs of k*136-1, k*136
+ * and k*136+1 bytes, expected values from hashlib.shake_256; ACVP SHAKE-256
+ * has no exact-rate message) through {@link Keccak#shake256(byte[], int)}. The Java ports
  * take SHA3-256 and HMAC from the JDK, so SHAKE-256 is the only primitive
  * {@code common/java} provides.
  *
@@ -37,7 +40,14 @@ public final class KeccakUpstreamKatTest {
 
     public static void main(String[] args) throws IOException {
         Path dir = Paths.get(args.length > 0 ? args[0] : "../../tools/upstream-vectors/data");
-        String file = "acvp-shake-256.txt";
+        boolean ok = true;
+        for (String file : new String[] {"acvp-shake-256.txt", "local-shake-256-rate-boundary.txt"}) {
+            ok &= runFile(dir, file);
+        }
+        if (!ok) System.exit(1);
+    }
+
+    private static boolean runFile(Path dir, String file) throws IOException {
         List<String> lines = Files.readAllLines(dir.resolve(file), StandardCharsets.US_ASCII);
         int pass = 0, fail = 0;
         byte[] prev = null;
@@ -46,7 +56,7 @@ public final class KeccakUpstreamKatTest {
             if (line.isEmpty() || line.startsWith("#")) continue;
             String[] f = line.split(" ");
             switch (f[0]) {
-                case "aft", "vot" -> {
+                case "aft", "vot", "rb" -> {
                     int n = Integer.parseInt(f[3]);
                     byte[] got = Keccak.shake256(unhex(f[2]), n);
                     if (Arrays.equals(got, unhex(f[4]))) pass++;
@@ -75,7 +85,7 @@ public final class KeccakUpstreamKatTest {
             }
         }
         System.out.println((fail == 0 ? "PASS " : "FAIL ") + file + ": " + pass + " passed, " + fail + " failed");
-        if (fail != 0 || pass == 0) System.exit(1);
+        return fail == 0 && pass > 0;
     }
 
     private KeccakUpstreamKatTest() {}

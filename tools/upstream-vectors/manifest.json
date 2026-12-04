@@ -1,5 +1,5 @@
 {
-  "doc": "Pinned upstream vector sources and the subsets derived from them (TESS-00053). Edit only through extract.py --from DIR --write; see README.md.",
+  "doc": "Pinned upstream vector sources and the subsets derived from them (TESS-00053). Edit only through extract.py --from DIR --write; see README.md. The 'local' entries are NOT upstream: extract.py --write-local generates them from hashlib.",
   "sources": [
     {
       "id": "acvp-sha3-256",
@@ -114,6 +114,16 @@
       "format": "<first tcId> <public>",
       "sha256": "1551fb8cdbf8431c7d1cd67820ada9644c9bf3110f6088085d84e643815d361d",
       "records": 14
+    }
+  ],
+  "local": [
+    {
+      "file": "local-shake-256-rate-boundary.txt",
+      "rule": "shake_256_rate_boundary",
+      "rule_text": "NOT upstream: SHAKE-256 of the message whose byte i is (i + len) mod 256, at len k*136-1, k*136, k*136+1 (k = 1..4, 10) with 32- and 64-byte outputs, and of the empty and the 136-byte message squeezed to k*136-1, k*136, k*136+1 bytes (k = 1, 2); expected values from hashlib.shake_256",
+      "format": "rb <case> <msg> <outBytes> <md>",
+      "sha256": "34fc8b1b13cdc02a6c65fbdc86e9a40f8e6190fd7d878e1dcf2e11894399ad33",
+      "records": 42
     }
   ]
 }

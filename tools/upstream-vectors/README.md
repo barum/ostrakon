@@ -12,14 +12,15 @@ behaviour of the OstrakonSeal ports against vectors written by someone else.
 [manifest.json](manifest.json) holds, for every upstream file, the repository, commit, path and
 SHA-256 of the whole file, and for every derived file in [data/](data/) the subset rule, the
 line format, the record count and its SHA-256. The upstream files total about 6 MB and are not
-committed; the subsets total about 290 KB.
+committed; the subsets total about 290 KB, plus the 43 KB local rate-boundary file.
 
 ## Subset rules
 
 | Data file | Rule | Consumer |
 |-----------|------|----------|
 | `acvp-sha3-256.txt` | AFT cases with a byte-aligned message of at most 1360 bytes (10 Keccak blocks; keeps every length 0..136 and the rate boundary); the Monte Carlo case (seed + 100 checkpoints); LDT dropped (8 GiB inputs) | `common/c` `ostrakon_sha3_256` |
-| `acvp-shake-256.txt` | AFT and VOT cases with a byte-aligned message of at most 1360 bytes and a byte-aligned output; the Monte Carlo case | `common/c` `ostrakon_id_shake256`, `common/java` `Keccak.shake256` |
+| `acvp-shake-256.txt` | AFT and VOT cases with a byte-aligned message of at most 1360 bytes and a byte-aligned output; the Monte Carlo case. ACVP's short SHAKE-256 messages end at 135 bytes and its long ones are k·136 + small, so this subset has **no** message or output whose length is a non-zero multiple of the rate | `common/c` `ostrakon_id_shake256`, `common/java` `Keccak.shake256` |
+| `local-shake-256-rate-boundary.txt` | **Not upstream** (manifest `local` section): SHAKE-256 of a fixed pattern message at k·136 − 1, k·136, k·136 + 1 bytes (k = 1..4, 10; 32- and 64-byte outputs), and the empty and 136-byte messages squeezed to k·136 − 1, k·136, k·136 + 1 bytes (k = 1, 2). Expected values are `hashlib.shake_256` output, checked against pycryptodome `SHAKE256` by `--write-local`; `--verify` regenerates the file byte for byte | `common/c` `ostrakon_id_shake256`, `common/java` `Keccak.shake256` (the exact-rate cases) |
 | `wycheproof-hmac-sha3-256.txt` | every record (short tags are truncated MACs) | `common/c` `ostrakon_hmac_sha3_256` |
 | `wycheproof-mlkem-1024-keygen-seed.txt` | tcId 1–10, expanded dk dropped | OstrakonSeal `keypair_from_seed` records |
 | `wycheproof-mlkem-1024-encaps-invalid.txt` | first 4 CCTV `ModulusOverflow`, first 4 "Public key not reduced", first "too short", first "too long" | OstrakonSeal `encrypt_should_fail` (`BAD_KEY`) |
@@ -43,6 +44,12 @@ python3 -I -B tools/upstream-vectors/extract.py
 mkdir "$SCRATCH/upstream" && python3 -I -B tools/upstream-vectors/extract.py --fetch "$SCRATCH/upstream"
 python3 -I -B tools/upstream-vectors/extract.py --from "$SCRATCH/upstream"
 ```
+
+The local rate-boundary file is rewritten with
+`python3 -B tools/upstream-vectors/extract.py --write-local`. Run it with pycryptodome
+importable (the OstrakonSeal Python dev environment has it) so every case is checked against a
+second SHAKE-256 implementation; without it the command says so and checks against `hashlib`
+only.
 
 Moving a pin: change `commit` and `sha256` in `manifest.json`, `--fetch` into a fresh directory,
 then `--from DIR --write` rewrites `data/` and the output hashes. Then regenerate the seal vectors
