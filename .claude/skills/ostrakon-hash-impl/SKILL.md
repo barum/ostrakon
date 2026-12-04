@@ -47,9 +47,9 @@ Optimization or bug-fix work within one language that keeps observable behavior 
 1. **Update the spec first**: edit `ostrakon-hash/latex/` (once content lands) and rebuild the whitepaper.
 2. **Update the Python reference** ([ostrakon-hash/python/ostrakon_hash.py](../../../ostrakon-hash/python/ostrakon_hash.py)) so it matches the new spec. Make the new Python tests pass.
 3. **Update C** ([ostrakon-hash/c/ostrakon_hash.h](../../../ostrakon-hash/c/ostrakon_hash.h) first if offsets/constants/error-codes change, then `ostrakon_hash.c`).
-4. **Port to remaining languages** — Go, Rust, TypeScript, C++, Java in lockstep. Each must produce byte-identical output for the same input as Python.
+4. **Port to the remaining Tier 1 ports** — Go, Rust (C done in step 3) — in lockstep. Each must produce byte-identical output for the same input as Python. C++, TypeScript and Java are **conformance-only** (D4, [SECURITY.md support table](../../../SECURITY.md#support-table)): they do not gain new behaviour and must keep passing the frozen vectors. The C++ port is an independent implementation (only the Keccak is shared), not a binding — fixes in C do not reach it.
 5. **Regenerate conformance vectors** in `ostrakon-hash/conformance/vectors/` from the Python reference; commit verbatim.
-6. **Mirror tests** to every language.
+6. **Mirror tests** to every Tier 1 port.
 7. **Refresh benchmarks** if performance-relevant.
 8. **Write release notes** at `ostrakon-hash/docs/release-notes/YYYY-MM-DD-<slug>.md` with sections: Summary, Wire/API changes, Migration, Test plan, Rollback (and Security considerations if applicable). Append to `ostrakon-hash/docs/release-notes/CHANGELOG.md`.
 9. **Update READMEs** — root `README.md`, `ostrakon-hash/README.md`, language-specific READMEs.

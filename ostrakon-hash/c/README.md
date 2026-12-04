@@ -28,7 +28,7 @@ make install PREFIX=/opt/ostrakon      # custom prefix
 make install DESTDIR=/tmp/stage       # staged install (packaging)
 ```
 
-This installs `ostrakon_hash.h` **and** `keccak.h` (needed by the header-only C++ wrapper) into
+This installs `ostrakon_hash.h` **and** `keccak.h` (the header-only C++ port, an independent implementation, needs `keccak.h`) into
 `$(PREFIX)/include/ostrakon/`, `libostrakon_hash.a` (ostrakon_hash.o + keccak.o) into `$(PREFIX)/lib/`, and a
 pkg-config file (generated from [ostrakon-hash.pc.in](ostrakon-hash.pc.in)) into `$(PREFIX)/lib/pkgconfig/`.
 A downstream program then builds with (the `.pc` `Cflags` point inside `include/ostrakon/`, so include the

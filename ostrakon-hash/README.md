@@ -144,6 +144,12 @@ python3 ostrakon-hash/python/cli.py hash --stdin < file
 
 ## Quick start per language
 
+**Support tiers.** Python, Go, Rust and C are Tier 1 (they receive new behaviour); C++, TypeScript
+and Java are conformance-only (they must keep passing the frozen vectors and gain nothing new). The C++
+port is an independent implementation of the format that shares only the `common/c` Keccak. There is no
+CPython extension. Platforms, minimum toolchains and review status:
+[support table](../SECURITY.md#support-table).
+
 ### Python
 ```bash
 cd python && python3 -m pytest test_ostrakon_hash.py -v
@@ -213,5 +219,5 @@ inside this project.
   per the table above. No re-vendoring.
 
 Changing any of those is a spec change: update [`latex/`](latex/) and rebuild the
-whitepaper, then port to every language in lockstep. See the repo-level
+whitepaper, then port to every Tier 1 port in lockstep. See the repo-level
 [CLAUDE.md](../CLAUDE.md) and the project [CLAUDE.md](CLAUDE.md) for the full workflow.

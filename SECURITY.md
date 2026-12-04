@@ -27,19 +27,101 @@ between you and the maintainer until a fix and coordinated disclosure are ready.
 Please do **not** open a public GitHub issue, discussion, or pull request for anything you
 believe is a security vulnerability.
 
-## Supported scope
+## Support table
 
-| Surface | Status | Security support |
-|---------|--------|------------------|
-| OstrakonSeal suites `0x01`/`0x02` in **Python, C, Go, Rust** | Reference surface | **Full** — fixes prioritized, advisories issued |
-| OstrakonSeal hybrid suite `0x06` in **Python, C, Go, Rust** | Reference surface (4-way harness KAT) | **Full** — wire frozen; Java still rejects `0x06` (TSEAL-00033 backlog) |
-| OstrakonSeal hybrid suite `0x06` in **C++, TypeScript, CPython ext** | Library-level (in-suite KAT; no harness runner) | Best-effort — byte-identical decode of frozen `hybrid_*.json` vectors |
-| OstrakonID (`0x01`/`0x02`) and OstrakonHash (`0x03`) in Python, C, Go, Rust | Reference surface | **Full** |
-| OstrakonID / OstrakonHash in **C++, TypeScript, Java, CPython ext** | Ports | **Best-effort** |
-| OstrakonSeal in **Java** | Partial — suites `0x01`/`0x02` only; hybrid `0x06` rejects `UNKNOWN_SUITE` | Best-effort until TSEAL-00033 lands |
-| OstrakonSeal in **C++, TypeScript, CPython ext** (suites `0x01`/`0x02`) | Library-level (no ostrakon-seal conformance runner) | Best-effort — in-suite tests; harness runs id + hash only |
-| OstrakonMark (`0x05`) in **Rust, TypeScript, Python** | **Experimental, pre-1.0** — not in the harness or CI; accusation math known invalid (`mark-design-0`, `mark-design-1`, remediation Phase 4) | Best-effort — reports welcome; no advisories for known Phase 4 issues; a decoded mark MUST NOT be used as evidence |
-| `tools/` conformance harness, build scripts, CI | Non-normative | Best-effort |
+This is the **single support table** for every project × language port (owner decision D4,
+2026-12-04; OstrakonMark tiers per D12; TESS-00046). The root README, the project `CLAUDE.md` files
+and the port READMEs link here instead of restating support status. When a fact below changes, change
+it here.
+
+**Tiers.**
+
+- **Tier 1** — receives new behaviour (new ops, new suites/profiles, new variants, spec changes).
+  Security support is **full**: fixes are prioritized, advisories issued, and an embargoed fix lands in
+  every Tier 1 port of the affected format before disclosure.
+- **Conformance-only** — receives no new behaviour. It MUST keep passing the frozen conformance vectors
+  it consumes today (through the harness where it has a runner, through its in-suite KAT tests where it
+  does not); a port that stops passing is fixed or removed by a decision record under
+  [docs/decisions/](docs/decisions/), never left red. Security support is **best-effort**: security
+  fixes are applied when practical, after the Tier 1 ports.
+
+Tier 1 sets: **OstrakonID and OstrakonHash** — Python, Go, Rust, C. **OstrakonSeal** — Python, Go,
+Rust (v2 is being built in exactly these three, Phase 3A). **OstrakonMark** — Python (reference), Rust,
+Go (port not yet written, T4.10). Every other port is conformance-only.
+
+**Column key.** *Platforms*: the merge gate (`conformance.yml`) runs on Linux x86-64 (`ubuntu-latest`)
+only; "macOS" means the manual-dispatch per-language workflows also run there. No port is tested on
+Windows, Linux arm64, 32-bit or big-endian targets yet (T5.4). *Minimum toolchain*: the floor the build
+files declare, not a tested floor unless stated (minimum-toolchain CI legs are T5.4). *Seal runner*:
+whether the port has an `ostrakon_seal_runner` in [tools/conformance/](tools/conformance/) (only these
+ports are checked against the OstrakonSeal vectors by the harness). *Hybrid*: OstrakonSeal v1 hybrid
+suite `0x06` (unrelated to the draft v2 variant byte `0x06`). *Last line-by-line review*: the commit at
+which an independent line-by-line review of that port was completed. **No port has had one.** The
+internal [ostrakon-seal/docs/security-audit-v1.2.md](ostrakon-seal/docs/security-audit-v1.2.md) is the
+maintainer's own threat-model walk-through, not a line-by-line review; line-by-line review of the Go and
+Rust seal ports is task T9.8.
+
+### OstrakonID (variant bytes `0x01`/`0x02`)
+
+| Language | Tier | Platforms | Minimum toolchain | Seal runner | Hybrid | Last line-by-line review |
+|----------|------|-----------|-------------------|-------------|--------|--------------------------|
+| Python | **Tier 1** (reference) | Linux gate; macOS | CPython 3.11 (CI matrix 3.11–3.15) | n/a | n/a | none |
+| Go | **Tier 1** | Linux gate; macOS | Go 1.27.4 (`go.mod`) | n/a | n/a | none |
+| Rust | **Tier 1** | Linux gate; macOS | Rust 1.85 (edition 2024 floor; no `rust-version` declared) | n/a | n/a | none |
+| C | **Tier 1** (C ABI) | Linux gate; macOS | C11 compiler; shared `common/c/random.c` (`getrandom`/`getentropy`; no Windows CSPRNG path) | n/a | n/a | none |
+| C++ | Conformance-only — **independent implementation** (header-only, includes no C source) | Linux gate; macOS | C++20 compiler (no Windows CSPRNG path) | n/a | n/a | none |
+| TypeScript | Conformance-only | Linux gate; macOS | Node.js 22 (CI matrix 22/24/26) | n/a | n/a | none |
+| Java | Conformance-only | Linux gate; macOS | JDK 17 (`maven.compiler.release`; CI matrix 17/21/25/27) | n/a | n/a | none |
+| CPython ext | Conformance-only (binds the C ABI) | Linux gate; macOS | CPython 3.11 + C11 compiler | n/a | n/a | none |
+
+### OstrakonHash (variant byte `0x03`)
+
+| Language | Tier | Platforms | Minimum toolchain | Seal runner | Hybrid | Last line-by-line review |
+|----------|------|-----------|-------------------|-------------|--------|--------------------------|
+| Python | **Tier 1** (reference) | Linux gate; macOS | CPython 3.11 (stdlib `hashlib.shake_256`) | n/a | n/a | none |
+| Go | **Tier 1** | Linux gate; macOS | Go 1.27.4 (`go.mod`) | n/a | n/a | none |
+| Rust | **Tier 1** | Linux gate; macOS | Rust 1.85 (edition 2024 floor) | n/a | n/a | none |
+| C | **Tier 1** (C ABI) | Linux gate; macOS | C11 compiler; shared `common/c/keccak.c` | n/a | n/a | none |
+| C++ | Conformance-only — **independent implementation** of the format (header-only; links only the shared `common/c` Keccak, not the OstrakonHash C library) | Linux gate; macOS | C++20 compiler | n/a | n/a | none |
+| TypeScript | Conformance-only | Linux gate; macOS | Node.js 22 (Node-only: `node:crypto` SHAKE-256) | n/a | n/a | none |
+| Java | Conformance-only | Linux gate; macOS | JDK 17 (shared `common/java` Keccak) | n/a | n/a | none |
+| CPython ext | — not implemented; under the tier rule it would be conformance-only and is not scheduled | — | — | n/a | n/a | — |
+
+### OstrakonSeal (variant byte `0x04`, v1; draft v2 = variant byte `0x06`)
+
+| Language | Tier | Platforms | Minimum toolchain | Seal runner | Hybrid `0x06` | Last line-by-line review |
+|----------|------|-----------|-------------------|-------------|---------------|--------------------------|
+| Python | **Tier 1** (reference) | Linux gate; macOS | CPython 3.11; `kyber-py` ≥ 1.2.0 (educational, not constant-time) + `cryptography` | yes | yes (harness) | none |
+| Go | **Tier 1** | Linux gate; macOS | Go 1.27.4 (stdlib `crypto/mlkem`, `crypto/ecdh`) | yes | yes (harness) | none (T9.8) |
+| Rust | **Tier 1** | Linux gate; macOS | Rust 1.85 (edition 2024 floor); pinned RustCrypto crates | yes | yes (harness) | none (T9.8) |
+| C | Conformance-only (has a seal runner, so the harness checks it) | Linux gate; macOS | C11 compiler + OpenSSL 3.5 (ML-KEM and X25519 via `EVP_PKEY`) | yes | yes (harness) | none |
+| C++ | Conformance-only — **wraps the C library** (`#include "ostrakon_seal.h"`) | Linux gate; macOS | C++20 compiler + the C library + OpenSSL 3.5 | no | yes (in-suite KAT only) | none |
+| TypeScript | Conformance-only | Linux gate; macOS | Node.js 22; `@noble/post-quantum` 0.7.1 (exact pin) | no | yes (in-suite KAT only) | none |
+| Java | Conformance-only | Linux gate; macOS | JDK 24 (SunJCE JEP 452; CI on 24 and 27) | no | **no** — rejects `0x06` as `UNKNOWN_SUITE`; port not planned ([docs/NOT-DOING.md](docs/NOT-DOING.md)) | none |
+| CPython ext | Conformance-only — **wraps the C library** (compiles `../c/ostrakon_seal.c`) | Linux gate; macOS | CPython 3.11 + C11 compiler + OpenSSL 3.5 | no | yes (in-suite KAT only) | none |
+
+OstrakonSeal v2 (draft, Phase 3A) is built only in the three Tier 1 ports; conformance-only ports keep
+rejecting variant byte `0x06` until a decision record says otherwise.
+
+### OstrakonMark (variant byte `0x05`, experimental)
+
+| Language | Tier | Platforms | Minimum toolchain | Seal runner | Hybrid | Last line-by-line review |
+|----------|------|-----------|-------------------|-------------|--------|--------------------------|
+| Python | **Tier 1** (reference) | Linux gate (unit suite only; not in the harness yet, T4.8) | CPython 3.11 (repo floor; no `pyproject.toml`) | n/a | n/a | none |
+| Rust | **Tier 1** | Linux (local only; not in CI or the harness yet, T4.8) | Rust 1.85 (edition 2024 floor); `sha3` 0.10 | n/a | n/a | none |
+| Go | **Tier 1** — port not yet written (T4.10) | — | — | n/a | n/a | — |
+| TypeScript | Conformance-only | Linux gate (unit suite only; not in the harness yet, T4.8) | Node.js 22 | n/a | n/a | none |
+
+OstrakonMark is **experimental, pre-1.0**: its accusation math is known invalid (`mark-design-0`,
+`mark-design-1`, remediation Phase 4). Reports are welcome, but no advisories are issued for the known
+Phase 4 issues, and a decoded mark MUST NOT be used as evidence.
+
+### Non-normative surfaces
+
+| Surface | Security support |
+|---------|------------------|
+| `tools/` conformance harness, build scripts, CI | Best-effort |
+| `examples/`, `benchmarks/` | Out of scope unless a production path reaches them |
 
 Only the latest release on `main` is supported. There are no maintained back-branches; fixes
 land on `main` and ship with the next tagged release.
@@ -156,15 +238,16 @@ whitepaper is authoritative and the row is the bug; report it.
 This is a single-maintainer project; the SLA above is a good-faith commitment, not a contract.
 If triage shows the fix needs a wire-format change (a new variant or suite byte, never an
 in-place change), the 90-day window may be extended by mutual agreement — wire changes require
-a whitepaper update and lockstep ports across all reference languages.
+a whitepaper update and the change in every Tier 1 port of the format.
 
 ## Embargo process
 
 1. Report arrives via the private channel; maintainer acknowledges within 72 hours.
 2. Maintainer triages, reproduces (ideally as a failing conformance vector), and agrees on a
    severity and a target disclosure date with the reporter — 90 days from report by default.
-3. Fix is developed privately. For cross-language issues, all affected reference-surface ports
-   (Python, C, Go, Rust) are fixed in lockstep before disclosure; best-effort ports follow.
+3. Fix is developed privately. For cross-language issues, every affected Tier 1 port of the format
+   (see the [support table](#support-table)) is fixed before disclosure; conformance-only ports follow
+   on a best-effort basis.
 4. A GitHub Security Advisory is drafted, CVE requested through GitHub if warranted, and the
    reporter is credited (unless they prefer anonymity).
 5. On the agreed date: fix merges to `main`, advisory publishes, a release-notes entry with a

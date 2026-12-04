@@ -3,7 +3,7 @@ name: ostrakon-id-impl
 description: This skill should be used when the user wants to "add an OstrakonID feature", "port OstrakonID across languages", "change the OstrakonID wire format", "modify the HLC drift bound", "add a new variant byte", "update OstrakonID encoders/decoders", "regenerate OstrakonID benchmarks", "fix an OstrakonID cross-language mismatch", "audit OstrakonID invariants", or any request that touches generator semantics, encodings (Base64URL/Crockford), variant bytes, HLC behavior, or the 41-byte layout across the polyglot reference implementations under ostrakon-id/.
 version: 1.0.0
 created: 2026-05-19T13:18:49Z
-updated: 2026-12-04T22:00:00Z
+updated: 2026-12-04T23:00:00Z
 ---
 
 # ostrakon-id-impl — Working on the OstrakonID reference implementations
@@ -48,8 +48,8 @@ For optimization or bug-fix work within one language that keeps observable behav
 1. **Update the spec first**: edit `ostrakon-id/latex/secNN_*.tex` (the only whitepaper source; the DOCX pipeline was retired in TESS-00045), rebuild the whitepaper.
 2. **Update the Python reference** (`ostrakon-id/python/ostrakon_id.py`) so it matches the new spec. Make the new tests pass.
 3. **Update C** (`ostrakon-id/c/ostrakon_id.h` first if any constants/offsets change, then `ostrakon_id.c`).
-4. **Port to remaining languages** — Go, Rust, TypeScript, C++, Java, CPython ext. Each must produce byte-identical output for the same input as Python.
-5. **Mirror tests** to every language. The required coverage list lives in [ostrakon-id/python/test_ostrakon_id.py](../../../ostrakon-id/python/test_ostrakon_id.py) — match it.
+4. **Port to the remaining Tier 1 ports** — Go, Rust (C done in step 3). Each must produce byte-identical output for the same input as Python. C++, TypeScript, Java and the CPython ext are **conformance-only** (D4, [SECURITY.md support table](../../../SECURITY.md#support-table)): they do not gain new behaviour and must keep passing the frozen vectors. The C++ port is an independent header-only implementation, not a binding — fixes in C do not reach it.
+5. **Mirror tests** to every Tier 1 port. The required coverage list lives in [ostrakon-id/python/test_ostrakon_id.py](../../../ostrakon-id/python/test_ostrakon_id.py) — match it.
 6. **Refresh benchmarks** if the change is performance-relevant.
 7. **Update root README and `ostrakon-id/README.md`** if any user-visible API or constant changed.
 

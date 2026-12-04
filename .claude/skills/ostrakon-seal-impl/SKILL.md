@@ -27,8 +27,8 @@ When you see one of these in code, leave it exactly as-is and add a comment: `fr
 
 1. OstrakonSeal whitepaper LaTeX at [ostrakon-seal/latex/](../../../ostrakon-seal/latex/), built to `OstrakonSeal_Whitepaper.pdf`. **Normative.**
 2. [ostrakon-seal/python/ostrakon_seal.py](../../../ostrakon-seal/python/ostrakon_seal.py) — readable Python reference (TSEAL-00003).
-3. [ostrakon-seal/c/ostrakon_seal.h](../../../ostrakon-seal/c/ostrakon_seal.h) — canonical C ABI (TSEAL-00005).
-4. Go, Rust follow in v1 alpha. C++, TypeScript, Java, CPython ext follow in v1.1+.
+3. Go and Rust — the other **Tier 1** ports (D4). Only Tier 1 (Python, Go, Rust) receives new behaviour, including all of v2.
+4. Conformance-only ports: C ([ostrakon-seal/c/ostrakon_seal.h](../../../ostrakon-seal/c/ostrakon_seal.h) defines the C-family ABI that the C++ and CPython wrappers bind; it has a seal runner), C++, TypeScript, Java, CPython ext. They must keep passing the frozen vectors they consume and gain nothing new. See the [support table](../../../SECURITY.md#support-table).
 
 Never resolve a cross-language disagreement by changing the spec to match an outlier.
 
@@ -70,8 +70,8 @@ Optimization or bug-fix work within one language that keeps observable behavior 
 
 1. **Update the spec first**: edit `ostrakon-seal/latex/secNN_*.tex`, rebuild via `cd ostrakon-seal/latex && make`. Commit the LaTeX edits + the rebuilt PDF.
 2. **Update the Python reference** ([ostrakon-seal/python/ostrakon_seal.py](../../../ostrakon-seal/python/ostrakon_seal.py)) to match.
-3. **Update C** ([ostrakon-seal/c/ostrakon_seal.h](../../../ostrakon-seal/c/ostrakon_seal.h) first if offsets/constants/error-codes change, then `ostrakon_seal.c`).
-4. **Port to remaining v1 alpha languages** — Go, Rust — in lockstep. Each must produce byte-identical output for the same input as Python.
+3. **C is conformance-only** (D4): touch [ostrakon-seal/c/](../../../ostrakon-seal/c/) only to keep it passing frozen vectors or to fix a bug, never to add behaviour.
+4. **Port to the other Tier 1 ports** — Go, Rust — in lockstep. Each must produce byte-identical output for the same input as Python.
 5. **Regenerate conformance vectors** in `ostrakon-seal/conformance/vectors/` from the Python reference; commit verbatim.
 6. **Mirror tests** to every alpha language.
 7. **Refresh benchmarks** if performance-relevant.
@@ -82,9 +82,9 @@ If the change is **security-relevant** (touches variant byte, suite byte, AEAD/c
 
 Prefer parallel agent execution for the per-language port — each port is independent once Python + spec are settled.
 
-## How to port hybrid suite `0x06` to a new language (v1.4 backlog)
+## How to port hybrid suite `0x06` to a new language (historical playbook)
 
-Hybrid lands in Python (v1.2, TSEAL-00021), Rust (v1.3, TSEAL-00028), and Go (v1.3, TSEAL-00029). Remaining: C (TSEAL-00030), C++ (TSEAL-00031), TypeScript (TSEAL-00032), Java (TSEAL-00033), CPython ext (TSEAL-00034). The pattern from Rust/Go ports:
+Hybrid landed in Python (TSEAL-00021), Rust (TSEAL-00028), Go (TSEAL-00029), C (TSEAL-00030), C++ (TSEAL-00031), TypeScript (TSEAL-00032) and the CPython ext (TSEAL-00034). The Java port (TSEAL-00033) is **not planned** — Java is conformance-only (D4); see [docs/NOT-DOING.md](../../../docs/NOT-DOING.md) for its reopen condition. The pattern from the Rust/Go ports, kept for that case:
 
 1. **Pin the X25519 source.** Prefer stdlib (Go's `crypto/ecdh`); otherwise a constant-time, audited library that does not bring in a userspace PRNG. **For C:** OpenSSL 3.5+ `EVP_PKEY_X25519` (matches the existing ML-KEM source). **For TS:** `@noble/curves/ed25519` X25519 (matches the `@noble` family). **For Java:** SunJCE `XDH` (JEP 339, no BouncyCastle).
 2. **Add the suite constant** (`SUITE_HYBRID_X25519_MLKEM1024_AESGCM = 0x06`) and the hybrid size constants (X25519: 32 B all sizes; hybrid pk=1600, sk=3200, KEM_CT=1600, seed=96).

@@ -26,7 +26,13 @@ These are checked by tests in every language. Breaking them in one implementatio
 - **Strength statement**: SHAKE-256 at d = 512 (capacity 512) — FIPS 202 claims 256-bit collision and 256-bit preimage-class strength. Quantum figures are query-model estimates, not bounds; the 512-bit width is classical margin. OstrakonHash makes no post-quantum claim.
 - **One-shot size limits**: TypeScript ≤ 2³¹ − 1 bytes per call (Node `Hash.update`), Java ≤ max `byte[]` length; other ports are memory/address-space bound. Documented in whitepaper sec04 and the project README.
 
-If a change is meant to alter any of the above, it is a spec change: update [latex/](latex/) and rebuild the whitepaper, the [docs/](docs/) sources, AND every language implementation in lockstep.
+If a change is meant to alter any of the above, it is a spec change: update [latex/](latex/) and rebuild the whitepaper, the [docs/](docs/) sources, AND every **Tier 1** port in lockstep.
+
+## Port tiers
+
+Tier 1 (receives new behaviour): **Python, Go, Rust, C**. Conformance-only (no new behaviour; must keep passing the frozen vectors): C++, TypeScript, Java. The CPython extension is not implemented and, as a conformance-only port, is not scheduled. Full table: [../SECURITY.md#support-table](../SECURITY.md#support-table).
+
+The C++ port ([cpp/ostrakon_hash.hpp](cpp/ostrakon_hash.hpp)) is an **independent implementation** of the format, not a binding of the OstrakonHash C library: it reimplements the layout, encodings, validation and generator, and links only the shared Keccak from [../common/c/](../common/c/). Its `Generator` is internally locked (`std::mutex`), unlike the caller-synchronized C struct. A bug fixed in [c/ostrakon_hash.c](c/ostrakon_hash.c) is not fixed in C++ (and vice versa) — check both.
 
 ## Files to keep aligned
 
@@ -39,7 +45,7 @@ When changing hash/encoding/validation:
 - [rust/src/lib.rs](rust/src/lib.rs)
 - [typescript/ostrakon_hash.ts](typescript/ostrakon_hash.ts)
 - [java/src/](java/src/) (uses [../common/java/com/ostrakon/common/Keccak.java](../common/java/com/ostrakon/common/Keccak.java))
-- `cpython/ostrakon_hash_ext.c` — to be written (no file exists yet); track parity with the Python API.
+- `cpython/ostrakon_hash_ext.c` — does not exist and is not scheduled (would be conformance-only under the tier rule).
 
 ## Build, test, bench
 
@@ -54,7 +60,7 @@ Per-language commands (run from repo root):
 | C           | `cd ostrakon-hash/c && make test`                                      |
 | C++         | `cd ostrakon-hash/cpp && make test`                                    |
 | Java        | `cd ostrakon-hash/java && make test`                                   |
-| CPython ext | not yet implemented (planned)                                         |
+| CPython ext | not implemented (not scheduled)                                       |
 
 ## Tests that must keep passing in every language
 
@@ -72,6 +78,6 @@ The LaTeX source under [latex/](latex/) is a complete whitepaper — `sec01_tldr
 
 ## Scope discipline
 
-- Do not introduce a new variant, new digest length, or new encoding without first updating the whitepaper and aligning every language.
+- Do not introduce a new variant, new digest length, or new encoding without first updating the whitepaper and aligning every Tier 1 port. New variant bytes are under the moratorium in [../docs/NOT-DOING.md](../docs/NOT-DOING.md).
 - Do not duplicate Keccak/SHAKE-256 code — always source it from [../common/](../common/).
 - Optimization PRs that only touch one language are fine, **as long as KAT vectors and conformance vectors still pass byte-identical**.

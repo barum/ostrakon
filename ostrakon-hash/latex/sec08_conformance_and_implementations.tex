@@ -37,7 +37,7 @@ OSTRAKON_CONFORMANCE_SKIP="cpython java cpp typescript" bash tools/conformance/r
 \midrule
 Python      & complete & stdlib \texttt{hashlib.shake\_256}            & Readable reference (\texttt{python/ostrakon\_hash.py}) \\
 C           & complete & vendored \texttt{common/c/keccak.\{h,c\}}     & Canonical ABI; pins offsets and error codes \\
-C++         & complete & wraps the C library                           & Header-only \texttt{ostrakon\_hash.hpp} \\
+C++         & complete & shared \texttt{common/c} Keccak               & Header-only \texttt{ostrakon\_hash.hpp}; independent implementation (not a binding of the C library) \\
 Go          & complete & \texttt{golang.org/x/crypto/sha3}             & \texttt{ostrakon\_hash.go} \\
 Rust        & complete & RustCrypto \texttt{sha3} crate                & \texttt{lib.rs}; const-time docs from RustCrypto \\
 TypeScript  & complete & \texttt{node:crypto} (OpenSSL)                & \texttt{ostrakon\_hash.ts}; Node 18+; Node-only \\

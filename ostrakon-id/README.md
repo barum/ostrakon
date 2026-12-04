@@ -109,6 +109,11 @@ python3 ostrakon-id/python/cli.py new
 
 ## Quick start per language
 
+**Support tiers.** Python, Go, Rust and C are Tier 1 (they receive new behaviour); C++, TypeScript,
+Java and the CPython extension are conformance-only (they must keep passing the frozen vectors and gain
+nothing new). The C++ port is an independent header-only implementation, not a binding of the C library.
+Platforms, minimum toolchains and review status: [support table](../SECURITY.md#support-table).
+
 ### Python
 ```bash
 cd python && python3 -m pytest test_ostrakon_id.py -v
@@ -191,5 +196,5 @@ no userspace PRNG fallback is permitted (see normative §3 in the whitepaper).
   time is a hard error, not a silent clamp.
 
 Changing any of those is a spec change: update [`latex/`](latex/) and
-[`docs/`](docs/), then port to every language. See the repo-level
+[`docs/`](docs/), then port to every Tier 1 port in lockstep. See the repo-level
 [CLAUDE.md](../CLAUDE.md) and [AGENTS.md](../AGENTS.md) for the full workflow.

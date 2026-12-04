@@ -153,26 +153,33 @@ harnesses, not library code; not part of either project's normative surface.
 
 ## Supported languages
 
-Each project ships reference implementations in 8 languages, all byte-identical for the
-same wire format. Status as of 2026-06-15:
+Ports are tiered (owner decision D4, 2026-12-04). **Tier 1** ports receive new behaviour:
+Python, Go, Rust and C for OstrakonID and OstrakonHash; Python, Go and Rust for OstrakonSeal
+(and OstrakonMark, whose Go port is pending). Every other port is **conformance-only**: it gets no
+new features and must keep passing the frozen conformance vectors it consumes today, or be removed
+by a decision record. The single source for tier, platforms, minimum toolchain, seal-runner and
+hybrid status, and review status of every port is the
+[support table in SECURITY.md](SECURITY.md#support-table); the table below only lists where each
+port lives. Things deliberately not being built are in [docs/NOT-DOING.md](docs/NOT-DOING.md).
 
 | Lang | OstrakonID | OstrakonHash | OstrakonSeal (suites `0x01`/`0x02`) | OstrakonSeal hybrid `0x06` |
 |------|------|--------|--------------------------------|------------------------|
 | Python      | [ostrakon-id/python/](ostrakon-id/python/)         | [ostrakon-hash/python/](ostrakon-hash/python/)         | [ostrakon-seal/python/](ostrakon-seal/python/)         | ✓ (PQCK-00021) |
 | C           | [ostrakon-id/c/](ostrakon-id/c/)                   | [ostrakon-hash/c/](ostrakon-hash/c/)                   | [ostrakon-seal/c/](ostrakon-seal/c/) (OpenSSL 3.5+)    | ✓ (TSEAL-00030) |
-| C++         | [ostrakon-id/cpp/](ostrakon-id/cpp/)               | [ostrakon-hash/cpp/](ostrakon-hash/cpp/)               | [ostrakon-seal/cpp/](ostrakon-seal/cpp/) (v1.1 wrapper)| ✓ lib (TSEAL-00031) |
+| C++         | [ostrakon-id/cpp/](ostrakon-id/cpp/) (independent) | [ostrakon-hash/cpp/](ostrakon-hash/cpp/) (independent) | [ostrakon-seal/cpp/](ostrakon-seal/cpp/) (v1.1 wrapper)| ✓ lib (TSEAL-00031) |
 | Go          | [ostrakon-id/go/](ostrakon-id/go/)                 | [ostrakon-hash/go/](ostrakon-hash/go/)                 | [ostrakon-seal/go/](ostrakon-seal/go/) (stdlib mlkem)  | ✓ (PQCK-00029) |
 | Rust        | [ostrakon-id/rust/](ostrakon-id/rust/)             | [ostrakon-hash/rust/](ostrakon-hash/rust/)             | [ostrakon-seal/rust/](ostrakon-seal/rust/) (RustCrypto)| ✓ (PQCK-00028) |
 | TypeScript  | [ostrakon-id/typescript/](ostrakon-id/typescript/) | [ostrakon-hash/typescript/](ostrakon-hash/typescript/) | [ostrakon-seal/typescript/](ostrakon-seal/typescript/) (@noble) | ✓ lib (TSEAL-00032) |
 | Java        | [ostrakon-id/java/](ostrakon-id/java/)             | [ostrakon-hash/java/](ostrakon-hash/java/)             | [ostrakon-seal/java/](ostrakon-seal/java/) (SunJCE)    | — (TSEAL-00033) |
-| CPython ext | [ostrakon-id/cpython/](ostrakon-id/cpython/) (bundles OstrakonHash) | [ostrakon-hash/cpython/](ostrakon-hash/cpython/) (planned) | [ostrakon-seal/cpython/](ostrakon-seal/cpython/) (v1.1, wraps the C reference) | ✓ lib (TSEAL-00034) |
+| CPython ext | [ostrakon-id/cpython/](ostrakon-id/cpython/) (bundles OstrakonHash) | — (not implemented; not scheduled) | [ostrakon-seal/cpython/](ostrakon-seal/cpython/) (v1.1, wraps the C reference) | ✓ lib (TSEAL-00034) |
 
 Per-language conformance runners live under [tools/conformance/](tools/conformance/).
 Hybrid suite `0x06` has two axes: **✓** marks the four languages whose ostrakon-seal conformance
 runner consumes the `hybrid_*.json` vectors byte-identically (Python, C, Go, Rust); **✓ lib** marks
 languages that implement suite `0x06` at the library level — verified by an in-suite KAT against the
 same frozen vectors — but have no ostrakon-seal conformance runner yet (C++, TypeScript, CPython
-ext). Only **Java** (TSEAL-00033, backlog) still rejects `0x06` as `UNKNOWN_SUITE`.
+ext). Only **Java** rejects `0x06` as `UNKNOWN_SUITE`; its hybrid port (TSEAL-00033) is not planned
+(Java is conformance-only).
 
 The Go workspace is at [go.work](go.work); the Rust workspace is at [Cargo.toml](Cargo.toml).
 

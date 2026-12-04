@@ -6,6 +6,20 @@ below were deliberately **deferred, not dropped**. Each entry records current re
 concrete step, and the blocking dependency, so any future session can pick one up cold. Ticket IDs
 refer to the remediation plan; per-item detail lives there.
 
+## Status as of 2026-12-04 (TESS-00046)
+
+Read [NOT-DOING.md](NOT-DOING.md) first. The tiered support model (owner decision D4; table in
+[SECURITY.md](../SECURITY.md#support-table)) and the remediation plan of 2026-12-04 changed most
+entries below. The entries themselves are kept as the historical record.
+
+| Item | Status |
+|------|--------|
+| TP-121, TP-123, TP-124 | **Shipped** (C TSEAL-00030; TypeScript TSEAL-00032; C++ TSEAL-00031 and CPython ext TSEAL-00034). |
+| TP-122 (Java hybrid) | **Not doing** — Java is conformance-only. See NOT-DOING.md. |
+| TP-126, TP-127 | **In progress as OstrakonSeal v2** (remediation plan Phase 3A; draft variant byte `0x06`). |
+| TP-125, TP-128, TP-130, TP-131, TP-132, TP-134, TP-135, TP-136, TP-138, TP-139, TP-140, TP-144, TP-148 | **Not doing**, each with a reopen condition. See NOT-DOING.md. |
+| TP-141, TP-142, TP-143, TP-149 | **Still on this backlog.** |
+
 ## TP-121 — Hybrid suite 0x06: C port (TSEAL-00030)
 
 - **Readiness:** UNBLOCKED. CI builds OpenSSL 3.5+ (TESS-00006), which already exposes X25519 via

@@ -28,7 +28,13 @@ These are checked by tests in every language. Breaking them in one implementatio
   - Standard: random starting offset per new ms; small random step (1..16) on same-ms collisions; on counter exhaust, spin to next ms and reseed.
   - HLC: counter increments are deterministic from (l_old, l_msg, pt) — see [python/ostrakon_id.py:170-225](python/ostrakon_id.py#L170-L225) for the canonical merge rule. Counter overflow bumps `l` by 1 and resets `c` to 0.
 
-If a change is meant to alter any of the above, it is a spec change: update [latex/](latex/) AND every language implementation in lockstep.
+If a change is meant to alter any of the above, it is a spec change: update [latex/](latex/) AND every **Tier 1** port in lockstep.
+
+## Port tiers
+
+Tier 1 (receives new behaviour): **Python, Go, Rust, C**. Conformance-only (no new behaviour; must keep passing the frozen vectors): C++, TypeScript, Java, CPython ext. Full table: [../SECURITY.md#support-table](../SECURITY.md#support-table).
+
+The C++ port ([cpp/ostrakon_id.hpp](cpp/ostrakon_id.hpp)) is an **independent implementation**, not a binding: a self-contained header that includes no C source and links nothing from [c/](c/). A bug fixed in C is not fixed in C++ (and vice versa) — check both. Only the CPython extension compiles the C reference.
 
 ## Files to keep aligned
 
@@ -86,7 +92,7 @@ The DOCX pipeline and the comparison, migration, AI-scale and "why at hyperscale
 
 ## Scope discipline
 
-- Do not introduce a new wire variant, new encoding, or new field without first updating the whitepaper and aligning every language.
+- Do not introduce a new wire variant, new encoding, or new field without first updating the whitepaper and aligning every Tier 1 port. New variant bytes are under the moratorium in [../docs/NOT-DOING.md](../docs/NOT-DOING.md).
 - Do not change `StandardGenerator` to be internally locked, even if it looks like a bug. It is deliberate — see [python/ostrakon_id.py:96-104](python/ostrakon_id.py#L96-L104).
 - Do not relax the Crockford 2-bit overflow check or the 60s HLC drift bound without a spec change.
 - Optimization PRs that only touch one language are fine and don't require porting, **as long as observable behavior is identical**.

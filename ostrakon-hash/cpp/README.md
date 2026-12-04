@@ -1,8 +1,13 @@
 # ostrakon-hash/cpp
 
-C++ reference implementation of OstrakonHash — the 73-byte SHAKE-256 content hash format (variant `0x03`),
-as a header-only wrapper ([ostrakon_hash.hpp](ostrakon_hash.hpp), C++20) over the shared C Keccak from
-[../../common/c/](../../common/c/). The whitepaper at [../latex/](../latex/) is normative.
+C++ implementation of OstrakonHash — the 73-byte SHAKE-256 content hash format (variant `0x03`), as a
+header-only library ([ostrakon_hash.hpp](ostrakon_hash.hpp), C++20). It is an **independent
+implementation** of the format, not a binding of the OstrakonHash C library: layout, encodings,
+validation and the (internally locked) generator are reimplemented here; only SHAKE-256 comes from the
+shared C Keccak in [../../common/c/](../../common/c/). The whitepaper at [../latex/](../latex/) is
+normative. Support tier: **conformance-only** (see the
+[support table](../../SECURITY.md#support-table)) — it gets no new behaviour and must keep passing the
+frozen vectors.
 
 Unlike the fully self-contained OstrakonID C++ header, this header has **one link dependency**: a Keccak
 object (`keccak.o`, or any of the static libs below).
