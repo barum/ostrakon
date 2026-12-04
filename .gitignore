@@ -134,3 +134,6 @@ common/c/*.pc
 # TesseraMark TypeScript build output
 tessera-mark/typescript/dist/
 tessera-mark/typescript/node_modules/
+
+# Agent worktrees (Claude Code workflows)
+.claude/worktrees/
