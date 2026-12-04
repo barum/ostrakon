@@ -65,6 +65,11 @@ and reference implementations as the source of truth:
 - OstrakonSeal invariants (key-committing AEAD, single `DecryptionError`, deterministic nonce, no
   "Kyber"/"ECDH"/"Curve25519" naming in public APIs) are detailed in
   [ostrakon-seal/CLAUDE.md](ostrakon-seal/CLAUDE.md) and [CLAUDE.md](CLAUDE.md) §Security invariants.
+- Post-quantum safety (CLAUDE.md invariant 9): classical public-key primitives only inside an
+  allow-listed hybrid path (today OstrakonSeal suite `0x06`), symmetric keys of 256 bits, collision
+  hashes of at least 256 bits, random identifiers of at least 256 bits. Run
+  `bash tools/scripts/check-pq-invariant.sh` before pushing; the per-feature statement is in
+  [SECURITY.md](SECURITY.md#post-quantum-statement-per-feature).
 
 ## Work Style
 

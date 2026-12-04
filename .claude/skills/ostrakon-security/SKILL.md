@@ -118,6 +118,27 @@ Touching `ostrakon-seal/`? Run this OstrakonSeal block in addition to 1–9 abov
 - **Claims stay inside what v1 provides (TSEAL-00054).** Reject any document text that (a) calls `kyber-py` audited or constant-time (its own README says educational, not constant-time, not for cryptographic use); (b) claims CNSA 2.0 compliance for any v1 suite (HKDF and UtC use SHA3-256, outside CNSA 2.0) or calls a deployment FIPS-compliant because its algorithms are NIST-specified (only a validated module in approved mode counts — at most C on a validated OpenSSL); (c) states *harvest-now, decrypt-later* resistance without its two conditions (ML-KEM-1024 unbroken, recipient key never exposed — v1 has **no forward secrecy**); (d) implies an envelope authenticates its sender (v1 has **no sender authentication**); (e) calls OstrakonSeal the only format with pure-PQ + key commitment. References: [forward-secrecy.md](../../../ostrakon-seal/docs/forward-secrecy.md), [hpke-pq-comparison.md](../../../ostrakon-seal/docs/hpke-pq-comparison.md), [fips-deployment.md](../../../ostrakon-seal/docs/fips-deployment.md).
 - **Internal audit doc current.** [ostrakon-seal/docs/security-audit-v1.2.md](../../../ostrakon-seal/docs/security-audit-v1.2.md) is the canonical threat-model checklist + known-attacks table. Refresh after any v1.x release with security-relevant content (TSEAL-00025 shape).
 
+### 11. Post-quantum safety (CLAUDE.md invariant 9)
+
+Every feature must stay post-quantum safe: no claimed property breakable by a quantum computer, now or retroactively. Check the five rules:
+
+1. **Key establishment / confidentiality via ML-KEM** (alone or hybrid). No classical-only key exchange where secret material travels — including any example or helper that talks to a KMS (it must require a hybrid ML-KEM TLS group, remediation TPQ.3).
+2. **Authenticity via ML-DSA** (alone or hybrid). A classical signature (ECDSA, Ed25519, RSA) is acceptable only beside a post-quantum one. Flag any doc that recommends a classical-only signer as sufficient.
+3. **Symmetric keys are 256-bit.** No AES-128/192, KMAC128, 3DES, RC4; no key constant or key buffer below 32 bytes; minimum-key-length checks (e.g. OstrakonMark `MIN_KEY_LEN = 32`, `SHORT_KEY`) stay at 32.
+4. **Collision-resistant hash outputs ≥ 256 bits**, with the NIST category stated (OstrakonSeal's 32-byte commitment is category 2 — stated, not hidden).
+5. **Random identifiers ≥ 256 bits from the OS CSPRNG** (see item 1).
+
+Run the mechanical guard and its self-test:
+
+```bash
+bash tools/scripts/check-pq-invariant.sh              # whole tree; exit 1 on any violation
+bash tools/scripts/check-pq-invariant.sh --self-test  # proves the guard can fail
+```
+
+Classical tokens are permitted only by file + token in [tools/scripts/pq-invariant-allowlist.txt](../../../tools/scripts/pq-invariant-allowlist.txt) — today only OstrakonSeal hybrid suite `0x06` code, tests, benches, generator and runners. A PR that adds or widens an entry is `sec(...)`: confirm the classical half sits beside ML-KEM (or ML-DSA) in the same construction, and that the entry's token ERE is no wider than the file needs. The guard is lexical: also read new dependencies (manifests and lockfiles) for curve or RSA libraries pulled in transitively.
+
+Finally, re-read the [per-feature post-quantum statement](../../../SECURITY.md#post-quantum-statement-per-feature) in `SECURITY.md`. If a change moves a property, a security level or an assumption, update that row in the same PR. "Quantum-safe" or "quantum-resistant" without a named property and level is an overclaim (remediation T3.4).
+
 ## Workflow for a security-relevant change
 
 1. **Tag the PR `sec(<TICKET>)`** and reference the affected section of this checklist.
@@ -135,6 +156,9 @@ rg -n 'Math\.random|java\.util\.Random|rand\(\)\b|thread_rng\(\)' ostrakon-id os
 rg -n 'unsafe\s*[{(]'        ostrakon-id/rust ostrakon-hash/rust ostrakon-seal/rust
 rg -n 'import\s+"C"'         ostrakon-id/go  ostrakon-hash/go  ostrakon-seal/go
 rg -n 'cgo'                   ostrakon-id     ostrakon-hash    ostrakon-seal
+
+# Post-quantum invariant 9: classical public-key use only in allow-listed hybrid paths; no key < 32 bytes
+bash tools/scripts/check-pq-invariant.sh && bash tools/scripts/check-pq-invariant.sh --self-test
 
 # Confirm Crockford 2-bit guard exists per language (OstrakonID/OstrakonHash only; OstrakonSeal is binary)
 rg -n 'high.?bits|top.?2.?bits|0xC0|330'  ostrakon-id ostrakon-hash

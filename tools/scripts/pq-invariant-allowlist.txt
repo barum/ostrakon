@@ -1,0 +1,51 @@
+# pq-invariant-allowlist.txt — allow-list for tools/scripts/check-pq-invariant.sh
+# (CLAUDE.md security invariant 9, TESS-00047 / remediation TPQ.1).
+#
+# Format: <rule> <repo-relative path> <token ERE>   [# comment]
+#   rule pk  : classical public-key token permitted in that file
+#   rule sym : short symmetric key permitted in that file (published KATs only)
+# The ERE is matched case-insensitively against the WHOLE token the scanner
+# extracted (run the script with an empty allow-list to see tokens). Keep each
+# entry as narrow as the file needs: adding RSA, ECDSA or P-256 to a hybrid
+# file must still fail.
+#
+# Adding, widening or moving an entry is a sec(...) change: say in the PR which
+# hybrid suite the code belongs to and which post-quantum primitive the
+# classical half sits beside. Stale entries (matching nothing) print a warning;
+# delete them when the code they cover goes away.
+
+# --- OstrakonSeal hybrid suite 0x06 (X25519 + ML-KEM-1024): library code ---
+pk  ostrakon-seal/c/ostrakon_seal.h                     x25519\w*
+pk  ostrakon-seal/c/ostrakon_seal.c                     x25519\w*|evp_pkey_x25519|curve25519|diffie-hellman|ecdh
+pk  ostrakon-seal/cpp/ostrakon_seal.hpp                 x25519\w*
+pk  ostrakon-seal/cpython/ostrakon_seal_ext.c           x25519\w*
+pk  ostrakon-seal/go/ostrakon_seal.go                   x25519\w*|ecdh
+pk  ostrakon-seal/python/ostrakon_seal.py               x25519\w*
+pk  ostrakon-seal/python/ostrakon_seal_cli.py           x25519\w*
+pk  ostrakon-seal/rust/src/lib.rs                       x25519\w*|diffie_hellman
+pk  ostrakon-seal/typescript/ostrakon_seal.ts           x25519\w*|curve25519|ecdh|@noble/curves(/ed25519\.js)?
+
+# --- OstrakonSeal hybrid suite 0x06: the pinned X25519 dependency (CLAUDE.md invariant 7) ---
+pk  ostrakon-seal/rust/Cargo.toml                       x25519
+pk  ostrakon-seal/typescript/package.json               @noble/curves
+
+# --- OstrakonSeal hybrid suite 0x06: tests, benches, fuzz target, vector generator, runners ---
+pk  ostrakon-seal/c/test_ostrakon_seal.c                x25519\w*
+pk  ostrakon-seal/cpp/test_ostrakon_seal.cpp            x25519\w*
+pk  ostrakon-seal/cpython/test_ostrakon_seal_ext.py     x25519\w*
+pk  ostrakon-seal/go/bench_test.go                      x25519\w*
+pk  ostrakon-seal/go/ostrakon_seal_test.go              x25519\w*
+pk  ostrakon-seal/python/bench.py                       x25519\w*|ecdh
+pk  ostrakon-seal/python/test_ostrakon_seal.py          x25519\w*
+pk  ostrakon-seal/python/test_properties.py             x25519\w*
+pk  ostrakon-seal/rust/benches/bench_bin.rs             x25519\w*
+pk  ostrakon-seal/rust/fuzz/src/lib.rs                  x25519\w*
+pk  ostrakon-seal/rust/tests/integration.rs             x25519\w*
+pk  ostrakon-seal/typescript/test_ostrakon_seal.ts      x25519\w*
+pk  ostrakon-seal/conformance/scripts/generate.py       x25519\w*
+pk  tools/conformance/c/ostrakon_seal_runner.c          x25519\w*
+pk  tools/conformance/rust/src/bin/ostrakon_seal_runner.rs  x25519\w*
+pk  tools/scripts/cross-check-mlkem-vectors.py          x25519\w*
+
+# --- Short symmetric keys: published known-answer tests only ---
+sym common/c/test_common.c                              key\[20\]   # HMAC-SHA3-256 KAT, key = 0x0b * 20 (RFC 4231 test-case-1 shape)
