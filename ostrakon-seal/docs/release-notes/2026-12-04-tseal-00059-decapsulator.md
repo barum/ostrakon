@@ -97,8 +97,9 @@ This change:
 - KMS example: built and tested in a scratch module against `httptest` TLS servers (PQ group: round trip
   ok; `X25519`/`P-256` only: handshake refused and the server handler never called).
 - `bash tools/check/all.sh lint validators`, `tools/scripts/check-vector-freeze.sh origin/main`.
-- **PDF rebuild pending:** no TeX toolchain on the authoring machine; the §1/§2/§9/§11 LaTeX sources
-  are edited and `OstrakonSeal_Whitepaper.pdf` was not touched.
+- Whitepaper: `OstrakonSeal_Whitepaper.pdf` rebuilt from the edited §1/§2/§9/§11 sources (on top of
+  the TSEAL-00057 PDF) by the `latex.yml` workflow and checked in; `check-latex-refs.py` reports 0
+  problems.
 
 ## Security considerations
 
