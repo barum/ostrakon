@@ -58,6 +58,10 @@ decodes such envelopes (e.g. cross-language KATs) fine. For deterministic
 timestamps in tests, pass any nonzero `tsMs` (the KAT vectors do), or use
 `SetNowMsForTesting`.
 
+## Decapsulator interface (TSEAL-00059)
+
+`DecryptWith(env, dk crypto.Decapsulator, suite, expectedAD)` opens a suite `0x01`/`0x02` envelope through any `crypto.Decapsulator` (a KMS or HSM client, or `*mlkem.DecapsulationKey1024`); only `Decapsulate` is called. A failing custodian returns `ErrCustody` (wrapping its error), distinct from `ErrDecrypt` and `ErrBadKey`. See [../docs/kms-decapsulator.md](../docs/kms-decapsulator.md) for a KMS example that fails closed without a post-quantum TLS group.
+
 ## Authority
 
 The Python reference at `../python/ostrakon_seal.py` is the readable canonical source. Go is a Tier 1 port for OstrakonSeal ([support table](../../SECURITY.md#support-table)); when sources disagree, the whitepaper wins, then Python, then the Tier 1 ports. The C header at `../c/ostrakon_seal.h` defines only the conformance-only C port's ABI and has no authority over this package.

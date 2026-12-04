@@ -1,6 +1,12 @@
 # ostrakon-seal plugin protocol — v1 scaffold
 
 > **Status:** scaffold (PQCK-00001). Full state machine, frame schemas, and error semantics land in PQCK-00008 alongside the reference `ostrakon-seal-plugin-file` implementation.
+>
+> **Withdrawn from the specification (TSEAL-00059).** Whitepaper §11 now defines one key-custody contract, the
+> *decapsulator* (KEM ciphertext in, 32-byte shared secret out; see [../docs/kms-decapsulator.md](../docs/kms-decapsulator.md)).
+> The `WRAP_KEY` / `UNWRAP_KEY` frames below are no longer normative. This protocol, the reference plugin, the
+> `.tseal-key-v1.1` keyfile and the CLI remain only as non-normative tooling until their scheduled removal
+> (remediation T6.6).
 
 ## Why a plugin protocol
 

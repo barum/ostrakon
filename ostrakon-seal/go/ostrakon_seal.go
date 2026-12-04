@@ -11,6 +11,7 @@
 package ostrakonseal
 
 import (
+	"crypto"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/ecdh"
@@ -119,6 +120,16 @@ var (
 	ErrDecrypt = errors.New("ostrakon_seal: envelope failed authentication")
 	// ErrBadKey indicates a key of the wrong size was provided.
 	ErrBadKey = errors.New("ostrakon_seal: bad key")
+	// ErrCustody indicates the caller-supplied crypto.Decapsulator failed
+	// (TSEAL-00059): DecryptWith got an error from Decapsulate, or a shared
+	// secret that is not 32 bytes. It is a custody failure (KMS/HSM
+	// unreachable, access denied, PQ-TLS channel refused), distinct from
+	// ErrDecrypt and ErrBadKey; the custodian's error is wrapped. FIPS 203
+	// decapsulation of a correct-length ciphertext never fails, and the
+	// header pins that length first, so a conforming custodian's failure
+	// cannot depend on the secret key. Callers may retry ErrCustody; they
+	// must never retry ErrDecrypt.
+	ErrCustody = errors.New("ostrakon_seal: decapsulator custody failure")
 )
 
 // ---------------------------------------------------------------------------
@@ -754,7 +765,22 @@ func Decrypt(env []byte, priv *PrivateKey, expectedAD []byte) ([]byte, error) {
 	if priv.Suite != h.Suite {
 		return nil, fmt.Errorf("%w: private key suite mismatch", ErrBadKey)
 	}
+	return openEnvelope(env, h, func(kemCT []byte) ([]byte, error) {
+		return suiteDecaps(h.Suite, priv, kemCT)
+	}, expectedAD)
+}
 
+// errCustodyAbort marks a decaps-callback failure that must surface as
+// ErrCustody instead of taking the uniform ErrDecrypt path.
+type errCustodyAbort struct{ err error }
+
+func (e errCustodyAbort) Error() string { return e.err.Error() }
+
+// openEnvelope is the shared body of Decrypt and DecryptWith, after header
+// parsing and the suite/key check. decaps returns the 32-byte session secret;
+// an errCustodyAbort error is returned as-is, any other error takes the
+// uniform ErrDecrypt path.
+func openEnvelope(env []byte, h DecodedHeader, decaps func([]byte) ([]byte, error), expectedAD []byte) ([]byte, error) {
 	need := HeaderBytes + int(h.KEMCTLen) + int(h.ADLen) +
 		AEADNonceBytes + AEADTagBytes + CommitBytes
 	if len(env) < need {
@@ -778,7 +804,11 @@ func Decrypt(env []byte, priv *PrivateKey, expectedAD []byte) ([]byte, error) {
 
 	// Suite-aware KEM Decaps. ML-KEM half implicit-rejects on bad ct;
 	// hybrid combiner is verified downstream by the AEAD + commit checks.
-	ssSession, decapsErr := suiteDecaps(h.Suite, priv, kemCT)
+	ssSession, decapsErr := decaps(kemCT)
+	var custody errCustodyAbort
+	if errors.As(decapsErr, &custody) {
+		return nil, custody.err
+	}
 	ssOK := decapsErr == nil
 	if !ssOK {
 		ssSession = make([]byte, MLKem1024SSBytes)
@@ -825,6 +855,52 @@ func Decrypt(env []byte, priv *PrivateKey, expectedAD []byte) ([]byte, error) {
 	// Run synthetic schedule for flat timing.
 	_ = deriveSyntheticKeys(headerBytes)
 	return nil, ErrDecrypt
+}
+
+// DecryptWith decrypts with a decapsulation oracle instead of a private key
+// (TSEAL-00059, whitepaper §11). dk is any crypto.Decapsulator holding the
+// recipient's ML-KEM-1024 key — a KMS or HSM client, or
+// *mlkem.DecapsulationKey1024. Only dk.Decapsulate is called: it receives the
+// 1568-byte KEM ciphertext and must return the 32-byte shared secret (FIPS 203
+// Decaps with implicit rejection). The private key never enters this process.
+//
+// suite is the suite of the custodian's key: 0x01 or 0x02. Hybrid 0x06 (whose
+// X25519 half would also need custody) and an envelope whose header suite
+// differs from suite return ErrBadKey; an unallocated suite ErrUnknownSuite.
+//
+// Errors are exactly Decrypt's, plus ErrCustody (wrapping the custodian's
+// error) when Decapsulate fails or returns anything but 32 bytes. Structural
+// checks run first, so a malformed envelope never reaches the custodian;
+// authentication failures take the same uniform path as Decrypt.
+func DecryptWith(env []byte, dk crypto.Decapsulator, suite uint8, expectedAD []byte) ([]byte, error) {
+	if !suiteAllowed(suite) {
+		return nil, fmt.Errorf("%w: 0x%02x", ErrUnknownSuite, suite)
+	}
+	if isHybrid(suite) {
+		return nil, fmt.Errorf("%w: DecryptWith supports suites 0x01/0x02 only", ErrBadKey)
+	}
+	if dk == nil {
+		return nil, fmt.Errorf("%w: nil decapsulator", ErrBadKey)
+	}
+	h, err := PeekHeader(env)
+	if err != nil {
+		return nil, err
+	}
+	if h.Suite != suite {
+		return nil, fmt.Errorf("%w: decapsulator suite mismatch", ErrBadKey)
+	}
+	return openEnvelope(env, h, func(kemCT []byte) ([]byte, error) {
+		ct := make([]byte, len(kemCT))
+		copy(ct, kemCT)
+		ss, err := dk.Decapsulate(ct)
+		if err != nil {
+			return nil, errCustodyAbort{fmt.Errorf("%w: %w", ErrCustody, err)}
+		}
+		if len(ss) != MLKem1024SSBytes {
+			return nil, errCustodyAbort{fmt.Errorf("%w: shared secret is %d bytes, want %d", ErrCustody, len(ss), MLKem1024SSBytes)}
+		}
+		return ss, nil
+	}, expectedAD)
 }
 
 // ---------------------------------------------------------------------------

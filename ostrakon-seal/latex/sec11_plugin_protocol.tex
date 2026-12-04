@@ -1,50 +1,44 @@
-\section{Plugin Protocol}
+\section{Key Custody: the Decapsulator Contract}
 \label{sec:plugin-protocol}
+\label{sec:decapsulator}
 
-\subsection{Why a plugin protocol in v1}
+\pqcrypt{}'s core spec does \emph{not} define a key-on-disk format, and since TSEAL-00059 it does not define a plugin wire protocol either. Key custody is reduced to one contract, the \emph{decapsulator}: the only operation a recipient needs from wherever its private key lives is ML-KEM-1024 decapsulation. A KMS, an HSM, a secure enclave or an in-process key all meet it the same way.
 
-\pqcrypt{}'s core spec does \emph{not} define a key-on-disk format. Specifying one in v1 would require choosing a passphrase KDF (Argon2id parameters), a wrapping cipher, a versioning byte, and a textual armor format --- each a non-trivial decision that ages on a different clock than the wire format itself. The lesson from \texttt{age}'s ecosystem is that this work belongs to plugins (\texttt{age-plugin-yubikey}, \texttt{age-plugin-tpm}, \texttt{age-plugin-se}, \texttt{age-plugin-fido2}). \pqcrypt{} ships the plugin protocol so plugin authors can build immediately, plus a reference plugin (\texttt{ostrakon-seal-plugin-file}, \cref{sec:plugin-protocol:reference}) so the v1 spec is self-contained.
+\subsection{The contract}
 
-\subsection{Wire format}
+A decapsulator for suite \code{0x01} or \code{0x02} is a function
+\[
+  \textsf{decapsulate}\colon\ \code{KEM\_CT}\ (1568\ \text{bytes}) \ \longmapsto\ \code{ss}\ (32\ \text{bytes})
+\]
+that computes \code{ss = ML-KEM-1024.Decaps(dk, KEM\_CT)} under the recipient's decapsulation key exactly as FIPS~203 specifies \citep{fips203}, \emph{including implicit rejection}: a ciphertext of the right length always yields a 32-byte secret (pseudorandom when the ciphertext is invalid), never an error. That is the whole interface --- KEM ciphertext in, 32-byte secret out. The private key and its seed never leave the custodian.
 
-The plugin protocol uses stdin/stdout binary frames modeled on the C2SP \texttt{age-plugin} specification \citep{c2sp-age-plugin}. The \pqcrypt{} library invokes \texttt{ostrakon-seal-plugin-\textless{}name\textgreater} via \texttt{exec}, passes envelope-level data through framed messages, and receives wrapped/unwrapped key material in return.
-
-Frames are length-prefixed: 4-byte big-endian length, then the frame body. Frame types are identified by a leading single-byte tag. v1 frame types:
-
-\begin{itemize}
-\item \texttt{RECIPIENT\_STANZA} (\code{0x01}): declares the plugin's recipient identifier in URI form \texttt{tseal1\textless{}plugin-name\textgreater{}1\textless{}base64url-payload\textgreater}.
-\item \texttt{WRAP\_KEY} (\code{0x02}): library $\to$ plugin, requesting wrap of a per-envelope file-key.
-\item \texttt{UNWRAP\_KEY} (\code{0x03}): library $\to$ plugin, requesting unwrap of a previously-wrapped file-key.
-\item \texttt{OK} (\code{0x10}): plugin $\to$ library, success with body payload.
-\item \texttt{ERROR} (\code{0x11}): plugin $\to$ library, failure with optional explanatory string.
-\end{itemize}
-
-The full state machine, including handshake and pipelining rules, is defined in \texttt{ostrakon-seal/plugin/ostrakon-seal-plugin-protocol.md}.
-
-\subsection{Reference plugin: \texttt{ostrakon-seal-plugin-file}}
-\label{sec:plugin-protocol:reference}
-
-\texttt{ostrakon-seal-plugin-file} stores a passphrase-wrapped ML-KEM-1024 private key on disk. The current on-disk format is \texttt{tseal-key-v1.1} (PQCK-00018, v1.1); the older \texttt{tseal-key-v1} format remains readable for backwards compatibility. Construction:
+The library side, \textsf{decrypt-with-decapsulator}\code{(envelope, decapsulator, suite, expected\_AD)}, runs in this order:
 
 \begin{enumerate}
-\item Read the passphrase from the terminal (no echo) or from \code{\$OSTRAKON\_SEAL\_PASSPHRASE}.
-\item Derive a 32-byte symmetric key: \code{K\_wrap = Argon2id(passphrase, salt, m=64MiB, t=3, p=1, 32 bytes)} \citep{rfc9106}.
-\item Wrap the ML-KEM-1024 private key ($\sim$3168 B; or 3200 B for a hybrid keypair, \cref{sec:hybrid}) under AES-256-GCM: \code{wrapped = AES-256-GCM-Encrypt(K\_wrap, nonce, sk)} where \code{nonce} is 12 fresh CSPRNG bytes.
-\item Serialize: \texttt{tseal-key-v1.1\textbackslash{}n\textless{}base64url(salt $\|$ nonce $\|$ public\_key $\|$ wrapped $\|$ tag $\|$ kdf\_block)\textgreater\textbackslash{}n}.
+\item \textbf{Configuration.} \code{suite} names the suite of the custodian's key. An unallocated suite is \code{UNKNOWN\_SUITE}; hybrid \code{0x06} is \code{BAD\_KEY} (its X25519 half would also need custody; v1 does not specify a hybrid decapsulator).
+\item \textbf{Structural checks}, exactly as \cref{sec:wire-format,sec:failure-modes}: variant, suite, the suite-pinned \code{KEM\_CT\_LEN}, \code{AD\_LEN} and total length. A header suite different from \code{suite} is \code{BAD\_KEY}. None of these reach the custodian, so a malformed or mis-routed envelope costs no remote call.
+\item \textbf{One} \textsf{decapsulate} call on the 1568-byte \code{KEM\_CT}.
+\item The key schedule, nonce check, AD check, UtC commitment check and AEAD verify of \cref{sec:aead-commitment,sec:kdf-nonce,sec:ad-binding}, through the same uniform failure path as decryption with a local key: every authentication-class failure, including a decapsulator holding the wrong key, is \code{DECRYPT\_FAILED}.
 \end{enumerate}
 
-\textbf{The KDF block (TSEAL-00040).} The \texttt{tseal-key-v1.1} blob ends with an explicit, authenticated 13-byte KDF block: \code{kdf\_id(1) || p0(4) || p1(4) || p2(4)}, all big-endian. \code{kdf\_id 0x01} = Argon2id with \code{p0} = memory (KiB), \code{p1} = time cost, \code{p2} = parallelism; \code{kdf\_id 0x02} = PBKDF2-HMAC-SHA-512 with \code{p0} = iterations and \code{p1} = \code{p2} = 0. The AES-256-GCM key-wrap AAD for files carrying the block is \code{header || kdf\_block}, so on-disk tampering with the KDF id or parameters fails the wrap tag. Wrapping fails closed when Argon2id is unavailable: the plugin refuses to write a PBKDF2-wrapped keyfile unless the caller explicitly opts in (\code{--allow-pbkdf2}); no environment probe ever selects the KDF, and unwrap derives with exactly the KDF named in the file (an Argon2id-wrapped file hard-fails where Argon2id is unavailable, never silently retried under PBKDF2). Keyfiles predating the KDF block (\texttt{tseal-key-v1} and early \texttt{tseal-key-v1.1}, distinguished by header plus exact blob length) remain readable via a legacy derive path. This is plugin-protocol behavior, \emph{not} part of the core wire format (\cref{sec:wire-format}).
+\textbf{Custody failure is a separate error class, \code{CUSTODY\_FAILED}.} It is raised when the decapsulator signals failure (transport down, access denied, key disabled, the post-quantum channel check below failing) or returns anything other than 32 bytes. It is distinct from both \code{DECRYPT\_FAILED} and \code{BAD\_KEY}, and the custodian's own error is carried for diagnostics. Distinguishing it opens no oracle \emph{for a conforming custodian}: \code{KEM\_CT\_LEN} is pinned before the call, and FIPS~203 decapsulation of a correct-length ciphertext is total, so whether the custodian fails cannot depend on the secret key or on the ciphertext's validity. A custodian that rejects some well-formed ciphertexts (for example by re-encrypting and returning an error instead of the implicit-rejection secret) is non-conforming: it would turn \code{CUSTODY\_FAILED} into a plaintext-checking oracle. Callers may retry \code{CUSTODY\_FAILED}; they must never retry, or treat differently, \code{DECRYPT\_FAILED}.
 
-\textbf{Why v1.1 embeds the public key.} A v1.0 keyfile required passphrase unwrap before the plugin could answer a \texttt{pubkey} query, which the CLI binary (PQCK-00022, see below) exercises on every recipient lookup. v1.1 stores the unencrypted public key alongside the wrapped private key so plugins can answer \texttt{pubkey} without prompting for a passphrase. The public key was never secret; only the private-key wrap is.
+\textbf{API names} (Tier~1 ports): Python \code{decrypt\_with\_decapsulator(envelope, decapsulate, suite, *, expected\_ad)} with a callable \code{kem\_ct -> bytes} and \code{CustodyError}; Go \code{DecryptWith(env, crypto.Decapsulator, suite, expectedAD)} with \code{ErrCustody} (any \code{*mlkem.DecapsulationKey1024} qualifies); Rust \code{decrypt\_with(env, \&impl Decapsulator, suite, ad)} with \code{Error::CustodyFailed}. The conformance-only ports do not gain the interface. Each Tier~1 unit suite runs every frozen decrypt and decrypt-should-fail record (\cref{sec:conformance}) through a decapsulate-only key and requires the recorded result; hybrid records must be refused as \code{BAD\_KEY}.
 
-\textbf{Reference CLI.} A reference CLI binary ships in v1.2 (PQCK-00022): \code{python -m ostrakon\_seal.cli \{keygen,pubkey,encrypt,decrypt,info\}}. It invokes \texttt{ostrakon-seal-plugin-file} via subprocess for every key-custody operation; no private key material is ever read from \code{argv}.
+\subsection{The custody channel caps harvest resistance}
 
-The reference plugin is not part of the v1 normative wire format; only the plugin \emph{protocol} is. Other plugins (\texttt{ostrakon-seal-plugin-yubikey}, hypothetical) may wrap keys however they want.
+When the decapsulator is remote, the 32-byte shared secret crosses the channel between the custodian and the library. Whoever records that channel today and breaks its key exchange later recovers \code{ss}, hence \code{K\_session}, for every envelope opened over it. The harvest-now, decrypt-later resistance of an envelope opened through a remote custodian is therefore the \emph{weaker} of ML-KEM-1024 and that channel: a classical-only TLS session to a KMS undoes the post-quantum property of every envelope it carries. Back ends therefore MUST fail closed with \code{CUSTODY\_FAILED} unless the TLS session negotiated a post-quantum or hybrid key-exchange group (for example \code{X25519MLKEM768} or \code{SecP384r1MLKEM1024}). The custodian also sees each shared secret and can open the corresponding envelope; it sits inside the recipient's trust boundary.
 
-\subsection{What the protocol does \emph{not} cover}
+KMS and HSM back ends are not part of the library. \texttt{ostrakon-seal/docs/kms-decapsulator.md} gives a short Go example that enforces the post-quantum channel check before every call.
+
+\subsection{Withdrawn: the plugin frames}
+
+The v1.0 plugin protocol's \texttt{WRAP\_KEY} (\code{0x02}) and \texttt{UNWRAP\_KEY} (\code{0x03}) frames are withdrawn from this specification by TSEAL-00059 and replaced by the decapsulator contract. They moved a private key (or a ``file-key'') across a process boundary where one decapsulation suffices, and they never specified failure classes. The reference plugin \texttt{ostrakon-seal-plugin-file}, the \texttt{tseal-key-v1.1} keyfile and the reference CLI remain in the repository only as non-normative tooling, documented in \texttt{ostrakon-seal/plugin/ostrakon-seal-plugin-protocol.md}, until their scheduled removal; nothing in the wire format depends on them. Storage guidance for v1: keep the seed in a KMS, an HSM or a secret manager and expose only a decapsulator.
+
+\subsection{What the contract does \emph{not} cover}
 
 \begin{itemize}
-\item Key custody (HSM, secure enclave, TPM): a job for plugin authors.
+\item Hybrid suite \code{0x06}: no decapsulator form in v1.
 \item Key rotation: a higher-level concern; \pqcrypt{} envelopes are self-contained and do not encode rotation lineage.
-\item Plugin trust: \pqcrypt{} invokes whichever plugin binary the caller's PATH resolves; the caller is responsible for trusting that binary.
+\item Custodian trust, authentication of the custodian, and rate limiting: the deployment's job. Structural rejection before the call means at most one custodian call per well-formed envelope.
 \end{itemize}

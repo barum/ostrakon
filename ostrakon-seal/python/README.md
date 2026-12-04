@@ -61,6 +61,10 @@ Reference numbers under `../benchmarks/python.txt` (refreshed for the `cryptogra
 
 A `ostrakon_seal_fast.py` optimized variant is planned for v1.1 alongside the CPython extension; see the project CLAUDE.md.
 
+## Decapsulator interface (TSEAL-00059)
+
+`decrypt_with_decapsulator(envelope, decapsulate, suite, *, expected_ad)` opens a suite `0x01`/`0x02` envelope with any callable `kem_ct -> 32-byte shared secret` (a KMS or HSM client, or `cryptography`'s `MLKEM1024PrivateKey.decapsulate`). A failing custodian raises `CustodyError`, distinct from `DecryptionError` and `BadKey`. See [../docs/kms-decapsulator.md](../docs/kms-decapsulator.md).
+
 ## Authority
 
 Whitepaper at `../latex/OstrakonSeal_Whitepaper.pdf` is normative. This file follows the whitepaper. The other Tier 1 ports (Go, Rust) port byte-identical to this Python reference; the conformance-only ports (C, C++, TypeScript, Java, CPython ext) must keep passing the frozen vectors. The C header (`../c/ostrakon_seal.h`) defines only the C port's own ABI.

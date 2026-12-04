@@ -31,6 +31,8 @@ fn error_kind(e: &Error) -> &'static str {
         Error::BadKey(_) => "BAD_KEY",
         Error::DecryptFailed => "DECRYPT_FAILED",
         Error::Internal(_) => "<unmapped Internal>",
+        // decrypt_with only (TSEAL-00059); the runner never calls it.
+        Error::CustodyFailed(_) => "<unmapped CustodyFailed>",
     }
 }
 
