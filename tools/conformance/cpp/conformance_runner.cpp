@@ -60,6 +60,76 @@ static std::optional<std::string> get_str(const std::string& rec, const std::str
     return std::nullopt;
 }
 
+// Like get_str, but scans the JSON string honouring escapes and decodes
+// them, including \uXXXX (and surrogate pairs) to UTF-8, so text-form
+// invalid vectors carrying non-ASCII characters (THASH-00009) reach the
+// library as the real UTF-8 bytes. nullopt on missing or malformed input.
+static std::optional<std::string> get_str_json(const std::string& rec, const std::string& key) {
+    std::regex re("\"" + key + "\"\\s*:\\s*\"");
+    std::smatch m;
+    if (!std::regex_search(rec, m, re)) return std::nullopt;
+    size_t i = static_cast<size_t>(m.position(0) + m.length(0));
+    auto hex4 = [&](size_t at, unsigned& v) -> bool {
+        if (at + 4 > rec.size()) return false;
+        v = 0;
+        for (size_t k = 0; k < 4; ++k) {
+            char c = rec[at + k];
+            v <<= 4;
+            if (c >= '0' && c <= '9') v |= unsigned(c - '0');
+            else if (c >= 'a' && c <= 'f') v |= unsigned(c - 'a' + 10);
+            else if (c >= 'A' && c <= 'F') v |= unsigned(c - 'A' + 10);
+            else return false;
+        }
+        return true;
+    };
+    std::string out;
+    while (i < rec.size() && rec[i] != '"') {
+        if (rec[i] != '\\') { out.push_back(rec[i++]); continue; }
+        if (++i >= rec.size()) return std::nullopt;
+        unsigned cp = 0;
+        switch (rec[i]) {
+            case '"': cp = '"'; break;
+            case '\\': cp = '\\'; break;
+            case '/': cp = '/'; break;
+            case 'b': cp = '\b'; break;
+            case 'f': cp = '\f'; break;
+            case 'n': cp = '\n'; break;
+            case 'r': cp = '\r'; break;
+            case 't': cp = '\t'; break;
+            case 'u':
+                if (!hex4(i + 1, cp)) return std::nullopt;
+                i += 4;
+                if (cp >= 0xD800 && cp < 0xDC00 && i + 2 < rec.size() &&
+                    rec[i + 1] == '\\' && rec[i + 2] == 'u') {
+                    unsigned lo = 0;
+                    if (!hex4(i + 3, lo) || lo < 0xDC00 || lo > 0xDFFF) return std::nullopt;
+                    cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+                    i += 6;
+                }
+                break;
+            default: return std::nullopt;
+        }
+        ++i;
+        if (cp < 0x80) {
+            out.push_back(char(cp));
+        } else if (cp < 0x800) {
+            out.push_back(char(0xC0 | (cp >> 6)));
+            out.push_back(char(0x80 | (cp & 0x3F)));
+        } else if (cp < 0x10000) {
+            out.push_back(char(0xE0 | (cp >> 12)));
+            out.push_back(char(0x80 | ((cp >> 6) & 0x3F)));
+            out.push_back(char(0x80 | (cp & 0x3F)));
+        } else {
+            out.push_back(char(0xF0 | (cp >> 18)));
+            out.push_back(char(0x80 | ((cp >> 12) & 0x3F)));
+            out.push_back(char(0x80 | ((cp >> 6) & 0x3F)));
+            out.push_back(char(0x80 | (cp & 0x3F)));
+        }
+    }
+    if (i >= rec.size()) return std::nullopt;
+    return out;
+}
+
 static std::optional<int64_t> get_int(const std::string& rec, const std::string& key) {
     std::regex re("\"" + key + "\"\\s*:\\s*(-?\\d+)");
     std::smatch m;
@@ -326,12 +396,14 @@ static Result op_tessera_hash_validate_invalid(const std::string& rec) {
             }
             return {false, "expected error, got success"};
         } else if (kind == "b64") {
-            auto s = get_str(rec, "input_str").value_or("");
-            (void)tessera_hash::decode_b64url(s);
+            auto js = get_str_json(rec, "input_str");
+            if (!js) return {false, "no input_str"};
+            (void)tessera_hash::decode_b64url(*js);
             return {false, "expected error, got success"};
         } else if (kind == "crockford") {
-            auto s = get_str(rec, "input_str").value_or("");
-            (void)tessera_hash::decode_crockford(s);
+            auto js = get_str_json(rec, "input_str");
+            if (!js) return {false, "no input_str"};
+            (void)tessera_hash::decode_crockford(*js);
             return {false, "expected error, got success"};
         }
     } catch (const std::exception&) {

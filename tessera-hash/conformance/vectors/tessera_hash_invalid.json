@@ -166,5 +166,47 @@
     "input_kind": "crockford",
     "input_str": "065WZSB803ZG008JYPWT11VCSFJ65601V12GNRRKN3YR65V1YFQFDSEGRYR730TCW7ZCRKZPJ6N92TJSAXFTMN23GY898G6D41525P89VPJ5PFKX50T3T",
     "expected_error": "UnknownVariant"
+  },
+  {
+    "name": "crockford_nonascii_u0131_dotless_i_len117cp",
+    "op": "tessera_hash_validate_invalid",
+    "input_kind": "crockford",
+    "input_str": "065WZSB800\u0131G008JYPWT11VCSFJ65601V12GNRRKN3YR65V1YFQFDSEGRYR730TCW7ZCRKZPJ6N92TJSAXFTMN23GY898G6D41525P89VPJ5PFKX50T3T",
+    "expected_error": "InvalidEncoding"
+  },
+  {
+    "name": "crockford_nonascii_u017f_long_s_len117cp",
+    "op": "tessera_hash_validate_invalid",
+    "input_kind": "crockford",
+    "input_str": "065WZ\u017fB8001G008JYPWT11VCSFJ65601V12GNRRKN3YR65V1YFQFDSEGRYR730TCW7ZCRKZPJ6N92TJSAXFTMN23GY898G6D41525P89VPJ5PFKX50T3T",
+    "expected_error": "InvalidEncoding"
+  },
+  {
+    "name": "crockford_nonascii_u00df_sharp_s_len117cp",
+    "op": "tessera_hash_validate_invalid",
+    "input_kind": "crockford",
+    "input_str": "065WZ\u00dfB8001G008JYPWT11VC\u00dfFJ65601V12GNRRKN3YR65V1YFQFDSEGRYR730TCW7ZCRKZPJ6N92TJSAXFTMN23GY898G6D41525P89VPJ5PFKX50T3T",
+    "expected_error": "InvalidEncoding"
+  },
+  {
+    "name": "crockford_nonascii_u0131_dotless_i_len117b",
+    "op": "tessera_hash_validate_invalid",
+    "input_kind": "crockford",
+    "input_str": "065WZSB8001G008JYPWT\u0131VCSFJ65601V12GNRRKN3YR65V1YFQFDSEGRYR730TCW7ZCRKZPJ6N92TJSAXFTMN23GY898G6D41525P89VPJ5PFKX50T3T",
+    "expected_error": "InvalidEncoding"
+  },
+  {
+    "name": "crockford_nonascii_u017f_long_s_len117b",
+    "op": "tessera_hash_validate_invalid",
+    "input_kind": "crockford",
+    "input_str": "065WZ\u017f8001G008JYPWT11VCSFJ65601V12GNRRKN3YR65V1YFQFDSEGRYR730TCW7ZCRKZPJ6N92TJSAXFTMN23GY898G6D41525P89VPJ5PFKX50T3T",
+    "expected_error": "InvalidEncoding"
+  },
+  {
+    "name": "crockford_nonascii_u00df_sharp_s_len117b",
+    "op": "tessera_hash_validate_invalid",
+    "input_kind": "crockford",
+    "input_str": "065WZ\u00df8001G008JYPWT11VCSFJ65601V12GNRRKN3YR65V1YFQFDSEGRYR730TCW7ZCRKZPJ6N92TJSAXFTMN23GY898G6D41525P89VPJ5PFKX50T3T",
+    "expected_error": "InvalidEncoding"
   }
 ]

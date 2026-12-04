@@ -3,7 +3,7 @@ name: tessera-hash-impl
 description: This skill should be used when the user wants to "add a TesseraHash feature", "port TesseraHash across languages", "change the TesseraHash wire format", "add a new TesseraHash variant", "update TesseraHash encoders/decoders", "regenerate TesseraHash benchmarks", "fix a TesseraHash cross-language mismatch", "audit TesseraHash invariants", "modify SHAKE-256 handling in TesseraHash", or any request that touches the TesseraHash 73-byte layout, SHAKE-256 digest behavior, variant byte 0x03, Base64URL/Crockford encodings, or the polyglot reference implementations under tessera-hash/.
 version: 1.0.0
 created: 2026-05-20T00:00:00Z
-updated: 2026-06-10T00:00:00Z
+updated: 2026-12-04T00:00:00Z
 ---
 
 # tessera-hash-impl — Working on the TesseraHash reference implementations
@@ -25,7 +25,7 @@ Never resolve a cross-language disagreement by changing the spec to match the ou
 2. **Variant byte = `0x03`.** Allocated from TesseraID's reserved-future range. TesseraID decoders MUST reject `0x03`; TesseraHash decoders MUST reject every byte that isn't `0x03` (today). See umbrella [variant byte allocation](../../../CLAUDE.md#security-invariants-do-not-silently-break).
 3. **Hash primitive**: SHAKE-256 (Keccak-f[1600]) with a 64-byte digest length. Python uses `hashlib.shake_256`; Go uses `golang.org/x/crypto/sha3`; C, C++, Java use the vendored Keccak in [common/](../../../common/).
 4. **No re-vendoring** of Keccak/SHAKE-256 inside `tessera-hash/`. Every C/C++/Java impl includes from `common/`.
-5. **Canonical encodings**: Base64URL (98 chars, no padding) and Crockford Base32 (117 chars, case-insensitive, `I/L→1`, `O→0` confusables accepted). Encoded lengths are fixed per variant; conformance vectors pin them.
+5. **Canonical encodings**: Base64URL (98 chars, no padding) and Crockford Base32 (117 chars, ASCII only — reject non-ASCII before any case folding, since Python's `str.upper()` maps U+0131→`I`, U+017F→`S`, U+00DF→`SS` (THASH-00009) — case-insensitive, `I/L→1`, `O→0` confusables accepted). Encoded lengths are fixed per variant; conformance vectors pin them.
 6. **Identity semantics**: bytes 9..73 (the 64-byte digest tail) are the content identity. The 6-byte timestamp is *provenance metadata*, not a security claim — don't compare timestamps when deduping.
 
 A change that affects any of these is a **spec change**. See "Spec change workflow" below.

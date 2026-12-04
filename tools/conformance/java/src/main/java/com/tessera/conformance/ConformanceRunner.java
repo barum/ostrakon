@@ -109,6 +109,43 @@ public final class ConformanceRunner {
         return null;
     }
 
+    /** Like {@link #getStr}, but decodes JSON escapes (including \\uXXXX)
+     *  so text-form invalid vectors carrying non-ASCII characters
+     *  (THASH-00009) reach the library as the real characters. Returns null
+     *  on a missing key or a malformed escape. */
+    static String getStrJson(String rec, String key) {
+        String raw = getStr(rec, key);
+        if (raw == null) return null;
+        StringBuilder sb = new StringBuilder(raw.length());
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if (c != '\\') { sb.append(c); continue; }
+            if (++i >= raw.length()) return null;
+            char e = raw.charAt(i);
+            switch (e) {
+                case '"': sb.append('"'); break;
+                case '\\': sb.append('\\'); break;
+                case '/': sb.append('/'); break;
+                case 'b': sb.append('\b'); break;
+                case 'f': sb.append('\f'); break;
+                case 'n': sb.append('\n'); break;
+                case 'r': sb.append('\r'); break;
+                case 't': sb.append('\t'); break;
+                case 'u':
+                    if (i + 4 >= raw.length()) return null;
+                    try {
+                        sb.append((char) Integer.parseInt(raw.substring(i + 1, i + 5), 16));
+                    } catch (NumberFormatException ex) {
+                        return null;
+                    }
+                    i += 4;
+                    break;
+                default: return null;
+            }
+        }
+        return sb.toString();
+    }
+
     static Long getInt(String rec, String key) {
         int v = valueStart(rec, key);
         if (v < 0) return null;
@@ -364,11 +401,11 @@ public final class ConformanceRunner {
                 if (h.length() != 2 * TesseraHash.SIZE_BYTES) return new Result(true, "");
                 new TesseraHash(hexToBytes(h));
                 return new Result(false, "expected error, got success");
-            } else if ("b64".equals(kind)) {
-                TesseraHashCodec.decodeBase64Url(getStr(rec, "input_str"));
-                return new Result(false, "expected error, got success");
-            } else if ("crockford".equals(kind)) {
-                TesseraHashCodec.decodeCrockford(getStr(rec, "input_str"));
+            } else if ("b64".equals(kind) || "crockford".equals(kind)) {
+                String in = getStrJson(rec, "input_str");
+                if (in == null) return new Result(false, "no input_str");
+                if ("b64".equals(kind)) TesseraHashCodec.decodeBase64Url(in);
+                else TesseraHashCodec.decodeCrockford(in);
                 return new Result(false, "expected error, got success");
             }
         } catch (Exception ex) {

@@ -33,7 +33,8 @@ specification, rationale, and security analysis, see
 - **Base64URL** (canonical wire form): 98 chars, no padding. The final character
   carries 2 bits of value plus 4 stream-trailing zero pad bits (the low 4 bits of
   the final character); decode rejects non-zero pad bits as non-canonical.
-- **Crockford Base32** (human-typable): 117 chars, case-insensitive, folds
+- **Crockford Base32** (human-typable): 117 chars, ASCII only (non-ASCII input
+  such as U+0131 or U+00DF is rejected, never case-folded), case-insensitive, folds
   `I`/`L` → `1` and `O` → `0`. 117 × 5 = 585 bits for a 584-bit value, so the
   1 stream-trailing pad bit (the low bit of the final character) must be zero.
 
@@ -166,7 +167,7 @@ inside this project.
 - **73-byte** layout, big-endian, field offsets fixed by [`c/tessera_hash.h`](c/tessera_hash.h).
 - **Variant byte**: `0x03` only. Any other byte → decode error.
 - **Encoding lengths**: Base64URL exactly 98 chars (no padding, low 4 pad bits of
-  the final character zero); Crockford Base32 exactly 117 chars (case-insensitive,
+  the final character zero); Crockford Base32 exactly 117 chars (ASCII only, case-insensitive,
   confusable-folded, low pad bit of the final character zero).
 - **Tail purity**: the 64-byte tail is a pure function of content —
   `SHAKE-256(content, 64)` — and verification never consults the header.

@@ -20,7 +20,7 @@ These are checked by tests in every language. Breaking them in one implementatio
 
 - **Hash primitive**: SHAKE-256 (Keccak-f[1600]) with the digest length specified by the variant.
 - **Vendored Keccak**: every C/C++/Java implementation uses the shared Keccak code under [../common/](../common/) — do not re-vendor a second copy inside the project.
-- **Canonical encodings**: Base64URL (no padding) and Crockford Base32 (case-insensitive, `I/L→1`, `O→0` confusables accepted on decode). Encoded lengths are fixed per variant and must match conformance vectors exactly.
+- **Canonical encodings**: Base64URL (no padding) and Crockford Base32 (ASCII only — non-ASCII input is rejected *before* any case folding, THASH-00009; case-insensitive, `I/L→1`, `O→0` confusables accepted on decode). Encoded lengths are fixed per variant and must match conformance vectors exactly.
 - **Variant discipline**: any unknown variant byte is a decode error (the equivalent of `TESSERA_HASH_E_UNKNOWN_VARIANT`).
 
 If a change is meant to alter any of the above, it is a spec change: update [latex/](latex/) and rebuild the whitepaper, the [docs/](docs/) sources, AND every language implementation in lockstep.

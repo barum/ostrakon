@@ -110,7 +110,7 @@ This document is built from LaTeX sources under \texttt{tessera-hash/latex/} (\t
 \begin{itemize}
 \item \textbf{Hash primitive: SHAKE-256.} Keccak-f[1600] sponge with arbitrary output length, used here with fixed 64-byte (512-bit) output.
 \item \textbf{Vendored Keccak.} C/C++/Java implementations use the shared Keccak source under \texttt{common/}; no project re-vendors a second copy.
-\item \textbf{Canonical encodings.} Base64URL (98 chars, no padding) and Crockford Base32 (117 chars, case-insensitive on decode, \code{I/L $\to$ 1} and \code{O $\to$ 0} confusables accepted on decode). Encoded lengths are fixed per variant.
+\item \textbf{Canonical encodings.} Base64URL (98 chars, no padding) and Crockford Base32 (117 chars, ASCII only, case-insensitive on decode, \code{I/L $\to$ 1} and \code{O $\to$ 0} confusables accepted on decode). Encoded lengths are fixed per variant.
 \item \textbf{Variant discipline.} \code{0x03} only; any unknown variant byte is \code{TESSERA\_HASH\_E\_UNKNOWN\_VAR} --- enforced by the binary decoder and by both text decoders at decode time. Cross-project bytes (\code{0x01}, \code{0x02}, \code{0x04}) and reserved-future bytes are rejected.
 \item \textbf{Generator locking.} The generator is internally locked where the language has shared-memory threading; the \texttt{(last\_ts, counter)} read-modify-write is atomic. The C struct is caller-synchronized by documented contract (\texttt{tessera\_hash.h}: declare one per thread or wrap with a mutex); the C++ wrapper inherits that contract.
 \end{itemize}
