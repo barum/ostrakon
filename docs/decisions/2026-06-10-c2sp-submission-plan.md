@@ -7,11 +7,50 @@
 - **Status:** PLAN RECORDED — submission itself is gated (see §3). This memo is the extraction plan,
   scope decision, and prerequisite checklist so the actual C2SP PR is a mechanical step once the
   gates clear.
+- **Amended 2026-12-04 (TESS-00034, remediation task T0.6):** **TesseraSeal v1 is NOT submitted to
+  C2SP.** See §0. The rest of this memo is kept as the 2026-06-10 plan of record and is superseded
+  wherever it conflicts with §0.
 - **Context:** C2SP (the Community Cryptography Specification Project,
   [github.com/C2SP/C2SP](https://github.com/C2SP/C2SP)) is the maintainer-driven venue that hosts
   age's format spec, the CCTV test-vector collection, and Wycheproof. Landing the TesseraSeal spec
   there gives a versioned freeze a third party can cite ("not just my repo" legitimacy) with no
   standards-body consensus process. TP-148 (IETF Independent-Stream I-Ds) is sequenced *after* this.
+
+## 0. Amendment — 2026-12-04: v1 is not submitted
+
+**Decision.** The TesseraSeal envelope v1 (variant byte `0x04`, suites `0x01`/`0x02`/`0x06`) will **not**
+be submitted to C2SP, now or later. A C2SP submission is considered only for **TesseraSeal v2**, and only
+after v2's freeze gates in remediation task **V2.12** of
+[docs/remediation-plan-2026-12-04.md](../remediation-plan-2026-12-04.md) are met (external review of the
+composition argument; for the hybrid profile, draft-ietf-hpke-pq published as an RFC with its KEM
+identifier unchanged — owner decision D15). The v2 decision record itself (task V2.0, owner decision D10
+"build v2 now") lands separately in `tessera-seal/docs/decisions/`.
+
+**Why.**
+
+1. **v1 is frozen as a legacy format, not a candidate standard.** The owner decided on 2026-12-04 (D10) to
+   build TesseraSeal v2, which closes the v1 gaps the 2026-12-04 design review found (single recipient,
+   no streaming, no key identifiers or rotation, commitment below category 5, non-standard hybrid
+   combiner, no sender authentication). Standardising v1 at a neutral venue would invite adoption of the
+   format the project itself is replacing. v1 stays decodable — its vectors are frozen and append-only —
+   but it is not promoted.
+2. **The publication gate is not met.** The amended distribution-posture record
+   ([2026-06-10-distribution-posture.md](2026-06-10-distribution-posture.md), "Gating decision") makes
+   *any* outside submission wait for all audit highs closed, the IP record closed and one outside reviewer
+   or adopter. §3's "all technical prerequisites are met" was written before the 2026-12-04 audit, which
+   found open high-severity findings, so that sentence no longer holds.
+3. **The name collides inside C2SP itself.** `transparency-dev/tessera` is the implementation library
+   for the C2SP tlog-tiles specification
+   ([name-clearance §6](2026-06-10-name-clearance.md)). A `c2sp.org/tessera-seal` handle would be read as
+   related to it. The final name is owner decision D2 and must be settled before any submission.
+
+**What still applies from the original plan.** §1 (what C2SP requires) and §4's method (extract a
+self-contained Markdown spec, link frozen vectors, CCTV for negative vectors) are reusable for v2, with
+`tessera-seal/SPEC-v2.md` (task V2.1) as the source in place of the v1 LaTeX chapters. The shared
+variant-byte registry appendix (§2) remains a reasonable companion to a v2 submission.
+
+**Superseded.** §2's in-scope list (v1 envelope), §3's gate summary, §4's v1 extraction table and §5's
+next steps are superseded by this section. They are kept below unchanged as the 2026-06-10 record.
 
 ## 1. What a C2SP submission requires
 

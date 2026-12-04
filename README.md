@@ -18,6 +18,11 @@ tessera-seal, latex) are manual-dispatch workflows — see the
 Each project under this root is an independent spec with normative wire format, polyglot
 reference implementations, and (where applicable) its own whitepaper.
 
+> **Not related to** [transparency-dev/tessera](https://github.com/transparency-dev/tessera) (the Go
+> library for C2SP tile-based transparency logs), ConsenSys/Quorum Tessera (archived 2026), the Tessera
+> UI library for Rust, or Tessera Technologies (now Xperi). See the
+> [name-clearance record](docs/decisions/2026-06-10-name-clearance.md).
+
 ## Why tessera — coordination-free data identity at hyperscale
 
 Two forces are reshaping how large systems handle data, and they pull in the same direction.
