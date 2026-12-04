@@ -3,7 +3,7 @@ name: ostrakon-seal-impl
 description: This skill should be used when the user wants to "add an OstrakonSeal feature", "port OstrakonSeal across languages", "change the OstrakonSeal wire format", "add an OstrakonSeal suite", "modify ML-KEM-1024 binding", "port the hybrid suite 0x06 to a new language", "update OstrakonSeal encoders/decoders", "regenerate OstrakonSeal benchmarks", "fix an OstrakonSeal cross-language mismatch", "audit OstrakonSeal invariants", "add an AEAD construction to OstrakonSeal", "implement the plugin protocol", "extend the ostrakon-seal CLI", "review the side-channel disclaimer", or any request that touches the OstrakonSeal 16-byte header, variant byte 0x04, suite bytes (0x01 / 0x02 / 0x06), ML-KEM-1024 + AES-256-GCM + UtC commit construction, X25519 hybrid combiner, plugin protocol, .tseal-key-v1.1 keyfile format, or polyglot reference implementations under ostrakon-seal/.
 version: 1.3.0
 created: 2026-05-20T00:00:00Z
-updated: 2026-12-04T20:00:00Z
+updated: 2026-12-04T23:30:00Z
 ---
 
 # ostrakon-seal-impl — Working on the OstrakonSeal reference implementations
@@ -133,7 +133,7 @@ OSTRAKON_CONFORMANCE_SKIP="cpython java cpp typescript" bash tools/conformance/r
 
 ## What lives where
 
-- [ostrakon-seal/python/ostrakon_seal.py](../../../ostrakon-seal/python/ostrakon_seal.py) — Python reference (TSEAL-00003 + hybrid TSEAL-00021).
+- [ostrakon-seal/python/ostrakon_seal.py](../../../ostrakon-seal/python/ostrakon_seal.py) — Python reference (TSEAL-00003 + hybrid TSEAL-00021). ML-KEM-1024 from **`cryptography` >= 51** (TSEAL-00055): private keys are the 64-byte seed (96 for `0x06`), expanded keys are `BadKey`, and an import-time check fails closed without ML-KEM. `kyber-py`/`pycryptodome` are generator-only ([requirements-generator.txt](../../../ostrakon-seal/python/requirements-generator.txt)); the generator derandomises encapsulation by swapping the module-private `_mlkem_encaps` — never add a public seeding hook. CI installs the hash-pinned `requirements-lock.txt`.
 - `ostrakon-seal/python/ostrakon_seal_fast.py` — **planned v1.1 optimized variant, not yet written.** Until it lands, the CPython extension wraps the C reference directly (see below), not a `ostrakon_seal_fast.py` mirror.
 - [ostrakon-seal/python/cli.py](../../../ostrakon-seal/python/cli.py) — CLI binary (TSEAL-00022).
 - [ostrakon-seal/c/ostrakon_seal.{h,c}](../../../ostrakon-seal/c/) — C port ABI (conformance-only; the C++/CPython wrappers bind it; no authority over Tier 1 ports). Uses **OpenSSL 3.5+ `EVP_PKEY` ML-KEM (encapsulate/decapsulate)** for ML-KEM-1024 (TSEAL-00005). Bench at `bench_ostrakon_seal.c`.

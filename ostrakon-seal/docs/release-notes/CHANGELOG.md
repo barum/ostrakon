@@ -3,6 +3,7 @@
 Reverse-chronological. One entry per PR (or per logical change shipped together).
 
 - 2026-12-04 — [TSEAL-00056 — The seed is the only private-key interchange form in C, C++, CPython ext and TypeScript; new key_interchange.json (8 records) consumed by every seal runner (sec)](2026-12-04-tseal-00056-seed-only-key-interchange.md)
+- 2026-12-04 — [TSEAL-00055 — Python reference: ML-KEM-1024 from `cryptography` >= 51, seed-only private keys, import-time backend check, no public derandomisation hook; kyber-py/pycryptodome generator-only; hash-pinned lock in CI (sec)](2026-12-04-tseal-00055-python-mlkem-backend.md)
 - 2026-12-04 — [TSEAL-00051 — C/C++/CPython length handling: no size_t→int casts, 2^32 cap enforced before any work, 32-bit-safe TESSERA_SEAL_MAX_PLAINTEXT (sec)](2026-12-04-tseal-00051-c-length-handling.md)
 - 2026-12-04 — [TSEAL-00052 — Java runs on JDK 24–27 without flags (PKCS#8 seed/expanded/both, common/java SHAKE-256); generateKeypairFromSeed honours the seed (sec)](2026-12-04-tseal-00052-java-jdk27-and-seed.md)
 - 2026-12-04 — [TSEAL-00053 — Seal vector generator repaired: runs at HEAD, reproduces all 69 shipped records, new `--check` CI step (fix)](2026-12-04-tseal-00053-seal-generator-repro.md)

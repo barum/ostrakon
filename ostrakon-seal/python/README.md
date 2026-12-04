@@ -22,9 +22,10 @@ pip install -r requirements.txt
 
 Dependencies:
 
-- `cryptography ≥ 46` — AES-256-GCM and ChaCha20-Poly1305.
-- `kyber-py ≥ 1.2.0` — ML-KEM-1024 (renamed to `MLKem1024` at the binding boundary; no "Kyber" name leaks into ostrakon_seal's public surface). kyber-py is an **educational** implementation: per its own README it is not constant-time and must not be used for cryptographic applications. This package is the readable reference and KAT generator, not a production path for long-term keys.
-- `pycryptodome ≥ 3.20` — only required by the conformance-vector generator's deterministic DRBG mode. Production callers can omit it.
+- `cryptography ≥ 51` (`requirements.txt`) — ML-KEM-1024 (`MLKEM1024PrivateKey.from_seed_bytes` / `decapsulate`, `MLKEM1024PublicKey.encapsulate`), X25519, AES-256-GCM and ChaCha20-Poly1305 (TSEAL-00055). `ostrakon_seal` checks at import time that the backend provides FIPS 203 ML-KEM-1024 and refuses to import otherwise.
+- Private keys are the seed: 64 bytes (FIPS 203 `d ‖ z`) for suites `0x01`/`0x02`, 96 bytes (`seed ‖ X25519 scalar`) for `0x06`. `PrivateKey.to_bytes()` returns the seed; an expanded 3168/3200-byte key is rejected with `BadKey` (keys from earlier releases that exist only in expanded form must be re-issued).
+- Generator-only (`requirements-generator.txt`): `kyber-py ≥ 1.2.0` and `pycryptodome ≥ 4.7.0`, used by `../conformance/scripts/generate.py` to derandomise encapsulation (kyber-py's seeded AES-256-CTR DRBG) and to emit the expanded private-key form. kyber-py is an **educational** implementation — per its own README not constant-time and not for cryptographic use — and `ostrakon_seal` never imports it.
+- CI installs exact, hash-pinned versions from `requirements-lock.txt` (`pip install --require-hashes -r requirements-lock.txt`).
 
 ## Test
 
@@ -40,7 +41,7 @@ Pinned coverage classes: constants, round-trip per suite, envelope structure, va
 python3 bench.py
 ```
 
-Reference numbers under `../benchmarks/python.txt`. Note: kyber-py is pure-Python; the C/Go/Rust ports will be roughly 100× faster on the ML-KEM operations.
+Reference numbers under `../benchmarks/python.txt` (refreshed for the `cryptography` ML-KEM backend, TSEAL-00055).
 
 ## Files
 
@@ -49,7 +50,9 @@ Reference numbers under `../benchmarks/python.txt`. Note: kyber-py is pure-Pytho
 | `ostrakon_seal.py` | Readable canonical reference |
 | `test_ostrakon_seal.py` | pytest suite (run it for the current test count) |
 | `bench.py` | Micro-bench |
-| `requirements.txt` | Pinned dependency floor |
+| `requirements.txt` | Runtime dependency floor (`cryptography >= 51`) |
+| `requirements-generator.txt` | Vector-generator dependencies (runtime + kyber-py + pycryptodome) |
+| `requirements-lock.txt` | Exact, hash-pinned lock of both, installed by CI (TSEAL-00055) |
 | `pyproject.toml` | Packaging metadata + `ostrakon-seal` console entry point (TSEAL-00046) |
 | `ostrakon_seal_cli.py` | CLI implementation (installed module behind the `ostrakon-seal` command) |
 | `cli.py` | From-checkout CLI launcher (`python3 ostrakon-seal/python/cli.py ...`; not installed) |

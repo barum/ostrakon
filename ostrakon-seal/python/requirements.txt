@@ -1,16 +1,14 @@
-# OstrakonSeal v1 Python reference dependencies.
+# OstrakonSeal v1 Python reference — runtime dependencies (TSEAL-00055).
 #
 # Version floors, not a hardening claim. Raising or replacing a pin requires a
-# security-review note in the PR.
+# security-review note in the PR. CI installs the exact, hash-pinned versions
+# from requirements-lock.txt (pip install --require-hashes -r ...).
 #
-# kyber-py is an educational, pure-Python ML-KEM. Its own README says it is
-# NOT constant-time, not designed to resist side-channel attacks, and must not
-# be used for cryptographic applications; it has no audit this project can
-# cite. It is here for spec readability and KAT-vector generation. Do not
-# decapsulate long-term keys with the Python reference in production
-# (remediation plan T6.1 moves the runtime to `cryptography`).
+# ML-KEM-1024 (FIPS 203), X25519, AES-256-GCM and ChaCha20-Poly1305 all come
+# from `cryptography` (ML-KEM-1024 needs >= 51: MLKEM1024PrivateKey
+# .from_seed_bytes / decapsulate). ostrakon_seal checks at import time that the
+# backend provides ML-KEM-1024 and fails the import otherwise.
+#
+# kyber-py and pycryptodome are NOT runtime dependencies any more: they are
+# used only by the conformance-vector generator (requirements-generator.txt).
 cryptography>=51.0.1
-kyber-py>=1.2.0
-# Only required for the conformance-vector generator's deterministic mode
-# (kyber-py uses pycryptodome's AES-256-CTR-DRBG when set_drbg_seed is used).
-pycryptodome>=4.7.0

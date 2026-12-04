@@ -95,7 +95,7 @@ Rust seal ports is task T9.8.
 
 | Language | Tier | Platforms | Minimum toolchain | Seal runner | Hybrid `0x06` | Last line-by-line review |
 |----------|------|-----------|-------------------|-------------|---------------|--------------------------|
-| Python | **Tier 1** (reference) | Linux gate; macOS | CPython 3.11; `kyber-py` ≥ 1.2.0 (educational, not constant-time) + `cryptography` | yes | yes (harness) | none |
+| Python | **Tier 1** (reference) | Linux gate; macOS | CPython 3.11; `cryptography` ≥ 51 for ML-KEM-1024 and X25519 (TSEAL-00055; `kyber-py` is generator-only) | yes | yes (harness) | none |
 | Go | **Tier 1** | Linux gate; macOS | Go 1.27.4 (stdlib `crypto/mlkem`, `crypto/ecdh`) | yes | yes (harness) | none (T9.8) |
 | Rust | **Tier 1** | Linux gate; macOS | Rust 1.85 (edition 2024 floor); pinned RustCrypto crates | yes | yes (harness) | none (T9.8) |
 | C | Conformance-only (has a seal runner, so the harness checks it) | Linux gate; macOS | C11 compiler + OpenSSL 3.5 (ML-KEM and X25519 via `EVP_PKEY`) | yes | yes (harness) | none |
@@ -158,7 +158,8 @@ security-report-worthy, not just classic memory-safety or crypto breaks:
 - **HLC monotonicity break** — accepting peer HLC values beyond the 60 s drift bound, or
   clamping instead of erroring.
 - **Supply-chain issues** — vulnerable or unpinned versions of the pinned crypto dependencies
-  (kyber-py, RustCrypto `ml-kem`, OpenSSL, `@noble/post-quantum`, etc.).
+  (`cryptography`, RustCrypto `ml-kem`, OpenSSL, `@noble/post-quantum`, the generator-only
+  `kyber-py`, etc.).
 - **Post-quantum invariant breaks** — any classical-only public-key primitive outside an
   allow-listed hybrid path, any symmetric key shorter than 32 bytes, or any property in the
   [post-quantum statement](#post-quantum-statement-per-feature) below that the code does not
@@ -214,7 +215,7 @@ nothing to run on.
 | OstrakonID | Collision margin between independently generated IDs | None applies: IDs are not adversarially searched for collisions | about 2^128 IDs in one millisecond-and-counter slot before a 50% chance of one collision | As above | Same; a statistical margin, not a security level |
 | OstrakonHash (`0x03`) | Collision resistance of the 64-byte SHAKE-256 tail | Brassard–Høyer–Tapp collision search (about 2^171 queries, with matching quantum memory) | 256-bit classical (birthday bound equals the 512-bit capacity bound); at least category 4, the highest collision category | No structural attack on Keccak-f[1600] | FIPS 202; SHAKE-256 from stdlib or `common/`; [ostrakon-hash/CLAUDE.md](ostrakon-hash/CLAUDE.md) |
 | OstrakonHash | Preimage and second-preimage resistance of the tail | Grover search | 256-bit classical (capacity bound); category 5 | As above | As above. The 9-byte prefix (timestamp, variant, counter) is producer-local, unauthenticated and carries no security property: pin the 64-byte tail |
-| OstrakonSeal suites `0x01`, `0x02` | Confidentiality (IND-CCA2) of the payload | Shor does not apply to Module-LWE; best known quantum lattice attacks | ML-KEM-1024: category 5 | Module-LWE stays hard; the recipient private key is never exposed (no forward secrecy); implementation is correct (Python's `kyber-py` is not constant-time) | FIPS 203; frozen KATs in `ostrakon-seal/conformance/vectors/`; [forward-secrecy.md](ostrakon-seal/docs/forward-secrecy.md) |
+| OstrakonSeal suites `0x01`, `0x02` | Confidentiality (IND-CCA2) of the payload | Shor does not apply to Module-LWE; best known quantum lattice attacks | ML-KEM-1024: category 5 | Module-LWE stays hard; the recipient private key is never exposed (no forward secrecy); implementation is correct (the Python reference uses `cryptography`'s ML-KEM since TSEAL-00055; the generator-only `kyber-py` is not constant-time and never runs at runtime) | FIPS 203; frozen KATs in `ostrakon-seal/conformance/vectors/`; [forward-secrecy.md](ostrakon-seal/docs/forward-secrecy.md) |
 | OstrakonSeal hybrid suite `0x06` | Confidentiality if either component holds | Shor breaks X25519, so post-quantum security rests on ML-KEM-1024 alone; X25519 only covers a classical break of ML-KEM | Category 5 (from ML-KEM-1024) | As for `0x01`; the SHAKE-256 combiner is not a standardised one and omits the recipient X25519 key (remediation T9.9) | `hybrid_*.json` vectors; [xwing-divergence.md](ostrakon-seal/docs/xwing-divergence.md) |
 | OstrakonSeal, all suites | AEAD confidentiality and integrity (AES-256-GCM or ChaCha20-Poly1305, 256-bit keys from HKDF-SHA3-256) | Grover key search; tag forgery is online | Category 5 for key recovery; forgery bounded by the 128-bit tag, online only | Fresh `K_session` per envelope; deterministic nonce never reused under one key | Invariant 8; frozen `decrypt.json` |
 | OstrakonSeal, all suites | Key commitment (32-byte HMAC-SHA3-256 UtC tag) | Collision search on a 256-bit output | 128-bit classical collision resistance: **category 2**, below the KEM's category 5 (remediation TPQ.6; v2 uses a 64-byte MAC) | HMAC-SHA3-256 behaves as a collision-resistant function of its key | `commitment.json`; invariant 8 |

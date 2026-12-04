@@ -42,7 +42,9 @@ implement hybrid suite `0x06`; Java rejects it and its hybrid port is not planne
 ([docs/NOT-DOING.md](../docs/NOT-DOING.md)). C++ and the CPython extension wrap the C library. Only
 Python, C, Go and Rust have an OstrakonSeal conformance runner. Per-port platforms, minimum toolchains,
 pinned ML-KEM sources and review status are in the single
-[support table](../SECURITY.md#support-table).
+[support table](../SECURITY.md#support-table). The Python reference takes ML-KEM-1024 from
+`cryptography` >= 51 (TSEAL-00055; kyber-py is a generator-only dependency), and its private keys are
+the 64-byte seed (96 bytes for `0x06`).
 
 Conformance totals (PASS/SKIP per language and vector file) are pinned in [tools/conformance/expected.json](../tools/conformance/expected.json) and enforced by the harness (TESS-00035). Languages that are not hybrid-capable do not run the `hybrid_*.json` files — see [tools/conformance/run.sh:hybrid_supported()](../tools/conformance/run.sh).
 

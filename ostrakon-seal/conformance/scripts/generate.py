@@ -36,8 +36,12 @@ Modes:
   --check    regenerate in memory, compare every shipped record byte for byte,
              exit 1 on any difference (TSEAL-00053; run by conformance.yml)
 
-Determinism: ML-KEM-1024 randomness comes from kyber-py's seeded DRBG
-(re-seeded per generator function), the clock is frozen at KAT_TS_MS, and
+Requirements: ../../python/requirements-generator.txt (the reference's
+runtime `cryptography` plus the generator-only kyber-py and pycryptodome).
+
+Determinism: ML-KEM-1024 encapsulation randomness comes from kyber-py's
+seeded DRBG (re-seeded per generator function; installed into the reference
+by _reset_kat_drbg, the only derandomisation path, TSEAL-00055), the clock is frozen at KAT_TS_MS, and
 every encrypt() passes an explicit sender_counter so no record depends on
 the module-level SenderContext state left by earlier calls. The X25519
 ephemeral of the hybrid suite is the one input the reference cannot draw
@@ -63,6 +67,11 @@ PROJECT_ROOT = HERE.parent.parent.parent  # ostrakon-seal/
 sys.path.insert(0, str(PROJECT_ROOT / "python"))
 
 import ostrakon_seal  # noqa: E402
+
+# Generator-only dependency (requirements-generator.txt). kyber-py supplies
+# the seeded ML-KEM-1024 encapsulation and the expanded-key form; the
+# reference module itself never imports it (TSEAL-00055).
+from kyber_py.ml_kem import ML_KEM_1024 as _KAT_MLKEM  # noqa: E402,N811  (vendor name)
 
 
 VECTORS_DIR = PROJECT_ROOT / "conformance" / "vectors"
@@ -101,11 +110,49 @@ def _hybrid_seed(index: int) -> bytes:
     return pq_seed + bytes(x_scalar)
 
 
+def _kat_mlkem_encaps(ek: bytes):
+    """Seeded ML-KEM-1024 Encaps (kyber-py DRBG). Returns (ss, ct) in the
+    same order as the reference's `_mlkem_encaps`."""
+    return _KAT_MLKEM.encaps(bytes(ek))
+
+
 def _reset_kat_drbg() -> None:
-    """Re-seed the ML-KEM DRBG with the KAT seed. Call before each vector
-    generation function so the function's output is independent of prior
-    calls' randomness consumption."""
-    ostrakon_seal.MLKem1024.set_drbg_seed(_KAT_DRBG_SEED)
+    """Re-seed the ML-KEM DRBG with the KAT seed and route the reference's
+    ML-KEM encapsulation through it. Call before each vector generation
+    function so the function's output is independent of prior calls'
+    randomness consumption.
+
+    TSEAL-00055: the reference module draws ML-KEM randomness from the OS via
+    `cryptography` and exposes no seeding hook. Derandomisation lives here
+    only: this script replaces the module-private `_mlkem_encaps` with a
+    kyber-py encapsulation driven by kyber-py's AES-256-CTR DRBG. Decryption
+    and key derivation in the generator run on the reference's `cryptography`
+    backend, so every record is also checked against the runtime backend."""
+    _KAT_MLKEM.set_drbg_seed(_KAT_DRBG_SEED)
+    ostrakon_seal._mlkem_encaps = _kat_mlkem_encaps
+
+
+def _expanded_sk_hex(priv) -> str:
+    """Expanded private-key form for the `private_key_hex` field.
+
+    The reference now holds only the seed (TSEAL-00055), but the shipped
+    records also carry the FIPS 203 expanded decapsulation key (3168 B, or
+    3168 + 32-byte X25519 scalar = 3200 B for 0x06) for ports that load it.
+    It is derived here from the seed with kyber-py `key_derive`."""
+    seed = priv.to_bytes()
+    _, dk = _KAT_MLKEM.key_derive(seed[: ostrakon_seal.KEYPAIR_SEED_BYTES])
+    if priv.suite == ostrakon_seal.SUITE_HYBRID_X25519_MLKEM1024_AESGCM:
+        from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+        from cryptography.hazmat.primitives.serialization import (
+            Encoding, NoEncryption, PrivateFormat,
+        )
+        dk += X25519PrivateKey.from_private_bytes(
+            seed[ostrakon_seal.KEYPAIR_SEED_BYTES:]
+        ).private_bytes(
+            encoding=Encoding.Raw, format=PrivateFormat.Raw,
+            encryption_algorithm=NoEncryption(),
+        )
+    return _hex(dk)
 
 
 def _freeze_kat_clock() -> None:
@@ -161,13 +208,13 @@ def _hybrid_encrypt_pinned(pt, pub, priv, *, associated_data, sender_counter, ep
 
     suite = ostrakon_seal.SUITE_HYBRID_X25519_MLKEM1024_AESGCM
     eph_pk = bytes.fromhex(eph_pk_hex)
-    x_sk = priv.to_bytes()[ostrakon_seal.MLKEM1024_SK_BYTES:]
+    x_sk = priv.to_bytes()[ostrakon_seal.KEYPAIR_SEED_BYTES:]  # X25519 scalar
     ml_kem_pk = pub.to_bytes()[: ostrakon_seal.MLKEM1024_PK_BYTES]
     real_encaps = ostrakon_seal._encaps
 
     def pinned_encaps(enc_suite, recipient_pub):
         assert enc_suite == suite and recipient_pub.to_bytes() == pub.to_bytes()
-        ss_mlkem, ml_kem_ct = ostrakon_seal.MLKem1024.encaps(ml_kem_pk)
+        ss_mlkem, ml_kem_ct = _kat_mlkem_encaps(ml_kem_pk)
         x_ss = X25519PrivateKey.from_private_bytes(x_sk).exchange(
             X25519PublicKey.from_public_bytes(eph_pk)
         )
@@ -291,7 +338,7 @@ def make_decrypt_vectors():
                 "op": "decrypt",
                 "suite": suite,
                 "private_key_seed_hex": _hex(seed),
-                "private_key_hex": _hex(priv.to_bytes()),
+                "private_key_hex": _expanded_sk_hex(priv),
                 "envelope_hex": _hex(env),
                 "expected_ad_hex": _hex(ad),
                 "expected_plaintext_hex": _hex(pt),
@@ -445,7 +492,7 @@ def make_invalid_vectors():
     # time; pinned explicitly since TSEAL-00053.
     env = ostrakon_seal.encrypt(b"tamper", pub, associated_data=b"ad1", sender_counter=7)
     priv_seed_hex = _hex(seed)
-    priv_hex = _hex(priv.to_bytes())
+    priv_hex = _expanded_sk_hex(priv)
     # Positions whose flip MUST cause DecryptionError (not structural error):
     flip_targets = {
         "flip_kem_ct_byte500": ostrakon_seal.HEADER_BYTES + 500,
@@ -495,7 +542,7 @@ def make_invalid_vectors():
             # Key tagged 0x01; the envelope header is 0x02 -> BAD_KEY.
             "suite": ostrakon_seal.SUITE_MLKEM1024_AESGCM,
             "private_key_seed_hex": _hex(bk_seed),
-            "private_key_hex": _hex(bk_priv.to_bytes()),
+            "private_key_hex": _expanded_sk_hex(bk_priv),
             "envelope_hex": _hex(bk_env),
             "expected_ad_hex": "",
             "error_kind": "BAD_KEY",
@@ -547,7 +594,7 @@ def make_invalid_vectors():
                 "name": name,
                 "op": "decrypt_should_fail",
                 "private_key_seed_hex": _hex(seed),
-                "private_key_hex": _hex(priv.to_bytes()),
+                "private_key_hex": _expanded_sk_hex(priv),
                 "envelope_hex": _hex(env),
                 "expected_ad_hex": _hex(ad),
                 "error_kind": "INVALID_LEN",
@@ -596,7 +643,7 @@ def make_invalid_vectors():
             "name": "wrong_kem_ct_len_valid_header",
             "op": "decrypt_should_fail",
             "private_key_seed_hex": _hex(wk_seed),
-            "private_key_hex": _hex(wk_priv.to_bytes()),
+            "private_key_hex": _expanded_sk_hex(wk_priv),
             "envelope_hex": _hex(wk_env),
             "expected_ad_hex": "",
             "error_kind": "INVALID_LEN",
@@ -685,7 +732,7 @@ def make_kyberslash_regression_vectors():
                 "op": "decrypt_should_fail",
                 "suite": ostrakon_seal.SUITE_MLKEM1024_AESGCM,
                 "private_key_seed_hex": _hex(seed),
-                "private_key_hex": _hex(priv.to_bytes()),
+                "private_key_hex": _expanded_sk_hex(priv),
                 "envelope_hex": _hex(bytes(tampered)),
                 "expected_ad_hex": "",
                 "error_kind": "DECRYPT_FAILED",
@@ -709,7 +756,7 @@ def make_ad_binding_vectors():
     seed = _kp_seed(300)
     priv, pub = ostrakon_seal.generate_keypair_from_seed(seed)
     priv_seed_hex = _hex(seed)
-    priv_hex = _hex(priv.to_bytes())
+    priv_hex = _expanded_sk_hex(priv)
     # Simulate a 41-byte OstrakonID.
     ostrakon_id_a = bytes(range(41))
     ostrakon_id_b = bytes(range(1, 42))  # differs in every byte
@@ -859,7 +906,7 @@ def make_hybrid_decrypt_vectors():
             "op": "decrypt",
             "suite": suite,
             "private_key_seed_hex": _hex(seed),
-            "private_key_hex": _hex(priv.to_bytes()),
+            "private_key_hex": _expanded_sk_hex(priv),
             "public_key_hex": _hex(pub.to_bytes()),
             "envelope_hex": _hex(env),
             "expected_ad_hex": _hex(ad),
@@ -876,7 +923,7 @@ def make_hybrid_ad_binding_vectors():
     seed = _hybrid_seed(100)
     priv, pub = ostrakon_seal.generate_keypair_from_seed(seed, suite=suite)
     seed_hex = _hex(seed)
-    priv_hex = _hex(priv.to_bytes())
+    priv_hex = _expanded_sk_hex(priv)
     ostrakon_id_a = bytes(range(41))
     ostrakon_id_b = bytes(range(1, 42))
     # Counters 14/15 and the ephemerals are pinned (TSEAL-00053), as in
@@ -1023,7 +1070,7 @@ def make_key_interchange_vectors():
     })
 
     # Expanded-only private keys: refused by the default import entry.
-    _, dk_aes = ostrakon_seal.MLKem1024.key_derive(s_aes)
+    _, dk_aes = _KAT_MLKEM.key_derive(s_aes)
     assert len(dk_aes) == ostrakon_seal.MLKEM1024_SK_BYTES
     records.append({
         "name": "expanded_only_private_key_rejected",
@@ -1032,7 +1079,7 @@ def make_key_interchange_vectors():
         "private_key_hex": _hex(dk_aes),
         "error_kind": "BAD_KEY",
     })
-    _, dk_hyb = ostrakon_seal.MLKem1024.key_derive(s_hyb[:ostrakon_seal.KEYPAIR_SEED_BYTES])
+    _, dk_hyb = _KAT_MLKEM.key_derive(s_hyb[:ostrakon_seal.KEYPAIR_SEED_BYTES])
     hyb_expanded = dk_hyb + s_hyb[ostrakon_seal.KEYPAIR_SEED_BYTES:]
     assert len(hyb_expanded) == 3200
     records.append({

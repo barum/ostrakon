@@ -58,9 +58,8 @@ whenever a record carries it; `private_key_hex` (expanded) is legacy material.
   `expected_public_key_hex`: documents the seed-only PKCS#8 encoding (no port ships a PKCS#8
   API). The C runner also decodes it with OpenSSL as an independent check.
 
-The Python reference's seed-only import lands in TSEAL-00055; until then the Python runner
-reports the two `private_key_import_should_fail` records as allow-listed SKIPs (the reference
-refuses them, but with the generic error class rather than `BadKey`).
+Since TSEAL-00055 the Python reference's import is seed-only too, so the Python runner passes
+both `private_key_import_should_fail` records (`BadKey`) like every other seal runner.
 
 ## Running
 

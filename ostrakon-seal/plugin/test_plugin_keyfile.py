@@ -42,7 +42,7 @@ SK_LEN = plugin.ostrakon_seal.MLKEM1024_SK_BYTES   # 3168
 PK_LEN = plugin.ostrakon_seal.MLKEM1024_PK_BYTES   # 1568
 
 # Key contents are opaque to the wrap layer; random bytes keep the tests
-# independent of kyber-py keygen time.
+# independent of ML-KEM keygen time.
 SK = secrets.token_bytes(SK_LEN)
 PK = secrets.token_bytes(PK_LEN)
 PASS = b"correct horse battery staple"

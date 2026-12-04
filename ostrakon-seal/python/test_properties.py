@@ -12,8 +12,8 @@ Covers:
      DecryptionError.
 
 Plaintext / AD sizes are capped (2 KiB / 128 B) and example counts kept low:
-ML-KEM-1024 runs in pure Python here (kyber-py), so each example costs
-real CPU. The KAT vectors pin exact wire bytes; these properties pin the
+they were sized when ML-KEM-1024 ran in pure Python (kyber-py; the
+backend is `cryptography` since TSEAL-00055). The KAT vectors pin exact wire bytes; these properties pin the
 *behavioral* contract over a randomized domain.
 
 Keypairs are generated once per suite at module scope — the properties
@@ -49,7 +49,7 @@ import ostrakon_seal
 settings.register_profile(
     "ci",
     derandomize=True,
-    max_examples=25,  # ML-KEM-1024 in pure Python: ~4 ops per example
+    max_examples=25,  # sized for the former pure-Python ML-KEM; ~4 ops per example
     deadline=None,
     suppress_health_check=[HealthCheck.too_slow],
 )

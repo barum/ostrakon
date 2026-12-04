@@ -20,15 +20,16 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
           cache: pip
-          cache-dependency-path: ostrakon-seal/python/requirements.txt
+          cache-dependency-path: ostrakon-seal/python/requirements-lock.txt
       # tools/conformance/python/python_runner.py imports ostrakon_seal, which
-      # needs kyber-py + cryptography (TP-010, yml half). Test-only deps
+      # needs cryptography >= 51 (TP-010 yml half; ML-KEM backend TSEAL-00055).
+      # Installed from the hash-pinned lock. Test-only deps
       # (pytest, pytest-cov, hypothesis) come from requirements-dev.txt
       # (TP-095/TP-102) — they never touch the runtime requirement files.
       - name: Install OstrakonSeal Python deps + test-only deps
         run: |
           python3 -m pip install --upgrade pip setuptools
-          pip install -r ostrakon-seal/python/requirements.txt
+          pip install --require-hashes -r ostrakon-seal/python/requirements-lock.txt
           pip install -r ostrakon-id/python/requirements-dev.txt \
                       -r ostrakon-hash/python/requirements-dev.txt \
                       -r ostrakon-seal/python/requirements-dev.txt
