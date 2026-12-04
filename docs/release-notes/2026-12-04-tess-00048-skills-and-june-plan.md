@@ -13,7 +13,8 @@ Remediation plan tasks: T3.13, T3.14 · Closes findings: `docs-governance-7`, `d
   (OstrakonID) and the **low 1 bit of the final character** (OstrakonHash). An agent following the skill
   could have "fixed" a decoder to test the first character's high bits, which carry timestamp data. The
   same wrong wording is fixed in `SECURITY.md` and `ostrakon-id/CLAUDE.md`; the skill's `rg` pattern for
-  finding the guard now matches the real code (`PADDING_BITS`, "padding bits").
+  finding the guard now matches the real code in every OstrakonID and OstrakonHash port (`PADDING_BITS`,
+  "padding bits", and "overflow bits", which is how the Rust OstrakonID guard is worded).
 - **Hybrid suite `0x06` per port.** `ostrakon-seal-impl` and `ostrakon-security` said only Python, Rust
   and Go have hybrid and listed C, C++, TypeScript and CPython as remaining. They now say: harness
   contract Python/Rust/Go/C; library-level C++/TypeScript/CPython (in-suite KAT tests, no seal runner);

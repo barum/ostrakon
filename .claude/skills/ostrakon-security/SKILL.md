@@ -166,7 +166,10 @@ rg -n 'cgo'                   ostrakon-id     ostrakon-hash    ostrakon-seal
 bash tools/scripts/check-pq-invariant.sh && bash tools/scripts/check-pq-invariant.sh --self-test
 
 # Confirm the Crockford final-character pad-bit guard exists per language (OstrakonID/OstrakonHash only; OstrakonSeal is binary)
-rg -n -i 'padding.?bits|pad bits|PADDING_BITS'  ostrakon-id ostrakon-hash
+# Expect a hit in every port's decoder: OstrakonID python/c/cpp/go/rust/typescript/java/cpython,
+# OstrakonHash python/c/cpp/go/rust/typescript/java. The Rust OstrakonID guard says "overflow bits"
+# (ostrakon-id/rust/src/lib.rs, `Crockford overflow bits set`), not "padding".
+rg -n -i 'padding.?bits|pad bits|PADDING_BITS|overflow bits'  ostrakon-id ostrakon-hash
 
 # Confirm HLC drift constant and error path
 rg -n 'HLC_MAX_DRIFT_MS|HLCDriftError'    ostrakon-id
