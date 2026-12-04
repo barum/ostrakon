@@ -5,8 +5,12 @@ keyed permutation of a per-asset allocation index, so codes are unique per asset
 reveal nothing about order or session counts, and invert back to the index without a search.
 """
 from dataclasses import dataclass
+from fractions import Fraction
+from math import comb
 
-from keccak import kmac256, shake256, left_encode, encode_string
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+
+from kmac import kmac256, shake256, left_encode, encode_string
 
 VARIANT = 0x05
 RECORD_LEN = 16
@@ -71,16 +75,103 @@ def asset_tag(asset_id: bytes) -> bytes:
     return shake256(b"TesseraMark v1 asset tag" + encode_string(asset_id), 6)  # frozen wire label (pre-rename name kept on purpose)
 
 
-class Mark:
-    """Per-(asset, profile) codec. Holds subkeys derived from the asset key."""
+class Ff1:
+    """FF1 format-preserving encryption, NIST SP 800-38G section 5.1 (Algorithms 7 and 8), AES-256.
 
-    def __init__(self, asset_key: bytes, profile: Profile):
+    Used only by the optional FIPS PRP mode (SPEC 4.1.1). The block cipher is AES-256 from the
+    pinned ``cryptography`` package; everything else follows the SP 800-38G pseudocode step by step
+    with Python integers, so any radix in [2, 2^16] and any length with radix^len >= 100 works.
+    """
+
+    def __init__(self, key: bytes, radix: int):
+        if len(key) != 32:
+            raise ValueError("FF1 key must be 32 bytes (AES-256)")
+        if not 2 <= radix <= 1 << 16:
+            raise ValueError("FF1 radix must be in [2, 2^16]")
+        self._aes = Cipher(algorithms.AES(key), modes.ECB()).encryptor()
+        self.radix = radix
+
+    def _ciph(self, block: bytes) -> bytes:
+        return self._aes.update(block)
+
+    def _prf(self, data: bytes) -> bytes:
+        y = bytes(16)
+        for off in range(0, len(data), 16):
+            y = self._ciph(bytes(a ^ b for a, b in zip(y, data[off:off + 16])))
+        return y
+
+    def _num(self, digits) -> int:
+        v = 0
+        for d in digits:
+            v = v * self.radix + d
+        return v
+
+    def _str(self, x: int, m: int):
+        out = [0] * m
+        for i in range(m - 1, -1, -1):
+            x, out[i] = divmod(x, self.radix)
+        return out
+
+    def _setup(self, n: int, t: int):
+        if n < 2 or self.radix ** n < 100:
+            raise ValueError("FF1 requires len >= 2 and radix^len >= 100")
+        u, v = n // 2, n - n // 2
+        b = ((self.radix ** v - 1).bit_length() + 7) // 8
+        d = 4 * ((b + 3) // 4) + 4
+        p = (bytes([1, 2, 1]) + self.radix.to_bytes(3, "big") + bytes([10, u % 256])
+             + n.to_bytes(4, "big") + t.to_bytes(4, "big"))
+        return u, v, b, d, p
+
+    def _y(self, p: bytes, tweak: bytes, i: int, x, b: int, d: int) -> int:
+        q = tweak + bytes((-len(tweak) - b - 1) % 16) + bytes([i]) + self._num(x).to_bytes(b, "big")
+        r = self._prf(p + q)
+        s = r
+        j = 1
+        while len(s) < d:
+            s += self._ciph((int.from_bytes(r, "big") ^ j).to_bytes(16, "big"))
+            j += 1
+        return int.from_bytes(s[:d], "big")
+
+    def encrypt(self, tweak: bytes, x):
+        u, v, b, d, p = self._setup(len(x), len(tweak))
+        a, bb = list(x[:u]), list(x[u:])
+        for i in range(10):
+            m = u if i % 2 == 0 else v
+            c = (self._num(a) + self._y(p, tweak, i, bb, b, d)) % self.radix ** m
+            a, bb = bb, self._str(c, m)
+        return a + bb
+
+    def decrypt(self, tweak: bytes, x):
+        u, v, b, d, p = self._setup(len(x), len(tweak))
+        a, bb = list(x[:u]), list(x[u:])
+        for i in reversed(range(10)):
+            m = u if i % 2 == 0 else v
+            c = (self._num(bb) - self._y(p, tweak, i, a, b, d)) % self.radix ** m
+            bb, a = a, self._str(c, m)
+        return a + bb
+
+
+PRP_MODES = ("kmac", "ff1")
+
+
+class Mark:
+    """Per-(asset, profile) codec. Holds subkeys derived from the asset key.
+
+    ``mode`` selects the PRP (SPEC 4.1): ``"kmac"`` (default, 12-round KMAC256 Feistel) or
+    ``"ff1"`` (FIPS mode, SP 800-38G FF1 on AES-256, radix 2, tweak = profile id byte).
+    """
+
+    def __init__(self, asset_key: bytes, profile: Profile, mode: str = "kmac"):
         if len(asset_key) < MIN_KEY_LEN:
             raise MarkError("SHORT_KEY", "asset key must be >= 32 bytes")
         if profile.code_bits % 2:
             raise MarkError("BAD_PROFILE", "code_bits must be even")
+        if mode not in PRP_MODES:
+            raise ValueError(f"mode must be one of {PRP_MODES}")
         self.p = profile
+        self.mode = mode
         pb = bytes([profile.pid])
+        self._ff1 = Ff1(_sub(asset_key, b"ff1" + pb), 2) if mode == "ff1" else None
         self._k_prp = _sub(asset_key, b"prp" + pb)
         self._k_chk = _sub(asset_key, b"check" + pb)
         self._k_wht = _sub(asset_key, b"whiten" + pb)
@@ -93,10 +184,23 @@ class Mark:
         out = kmac256(self._k_prp, left_encode(r) + half.to_bytes(nbytes, "big"), nbytes, b"prp")
         return int.from_bytes(out, "big") & ((1 << h) - 1)
 
+    def _to_bits(self, v: int):
+        n = self.p.code_bits
+        return [(v >> (n - 1 - i)) & 1 for i in range(n)]
+
+    @staticmethod
+    def _from_bits(bits) -> int:
+        v = 0
+        for b in bits:
+            v = (v << 1) | b
+        return v
+
     def encode_index(self, index: int) -> int:
         n, h = self.p.code_bits, self.p.code_bits // 2
         if not 0 <= index < (1 << n):
             raise MarkError("INDEX_RANGE", f"index must be in [0, 2^{n})")
+        if self._ff1 is not None:
+            return self._from_bits(self._ff1.encrypt(bytes([self.p.pid]), self._to_bits(index)))
         left, right = index >> h, index & ((1 << h) - 1)
         for r in range(FEISTEL_ROUNDS):
             left, right = right, left ^ self._round(r, right)
@@ -106,6 +210,8 @@ class Mark:
         n, h = self.p.code_bits, self.p.code_bits // 2
         if not 0 <= code < (1 << n):
             raise MarkError("CODE_RANGE", f"code must be in [0, 2^{n})")
+        if self._ff1 is not None:
+            return self._from_bits(self._ff1.decrypt(bytes([self.p.pid]), self._to_bits(code)))
         left, right = code >> h, code & ((1 << h) - 1)
         for r in reversed(range(FEISTEL_ROUNDS)):
             left, right = right ^ self._round(r, left), left
@@ -185,6 +291,30 @@ class Mark:
         obs = list(observed)
         return sorted(((sum(1 for s, b in obs if self.segment_bit(c, s) == b), c) for c in codes),
                       reverse=True)
+
+
+# ---- accusation arithmetic ----
+def false_match_probability(candidates: int, observations: int, agreements: int) -> float:
+    """Union-bound false-match probability for maximum-likelihood scoring (SPEC 5.2).
+
+    ``min(1, candidates * P[Bin(observations, 1/2) >= agreements])``, computed exactly with
+    integers and rounded once to the nearest float. Same signature and order as the Rust
+    ``false_match_probability`` and the TypeScript ``falseMatchProbability``.
+
+    WARNING: SPEC 5.2 is invalid in v0 (``mark-design-0``): it treats repeated cycles of the same
+    word as independent observations. The value is NOT evidence; spec v0.2 (T4.3) replaces it with
+    the bound over independent segments.
+    """
+    for name, v in (("candidates", candidates), ("observations", observations),
+                    ("agreements", agreements)):
+        if not isinstance(v, int) or isinstance(v, bool) or v < 0:
+            raise ValueError(f"{name} must be a non-negative integer")
+    if agreements > observations:
+        raise ValueError("agreements must not exceed observations")
+    if agreements == 0:
+        return 1.0
+    tail = sum(comb(observations, k) for k in range(agreements, observations + 1))
+    return float(min(Fraction(1), Fraction(candidates * tail, 1 << observations)))
 
 
 # ---- 16-byte record: ASSET_TAG(6) || VARIANT(1) || PROFILE(1) || CODE(8) ----

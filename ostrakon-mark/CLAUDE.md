@@ -40,11 +40,10 @@ and is brought under the process by Phase 4 of the
 
 1. [SPEC.md](SPEC.md). It is the normative text until the whitepaper exists. `latex/` and
    `OstrakonMark_Whitepaper.pdf` are T4.9, not written yet.
-2. [python/ostrakon_mark.py](python/ostrakon_mark.py), the reference. **Known gap (T4.6):** it has no
-   FF1 mode and no `false_match_probability`, and it imports the re-vendored
-   [python/keccak.py](python/keccak.py) instead of `hashlib`. `ff1.json` is generated from Rust
-   ([rust/examples/gen_ff1_vectors.rs](rust/examples/gen_ff1_vectors.rs)). Until T4.6 lands, Rust is
-   the only source for those two features. Do not treat this as a precedent.
+2. [python/ostrakon_mark.py](python/ostrakon_mark.py), the complete reference (TMARK-00005, T4.6):
+   both PRP modes (KMAC Feistel and FF1), `false_match_probability` (exact integer arithmetic), the
+   record and text forms. Every vector file is generated from it by
+   [python/gen_vectors.py](python/gen_vectors.py); no other port generates vectors.
 3. [rust/](rust/) (Tier 1), then [typescript/](typescript/) (conformance-only).
 
 There is no C header. Never resolve a cross-language disagreement by changing the spec to match an
@@ -91,7 +90,7 @@ outlier.
 
 | Port | KMAC256 / cSHAKE / SHAKE | FF1 AES-256 | Other |
 |------|--------------------------|-------------|-------|
-| Python | re-vendored [python/keccak.py](python/keccak.py) today; moves to stdlib `hashlib` SHAKE/cSHAKE in T4.6 | not implemented (T4.6) | none |
+| Python | SHAKE256 from stdlib `hashlib`; cSHAKE256/KMAC256 from the minimal sponge in [python/kmac.py](python/kmac.py), because neither `hashlib` nor `cryptography` exposes cSHAKE (deviation recorded in TMARK-00005; the permutation is checked against `hashlib.shake_256` at import) | `cryptography` >= 51 AES-256 (already pinned by OstrakonSeal) | none |
 | Rust | RustCrypto `sha3` 0.10 (cSHAKE256; later releases removed cSHAKE), feature `zeroize` | RustCrypto `aes` 0.9, feature `zeroize` | `zeroize` 1 |
 | TypeScript | own Keccak in [typescript/keccak.ts](typescript/keccak.ts) (no third-party dependency) | `node:crypto` `aes-256-ecb` | none at runtime |
 | Go (T4.10) | stdlib cSHAKE256 | stdlib `crypto/aes` | no new dependency |
@@ -110,10 +109,10 @@ From the repo root (Python via the project venv; see the umbrella CLAUDE.md for 
 
 Vector generation (pre-1.0, so regeneration may rewrite until T4.7 freezes them):
 
-- `cd ostrakon-mark/python && python3 -B gen_vectors.py` writes `context.json`, `allocate.json` and
-  `invalid.json`.
-- `cargo run -p ostrakon-mark --example gen_ff1_vectors` prints `ff1.json` (Rust-generated until
-  T4.6).
+- `cd ostrakon-mark/python && python3 -B gen_vectors.py` writes every vector file: `context.json`,
+  `allocate.json`, `invalid.json`, `ff1.json` and `false_match.json`. `test_ostrakon_mark.py` fails
+  if a committed file differs from the generator. The Rust FF1 generator example was removed in
+  TMARK-00005.
 - `python3 ostrakon-mark/python/analysis.py` prints the SPEC §9 profile table. Its `P_fa` and
   timing figures are under review in T4.3.
 
@@ -124,7 +123,7 @@ Until then, run all three suites above for any change here.
 ## Files to keep aligned
 
 - [SPEC.md](SPEC.md), [RATIONALE.md](RATIONALE.md), [README.md](README.md)
-- [python/ostrakon_mark.py](python/ostrakon_mark.py), [python/gen_vectors.py](python/gen_vectors.py), [python/analysis.py](python/analysis.py)
+- [python/ostrakon_mark.py](python/ostrakon_mark.py), [python/kmac.py](python/kmac.py), [python/gen_vectors.py](python/gen_vectors.py), [python/analysis.py](python/analysis.py)
 - [rust/src/](rust/src/) (`mark.rs`, `kmac.rs`, `ff1.rs`, `record.rs`, `profile.rs`, `error.rs`), [rust/tests/vectors.rs](rust/tests/vectors.rs), [rust/tests/hardening.rs](rust/tests/hardening.rs)
 - [typescript/ostrakon_mark.ts](typescript/ostrakon_mark.ts), [typescript/ff1.ts](typescript/ff1.ts), [typescript/keccak.ts](typescript/keccak.ts)
 - [conformance/vectors/](conformance/vectors/)
