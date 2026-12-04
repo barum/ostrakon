@@ -1,10 +1,17 @@
 # Strategic backlog — deferred Wave 9 items (recorded 2026-06-10)
 
-The 2026-06-10 remediation closed every correctness, truthfulness, packaging, and governance item
-(see [remediation-plan-2026-06-10.md](remediation-plan-2026-06-10.md)). The strategic/market items
-below were deliberately **deferred, not dropped**. Each entry records current readiness, the first
-concrete step, and the blocking dependency, so any future session can pick one up cold. Ticket IDs
-refer to the remediation plan; per-item detail lives there.
+> **Superseded (2026-12-04, TESS-00048).** Open work is tracked in
+> [remediation-plan-2026-12-04.md](remediation-plan-2026-12-04.md); its task T5.3 (TESS-00046) moved the
+> deferred items to [NOT-DOING.md](NOT-DOING.md) with reopen conditions, and V2.0 closes TP-125, TP-126, TP-127 and TP-130 in favour of
+> OstrakonSeal v2. Kept as the record of what was deferred in June.
+
+The 2026-06-10 remediation did **not** close every correctness, truthfulness, packaging and governance
+item, as this header once said. After the 2026-12-04 reconciliation, 99 of the 150 items in
+[remediation-plan-2026-06-10.md](remediation-plan-2026-06-10.md) are closed; 19 items marked DONE were
+reopened because their acceptance criteria are unmet, 7 are PARTIAL, 2 are BLOCKED-EXTERNAL and 3 are
+DECISION-RECORDED (see the status table at the top of that file). The strategic/market items below were
+deliberately **deferred, not dropped**. Each entry records readiness, the first concrete step, and the
+blocking dependency. Ticket IDs refer to the 2026-06-10 plan; per-item detail lives there.
 
 ## Status as of 2026-12-04 (TESS-00046)
 
@@ -20,39 +27,39 @@ entries below. The entries themselves are kept as the historical record.
 | TP-125, TP-128, TP-130, TP-131, TP-132, TP-134, TP-135, TP-136, TP-138, TP-139, TP-140, TP-144, TP-148 | **Not doing**, each with a reopen condition. See NOT-DOING.md. |
 | TP-141, TP-142, TP-143, TP-149 | **Still on this backlog.** |
 
-## TP-121 — Hybrid suite 0x06: C port (TSEAL-00030)
+Hybrid ticket numbers (matching `CLAUDE.md`): C TSEAL-00030, C++ TSEAL-00031, TypeScript TSEAL-00032,
+Java TSEAL-00033, CPython ext TSEAL-00034. Earlier revisions of this file swapped the Java and TypeScript
+numbers.
 
-- **Readiness:** UNBLOCKED. CI builds OpenSSL 3.5+ (TESS-00006), which already exposes X25519 via
-  `EVP_PKEY` — zero new dependencies. Python/Rust/Go hybrid KATs are frozen and consumable today.
+## TP-121 — Hybrid suite 0x06: C port (TSEAL-00030) — LANDED 2026-06-13
+
+C hybrid shipped in TSEAL-00030 with separate `ostrakon_seal_pub_hybrid_t`/`ostrakon_seal_priv_hybrid_t`
+structs and dedicated entry points (v1.0/v1.1 ABI preserved); `hybrid_supported()` lists `c`, and the
+harness checks it byte-identically against the frozen `hybrid_*.json` vectors.
+
+## TP-122 — Hybrid suite 0x06: Java port (TSEAL-00033) — not doing
+
+- **Readiness:** SunJCE already ships both halves (XDH/JEP 339 for X25519, ML-KEM/JEP 452) — no new
+  dependencies. Java is the only port that still rejects suite `0x06` as `UNKNOWN_SUITE`.
 - **First step:** follow the porting playbook in
   [.claude/skills/ostrakon-seal-impl/SKILL.md](../.claude/skills/ostrakon-seal-impl/SKILL.md)
-  ("How to port hybrid suite 0x06 to a new language"): separate `ostrakon_seal_pub_hybrid_t`/
-  `ostrakon_seal_priv_hybrid_t` structs + dedicated entry points, preserving the v1.0/v1.1 ABI.
-- **Blocked by:** nothing technical; maintainer prioritization only. EU-regulator order says C first.
+  ("How to port hybrid suite 0x06 to a new language"); add the X25519 half to the key classes and
+  consume `hybrid_*.json` byte-identically in the unit suite. Flipping `hybrid_supported()` also needs
+  a Java seal conformance runner, which does not exist.
+- **Blocked by:** Java is conformance-only (owner decision D4); the port is listed in
+  [NOT-DOING.md](NOT-DOING.md) with its reopen condition.
 
-## TP-122 — Hybrid suite 0x06: Java port (TSEAL-00032)
+## TP-123 — Hybrid suite 0x06: TypeScript port (TSEAL-00032) — PARTIAL
 
-- **Readiness:** ready once TP-121 sets the C-family shape; SunJCE already ships both halves
-  (XDH/JEP 339 for X25519, ML-KEM/JEP 452) — no new dependencies.
-- **First step:** same playbook; add the X25519 half to the key classes, flip `hybrid_supported()`
-  java entry, consume `hybrid_*.json` byte-identically.
-- **Blocked by:** TP-121 (sequencing choice, not a hard dependency).
+Library-level hybrid shipped 2026-06-13 (TSEAL-00032), with `@noble/curves` re-added at an exact pin; the
+TypeScript unit suite consumes `hybrid_*.json` byte-identically. Still open: a TypeScript seal conformance
+runner, without which `hybrid_supported()` cannot list `typescript`.
 
-## TP-123 — Hybrid suite 0x06: TypeScript port (TSEAL-00031)
+## TP-124 — Hybrid suite 0x06: C++ + CPython ext ports (TSEAL-00031, TSEAL-00034) — PARTIAL
 
-- **Readiness:** ready; `@noble/curves` was removed as an unused dep (TP-105) and must return
-  exactly pinned when this lands.
-- **First step:** re-add `@noble/curves` (exact pin, supply-chain note in PR), implement per
-  playbook, flip `hybrid_supported()` ts entry, KATs byte-identical.
-- **Blocked by:** TP-122 (recommended order); supply-chain review for the re-added pin.
-
-## TP-124 — Hybrid suite 0x06: C++ + CPython ext ports
-
-- **Readiness:** both wrap the C reference, so they are mechanical once TP-121 lands. Completes the
-  8/8 hybrid matrix and retires the "really 4+4" honesty gap in `hybrid_supported()`.
-- **First step:** after TP-121, surface the hybrid structs/entry points in C++ and the ext, flip
-  both `hybrid_supported()` entries, run the full-8 harness.
-- **Blocked by:** TP-121 (hard dependency — they compile against `c/ostrakon_seal.c`).
+Library-level hybrid shipped 2026-06-13 in C++ (TSEAL-00031) and the CPython ext (TSEAL-00034), both
+wrapping the C reference and both proven by in-suite KAT tests. Still open: seal conformance runners for
+both, so the full-8 run can show hybrid in every language; Java (TP-122) also still lacks hybrid.
 
 ## TP-125 — ASCII armor for envelopes
 

@@ -1,5 +1,29 @@
 # Tessera Remediation & Market Plan — 2026-06-10
 
+> **Superseded by [remediation-plan-2026-12-04.md](remediation-plan-2026-12-04.md)** (reconciled 2026-12-04,
+> TESS-00048, task T3.14). This file is kept as the historical record; do not start new work from it. Open
+> work is tracked in the 2026-12-04 plan, which names the task that carries each item reopened below.
+>
+> **Reconciliation.** The 2026-12-04 audit checked every item marked DONE against its own acceptance
+> criteria. Items whose criteria are unmet at `main` are now `REOPENED`, with the audit finding that shows it
+> and the 2026-12-04 task that carries them. Items the audit found unmet but that later commits fixed are
+> `REOPENED and RE-CLOSED`, naming the fixing ticket. Status counts after reconciliation (150 items):
+>
+> | Status | Count | Items |
+> |--------|------:|-------|
+> | DONE (no audit finding shows the acceptance criteria unmet) | 91 | — |
+> | REOPENED and RE-CLOSED | 7 | TP-016, TP-020, TP-021, TP-036, TP-050, TP-064, TP-083 |
+> | LANDED (was deferred) | 1 | TP-121 |
+> | REOPENED (acceptance unmet) | 19 | TP-008, TP-013, TP-019, TP-023, TP-027, TP-031, TP-043, TP-047, TP-058, TP-074, TP-076, TP-077, TP-086, TP-089, TP-097, TP-104, TP-116, TP-133, TP-150 |
+> | PARTIAL | 7 | TP-093, TP-094, TP-103, TP-118, TP-119, TP-123, TP-124 |
+> | DECISION-RECORDED | 3 | TP-085, TP-110, TP-115 |
+> | BLOCKED-EXTERNAL | 2 | TP-142, TP-143 |
+> | DEFERRED-TO-BACKLOG | 19 | TP-069, TP-122, TP-125–TP-128, TP-130–TP-132, TP-134–TP-136, TP-138–TP-141, TP-144, TP-148, TP-149 |
+> | SUPERSEDED | 1 | TP-006 (renamed to Ostrakon, decision D2) |
+>
+> Closed: 99 of 150. Before reconciliation the file showed 116 DONE. The project was renamed to Ostrakon on
+> 2026-12-04 (TESS-00039); paths and names below are left as written in June.
+
 Item-by-item implementation plan derived from the 2026-06-10 deep audit (60-agent workflow: 13 dimension audits,
 5 market sweeps, adversarial verification of all 42 critical/high findings — zero refuted — plus completeness critic).
 Each item is formatted for hand-off to the **epic-developer** skill.
@@ -10,7 +34,9 @@ Each item is formatted for hand-off to the **epic-developer** skill.
   P2 = quality bar (packaging, testing, hygiene); P3 = strategic / market.
 - **ORDER:** recommended execution sequence. Items in the same wave with no mutual deps are parallelizable.
 - **TYPE:** repo commit types (`feat|fix|docs|refactor|chore|sec`).
-- **STATUS:** `NOT-STARTED` or `DECISION-REQUIRED` (maintainer must choose direction before work starts).
+- **STATUS:** `NOT-STARTED` or `DECISION-REQUIRED` (maintainer must choose direction before work starts) when
+  written; later `DONE`, `PARTIAL`, `DECISION-RECORDED`, `BLOCKED-EXTERNAL`, `DEFERRED-TO-BACKLOG`, and since the
+  2026-12-04 reconciliation `REOPENED`, `REOPENED and RE-CLOSED`, `LANDED` and `SUPERSEDED` (see the table above).
 
 **Global Definition of Done (applies to every code item, per CLAUDE.md):** `bash tools/conformance/run.sh` stays
 green (alpha 4 + full 8 where applicable); KAT vectors regenerated from the Python reference and committed verbatim
@@ -73,7 +99,7 @@ update `docs/release-notes/CHANGELOG.md`. Acceptance: index lists all entries re
 release-notes discipline rule satisfied.
 
 #### TP-006 · P0 · 6 · chore · tessera-name-clearance-decision
-Deps: — · Status: DECIDED (2026-06-13) — Option A SELECTED (keep Tessera; publish only tessera-id/-hash/-seal; Java groupId io.github.barum). See docs/decisions/2026-06-10-name-clearance.md §5. Registry-name reservations still pending (need maintainer credentials)
+Deps: — · Status: SUPERSEDED (2026-12-04) — owner decision D2 renamed the family to Ostrakon (TESS-00037, TESS-00039; docs/decisions/2026-12-04-rename-to-ostrakon.md). A trademark search is still outstanding (2026-12-04 plan T10.7). Original 2026-06-13 decision: Option A (keep Tessera; publish only tessera-id/-hash/-seal; Java groupId io.github.barum), docs/decisions/2026-06-10-name-clearance.md §5
 Hand-off: TESS ticket. "Tessera" collides in the exact crypto/security category — ConsenSys Tessera is an
 established enterprise crypto/privacy product, and bare `tessera` names are already taken on npm, PyPI, and
 crates.io. No clearance was recorded in the rename (c97338d). Before ANY registry publish or public launch:
@@ -98,7 +124,7 @@ compiling the C seal reference (conformance.yml, tessera-seal.yml, c.yml). Accep
 258/0.
 
 #### TP-008 · P0 · 8 · sec · regenerate-npm-lockfiles-public-registry
-Deps: — · Status: DONE (2026-06-10)
+Deps: — · Status: REOPENED (2026-12-04, TESS-00048) — was DONE (2026-06-10). Unmet: the lockfile guard `tools/scripts/check-lockfile-registry.sh` exists but no workflow or hook runs it (findings `ci-release-supply-3`, `harness-seal-scripts-8`, `docs-governance-4`). Lockfiles were resynced by TESS-00038. Carried by 2026-12-04 plan T1.3.
 Hand-off: TESS ticket. All four committed `package-lock.json` files (tessera-id/typescript, tessera-hash/typescript,
 tessera-seal/typescript, tools/conformance/typescript) resolve every dependency through a private corporate
 Artifactory (`https://jfrogrepo24.jfrog.io/artifactory/api/npm/npm-virtual/...`) — public runners and consumers get
@@ -139,7 +165,7 @@ tessera-hash/latex, tessera-seal/latex}, upload all four PDFs as artifacts. Acce
 all four papers.
 
 #### TP-013 · P0 · 13 · sec · restore-pr-gate-and-branch-protection
-Deps: TP-007, TP-008, TP-009, TP-010, TP-011, TP-012 · Status: DONE (2026-06-10)
+Deps: TP-007, TP-008, TP-009, TP-010, TP-011, TP-012 · Status: REOPENED (2026-12-04, TESS-00048) — was DONE (2026-06-10). The PR gate existed but could not pass from 2026-06-17 to 2026-10-23 while commits landed on `main` (finding `ci-release-supply-2`). Admin bypass closed by TESS-00033 (`enforce_admins=true`); a gate that can fail is 2026-12-04 plan T1.3.
 Hand-off: TESS ticket. TESS-00004 made all 11 workflows `workflow_dispatch`-only AND main has no branch protection
 (`gh api .../branches/main/protection` → 404): a wire-format or crypto regression can land on main with zero
 automated verification, while CLAUDE.md still calls conformance.yml "the branch-protection gate". Recommended
@@ -164,7 +190,7 @@ optionally add Dependabot/Renovate for action bumps. Acceptance: zero mutable th
 permissions everywhere.
 
 #### TP-016 · P1 · 16 · fix · python-floor-matrix-alignment
-Deps: — · Status: DONE (2026-06-10)
+Deps: — · Status: REOPENED and RE-CLOSED (2026-12-04, TESS-00048) — at audit time the documented 3.9 floor was untested (finding `docs-governance-4`); since TESS-00031 the floor is 3.11 (`requires-python >=3.11`) and `python.yml` tests 3.11–3.15, so documented floor == tested floor.
 Hand-off: TESS ticket. CLAUDE.md declares Python 3.9+ but no workflow tests 3.9 and matrices are inconsistent
 (python.yml/cpython.yml: 3.10-3.12; tessera-seal.yml: 3.11-3.13). Either add 3.9 (id/hash only — seal deps may need
 newer) or amend CLAUDE.md to the floor actually tested, and align matrices. Acceptance: documented floor == tested
@@ -185,7 +211,7 @@ the public API can't even resolve — they permanently display the failing 2026-
 manual + link to the latest run. Acceptance: no badge can show a stale/false state.
 
 #### TP-019 · P1 · 19 · docs · claude-md-ci-truthfulness-rewrite
-Deps: TP-013 · Status: DONE (2026-06-10)
+Deps: TP-013 · Status: REOPENED (2026-12-04, TESS-00048) — was DONE (2026-06-10). CLAUDE.md's CI reference still makes claims the workflows do not back (e.g. `check-lockfile-registry.sh` "guards" lockfiles but nothing runs it) (findings `ci-release-supply-13`, `ci-release-supply-3`). Carried by 2026-12-04 plan T1.8.
 Hand-off: TESS ticket. Root CLAUDE.md's CI quick reference is materially untruthful: calls conformance.yml "the
 branch-protection gate" (manual-only since 9f70919), claims latex.yml builds three papers (builds one, broken),
 presents local-run numbers as CI results, and conformance.yml:46's step name still says "v1.2". Rewrite the CI
@@ -194,7 +220,7 @@ name. Also fix the same claims in `.claude/skills/tessera-conformance/SKILL.md:1
 timestamp. Acceptance: every CI claim in CLAUDE.md/skills verifiable against workflow files.
 
 #### TP-020 · P1 · 20 · fix · harness-exit-code-and-count-enforcement
-Deps: — · Status: DONE (2026-06-10)
+Deps: — · Status: REOPENED and RE-CLOSED (2026-12-04, TESS-00048) — the harness masked a failed Go build and had no pinned totals, so a zero-test run could be green (findings `harness-core-2`, `harness-core-3`). Fixed by TESS-00035 (`tools/conformance/expected.json`, build failure exits 2).
 Hand-off: TESS ticket. `tools/conformance/run.sh:161-174` counts PASS/FAIL by grepping runner stdout, never checks
 exit status, never cross-checks pass+fail against the vector record count — a segfaulted, missing, or zero-test
 runner contributes 0/0 and the harness still prints ALL LANGUAGES GREEN with exit 0. Capture the per-vector-file
@@ -203,7 +229,7 @@ record count derived from the JSON. Acceptance: killing any runner mid-suite tur
 undercount detected.
 
 #### TP-021 · P1 · 21 · fix · harness-skip-visibility
-Deps: TP-020 · Status: DONE (2026-06-10)
+Deps: TP-020 · Status: REOPENED and RE-CLOSED (2026-12-04, TESS-00048) — SKIPs had no cap or allow-list (finding `harness-core-3`). Fixed by TESS-00035 (`skip_ids` allow-list in `tools/conformance/expected.json`).
 Hand-off: TESS ticket. Two silent-pass problems: (a) the CPython runner fake-passes hlc_overflow vectors
 (`tools/conformance/cpython/conformance_runner.py:202-204` returns True "skipped — covered by C reference") so
 cpython reports 207 PASS instead of 204 PASS / 3 SKIP; (b) 5 "doc" pseudo-records across vector files are silently
@@ -219,7 +245,7 @@ error_kind enum and assert per record — at minimum BAD_KEY vs auth-class for `
 deliberately mis-classifying an error in any reference flips the harness red.
 
 #### TP-023 · P1 · 23 · docs · vector-freeze-append-only-policy
-Deps: — · Status: DONE (2026-06-10)
+Deps: — · Status: REOPENED (2026-12-04, TESS-00048) — was DONE (2026-06-10). `check-vector-freeze.sh` misses deleted, renamed and dict-shaped vector files, defaults to HEAD (vacuous once committed) and no workflow runs it (findings `harness-seal-scripts-5`, `vector-regeneration-3`). Carried by 2026-12-04 plan T1.4.
 Hand-off: TESS ticket. Vectors are the cross-language compatibility contract, but the documented workflow
 ("regenerate from Python and commit") would let behavioral drift rewrite history green. Declare shipped vectors
 frozen (regeneration may only append records or add files) in tools/conformance/ docs + CLAUDE.md, and add a cheap
@@ -257,7 +283,7 @@ timestamp after a backward clock jump. Change the Python spin to `while _now_ms(
 regression test as TP-025. Acceptance: behavior identical across all 7 tessera-hash implementations.
 
 #### TP-027 · P1 · 27 · sec · tessera-id-cpython-variant-rejection
-Deps: — · Status: DONE (2026-06-10)
+Deps: — · Status: REOPENED (2026-12-04, TESS-00048) — was DONE (2026-06-10). The OstrakonID half holds; the CPython runner's OstrakonHash handlers still parse bytes in pure Python and pass with no extension loaded (finding `harness-core-5`). Carried by 2026-12-04 plan T7.1.
 Hand-off: TID ticket. The tessera-id CPython extension has NO unknown-variant rejection path: it never binds
 `tessera_id_validate()` (c/tessera_id.c:350-356) and the C string decoders it wraps don't check the variant — a
 0x03/0x00/0xFF buffer encodes, decodes, and round-trips silently (live-verified). The conformance runner masks this
@@ -293,7 +319,7 @@ UNKNOWN_SUITE, or a language-conditional KAT record (`suite_0x06_rejected` consu
 false). Acceptance: the MUST is mechanically enforced in all five.
 
 #### TP-031 · P1 · 31 · sec · sec9.2-synthetic-aead-must-resolution
-Deps: — · Status: DONE (2026-06-10) — decided: §9.2 softened to implemented behavior
+Deps: — · Status: REOPENED (2026-12-04, TESS-00048) — was DONE (2026-06-10). No port runs a synthetic-key AEAD verify on structural failures, yet root and project CLAUDE.md still state it (finding `seed_seal-8`); spec text and the eight implementations do not agree. Carried by 2026-12-04 plan T7.7.
 Hand-off: TSEAL ticket. Whitepaper §9.2 mandates "even on structural failure paths the decrypt routine MUST execute
 the AEAD verify against a synthetic 32-byte key" — implemented by ZERO of eight ports (Python raises before AEAD
 work on structural errors; C feeds a zeroed ss through the real path; Rust short-circuits one path; a C comment
@@ -345,7 +371,7 @@ with a 9-byte observe — fix the sentence or the API, TP-033 overlap). Acceptan
 parity claims truthful.
 
 #### TP-036 · P1 · 36 · fix · tessera-hash-hash-at-range-alignment
-Deps: — · Status: DONE (2026-06-10)
+Deps: — · Status: REOPENED and RE-CLOSED (2026-12-04, TESS-00048) — the CPython extension's `hash_at` returned uninitialised stack bytes for out-of-range timestamps (findings `seed_hash-0`, `c-family-id-hash-0`). Fixed by TID-00023.
 Hand-off: THASH ticket. `hash_at` out-of-range timestamp handling diverges: C and Go silently mask to 48 bits
 (tessera_hash.c:77; tessera_hash.go:112-114) while Python/C++/Rust/TS/Java raise. Make C return a status and Go
 return an error for out-of-range timestamps, matching the Python reference; add an out-of-range hash_at negative
@@ -400,7 +426,7 @@ behaviorally identical whether the tail matches or not — while the docstring c
 fix the docstring. Acceptance: no dead state; docstring truthful; KATs unchanged.
 
 #### TP-043 · P1 · 43 · chore · hlc-drift-conformance-vectors
-Deps: TP-020 · Status: DONE (2026-06-10)
+Deps: TP-020 · Status: REOPENED (2026-12-04, TESS-00048) — was DONE (2026-06-10). `hlc_drift.json` exists, but the CPython runner SKIPs both drift-bound records, so the bound is KAT-enforced in 7 of 8 languages, not 8 (finding `harness-core-13`; see `tools/conformance/expected.json`). No 2026-12-04 task names this yet; nearest is T8.2 (HLC rules).
 Hand-off: TID ticket. No HLC drift conformance vector exists and the runner can't express one (hlc_overflow.json
 has only 3 effective records, no drift case). Add a drift-rejection vector class: peer l_msg = physical_time +
 60_001 ms expecting a drift error, plus the boundary case at exactly +60_000 (must be accepted/rejected per spec
@@ -432,7 +458,7 @@ wrong-kem_ct_len-with-valid-header rejection record. Acceptance: boundary surfac
 ## Wave 3 — Whitepaper / spec truthfulness (P1)
 
 #### TP-047 · P1 · 47 · docs · regenerate-appendix-c-and-doc-vector-ci
-Deps: — · Status: DONE (2026-06-10)
+Deps: — · Status: REOPENED (2026-12-04, TESS-00048) — was DONE (2026-06-10). Appendix examples were regenerated, but `tools/scripts/check-doc-vectors.sh` runs in no workflow, so "CI check green" is unmet (findings `ci-release-supply-3`, `docs-governance-4`). Carried by 2026-12-04 plan T1.3.
 Hand-off: TID ticket. Whitepaper Appendix C's 12 "example TesseraIDs" are fabricated: 54 chars (must be 66), none
 decodes, rows 3 and 10 share an identical 39-char "random" suffix (~2^-195), and the "first 14 characters
 identical" claim is false (it's 12) — in the published PDF (sec14_appendices.tex:83-100, PDF p.39). Regenerate by
@@ -459,7 +485,7 @@ Python-runner fallback" (cpp/ts/java/cpython skip the seal vector dir entirely).
 rebuild all three PDFs, add a release-notes erratum. Acceptance: zero fallback claims anywhere; PDFs rebuilt.
 
 #### TP-050 · P1 · 50 · sec · timing-histogram-phantom-and-disclaimer-fix
-Deps: TP-031 · Status: DONE (2026-06-10)
+Deps: TP-031 · Status: REOPENED and RE-CLOSED (2026-12-04, TESS-00048) — documents still called kyber-py constant-time and audited (finding `seed_seal-3`). Document half fixed by TSEAL-00054; the runtime half (Python decapsulates long-term keys with kyber-py) is 2026-12-04 plan T6.1.
 Hand-off: TSEAL ticket. Two normative documents assert a shipped 100,000-pair timing-histogram regression that has
 never existed (sec09_failure_modes.tex:32-41; docs/side-channel-disclaimer.md), contradicted by the repo's own
 security-audit-v1.2.md (open items 1 and 7). The same disclaimer also names the wrong ML-KEM libraries: claims C
@@ -528,7 +554,7 @@ both projects "apply the same padding-bit guards" with TesseraHash's numbers for
 the TesseraID paper with a non-normative pointer. Acceptance: pad-bit math correct and consistent in all papers.
 
 #### TP-058 · P1 · 58 · docs · security-bounds-harmonization
-Deps: — · Status: DONE (2026-06-10)
+Deps: — · Status: REOPENED (2026-12-04, TESS-00048) — was DONE (2026-06-10). `ostrakon-hash/latex/sec07_security_and_collisions.tex` still says second-preimage is "bounded by 2^256 even under Grover" and equates it with AES-256; sec04 says SHAKE-256 has a 1024-bit output (finding `seed_hash-1`). Carried by 2026-12-04 plan T3.4.
 Hand-off: THASH ticket. Second-preimage bounds are stated three different ways: 2^256 in TL;DR + Python docstring
 (sec01:20, tessera_hash.py:22) vs 2^512 in sec02/sec07/sec11 — and 2^512 itself overstates FIPS 202's
 min(d, 256)-bit cap for SHAKE-256, contradicting the TesseraID paper's formulation. Restate everywhere as
@@ -576,7 +602,7 @@ continued numbering), add the C++ hybrid port, fix dates, normalize prefixes. Co
 one ticket registry, no future-dated history.
 
 #### TP-064 · P1 · 64 · docs · crockford-guard-wording-fix
-Deps: — · Status: DONE (2026-06-10)
+Deps: — · Status: REOPENED and RE-CLOSED (2026-12-04, TESS-00048) — the skills (`ostrakon-security`, `ostrakon-id-impl`), `SECURITY.md` and `ostrakon-id/CLAUDE.md` still named the high bits (finding `docs-governance-7`). Fixed by TESS-00048.
 Hand-off: TID ticket. Root CLAUDE.md invariant #4, tessera-id/CLAUDE.md, tessera-id/README.md:27,133, and Go
 comments (go/tessera_id.go:357,409) all describe the Crockford guard as "top 2 bits of the 330-bit value must be
 zero" — the whitepaper and all code actually check the final character's LOW 2 bits (stream-trailing pad bits).
@@ -659,7 +685,7 @@ a similar stale status; root README.md:89 repeats "(v2 placeholder)". Rewrite al
 no "placeholder" label on shipped code.
 
 #### TP-074 · P2 · 74 · docs · broken-links-sweep
-Deps: — · Status: DONE (2026-06-10)
+Deps: — · Status: REOPENED (2026-12-04, TESS-00048) — was DONE (2026-06-10). `check-md-links.sh` is green at 2026-12-04 but was red (3 broken) at audit time and runs in no workflow, so the "link-check script in CI" half is unmet (finding `docs-governance-4`). Carried by 2026-12-04 plan T3.15 and T1.3.
 Hand-off: TESS ticket. 20 broken relative markdown links, mostly rename fallout — 3 in project skills
 (tessera-seal-impl/SKILL.md:100 → old tseal-00028/00029 filenames; tessera-hash/CLAUDE.md:39 → nonexistent file).
 Fix the 3 skill links (+ refresh `updated:` timestamps) and CLAUDE.md:39; for historical release notes either
@@ -674,13 +700,13 @@ closed, TSEAL = same numbering continued), normalize forward-looking references 
 root CLAUDE.md conventions. Acceptance: one prefix story.
 
 #### TP-076 · P2 · 76 · docs · stale-test-counts
-Deps: — · Status: DONE (2026-06-10)
+Deps: — · Status: REOPENED (2026-12-04, TESS-00048) — was DONE (2026-06-10). Exact test counts remain and are stale (`ostrakon-seal/README.md` status table: C "20 tests" against 46 in `ostrakon-seal/CLAUDE.md`) (finding `docs-governance-8`). Carried by 2026-12-04 plan T3.12.
 Hand-off: TSEAL ticket. tessera-seal/python/README.md:8,45 claims 56/56 tests, tessera-seal/README.md:22 claims
 "62+"; actual pytest count is 65. Update or — better — drop exact counts in favor of "see pytest output" to end
 the recurring drift. Acceptance: no stale counts.
 
 #### TP-077 · P2 · 77 · docs · per-language-usage-examples
-Deps: — · Status: DONE (2026-06-10)
+Deps: — · Status: REOPENED (2026-12-04, TESS-00048) — was DONE (2026-06-10). `examples/` exist only for Python and Go, `tools/scripts/run-examples.sh` runs in no workflow, and README snippets call APIs that do not exist (findings `docs-governance-4`, `docs-governance-13`, `seal-plugin-cli-8`). Carried by 2026-12-04 plan T1.3 and T3.12.
 Hand-off: TESS ticket. All "Quick start per language" sections contain only test/bench commands — zero library
 usage code anywhere; no examples/ directory exists. Add a 5-10 line use-as-a-library snippet per language per
 project (new→encode→decode for id/hash; keygen→encrypt→decrypt for seal) plus cross-language interop examples
@@ -726,7 +752,7 @@ declare the tessera-id README authoritative), `rmdir` the empty dir. Acceptance:
 truthful.
 
 #### TP-083 · P2 · 83 · docs · conformance-skill-truthfulness
-Deps: TP-019 · Status: DONE (2026-06-10)
+Deps: TP-019 · Status: REOPENED and RE-CLOSED (2026-12-04, TESS-00048) — `ostrakon-conformance` still cited `tools/conformance/python/run.py`, retired ticket prefixes, wiki links and a wrong FAIL format (finding `docs-governance-7`). Fixed by TESS-00048.
 Hand-off: TESS ticket. `.claude/skills/tessera-conformance/SKILL.md:147` claims conformance.yml ignores
 TESSERA_CONFORMANCE_SKIP (false — the workflow's alpha step uses it) and documents the wrong FAIL output format.
 Rewrite to describe the real two-step CI shape (post-TP-013), fix the format example, refresh `updated:`.
@@ -752,7 +778,7 @@ published artifacts" in the root README. Everything in TP-086..TP-094 keys off t
 README states the posture.
 
 #### TP-086 · P2 · 86 · chore · version-coherence-and-tags
-Deps: TP-085 · Status: DONE (2026-06-10)
+Deps: TP-085 · Status: REOPENED (2026-12-04, TESS-00048) — was DONE (2026-06-10). `git tag` is empty and no versioning-policy document exists (findings `docs-governance-4`, `docs-governance-12`). Carried by 2026-12-04 plan T10.3.
 Hand-off: TESS ticket. Manifests disagree (Cargo.tomls 0.1.0; package.jsons/setup.pys 1.0.0; release notes v1.3);
 zero git tags despite v1.0–v1.3 release notes; no SemVer/stability policy. Pick one version source of truth per
 project aligned to release notes (e.g. 1.3.x), propagate into every manifest + a __version__/VERSION constant per
@@ -775,7 +801,7 @@ add a `prepare` script so git installs build dist/ (or commit dist/ on release),
 explicitly if not publishing. Acceptance: `npm pack` produces a working tarball (or explicit private).
 
 #### TP-089 · P2 · 89 · fix · go-module-paths-fetchable
-Deps: TP-085, TP-006 · Status: DONE (2026-06-10)
+Deps: TP-085, TP-006 · Status: REOPENED (2026-12-04, TESS-00048) — was DONE (2026-06-10). OstrakonHash's Go module requires the OstrakonID module at `v0.0.0` with no replace directive, which resolves only through `go.work`; the documented consumption paths fail (findings `ci-release-supply-9`, `packaging-api-5`). Carried by 2026-12-04 plan T8.11.
 Hand-off: TESS ticket. Module paths are unfetchable bare names (`module tesseraid` / `tesserahash` / `tesseraseal`)
 and tessera-hash carries a `replace tesseraid => ../../tessera-id/go` directive that is ignored when consumed as a
 dependency — structural consumption blocker. Rename to repo-rooted form (github.com/<org>/<repo>/tessera-id/go …),
@@ -842,7 +868,7 @@ reference (canonical ABI, manual offset math), mirror for tessera-hash decoders.
 OSS-Fuzz. Acceptance: fuzzers run clean for an agreed budget; OSS-Fuzz application submitted.
 
 #### TP-097 · P3 · 97 · feat · differential-fuzzing-oracle
-Deps: TP-096 · Status: DONE (2026-06-10) — differential oracle landed
+Deps: TP-096 · Status: REOPENED (2026-12-04, TESS-00048) — was DONE (2026-06-10). `tools/scripts/differential-fuzz.sh` runs in no workflow, its documented mutations are never generated, and it has no OstrakonSeal coverage (findings `harness-core-11`, `harness-seal-scripts-13`). Carried by 2026-12-04 plan T7.9.
 Hand-off: TESS ticket (strategic — also market move). Build a cryptofuzz-style differential fuzzer on top of the
 existing 8 conformance runners: random structured inputs → all languages → assert identical accept/reject +
 identical bytes. No other greenfield format project has 8 first-party implementations to diff; this converts the
@@ -892,7 +918,7 @@ tessera-hash absent; nothing regression-gated. Delete the placeholder line, add 
 dispatch. Acceptance: three projects have reproducible benchmarks with methodology.
 
 #### TP-104 · P1 · 104 · sec · lockfiles-and-exact-pins
-Deps: TP-008 · Status: DONE (2026-06-10)
+Deps: TP-008 · Status: REOPENED (2026-12-04, TESS-00048) — was DONE (2026-06-10). Python crypto dependencies are open-ended `>=` floors with no lockfile, and the gate installs the newest release (finding `ci-release-supply-6`). Carried by 2026-12-04 plan T6.1 and T10.4.
 Hand-off: TESS ticket. Supply-chain gaps: no Cargo.lock committed for seal; TS deps caret-ranged (@noble ^0.5 etc.);
 Python requirement floors not exact pins. Commit Cargo.lock + TS lockfiles, gate CI on `--locked` /
 `npm ci --frozen-lockfile` installs, convert crypto deps to exact pins bumped only via reviewed PRs. Acceptance:
@@ -978,7 +1004,7 @@ OpenSSF Scorecard zero and the cheapest unfixed credibility gap. Add SECURITY.md
 SLA, embargo process. Acceptance: GitHub security tab functional; policy published.
 
 #### TP-115 · P1 · 115 · chore · copyright-notice-and-ip-carveout
-Deps: — · Status: DECISION-RECORDED (2026-06-10) — employer carve-out OPEN; see docs/decisions/2026-06-10-ip-provenance.md
+Deps: — · Status: DECISION-RECORDED (2026-06-10); IP record CLOSED 2026-12-04 on the owner's statement (decision D1, TESS-00037) — see docs/decisions/2026-06-10-ip-provenance.md
 Hand-off: TESS ticket. No copyright owner is named anywhere; all development under an employer email; AI
 co-authorship on security-critical commits; the spec claims multi-decade ambitions. Name the copyright owner
 (NOTICE file + README line + LICENSE appendix), obtain or document an employer IP carve-out/acknowledgment BEFORE
@@ -986,7 +1012,7 @@ publication, switch commit identity (TP-110). Maintainer decision + possibly emp
 Acceptance: provenance answerable in writing.
 
 #### TP-116 · P1 · 116 · chore · export-control-notice
-Deps: — · Status: BLOCKED-EXTERNAL (2026-06-10) — README notice + docs/export-control.md done; BIS notification email is a maintainer action at go-public
+Deps: — · Status: REOPENED (2026-12-04, TESS-00048) — the 2026-06-10 status said "README notice + docs/export-control.md done"; the README has never carried an export notice (finding `docs-governance-4`). docs/export-control.md was corrected by TESS-00033 and now reads DETERMINATION PENDING COUNSEL; no notification has been sent. Owner/counsel item (2026-12-04 plan T0.2).
 Hand-off: TESS ticket. The repo ships working ML-KEM-1024/AES-256-GCM/ChaCha20/X25519 source in 8 languages —
 textbook ECCN 5D002. The publicly-available exemption (15 CFR 734.3(b)(3) via 742.15(b)/740.13(e)) requires a
 one-time email notification to BIS (crypto@bis.doc.gov) + NSA ENC coordinator with the repo URL at/before public
@@ -1026,7 +1052,7 @@ selectable feature. One page + a conformance tag per profile. Acceptance: an ado
 get a suite prescription.
 
 #### TP-121 · P3 · 121 · feat · hybrid-0x06-c-port
-Deps: TP-007 · Status: DEFERRED-TO-BACKLOG (2026-06-10) — see docs/strategic-backlog.md
+Deps: TP-007 · Status: LANDED (2026-06-13, TSEAL-00030) — C hybrid shipped and `hybrid_supported()` lists `c`; acceptance met. (Was DEFERRED-TO-BACKLOG on 2026-06-10.)
 Hand-off: TSEAL ticket (existing backlog TSEAL-00030, now unblocked: OpenSSL 3.5+ — the pinned C dependency —
 already exposes X25519 EVP, zero new deps). Port hybrid suite 0x06 to C per the skill playbook: new
 pub/priv hybrid structs + dedicated entry points preserving the v1.0/v1.1 ABI byte-for-byte, flip
@@ -1034,17 +1060,17 @@ hybrid_supported() c=true, consume hybrid_*.json KATs byte-identically. EU-regul
 c reports 267/0 (258+9 hybrid).
 
 #### TP-122 · P3 · 122 · feat · hybrid-0x06-java-port
-Deps: TP-121 · Status: DEFERRED-TO-BACKLOG (2026-06-10) — see docs/strategic-backlog.md
+Deps: TP-121 · Status: DEFERRED-TO-BACKLOG (2026-06-10) — ticket is TSEAL-00033 (strategic-backlog.md previously said TSEAL-00032). Java is the only port that still rejects 0x06; the 2026-12-04 plan lists the Java hybrid port under NOT-DOING (T5.3).
 Hand-off: TSEAL ticket (backlog TSEAL-00032): SunJCE XDH (JEP 339) for X25519 + JEP 452 ML-KEM, flip
 hybrid_supported(), KATs byte-identical. Acceptance: java hybrid KATs green.
 
 #### TP-123 · P3 · 123 · feat · hybrid-0x06-typescript-port
-Deps: TP-122, TP-105 · Status: DEFERRED-TO-BACKLOG (2026-06-10) — see docs/strategic-backlog.md
+Deps: TP-122, TP-105 · Status: PARTIAL (2026-06-13, TSEAL-00032) — TypeScript hybrid shipped at library level and its own suite consumes `hybrid_*.json`; acceptance (flip `hybrid_supported()`) unmet because TypeScript has no seal conformance runner.
 Hand-off: TSEAL ticket (backlog TSEAL-00031): @noble/curves X25519, re-add the dep pinned exactly, flip
 hybrid_supported(), KATs byte-identical. Acceptance: ts hybrid KATs green.
 
 #### TP-124 · P3 · 124 · feat · hybrid-0x06-cpp-cpython-ports
-Deps: TP-121, TP-002 · Status: DEFERRED-TO-BACKLOG (2026-06-10) — see docs/strategic-backlog.md
+Deps: TP-121, TP-002 · Status: PARTIAL (2026-06-13, TSEAL-00031 C++, TSEAL-00034 CPython ext) — hybrid shipped at library level in both, proven by in-suite KAT tests; acceptance (full-8 run shows hybrid in every language) unmet: neither has a seal conformance runner, and Java has no hybrid.
 Hand-off: TSEAL ticket (backlog: C++ wraps the C lib — the ticket the whitepaper map omitted, see TP-063; CPython
 ext mirrors via the C reference). Flip both hybrid_supported() entries, KATs byte-identical. Completes the 8/8
 hybrid matrix — retire the "really 4+4" honesty gap. Acceptance: full-8 run shows hybrid in every language.
@@ -1110,7 +1136,7 @@ HLC), timestamp-extraction function, casts to/from both text forms. Acceptance: 
 index-behavior benchmark vs uuid (feeds TP-133).
 
 #### TP-133 · P3 · 133 · docs · capability-id-repositioning-and-benchmark
-Deps: — · Status: DONE (2026-06-10) — doc repositioning shipped; storage benchmark deferred
+Deps: — · Status: REOPENED (2026-12-04, TESS-00048) — was DONE (2026-06-10). The OstrakonID paper's Grover/BHT framing was withdrawn by TID-00025, but the root README still headlines a "Post-Quantum Identifier" (finding `pq-claims-3`). Carried by 2026-12-04 plan T3.4 and T3.11.
 Hand-off: TID ticket. Reposition from "post-quantum ID" (weak: Grover largely irrelevant to online guessing) to
 "sortable capability ID" — the gap RFC 9562 itself documents (UUIDs disclaimed for security use; v7's 74 bits
 guessable given timestamp; TesseraID is the only sortable format at capability-token strength) — plus the HLC
@@ -1237,7 +1263,7 @@ enable ARMv8 intrinsics on stable). Behavior-identical optimization; KATs must s
 delta published; no wire change.
 
 #### TP-150 · P3 · 150 · feat · ci-timing-histogram-automation
-Deps: TP-050, TP-013 · Status: DONE (2026-06-10)
+Deps: TP-050, TP-013 · Status: REOPENED (2026-12-04, TESS-00048) — was DONE (2026-06-10). The timing gate times only the Python reference, both arms do identical work, and its thresholds are miscalibrated, so it cannot detect what its name claims (findings `seed_seal-13`, `harness-seal-scripts-7`). Carried by 2026-12-04 plan T7.8.
 Hand-off: TSEAL ticket (existing backlog TSEAL-00035 — and the item that makes the TP-050 phantom TRUE instead of
 deleted). Automate the timing-histogram regression: N-pair good/bad decrypt timing comparison with a median-delta
 assertion, run on a dispatch/scheduled cadence (noisy shared runners → generous threshold + trend tracking, not

@@ -1,9 +1,9 @@
 ---
 name: ostrakon-security
-description: This skill should be used when the user wants to "do a security review", "audit ostrakon for vulnerabilities", "check CSPRNG usage", "review variant byte handling", "audit HLC drift handling", "check for timing side-channels", "review supply-chain dependencies", "review FFI boundaries", "audit Crockford decode for malleability", "assess post-quantum claims", "audit OstrakonSeal", "review the UtC commitment construction", "audit the hybrid suite 0x06", "review ML-KEM-1024 library choices", or any security-focused review, threat-model question, or hardening request that spans OstrakonID, OstrakonHash, and/or OstrakonSeal in the ostrakon monorepo.
-version: 1.4.0
+description: This skill should be used when the user wants to "do a security review", "audit ostrakon for vulnerabilities", "check CSPRNG usage", "review variant byte handling", "audit HLC drift handling", "check for timing side-channels", "review supply-chain dependencies", "review FFI boundaries", "audit Crockford decode for malleability", "assess post-quantum claims", "audit OstrakonSeal", "review the UtC commitment construction", "audit the hybrid suite 0x06", "review ML-KEM-1024 library choices", "audit OstrakonMark tag comparisons", or any security-focused review, threat-model question, or hardening request that spans OstrakonID, OstrakonHash, OstrakonSeal and/or OstrakonMark in the ostrakon monorepo.
+version: 1.5.0
 created: 2026-05-20T00:00:00Z
-updated: 2026-12-05T00:00:00Z
+updated: 2026-12-05T01:00:00Z
 ---
 
 # ostrakon-security — Security review and hardening playbook
@@ -15,6 +15,8 @@ This skill is the reference for security-relevant work that spans the ostrakon m
 OstrakonID is a 41-byte sortable identifier whose only security claims (unguessability, collision margin) come from a 256-bit OS-CSPRNG random tail; it makes no post-quantum claim (Grover/BHT have no oracle against a random ID) and does not make records unforgeable (TID-00025). OstrakonHash is a 73-byte content hash anchored on SHAKE-256 (Keccak-f[1600]); its 512-bit tail is classical margin (256-bit collision and preimage claims under FIPS 202), not a post-quantum property, the tail alone is the content identity, and its 9-byte header is an unauthenticated receipt (THASH-00010). Both formats are **public artifacts** — assume an attacker sees every byte, can replay them, and controls peers in HLC time-sync exchanges. The format is *not* a credential and carries no secret. The security goals are: (a) unguessability of the random tail in OstrakonID, (b) collision resistance of SHAKE-256 in OstrakonHash, (c) malleability resistance of both wire-form encodings, and (d) monotonicity protection in HLC under bounded peer drift.
 
 OstrakonSeal is a different threat model: the envelope **carries a confidential payload**. Attacker is computationally bounded by IND-CCA2 of ML-KEM-1024 (FIPS 203) and AEAD confidentiality/integrity, sees every byte on the wire, controls delivery, has a decryption oracle on *other* ciphertexts under the same recipient key, may flip suite/variant bytes, and may attempt multi-recipient AEAD-key confusion (mitigated by the 32-byte UtC commitment tag). The recipient's long-term ML-KEM private key (and the X25519 half for hybrid `0x06`) is custody scope of the plugin protocol, not the core wire spec. **Residual risk explicitly accepted for suites `0x01`/`0x02`:** Module-LWE structural break ⇒ confidentiality loss with no classical fallback. **Suite `0x06`** (X25519 + ML-KEM-1024, v1.2) is the opt-in alternative that adds a classical safety net. See [ostrakon-seal/docs/security-audit-v1.2.md](../../../ostrakon-seal/docs/security-audit-v1.2.md) for the full threat-model checklist + known-attacks table.
+
+OstrakonMark (variant `0x05`, ticket prefix `TMARK`) is keyed: a server-held key derives a per-asset code and KMAC256 check/binding tags, so tag comparisons are secret-correlated (see checklist item 5). Its spec is [ostrakon-mark/SPEC.md](../../../ostrakon-mark/SPEC.md); it is experimental, outside the conformance harness, and its design is being reworked (remediation plan Phase 4). A dedicated OstrakonMark skill is tracked separately (TMARK-00003).
 
 ## Review checklist
 
@@ -44,14 +46,16 @@ Every Ostrakon format shares the variant byte namespace (offset 6); the allocati
 - `0x00` rejected by every decoder. `0xFF` rejected by every decoder.
 - OstrakonID accepts only `0x01` (Standard) and `0x02` (HLC).
 - OstrakonHash accepts only `0x03`.
+- OstrakonSeal accepts only `0x04`.
+- `0x05` is **OstrakonMark** (keyed forensic mark, 16-byte storage record, never embedded); the ID, hash and seal decoders reject it.
 - Every other byte rejected with the appropriate per-language error (`OSTRAKON_ID_E_UNKNOWN_VARIANT`, `OSTRAKON_HASH_E_UNKNOWN_VARIANT`).
-- Cross-rejection: OstrakonID decoders must reject OstrakonHash's `0x03`, and vice versa.
+- Cross-rejection: each project's decoders reject every byte another project owns.
 
-Grep `ostrakon-id/`, `ostrakon-hash/`, and conformance vectors (`invalid.json`) to confirm.
+Grep `ostrakon-id/`, `ostrakon-hash/`, `ostrakon-seal/`, and the conformance vectors (`invalid.json`, `tessera_hash_invalid.json`) to confirm.
 
 ### 3. Crockford 2-bit guard
 
-A 66-char Crockford string decodes to 330 bits; only 328 are wire bits. Top 2 must be zero. Confirm every language's Crockford decoder rejects inputs with non-zero high bits. OstrakonHash uses 117 chars (analogous guard at the new length).
+A 66-char Crockford string carries 330 bits for a 328-bit (41-byte) value. The 2 surplus bits are the **stream-trailing pad bits — the low 2 bits of the final character** — and must be zero (security invariant 4). Confirm every language's Crockford decoder rejects a final character whose low 2 bits are non-zero (C: `OSTRAKON_ID_E_PADDING_BITS`; Python: `InvalidEncoding: ... non-zero padding bits`). The first character's high bits carry timestamp data and are *not* the guard: replacing the first character of a valid ID with `Z` still decodes. OstrakonHash uses 117 chars (585 bits for 584): the guard is the **low 1 bit of the final character**.
 
 ### 4. HLC drift bound
 
@@ -64,7 +68,7 @@ A 66-char Crockford string decodes to 330 bits; only 328 are wire bits. Top 2 mu
 
 ### 5. Constant-time discipline
 
-OstrakonMark (`0x05`, experimental) is the family's first keyed variant. Its KMAC256 check tag and binding tag are secret-correlated and MUST be compared in constant time in every port. Known gap: `split_word` / `splitWord` compare the check tag with `==` / `===` today, and no port has a `verify_binding` API. Remediation T4.5 fixes both, so flag any new variable-time tag comparison (see [ostrakon-mark-impl](../ostrakon-mark-impl/SKILL.md)). OstrakonID/OstrakonHash/OstrakonSeal wire fields are not secret-correlated, but check that no equality comparison short-circuits on per-byte mismatch in code paths that might be reused for MAC/keyed variants. Also flag any `memcmp`-style early exit.
+OstrakonMark (`0x05`, experimental) is the family's first keyed variant. Its KMAC256 check tag and binding tag are secret-correlated and MUST be compared in constant time in every port. Known gap: `split_word` / `splitWord` compare the check tag with `==` / `===` today, and no port has a `verify_binding` API. Audit finding `docs-governance-11`; remediation T4.1/T4.5 fixes both, so flag any new variable-time tag comparison (see [ostrakon-mark-impl](../ostrakon-mark-impl/SKILL.md)). OstrakonID/OstrakonHash/OstrakonSeal wire fields are not secret-correlated, but check that no equality comparison short-circuits on per-byte mismatch in code paths that might be reused for MAC/keyed variants. Also flag any `memcmp`-style early exit.
 
 ### 6. Supply-chain hygiene
 
@@ -73,8 +77,9 @@ Verify dependency manifests:
 - `ostrakon-id/rust/Cargo.toml`, `ostrakon-hash/rust/Cargo.toml` — no new crypto crates beyond `getrandom`. Audit `cargo tree`.
 - `ostrakon-id/go/go.mod`, `ostrakon-hash/go/go.mod` — SHAKE-256 comes from `golang.org/x/crypto/sha3` (stdlib-adjacent, vetted), nothing else.
 - `ostrakon-id/typescript/package.json`, `ostrakon-hash/typescript/package.json` — no `npm` packages providing crypto; rely on platform `crypto.getRandomValues` and a vetted SHAKE-256 (if not native).
-- `ostrakon-id/python/`, `ostrakon-hash/python/` — pinned in `requirements.txt`; SHAKE-256 from stdlib `hashlib`.
-- `ostrakon-id/java/`, `ostrakon-hash/java/` — Maven/Gradle deps; SHAKE-256 from `common/java/com/ostrakon/common/Keccak.java`, not BouncyCastle.
+- `ostrakon-id/python/`, `ostrakon-hash/python/` — no runtime dependencies (`dependencies = []` in `pyproject.toml`); SHAKE-256 from stdlib `hashlib`.
+- `ostrakon-id/java/`, `ostrakon-hash/java/` — Maven (`pom.xml`, built via the `Makefile`); SHAKE-256 from `common/java/com/ostrakon/common/Keccak.java`, not BouncyCastle.
+- `ostrakon-mark/` — Rust `sha3` 0.10 (KMAC256 via cSHAKE) and `aes` (FF1); TypeScript and Python carry their own Keccak/KMAC. These are listed in security invariant 7; reconciling them with the "never re-vendor Keccak" rule is remediation task T4.1.
 
 Flag any new transitive dep that touches randomness, parsing, or network.
 
@@ -89,9 +94,9 @@ Flag any new transitive dep that touches randomness, parsing, or network.
 
 KAT vectors are the regression net. Verify:
 
-- `ostrakon-id/conformance/vectors/invalid.json` covers: short/long inputs, bad variant bytes (each reserved range), bad Crockford characters, Crockford top-2-bit overflow, Base64URL padding present, Base64URL non-URL-safe alphabet, HLC drift overflow.
-- `ostrakon-hash/conformance/vectors/` covers the analogous OstrakonHash negatives.
-- `ostrakon-id/conformance/vectors/hlc_overflow.json` exists and exercises counter saturation.
+- `ostrakon-id/conformance/vectors/invalid.json` covers: short/long inputs, bad variant bytes (each reserved range), bad Crockford characters, non-zero Crockford pad bits in the final character (record `crockford_overflow` — the frozen name predates the wording fix; its last character is `1`), non-ASCII Crockford input, Base64URL non-zero pad bits, Base64URL non-URL-safe alphabet.
+- `ostrakon-hash/conformance/vectors/tessera_hash_invalid.json` covers the analogous OstrakonHash negatives.
+- `ostrakon-id/conformance/vectors/hlc_overflow.json` exercises counter saturation; `hlc_drift.json` pins the 60 s drift bound (the CPython runner SKIPs it — see `tools/conformance/expected.json`).
 
 Add missing negative vectors as part of any security PR.
 
@@ -103,16 +108,16 @@ After a security-relevant change, re-read the affected section of the whitepaper
 
 Touching `ostrakon-seal/`? Run this OstrakonSeal block in addition to 1–9 above.
 
-- **Suite byte rejection.** Decoders accept only `0x01` and `0x02` (pure PQ). Hybrid-capable languages additionally accept `0x06`. Any other suite byte → `UNKNOWN_SUITE`. Languages without hybrid MUST reject `0x06` until they flip their entry in [tools/conformance/run.sh:hybrid_supported()](../../../tools/conformance/run.sh).
+- **Suite byte rejection.** Decoders accept only `0x01` and `0x02` (pure PQ). Hybrid-capable ports additionally accept `0x06`: Python, Rust, Go, C (harness-enforced via [tools/conformance/run.sh:hybrid_supported()](../../../tools/conformance/run.sh)) and C++, TypeScript, CPython ext (library-level, proven by each port's in-suite test against the frozen `hybrid_*.json` vectors; they have no seal runner). Any other suite byte → `UNKNOWN_SUITE`. **Java** (TSEAL-00033, not planned: Java is conformance-only, see [docs/NOT-DOING.md](../../../docs/NOT-DOING.md)) is the only port that MUST still reject `0x06` as `UNKNOWN_SUITE` (pinned by `testSuite0x06HybridRejected` in `OstrakonSealTest.java`).
 - **Single DecryptionError class.** All authentication-class failures (bad AEAD tag, bad commit tag, bad KEM ciphertext, AD mismatch, derived nonce mismatch) map to one error code in every language. Structural errors (truncation, unknown variant/suite, suite/key mismatch) ARE distinguishable and that's fine — they don't touch secret-correlated bytes.
 - **Constant-time decrypt path.** Every failure path executes the AEAD verify (with a synthetic key on structural failures) to keep timing flat. Verify by code review *and* by spot-checking the per-language source.
 - **UtC commitment tag present.** Every envelope carries the 32-byte `HMAC-SHA3-256(K_commit, header ‖ KEM_CT ‖ AD ‖ AEAD_CT)` tail, including hybrid `0x06`.
 - **Deterministic AEAD nonce.** Derived from `K_session` via `HKDF-Expand(prk, "pqcrypt v1 aead n", 12)` (the label is a frozen v1 wire tag — not a rebrandable name). Never random. For hybrid, `K_session` is the SHAKE-256 combiner output (fresh per envelope).
 - **Suite/key consistency check at API boundary.** `encrypt()` MUST reject `pub.suite != suite`; `decrypt()` MUST reject `priv.suite != header.suite`. Either is `BadKey`-class.
 - **No "Kyber" in public API.** Grep: `rg -n '\bKyber\b' ostrakon-seal/{python,c,go,rust,typescript,java,cpython}/{*.py,*.h,*.c,*.go,*.rs,*.ts,*.java}` should return nothing in user-facing identifiers. Use `ML-KEM-1024`. Hybrid surface uses `X25519` and `ML-KEM-1024` only; never "Curve25519" / "ECDH" in user-facing names.
-- **ML-KEM library version pin per language.** Verify against the table in [../ostrakon-seal-impl/SKILL.md](../ostrakon-seal-impl/SKILL.md). Current pins: **OpenSSL 3.5+ `EVP_PKEY` ML-KEM (encapsulate/decapsulate)** for C (NOT mlkem-native), **RustCrypto `ml-kem` 0.3** for Rust, **Go 1.27 stdlib `crypto/mlkem`**, **`cryptography >= 51`** for Python (TSEAL-00055; seed-only private keys, import-time backend check; `kyber-py >= 1.2.0` and `pycryptodome >= 4.7.0` are generator-only, and the reference module must expose no seeding hook — flag any public `set_drbg_seed`-style entry point), **SunJCE JEP 452** for Java (NOT BouncyCastle), **`@noble/post-quantum` 0.7.1** for TS. Hybrid X25519 pins: **`x25519-dalek` 3** (Rust), **stdlib `crypto/ecdh`** (Go), **`cryptography`** (Python).
+- **ML-KEM library version pin per language.** Verify against the table in [../ostrakon-seal-impl/SKILL.md](../ostrakon-seal-impl/SKILL.md). Current pins: **OpenSSL 3.5+ `EVP_PKEY` ML-KEM (encapsulate/decapsulate)** for C (NOT mlkem-native), **RustCrypto `ml-kem` 0.3** for Rust, **Go 1.27 stdlib `crypto/mlkem`**, **`cryptography >= 51`** for Python (TSEAL-00055; seed-only private keys, import-time backend check; `kyber-py >= 1.2.0` and `pycryptodome >= 4.7.0` are generator-only, and the reference module must expose no seeding hook — flag any public `set_drbg_seed`-style entry point), **SunJCE JEP 452** for Java (NOT BouncyCastle), **`@noble/post-quantum` 0.7.1** for TS. Hybrid X25519 pins: **`x25519-dalek` 3** (Rust), **stdlib `crypto/ecdh`** (Go), **`cryptography`** (Python), **OpenSSL 3.5+ `EVP_PKEY_X25519`** (C, and therefore the C++ and CPython ports that wrap it), **`@noble/curves`** (TypeScript, exact pin in `package.json`).
 - **KyberSlash posture.** `kyberslash_regression.json` ships one append-only negative KAT record (functional ML-KEM decaps rejection). Mitigation is (a) pinned post-patch ML-KEM libraries and (b) the automated timing-histogram run in `.github/workflows/conformance.yml` (`--profile ci`), which is **informational since TESS-00040** (shared runners are too noisy for a blocking timing gate; T7.8 owns a real one).
-- **Hybrid combiner integrity (suite `0x06`).** The combiner is fixed: `K_session = SHAKE-256("pqcrypt v1 hybrid combiner" ‖ ss_mlkem ‖ x_ss ‖ ml_kem_ct ‖ x_eph_pk, 32)` (the label is a frozen v1 wire tag — not a rebrandable name). Verify by grepping for the exact label string in each hybrid-capable language; flipping the order is a polyglot KAT break.
+- **Hybrid combiner integrity (suite `0x06`).** The combiner is fixed: `K_session = SHAKE-256("pqcrypt v1 hybrid combiner" ‖ ss_mlkem ‖ x_ss ‖ ml_kem_ct ‖ x_eph_pk, 32)` (the label is a frozen v1 wire tag — not a rebrandable name). Verify by grepping for the exact label string in each hybrid-capable implementation (Python, Rust, Go, C, TypeScript; C++ and the CPython ext reach it through the C source); flipping the order is a polyglot KAT break.
 - **Side-channel disclaimer present and unchanged.** [ostrakon-seal/docs/side-channel-disclaimer.md](../../../ostrakon-seal/docs/side-channel-disclaimer.md) is normative. v1 mitigates software timing only — not power, EM, DVFS (Hertzbleed), prefetcher (GoFetch). Any PR that relaxes this is a security-claim change requiring whitepaper update.
 - **Plugin protocol surface.** Keyfile format `.tseal-key-v1.1` uses Argon2id (m=64MB, t=3, p=1) + AES-256-GCM. v1.0 keyfiles still readable; downgrades intentional.
 - **Claims stay inside what v1 provides (TSEAL-00054).** Reject any document text that (a) calls `kyber-py` audited or constant-time (its own README says educational, not constant-time, not for cryptographic use); (b) claims CNSA 2.0 compliance for any v1 suite (HKDF and UtC use SHA3-256, outside CNSA 2.0) or calls a deployment FIPS-compliant because its algorithms are NIST-specified (only a validated module in approved mode counts — at most C on a validated OpenSSL); (c) states *harvest-now, decrypt-later* resistance without its two conditions (ML-KEM-1024 unbroken, recipient key never exposed — v1 has **no forward secrecy**); (d) implies an envelope authenticates its sender (v1 has **no sender authentication**); (e) calls OstrakonSeal the only format with pure-PQ + key commitment. References: [forward-secrecy.md](../../../ostrakon-seal/docs/forward-secrecy.md), [hpke-pq-comparison.md](../../../ostrakon-seal/docs/hpke-pq-comparison.md), [fips-deployment.md](../../../ostrakon-seal/docs/fips-deployment.md).
@@ -160,8 +165,11 @@ rg -n 'cgo'                   ostrakon-id     ostrakon-hash    ostrakon-seal
 # Post-quantum invariant 9: classical public-key use only in allow-listed hybrid paths; no key < 32 bytes
 bash tools/scripts/check-pq-invariant.sh && bash tools/scripts/check-pq-invariant.sh --self-test
 
-# Confirm Crockford 2-bit guard exists per language (OstrakonID/OstrakonHash only; OstrakonSeal is binary)
-rg -n 'high.?bits|top.?2.?bits|0xC0|330'  ostrakon-id ostrakon-hash
+# Confirm the Crockford final-character pad-bit guard exists per language (OstrakonID/OstrakonHash only; OstrakonSeal is binary)
+# Expect a hit in every port's decoder: OstrakonID python/c/cpp/go/rust/typescript/java/cpython,
+# OstrakonHash python/c/cpp/go/rust/typescript/java. The Rust OstrakonID guard says "overflow bits"
+# (ostrakon-id/rust/src/lib.rs, `Crockford overflow bits set`), not "padding".
+rg -n -i 'padding.?bits|pad bits|PADDING_BITS|overflow bits'  ostrakon-id ostrakon-hash
 
 # Confirm HLC drift constant and error path
 rg -n 'HLC_MAX_DRIFT_MS|HLCDriftError'    ostrakon-id
@@ -173,12 +181,12 @@ rg -n '\bKyber\b' ostrakon-seal/{python,c,go,rust,typescript,java,cpython}/{*.py
 rg -n 'DecryptionError|DECRYPT_FAILED|ErrDecrypt|DecryptFailed' ostrakon-seal
 
 # OstrakonSeal: hybrid combiner label MUST be identical across hybrid-capable languages
-rg -n 'pqcrypt v1 hybrid combiner' ostrakon-seal/{python,rust,go}
+rg -n 'pqcrypt v1 hybrid combiner' ostrakon-seal/{python,rust,go,c,typescript}
 
 # OstrakonSeal: confirm suite-byte rejection is symmetric (0x00-0x05 except 0x01/0x02; 0x07+; hybrid-capable also accepts 0x06)
 rg -n 'UNKNOWN_SUITE|ErrUnknownSuite|UnknownSuite|unknown suite' ostrakon-seal
 
-# OstrakonSeal: hybrid-supported language matrix in the harness (Python/Rust/Go ✓ as of v1.3)
+# OstrakonSeal: hybrid-supported language matrix in the harness (Python/Rust/Go/C; C++/TS/CPython are library-level only)
 grep -A 6 'hybrid_supported()' tools/conformance/run.sh
 
 # Run the cross-language gate (OstrakonSeal v1.x alpha quick loop)

@@ -1,9 +1,9 @@
 ---
 name: ostrakon-conformance
 description: This skill should be used when the user wants to "run the conformance harness", "regenerate KAT vectors", "add a new conformance test", "debug a cross-language mismatch", "fix a failing conformance runner", "skip a language in conformance", "update conformance for a new variant", "add a hybrid_*.json vector", "flip a language to hybrid-supported", or any task that touches tools/conformance/, the per-language runners, or the JSON KAT vectors under ostrakon-id/conformance/vectors/, ostrakon-hash/conformance/vectors/, and ostrakon-seal/conformance/vectors/.
-version: 1.4.0
+version: 1.5.0
 created: 2026-05-20T00:00:00Z
-updated: 2026-12-04T19:00:00Z
+updated: 2026-12-05T01:00:00Z
 ---
 
 # ostrakon-conformance — Cross-language KAT harness
@@ -13,16 +13,17 @@ The conformance harness is the single quality signal that catches polyglot drift
 ## Layout
 
 - **Entrypoint**: [tools/conformance/run.sh](../../../tools/conformance/run.sh)
-- **Runners**: [tools/conformance/<lang>/](../../../tools/conformance/) — one per language: python, c, cpp, go, rust, typescript, java, cpython. OstrakonSeal has dedicated per-language runners **only** for python, c, go, rust at `tools/conformance/<lang>/ostrakon_seal_runner*`. C++/TypeScript/Java/CPython ext have **no** ostrakon-seal runner, so the harness **skips** the OstrakonSeal vector directory for them (they run ostrakon-id/ostrakon-hash only). There is no Python-runner fallback for OstrakonSeal.
+- **Runners**: [tools/conformance/<lang>/](../../../tools/conformance/) — one per language: python (`python/python_runner.py`), c, cpp, go, rust, typescript, java, cpython (`cpython/conformance_runner.py`). OstrakonSeal has dedicated runners **only** for c (`c/ostrakon_seal_runner.c`), go (`go/ostrakon_seal_runner/`) and rust (`rust/src/bin/`); the Python runner handles seal ops itself. C++/TypeScript/Java/CPython ext have **no** ostrakon-seal runner, so the harness **skips** the OstrakonSeal vector directory for them (they run ostrakon-id/ostrakon-hash only). There is no Python-runner fallback for OstrakonSeal.
 - **Vectors**:
   - OstrakonID: [ostrakon-id/conformance/vectors/](../../../ostrakon-id/conformance/vectors/)
     - `decode.json` — 41-byte hex → field decomposition
     - `encode_b64url.json`, `decode_b64url.json` — Base64URL round-trip
     - `encode_crockford.json`, `decode_crockford.json` — Crockford Base32 round-trip
     - `invalid.json` — malformed inputs, expected per-impl errors (includes OstrakonSeal `0x04` cross-rejection). Since TID-00024 it also carries non-ASCII Crockford records (U+0131, U+017F, U+00DF) in two shapes — 66 code points and 66 UTF-8 bytes — so both code-point-counting and byte-counting ports reach their character check. This file is written as **raw UTF-8** (`ensure_ascii=False`) because the C/C++ runners' minimal JSON scanners do not decode `\uXXXX`; runners must read it as UTF-8 (the Python runners pass `encoding="utf-8"`).
-    - `hlc_overflow.json` — HLC counter saturation regression (OSTRAKON_ID-00001)
-    - `min_timestamp.json` — `MIN_TIMESTAMP_MS` helper vectors (OSTRAKON_ID-00013)
-  - OstrakonHash: [ostrakon-hash/conformance/vectors/](../../../ostrakon-hash/conformance/vectors/) — analogous coverage. Includes OstrakonSeal `0x04` cross-rejection in `tessera_hash_invalid.json`.
+    - `hlc_overflow.json` — HLC counter saturation regression (PQID-00001, historical prefix)
+    - `hlc_drift.json` — 60 s HLC drift-bound records (TESS-00009 / TP-043; the CPython runner SKIPs them, see `expected.json`)
+    - `min_timestamp.json` — `MIN_TIMESTAMP_MS` helper vectors (PQID-00013, historical prefix)
+  - OstrakonHash: [ostrakon-hash/conformance/vectors/](../../../ostrakon-hash/conformance/vectors/) — `tessera_hash_{decode,decode_b64,decode_crockford,encode_b64,encode_crockford,hash_only,verify,invalid}.json` (frozen pre-rename file names). Includes OstrakonSeal `0x04` cross-rejection in `tessera_hash_invalid.json`.
   - OstrakonSeal: [ostrakon-seal/conformance/vectors/](../../../ostrakon-seal/conformance/vectors/)
     - `decrypt.json` — KAT round-trip for suites 0x01/0x02
     - `ad_binding.json` — positive + negative AD binding
@@ -35,26 +36,29 @@ The conformance harness is the single quality signal that catches polyglot drift
     - `hybrid_ad_binding.json` (4 records) — hybrid AD binding positive + negative
     - `hybrid_peek_header.json` (1 record) — hybrid header parse
     - `key_interchange.json` (8 records, TSEAL-00056) — seed → public key (0x01/0x02/0x06), one seed-only envelope every port must open, `BAD_KEY` for expanded-only keys and for a seed paired with a foreign public key, the 86-byte seed-only PKCS#8. Not a `hybrid_*` file: every seal runner must handle its suite-`0x06` records. Runners load private keys from `private_key_seed_hex`; the expanded `private_key_hex` is legacy material
+  - OstrakonMark: [ostrakon-mark/conformance/vectors/](../../../ostrakon-mark/conformance/vectors/) (`context`, `allocate`, `ff1`, `invalid`) are **not** in the harness — `run.sh` does not read them. They are checked only by the OstrakonMark unit suites (which the `verdict` gate's `unit` jobs run) (see [ostrakon-mark/README.md](../../../ostrakon-mark/README.md)); harness integration is remediation task T4.8.
 - **Agent guard-rail (TESS-00043)**: the committed [.claude/settings.json](../../settings.json) denies the Edit/Write/NotebookEdit tools on `/*/conformance/vectors/**`. Append records by running the project's generator script, never by hand-editing a vector file. The rule binds only Claude's file tools, not shell commands; `tools/scripts/check-vector-freeze.sh` and the `verdict` merge gate in `conformance.yml` remain the controls.
-- **Schema docs**: [ostrakon-id/conformance/README.md](../../../ostrakon-id/conformance/README.md), [ostrakon-seal/conformance/README.md](../../../ostrakon-seal/conformance/README.md).
+- **Generators** (Python reference; default is a dry run, `--write` rewrites, records are append-only): [ostrakon-id/conformance/scripts/generate.py](../../../ostrakon-id/conformance/scripts/generate.py), [ostrakon-hash/conformance/scripts/generate_ostrakon_hash.py](../../../ostrakon-hash/conformance/scripts/generate_ostrakon_hash.py), [ostrakon-seal/conformance/scripts/generate.py](../../../ostrakon-seal/conformance/scripts/generate.py) (`--check` verifies the shipped seal files; `tools/check/all.sh` runs it as `validator:seal-generator`).
+- **Schema docs**: [ostrakon-id/conformance/README.md](../../../ostrakon-id/conformance/README.md), [ostrakon-seal/conformance/README.md](../../../ostrakon-seal/conformance/README.md), [tools/conformance/README.md](../../../tools/conformance/README.md).
 
 ## Hybrid suite `0x06` skip logic
 
 `tools/conformance/run.sh` filters `hybrid_*.json` vector files per language via [`hybrid_supported()`](../../../tools/conformance/run.sh):
 
 ```bash
+# as in run.sh (comments added here): python TSEAL-00021, rust TSEAL-00028, go TSEAL-00029, c TSEAL-00030
 hybrid_supported() {
     case "$1" in
-        python) return 0 ;;   # TSEAL-00021, v1.2
-        rust)   return 0 ;;   # TSEAL-00028, v1.3
-        go)     return 0 ;;   # TSEAL-00029, v1.3
-        c)      return 0 ;;   # TSEAL-00030, v1.4
-        *)      return 1 ;;   # C++/TS/Java/CPython ext — no seal runner
+        python) return 0 ;;
+        rust)   return 0 ;;
+        go)     return 0 ;;
+        c)      return 0 ;;
+        *)      return 1 ;;
     esac
 }
 ```
 
-Languages without hybrid skip the `hybrid_*.json` files entirely and must reject suite `0x06` as `UNKNOWN_SUITE` for non-hybrid envelopes. When porting hybrid to a new language: (1) implement hybrid in the language, (2) update the language's conformance runner to accept 96-byte seeds (the standard runners hard-coded `len(seed) != 64`), (3) flip the language's `hybrid_supported()` entry, (4) re-pin with `OSTRAKON_CONFORMANCE_UPDATE_EXPECTED=1` and check that the only `expected.json` change is the three new `hybrid_*.json` entries for that language.
+C++, TypeScript and the CPython ext implement hybrid at library level (TSEAL-00031/00032/00034) but have no seal runner, so the harness skips every seal vector for them; their own unit suites consume `hybrid_*.json`. Java (TSEAL-00033, not planned: Java is conformance-only, see [docs/NOT-DOING.md](../../../docs/NOT-DOING.md)) has no hybrid and must reject suite `0x06` as `UNKNOWN_SUITE`. When adding a language to the harness hybrid contract: (1) implement hybrid in the language, (2) update the language's conformance runner to accept 96-byte seeds (the standard runners hard-coded `len(seed) != 64`), (3) flip the language's `hybrid_supported()` entry, (4) re-pin with `OSTRAKON_CONFORMANCE_UPDATE_EXPECTED=1` and check that the only `expected.json` change is the three new `hybrid_*.json` entries for that language.
 
 ## Expected totals (pinned, not prose)
 
@@ -73,8 +77,8 @@ bash tools/conformance/run.sh
 # Skip slow toolchains locally — useful when CPython ext or Java JDK isn't installed
 OSTRAKON_CONFORMANCE_SKIP="cpython java" bash tools/conformance/run.sh
 
-# Per-language manual run (after building the runner)
-tools/conformance/python/run.py ostrakon-id/conformance/vectors/decode.json
+# Per-language manual run (Python shown; prints PASS/FAIL/SKIP <name> per record)
+python3 tools/conformance/python/python_runner.py ostrakon-id/conformance/vectors/decode.json
 ```
 
 Exit code 0 = all languages green and every count matches `expected.json`. 1 = a runner failed or a pin mismatched (`EXPECTED MISMATCH` / `UNKNOWN OP` lines name the language, file and records). 2 = a build failed (the build log is printed on stderr). Each run uses a private `mktemp -d` work directory, so concurrent runs are safe.
@@ -83,7 +87,7 @@ Exit code 0 = all languages green and every count matches `expected.json`. 1 = a
 
 You **regenerate vectors** when:
 
-- A new variant byte is allocated ([[variant-bytes]] in memory).
+- A new variant byte is allocated (allocation table: security invariant 3 in [../../../CLAUDE.md](../../../CLAUDE.md#security-invariants-do-not-silently-break)).
 - A new encoding length / form is added.
 - An error message or error-code mapping changes for `invalid.json`.
 - A new property is being asserted (e.g., monotonicity under a specific clock pattern).
@@ -93,11 +97,11 @@ You **don't** regenerate when fixing a per-language bug that brings an outlier b
 ### Regeneration workflow
 
 1. Land the change in the Python reference first (`ostrakon-id/python/ostrakon_id.py` or `ostrakon-hash/python/ostrakon_hash.py`).
-2. Use the Python reference to emit fresh JSON vectors. Each vector file has a `tools/`-side generator under `ostrakon-id/conformance/` or a script noted in `ostrakon-id/conformance/README.md`.
-3. Commit the regenerated JSON **verbatim** — don't reformat. Vector files are byte-pinned by design. Then run `bash tools/scripts/check-vector-freeze.sh` (base = merge-base with `origin/main`; `--last-tag` for releases). It keys records by project + file stem + `name` (dict-shaped files by top-level member), so moving a file inside its project's `vectors/` tree is fine but editing, reshaping or removing a record fails. Removal needs an `[[exception]]` with a decision link in `tools/conformance/freeze-exceptions.toml`; edits are never exempt (withdraw + append under a new name). OstrakonMark is `[[unfrozen]]` (pre-1.0) until T4.7. Self-test: `bash tools/scripts/tests/test-check-vector-freeze.sh`.
+2. Use the Python reference to emit the new records with the project's generator (see **Generators** above): dry run first, then `--write`. Regeneration may only **append** records or add files.
+3. Commit the regenerated JSON **verbatim** — don't reformat. Vector files are byte-pinned by design. Then run `bash tools/scripts/check-vector-freeze.sh` before committing (base = merge-base with `origin/main`; `--last-tag` for releases). It keys records by project + file stem + `name` (dict-shaped files by top-level member), so moving a file inside its project's `vectors/` tree is fine but editing, reshaping or removing a record fails. Removal needs an `[[exception]]` with a decision link in `tools/conformance/freeze-exceptions.toml`; edits are never exempt (withdraw + append under a new name). OstrakonMark is `[[unfrozen]]` (pre-1.0) until T4.7. Self-test: `bash tools/scripts/tests/test-check-vector-freeze.sh`.
 4. Run `bash tools/conformance/run.sh` until all languages pass against the new vectors.
 5. Re-pin the totals: `OSTRAKON_CONFORMANCE_UPDATE_EXPECTED=1 bash tools/conformance/run.sh`, then commit `tools/conformance/expected.json` with the vectors (pins may only grow).
-5. If a language can't pass without a port: do the port. Don't widen the vector to accept the outlier's output.
+6. If a language can't pass without a port: do the port. Don't widen the vector to accept the outlier's output.
 
 ## When to add a new vector
 
@@ -110,29 +114,33 @@ For any bug fix or new feature: add at least one positive and one negative KAT e
 
 ## Schema reminder
 
-Each vector file is a JSON array of records. Common fields:
+Each vector file is a JSON array of records. Field names vary by op; the common ones (comments are annotations, not JSON):
 
 ```json
 {
-  "name": "human-readable id, must be unique within the file",
-  "op": "decode | encode_b64url | encode_crockford | ...",
-  "input_hex": "...",          // for decode-from-bytes
-  "input_str": "...",          // for decode-from-encoded
-  "expected": { ... },         // op-specific
-  "should_fail": false,
-  "error_kind": "UNKNOWN_VARIANT | BAD_LENGTH | ..."   // when should_fail
+  "name": "unique within the file; the freeze check keys records by it",
+  "op": "decode | encode_b64url | encode_crockford | validate_invalid | decrypt | ...",
+  "input_hex": "...",          // binary input
+  "input_str": "...",          // encoded-string input
+  "input_kind": "binary_hex | b64 | crockford",   // validate_invalid records
+  "expected": { },             // decode: field decomposition
+  "expected_str": "...",       // encode ops
+  "expected_error": "UnknownVariant | InvalidEncoding | ...",   // OstrakonID/OstrakonHash negatives
+  "error_kind": "DECRYPT_FAILED | BAD_KEY | UNKNOWN_SUITE | ..." // OstrakonSeal negatives
 }
 ```
+
+OstrakonID/OstrakonHash runners do not yet compare `expected_error` (any rejection passes — audit finding `harness-core-4`, remediation task T7.1); the seal runners do assert `error_kind`.
 
 OstrakonHash op-name strings in the `op` field are `tessera_hash_*` (e.g. `tessera_hash_decode`, `tessera_hash_encode_b64`); these must match the dispatch keys in every runner exactly. The op names and the `tessera_hash_*.json` vector file names keep their pre-rename prefix on purpose: they are frozen vector content (TESS-00039 renamed the project to Ostrakon but moved vector files only with their directory, byte-identical). `tools/scripts/check-vector-freeze.sh` maps the old project directories to the new ones (the `[[project_move]]` entries in `tools/conformance/freeze-exceptions.toml`) when the base ref predates the move. Refer to [ostrakon-id/conformance/README.md](../../../ostrakon-id/conformance/README.md) for the authoritative schema.
 
 ## Debugging a red runner
 
-1. `bash tools/conformance/run.sh 2>&1 | tee /tmp/conf.log`
-2. Find the first failing record — runners print `FAIL <file>#<index>: <name>` then a diff.
+1. `bash tools/conformance/run.sh 2>&1 | tee "${TMPDIR:-/tmp}/conf.$$.log"`
+2. Find the first failing record — `run.sh` prints `[<lang>] <file>:` followed by the runner's `FAIL <name> <detail>` lines (the Python runner's detail is `got=<x> want=<y>`); `HARD FAILURE`, `COUNT MISMATCH`, `UNKNOWN OP` and `EXPECTED MISMATCH` lines name a structural problem instead.
 3. Open the offending vector. Compare against the Python reference output for the same input.
-4. If Python disagrees with the vector: the vector is out of date — regenerate.
-5. If Python matches the vector but another language disagrees: fix that language. Per [[authority-order]], Python is right.
+4. If Python disagrees with a shipped vector: the reference has regressed — fix Python. Shipped records are frozen; never regenerate them to match new output.
+5. If Python matches the vector but another language disagrees: fix that language. Per the authority order in [../../../CLAUDE.md](../../../CLAUDE.md#authority-order-when-sources-disagree), Python is right.
 6. After the fix, re-run the full harness — don't trust a single-language pass.
 
 ## Skipping locally
@@ -153,5 +161,8 @@ In the PR / commit summary, name:
 - New positive/negative records added.
 - Output of `bash tools/conformance/run.sh` (paste the green tail).
 - Whether the Python reference was the source of the new vectors (it should be).
+- That `tools/scripts/check-vector-freeze.sh origin/main` passed.
+
+Ticket prefixes: `TID` (OstrakonID), `THASH` (OstrakonHash), `TSEAL` (OstrakonSeal), `TMARK` (OstrakonMark), `TESS` (harness, CI, cross-project). The commit-msg hook (`.githooks/commit-msg`) rejects any other prefix.
 
 If a PR changes vectors but doesn't touch Python first, that's a process bug — block on it.

@@ -94,5 +94,5 @@ The DOCX pipeline and the comparison, migration, AI-scale and "why at hyperscale
 
 - Do not introduce a new wire variant, new encoding, or new field without first updating the whitepaper and aligning every Tier 1 port. New variant bytes are under the moratorium in [../docs/NOT-DOING.md](../docs/NOT-DOING.md).
 - Do not change `StandardGenerator` to be internally locked, even if it looks like a bug. It is deliberate — see [python/ostrakon_id.py:96-104](python/ostrakon_id.py#L96-L104).
-- Do not relax the Crockford 2-bit overflow check or the 60s HLC drift bound without a spec change.
+- Do not relax the Crockford pad-bit check (the low 2 bits of the final character must be zero) or the 60s HLC drift bound without a spec change.
 - Optimization PRs that only touch one language are fine and don't require porting, **as long as observable behavior is identical**.
