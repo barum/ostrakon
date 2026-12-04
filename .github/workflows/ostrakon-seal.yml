@@ -30,8 +30,8 @@ jobs:
   timing-histogram:
     # TSEAL-00048 (TP-150): automated decrypt-path timing regression against the
     # Python reference. Dispatch-only like every job in this workflow. Default
-    # profile: warn > 50 ns, hard-fail > 500 ns. The blocking PR gate lives in
-    # conformance.yml (--profile ci: hard-fail > 50 µs for shared runners).
+    # profile: warn > 50 ns, hard-fail > 500 ns. conformance.yml also runs it on
+    # every PR (--profile ci), informational only since TESS-00040.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

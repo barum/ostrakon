@@ -8,6 +8,7 @@ whitepaper, repo-wide doc/git hygiene. Per-project changes live in
 reference the former PQToolkit / PQID / PQHash / PQCrypt names are a historical
 ledger — kept verbatim; see TESS-00001 for the rename.)
 
+- 2026-12-04 — [TESS-00040 — One required check `verdict` aggregating lint, validators, every port's unit suite and the blocking eight-language harness via `tools/check/all.sh`; `known_red` list; seeded-fault self-test; timing histogram informational; CLAUDE.md CI reference rewritten (fix)](2026-12-04-tess-00040-verdict-gate.md)
 - 2026-12-04 — [TESS-00039 — Rename the project family from Tessera to Ostrakon: directories, packages, symbols, docs; wire bytes, frozen labels and vector contents/file names unchanged (refactor)](2026-12-04-tess-00039-rename-to-ostrakon.md)
 - 2026-12-04 — [TESS-00037 — Owner decisions D1–D4: IP record closed on the owner's statement, rename to Ostrakon planned, hub publishing (docs)](2026-12-04-tess-00037-owner-decisions.md)
 - 2026-12-04 — [TESS-00033 — Export-control record corrected against 15 CFR 742.15(b)(2) (determination pending counsel); repository security settings recorded (docs)](2026-12-04-tess-00033-export-record-and-security-settings.md)

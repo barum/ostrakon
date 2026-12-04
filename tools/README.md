@@ -9,6 +9,7 @@ Cross-project tooling that exercises more than one `ostrakon` project from a sin
 
 ## Current contents
 
+- `tools/check/all.sh` — the merge verdict (TESS-00040): lint, the `tools/scripts/` validators, every port's unit suite and the full conformance harness. `.github/workflows/conformance.yml` runs it, and its `verdict` job is the one required check. `tools/check/known_red.txt` lists checks allowed to be red (ticket + expiry); `tools/check/selftest.sh` plants faults that must each turn `all.sh` red.
 - `tools/conformance/<lang>/` — one conformance runner per language. Reads vectors from `ostrakon-id/conformance/vectors/` and `ostrakon-hash/conformance/vectors/`, links against both libraries, and reports PASS/FAIL per record.
 
 ## Why one runner per language instead of two

@@ -135,32 +135,40 @@ A change that affects any of the above is a **security-relevant change**: tag th
 
 ## CI quick reference
 
-`.github/workflows/`:
-
-- `conformance.yml` — the **PR/push gate** (the only workflow that blocks merges; on `pull_request`, on push to `main`, and via manual dispatch; restored 2026-06-10, TESS-00006). The weekly `scorecard.yml` cron (below) is the only other workflow with an automatic trigger, and it never gates PRs. It runs `tools/conformance/run.sh`. The blocking step is the 4-language alpha run (Python + C + Go + Rust — the four ports with their own ostrakon_seal_runner binaries); the full-8-language step is informational (`continue-on-error`) until C++/TypeScript/Java/CPython ext gain ostrakon-seal support. Those four alpha languages are the only ones that run OstrakonSeal conformance; C++/TypeScript/Java/CPython ext have no ostrakon-seal runner and **skip** the OstrakonSeal vector directory — there is no Python-runner fallback for OstrakonSeal. Hybrid suite `0x06` vectors are filtered per language by [`tools/conformance/run.sh:hybrid_supported()`](tools/conformance/run.sh). The workflow builds the latest OpenSSL release (4.1.1 as of 2026-12-04) from source (cached) on `ubuntu-latest`, and asserts `openssl version` ≥ 3.5 before the C leg. Toolchains in CI track the latest stable releases (Go 1.27, Python 3.15, Node 26 with 22/24 kept as the consumer floor, Temurin JDK 27, Rust stable).
-- `ostrakon-seal.yml` — OstrakonSeal-only matrix (Python + C + Go + Rust + TS + Java + CPython ext + LaTeX) on Ubuntu and macOS where applicable. Added in v1.2 (TSEAL-00023). **Manual dispatch only.**
-- Per-language: `python.yml`, `c.yml`, `cpp.yml`, `go.yml`, `rust.yml`, `typescript.yml`, `java.yml`, `cpython.yml`. **Manual dispatch only** (cost control, TESS-00004); run them before releases or when touching that language.
-- `latex.yml` — builds all four whitepapers (`latex/`, `ostrakon-id/latex`, `ostrakon-hash/latex`, `ostrakon-seal/latex`) as a matrix and uploads the four PDFs. **Manual dispatch only.**
-- `scorecard.yml` — OpenSSF Scorecard analysis on a **weekly cron** (Mondays) + manual dispatch (TESS-00019). Scheduled-only; never blocks PRs. `publish_results: false` until the repo is public.
-
-All workflow actions are pinned by full commit SHA, every workflow declares `permissions: contents: read`, and `tools/scripts/check-lockfile-registry.sh` guards against non-public npm registry URLs in lockfiles.
-
-Run the conformance harness locally before pushing wire/encoding/generator changes:
+**The merge gate is one check: `verdict`** (TESS-00040). It is the last job of `.github/workflows/conformance.yml` (on `pull_request`, push to `main`, manual dispatch), runs with `if: always()`, needs every other job in that workflow, and is red unless every blocking job succeeded. Every blocking job calls [`tools/check/all.sh`](tools/check/all.sh), so a local run checks what CI checks:
 
 ```bash
-bash tools/conformance/run.sh                           # all languages × all projects
-OSTRAKON_CONFORMANCE_SKIP="cpython java cpp typescript" bash tools/conformance/run.sh   # OstrakonSeal v1.x alpha quick loop
+bash tools/check/all.sh                         # everything: lint, validators, unit, harness
+bash tools/check/all.sh --langs "python go" unit harness   # a subset (stages and/or languages)
+bash tools/check/all.sh --list                  # every check id
+bash tools/check/selftest.sh                    # planted faults must each turn all.sh red
 ```
 
-The harness pins its own totals (TESS-00035): [tools/conformance/expected.json](tools/conformance/expected.json)
-holds, per language and vector file, the exact PASS and SKIP counts and the allow-list of record names that
-may SKIP. A run fails when any count differs, when a SKIP is not allow-listed, when a runner SKIPs a record
-because it does not know its op, or when a vector file is unpinned or missing. FAIL is pinned at zero. On a
-PR, `tools/scripts/check-expected-growth.sh <base>` (wired into `conformance.yml`) additionally rejects any
-pin that shrinks. After appending vectors, re-pin with `OSTRAKON_CONFORMANCE_UPDATE_EXPECTED=1 bash
-tools/conformance/run.sh` and review the diff. **Do not restate totals in prose** — the harness summary and
-`expected.json` are the only source of truth. Each run uses a private `mktemp -d` work directory (logs,
-results, native runner binaries), so concurrent runs do not collide.
+| `conformance.yml` job | Runs | Blocking |
+|-----------------------|------|----------|
+| `lint` | `all.sh lint validators`: actionlint (+ shellcheck over workflow `run:` blocks), `shellcheck -S warning` over tracked `*.sh`, `check-doc-vectors.sh`, `check-lockfile-registry.sh`, `check-md-links.sh`, `check-vector-freeze.sh <merge-base>`, `check-expected-growth.sh <merge-base>`, `ostrakon-seal/conformance/scripts/generate.py --check` | yes |
+| `unit (<lang>)` | `all.sh --langs <lang> unit` for each of python, c, cpp, go, rust, typescript, java, cpython — every port's unit suite, every project (incl. OstrakonMark, the seal plugin and `common/c`) | yes |
+| `cross-language` | `all.sh harness` — the full eight-language `tools/conformance/run.sh`, no `continue-on-error` | yes |
+| `selftest` | `tools/check/selftest.sh` on PRs touching `tools/**` or `.github/**` (and on dispatch); passes without running otherwise | yes |
+| `timing-histogram` | `tools/scripts/timing-histogram.py --profile ci`, report uploaded | **no** (informational; shared runners are too noisy) |
+| `verdict` | aggregates the jobs above | **the required check** |
+
+Branch protection still names `cross-language` until the owner switches it to `verdict`; the job keeps that name meanwhile.
+
+**`known_red`.** A check that cannot be green yet goes in [`tools/check/known_red.txt`](tools/check/known_red.txt) as `<check-id> <TICKET> <YYYY-MM-DD expiry> <reason>`. Listed red checks are reported as `known-red` and do not fail the verdict until the expiry; an expired entry, a listed check that is now green (remove the entry), or a malformed entry fails it. Never add an entry without a ticket that fixes the check.
+
+Other workflows (none gates merges):
+
+- `ostrakon-seal.yml` — OstrakonSeal-only matrix (Python, C, C++, Go, Rust, TS, Java 24 + 27, CPython ext, LaTeX) on Ubuntu and macOS where applicable. **Manual dispatch only.**
+- Per-language: `python.yml`, `c.yml`, `cpp.yml`, `go.yml`, `rust.yml`, `typescript.yml`, `java.yml`, `cpython.yml` — per-OS / per-toolchain-version matrices and fuzz smoke runs. **Manual dispatch only** (cost control, TESS-00004); run them before releases or when touching that language.
+- `latex.yml` — builds the whitepapers as a matrix and uploads the PDFs. **Manual dispatch only.**
+- `release.yml` — draft-release automation (conformance, whitepapers, distributables, checksums, draft release; no registry publishing). **Manual dispatch only.**
+- `mirror.yml` — on `v*` tag push and dispatch; prints the mirror procedure, runs no gate (tracked by T1.6).
+- `scorecard.yml` — OpenSSF Scorecard on a **weekly cron** (Mondays) + manual dispatch (TESS-00019); never blocks PRs.
+
+The C-family OstrakonSeal builds need OpenSSL ≥ 3.5 (ML-KEM): CI builds the latest release from source, cached, via the local composite action [`.github/actions/setup-openssl`](.github/actions/setup-openssl/action.yml); locally `all.sh` exports `OPENSSL_INCLUDE`, `OPENSSL_LIB` and `LD_LIBRARY_PATH` from `OPENSSL_PREFIX` or `pkg-config`. Toolchains in CI track the latest stable releases (Go 1.27, Python 3.15, Node 26 with 22/24 kept as the consumer floor, Temurin JDK 27, Rust stable). All workflow actions are pinned by full commit SHA (actionlint by version + SHA-256), and every workflow declares `permissions: contents: read`.
+
+Conformance totals are pinned by the harness itself (TESS-00035): [tools/conformance/expected.json](tools/conformance/expected.json) holds, per language and vector file, the exact PASS and SKIP counts and the allow-list of record names that may SKIP; a run fails on any difference, a SKIP not allow-listed, an unknown op, or an unpinned/missing vector file, and `check-expected-growth.sh` rejects a pin that shrinks. After appending vectors, re-pin with `OSTRAKON_CONFORMANCE_UPDATE_EXPECTED=1 bash tools/conformance/run.sh` and review the diff. **Do not restate totals in prose** — the harness summary and `expected.json` are the only source of truth. Each harness and `all.sh` run uses a private `mktemp -d` work directory, so concurrent runs do not collide.
 
 ## Per-project quick reference
 
