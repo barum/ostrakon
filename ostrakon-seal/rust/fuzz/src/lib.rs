@@ -15,9 +15,10 @@
 use std::sync::OnceLock;
 
 use ostrakon_seal::{
-    HEADER_BYTES, MAX_AD_LEN, MAX_KEM_CT_LEN, MLKEM1024_SEED_BYTES, PrivateKey,
-    SUITE_HYBRID_X25519_MLKEM1024_AESGCM, SUITE_MLKEM1024_AESGCM, SUITE_MLKEM1024_CHACHA,
-    VARIANT_OSTRAKON_SEAL, decrypt, generate_keypair_from_seed, peek_ad, peek_header, validate,
+    AEAD_NONCE_BYTES, AEAD_TAG_BYTES, COMMIT_BYTES, HEADER_BYTES, HYBRID_SEED_BYTES, MAX_AD_LEN,
+    MAX_KEM_CT_LEN, MLKEM1024_SEED_BYTES, PrivateKey, SUITE_HYBRID_X25519_MLKEM1024_AESGCM,
+    SUITE_MLKEM1024_AESGCM, SUITE_MLKEM1024_CHACHA, VARIANT_OSTRAKON_SEAL, decrypt,
+    generate_keypair_from_seed, peek_ad, peek_header, validate,
 };
 
 /// Fixed test key (deterministic seed) for the decrypt target: corpus entries
@@ -55,6 +56,99 @@ pub fn run_decrypt(data: &[u8]) {
             assert!(pt.len() < mutant.len());
         }
     }
+}
+
+/// Layout of a fuzz_decrypt_known_key input (TSEAL-00060), shared with the
+/// C harness `c/fuzz_decrypt.c` so one seed corpus serves both:
+///
+/// `ctrl (1 B) || seed (64 B, or 96 B when ctrl bit 0 is set) || envelope`
+///
+/// * ctrl bit 0: 1 = hybrid 0x06 key (96-byte seed), 0 = 0x01/0x02 key.
+/// * ctrl bits 1-2: expected-AD mode. 0 = the envelope's own AD, 1 = empty,
+///   2 = own AD with its first byte flipped, 3 = own AD minus its last byte.
+///   Modes 2 and 3 always differ from the bound AD and MUST NOT decrypt.
+///
+/// Seed corpus: `python3 ../conformance/scripts/fuzz_seed_corpus.py
+/// fuzz/corpus/fuzz_decrypt_known_key` (frozen records under their own keys,
+/// so the fuzzer starts on successful 0x01, 0x02 and 0x06 decrypts).
+pub const CTRL_HYBRID: u8 = 0x01;
+
+thread_local! {
+    /// One-entry key cache: mutations rarely touch the seed bytes, so most
+    /// inputs skip ML-KEM KeyGen.
+    static KNOWN_KEY: std::cell::RefCell<Option<(Vec<u8>, Option<PrivateKey>)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// fuzz_decrypt_known_key body. Returns whether the envelope decrypted, so
+/// the stable smoke tests can assert that the success path is reached.
+pub fn run_decrypt_known_key(data: &[u8]) -> bool {
+    let Some((&ctrl, rest)) = data.split_first() else { return false };
+    let hybrid = ctrl & CTRL_HYBRID != 0;
+    let ad_mode = (ctrl >> 1) & 0x03;
+    let seed_len = if hybrid { HYBRID_SEED_BYTES } else { MLKEM1024_SEED_BYTES };
+    if rest.len() < seed_len {
+        run_peek_header(data);
+        return false;
+    }
+    let (seed, env) = rest.split_at(seed_len);
+    run_peek_header(env);
+
+    let own_ad = peek_ad(env).ok();
+    let own = own_ad.as_deref().unwrap_or(&[]);
+    let expected: Vec<u8> = match ad_mode {
+        0 => own.to_vec(),
+        1 => Vec::new(),
+        2 if own.is_empty() => vec![0],
+        2 => {
+            let mut ad = own.to_vec();
+            ad[0] ^= 0x01;
+            ad
+        }
+        _ if own.is_empty() => vec![0],
+        _ => own[..own.len() - 1].to_vec(),
+    };
+
+    KNOWN_KEY.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        let stale = !matches!(&*cache, Some((s, _)) if s.as_slice() == seed);
+        if stale {
+            let suite = if hybrid { SUITE_HYBRID_X25519_MLKEM1024_AESGCM } else { SUITE_MLKEM1024_AESGCM };
+            let key = generate_keypair_from_seed(seed, suite).ok().map(|(k, _)| k);
+            *cache = Some((seed.to_vec(), key));
+        }
+        let Some((_, Some(key))) = cache.as_mut() else { return false };
+        if !hybrid && env.len() > 7 && (env[7] == SUITE_MLKEM1024_AESGCM || env[7] == SUITE_MLKEM1024_CHACHA) {
+            // The 0x01/0x02 key material is suite-independent; let the key's
+            // suite tag follow the header so decrypt passes the suite check.
+            key.suite = env[7];
+        }
+        let Ok(pt) = decrypt(env, key, &expected) else { return false };
+
+        let h = peek_header(env).expect("decrypt accepted what peek_header rejects");
+        let fixed = HEADER_BYTES + h.kem_ct_len as usize + h.ad_len as usize
+            + AEAD_NONCE_BYTES + AEAD_TAG_BYTES + COMMIT_BYTES;
+        assert_eq!(pt.len(), env.len() - fixed, "plaintext length != header-implied length");
+        assert!(
+            ad_mode == 0 || (ad_mode == 1 && h.ad_len == 0),
+            "decrypt accepted expected AD that differs from the bound AD (mode {ad_mode})"
+        );
+        let again = decrypt(env, key, &expected).expect("decrypt is not deterministic");
+        assert_eq!(again, pt, "decrypt is not deterministic");
+        // Under libFuzzer, report the first success per suite once so a short
+        // run shows the success path is covered (mirrors the C harness).
+        #[cfg(fuzzing)]
+        {
+            use std::sync::atomic::{AtomicU8, Ordering};
+            static SEEN: AtomicU8 = AtomicU8::new(0);
+            let bit = 1u8 << (h.suite & 7);
+            if SEEN.fetch_or(bit, Ordering::Relaxed) & bit == 0 {
+                eprintln!("fuzz_decrypt_known_key: reached successful decrypt, suite 0x{:02x} \
+                           (ad_len {}, pt_len {})", h.suite, h.ad_len, pt.len());
+            }
+        }
+        true
+    })
 }
 
 /// fuzz_peek_header body: random bytes -> structural inspectors.
@@ -142,6 +236,93 @@ mod smoke {
         let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
         for i in 0..10_000 {
             run_decrypt(&smoke_input(&mut rng, i));
+        }
+    }
+
+    /// Value of `"key": "..."` inside one JSON record chunk (test-only, flat
+    /// string fields; avoids a JSON-parser dependency in the fuzz crate).
+    fn json_str<'a>(chunk: &'a str, key: &str) -> Option<&'a str> {
+        let pat = format!("\"{key}\": \"");
+        let start = chunk.find(&pat)? + pat.len();
+        let len = chunk[start..].find('"')?;
+        Some(&chunk[start..start + len])
+    }
+
+    fn unhex(s: &str) -> Vec<u8> {
+        (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
+    }
+
+    /// Known-key seed corpus straight from the frozen vectors (same
+    /// selection as conformance/scripts/fuzz_seed_corpus.py).
+    fn known_key_seeds() -> Vec<(String, Vec<u8>)> {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../conformance/vectors/");
+        let mut out = Vec::new();
+        for file in ["decrypt.json", "ad_binding.json", "hybrid_decrypt.json", "hybrid_ad_binding.json"] {
+            let text = std::fs::read_to_string(format!("{dir}{file}")).expect("read vectors");
+            for chunk in text.split("\"name\": ").skip(1) {
+                let (Some(seed), Some(env)) =
+                    (json_str(chunk, "private_key_seed_hex"), json_str(chunk, "envelope_hex"))
+                else {
+                    continue;
+                };
+                if env.len() / 2 > 8192 {
+                    continue;
+                }
+                let seed = unhex(seed);
+                let ctrl = if seed.len() == HYBRID_SEED_BYTES { CTRL_HYBRID } else { 0 };
+                let mut input = vec![ctrl];
+                input.extend_from_slice(&seed);
+                input.extend_from_slice(&unhex(env));
+                out.push((format!("{file}/{}", &chunk[1..chunk[1..].find('"').unwrap() + 1]), input));
+            }
+        }
+        assert!(!out.is_empty(), "no known-key seeds");
+        out
+    }
+
+    /// The seeds reach a successful decrypt for every suite, and the
+    /// mismatched AD modes never decrypt.
+    #[test]
+    fn known_key_seeds_reach_successful_decrypt() {
+        let mut ok = std::collections::BTreeMap::<u8, usize>::new();
+        for (name, input) in known_key_seeds() {
+            let seed_len = if input[0] & CTRL_HYBRID != 0 { HYBRID_SEED_BYTES } else { MLKEM1024_SEED_BYTES };
+            let suite = input[1 + seed_len + 7];
+            if run_decrypt_known_key(&input) {
+                *ok.entry(suite).or_default() += 1;
+            }
+            for mode in [2u8, 3] {
+                let mut m = input.clone();
+                m[0] |= mode << 1;
+                assert!(!run_decrypt_known_key(&m), "{name}: AD mode {mode} decrypted");
+            }
+        }
+        for suite in [SUITE_MLKEM1024_AESGCM, SUITE_MLKEM1024_CHACHA, SUITE_HYBRID_X25519_MLKEM1024_AESGCM] {
+            assert!(ok.get(&suite).copied().unwrap_or(0) > 0, "no seed decrypts under suite 0x{suite:02x}");
+        }
+    }
+
+    /// Stable stand-in for a cargo-fuzz run: byte-flip / truncate / ctrl
+    /// mutations of the known-key seeds through the harness.
+    #[test]
+    fn smoke_run_decrypt_known_key_mutations() {
+        let seeds = known_key_seeds();
+        let mut rng = Rng(0xA076_1D64_78BD_642F);
+        for i in 0..2_000 {
+            let mut input = seeds[i % seeds.len()].1.clone();
+            match rng.next() % 4 {
+                0 => {
+                    let at = (rng.next() as usize) % input.len();
+                    input[at] ^= 1 << (rng.next() % 8);
+                }
+                1 => {
+                    let keep = (rng.next() as usize) % input.len();
+                    input.truncate(keep);
+                }
+                2 => input[0] = rng.next() as u8,
+                _ => {}
+            }
+            run_decrypt_known_key(&input);
         }
     }
 

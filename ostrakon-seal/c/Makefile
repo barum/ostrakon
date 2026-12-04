@@ -97,8 +97,12 @@ build-ilp32: check-ilp32
 	$(CC) -m32 -std=c11 -Wall -Wextra -Wpedantic -Werror -I$(COMMON) -I. $(OPENSSL_CFLAGS) -fsyntax-only ostrakon_seal.c
 	$(CC) -m32 -std=c11 -Wall -Wextra -Wpedantic -Werror -I$(COMMON) -I. $(OPENSSL_CFLAGS) -fsyntax-only test_ostrakon_seal.c
 
-# --- Fuzzing (TESS-00016 / TP-096) ------------------------------------------
-# libFuzzer + AddressSanitizer harness over peek_header/peek_ad/decrypt.
+# --- Fuzzing (TESS-00016 / TP-096; known-key seeds TSEAL-00060) ------------
+# libFuzzer + AddressSanitizer + UndefinedBehaviorSanitizer harness over
+# peek_header/peek_ad/decrypt/decrypt_hybrid. Inputs are
+# ctrl || seed || envelope (see fuzz_decrypt.c), so the seed corpus reaches a
+# successful decrypt for suites 0x01, 0x02 and 0x06 and the AD comparison.
+# UBSan is non-recovering: any report aborts the run like an ASan report.
 # Apple's Xcode clang does NOT ship the libFuzzer runtime; Homebrew LLVM
 # does, so prefer it when present. Override with: make fuzz FUZZ_CC=...
 ifneq ($(wildcard /opt/homebrew/opt/llvm/bin/clang),)
@@ -106,25 +110,29 @@ ifneq ($(wildcard /opt/homebrew/opt/llvm/bin/clang),)
 else
   FUZZ_CC ?= clang
 endif
-FUZZ_CFLAGS ?= -g -O1 -std=c11 -Wall -Wextra -fsanitize=fuzzer,address -fno-omit-frame-pointer
+FUZZ_CFLAGS ?= -g -O1 -std=c11 -Wall -Wextra -fsanitize=fuzzer,address,undefined \
+               -fno-sanitize-recover=undefined -fno-omit-frame-pointer
 FUZZ_TIME   ?= 60
 FUZZ_RUNS   ?= 50000
+PYTHON      ?= python3
 
 fuzz_decrypt: fuzz_decrypt.c ostrakon_seal.c ostrakon_seal.h $(COMMON)/hkdf_sha3.c
 	$(FUZZ_CC) $(FUZZ_CFLAGS) -I$(COMMON) -I. $(OPENSSL_CFLAGS) \
 	    fuzz_decrypt.c ostrakon_seal.c $(COMMON)/hkdf_sha3.c \
 	    -o fuzz_decrypt $(OPENSSL_LDFLAGS)
 
-# Seeds the corpus from the frozen KAT envelopes (read-only; vectors are
-# never modified), then runs a wall-clock budget AND an iteration budget.
-fuzz: fuzz_decrypt
-	mkdir -p fuzz_corpus
-	python3 -c 'import json, pathlib; \
-	    recs = json.load(open("../conformance/vectors/decrypt.json")); \
-	    [pathlib.Path("fuzz_corpus/kat_%s" % r["name"]).write_bytes(bytes.fromhex(r["envelope_hex"])) \
-	     for r in recs if r.get("envelope_hex")]'
-	./fuzz_decrypt -max_total_time=$(FUZZ_TIME) fuzz_corpus
-	./fuzz_decrypt -runs=$(FUZZ_RUNS) fuzz_corpus
+# Seeds the corpus from the frozen KAT records (record seed + envelope;
+# read-only, vectors are never modified), then runs a wall-clock budget AND
+# an iteration budget. The harness prints one line per suite the first time
+# a decrypt succeeds.
+fuzz-seeds:
+	$(PYTHON) ../conformance/scripts/fuzz_seed_corpus.py fuzz_corpus
+
+fuzz: fuzz_decrypt fuzz-seeds
+	UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 \
+	    ./fuzz_decrypt -max_total_time=$(FUZZ_TIME) fuzz_corpus
+	UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 \
+	    ./fuzz_decrypt -runs=$(FUZZ_RUNS) fuzz_corpus
 
 libostrakon_seal.a: ostrakon_seal.o hkdf_sha3.o
 	$(AR) rcs libostrakon_seal.a ostrakon_seal.o hkdf_sha3.o
@@ -142,4 +150,4 @@ clean:
 	rm -f *.o *.a ostrakon-seal.pc test_ostrakon_seal bench_ostrakon_seal fuzz_decrypt
 	rm -rf fuzz_corpus fuzz_decrypt.dSYM crash-* leak-* timeout-* oom-*
 
-.PHONY: all test test-large check-ilp32 build-ilp32 bench clean install fuzz_decrypt fuzz
+.PHONY: all test test-large check-ilp32 build-ilp32 bench clean install fuzz_decrypt fuzz fuzz-seeds

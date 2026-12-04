@@ -524,6 +524,68 @@ done:
     ostrakon_seal_zeroize_priv_hybrid(&priv);
 }
 
+/* OSTRAKON_SEAL_E_BUF_TOO_SMALL (TSEAL-00060): an out_cap one byte short of
+ * the envelope (encrypt) or plaintext (decrypt) returns BUF_TOO_SMALL with
+ * *out_len set to the size needed, and an exact-size buffer then succeeds.
+ * Covered for the 0x01/0x02 entry points and the hybrid 0x06 ones. */
+static void test_buf_too_small(void) {
+    const char *name = "buf_too_small";
+    ostrakon_seal_priv_t priv;
+    ostrakon_seal_pub_t  pub;
+    ostrakon_seal_priv_hybrid_t hpriv;
+    ostrakon_seal_pub_hybrid_t  hpub;
+    memset(&priv, 0, sizeof(priv));
+    memset(&hpriv, 0, sizeof(hpriv));
+    const uint8_t pt[] = "buffer sizing";
+    const size_t pt_len = sizeof(pt) - 1;
+    const uint8_t ad[] = "ad";
+    uint8_t env[4096], out[64];
+    size_t env_len = 0, out_len = 0;
+    const uint8_t suites[2] = { OSTRAKON_SEAL_SUITE_MLKEM1024_AESGCM,
+                                OSTRAKON_SEAL_SUITE_MLKEM1024_CHACHA };
+
+    for (int i = 0; i < 2; i++) {
+        uint8_t suite = suites[i];
+        ASSERT_OK(ostrakon_seal_generate_keypair(suite, &priv, &pub), name);
+        size_t need = ostrakon_seal_encrypt_output_size(pt_len, 2);
+        ASSERT_RC(ostrakon_seal_encrypt(pt, pt_len, &pub, suite, ad, 2, UINT64_MAX, 0,
+                                        env, need - 1, &env_len),
+                  OSTRAKON_SEAL_E_BUF_TOO_SMALL, name);
+        ASSERT_EQ(env_len, need, name);
+        ASSERT_OK(ostrakon_seal_encrypt(pt, pt_len, &pub, suite, ad, 2, UINT64_MAX, 0,
+                                        env, need, &env_len), name);
+        ASSERT_EQ(env_len, need, name);
+        out_len = 0;
+        ASSERT_RC(ostrakon_seal_decrypt(env, env_len, &priv, ad, 2, out, pt_len - 1, &out_len),
+                  OSTRAKON_SEAL_E_BUF_TOO_SMALL, name);
+        ASSERT_EQ(out_len, pt_len, name);
+        ASSERT_OK(ostrakon_seal_decrypt(env, env_len, &priv, ad, 2, out, pt_len, &out_len), name);
+        ASSERT_EQ(out_len, pt_len, name);
+        ASSERT_BYTES_EQ(out, pt, pt_len, name);
+        ostrakon_seal_zeroize_priv(&priv);
+    }
+
+    ASSERT_OK(ostrakon_seal_generate_keypair_hybrid(&hpriv, &hpub), name);
+    size_t hneed = ostrakon_seal_encrypt_hybrid_output_size(pt_len, 2);
+    ASSERT_RC(ostrakon_seal_encrypt_hybrid(pt, pt_len, &hpub, ad, 2, UINT64_MAX, 0,
+                                           env, hneed - 1, &env_len),
+              OSTRAKON_SEAL_E_BUF_TOO_SMALL, name);
+    ASSERT_EQ(env_len, hneed, name);
+    ASSERT_OK(ostrakon_seal_encrypt_hybrid(pt, pt_len, &hpub, ad, 2, UINT64_MAX, 0,
+                                           env, hneed, &env_len), name);
+    out_len = 0;
+    ASSERT_RC(ostrakon_seal_decrypt_hybrid(env, env_len, &hpriv, ad, 2, out, pt_len - 1, &out_len),
+              OSTRAKON_SEAL_E_BUF_TOO_SMALL, name);
+    ASSERT_EQ(out_len, pt_len, name);
+    ASSERT_OK(ostrakon_seal_decrypt_hybrid(env, env_len, &hpriv, ad, 2, out, pt_len, &out_len), name);
+    ASSERT_EQ(out_len, pt_len, name);
+    ASSERT_BYTES_EQ(out, pt, pt_len, name);
+    PASS(name);
+done:
+    ostrakon_seal_zeroize_priv(&priv);
+    ostrakon_seal_zeroize_priv_hybrid(&hpriv);
+}
+
 static void test_hybrid_envelope_size_and_kem_ct_len(void) {
     const char *name = "hybrid_envelope_size_and_kem_ct_len";
     ostrakon_seal_priv_hybrid_t priv;
@@ -1458,6 +1520,7 @@ int main(void) {
     test_peek_ad();
     test_sender_ctx();
     test_hybrid_roundtrip();
+    test_buf_too_small();
     test_hybrid_envelope_size_and_kem_ct_len();
     test_hybrid_ad_binding();
     test_hybrid_x25519_tamper();

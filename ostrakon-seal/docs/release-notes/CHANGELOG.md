@@ -2,6 +2,7 @@
 
 Reverse-chronological. One entry per PR (or per logical change shipped together).
 
+- 2026-12-04 — [TSEAL-00060 — Fuzz harnesses reach successful decrypt and the AD comparison: known-key C/Go/Rust targets seeded from the frozen 0x01/0x02/0x06 records, C fuzzer under ASan+UBSan, BUF_TOO_SMALL unit test (fix)](2026-12-04-tseal-00060-fuzz-seeds.md)
 - 2026-12-04 — [TSEAL-00057 — Whitepaper builds again (undefined `\ostrakon` macro); §12/§14 CI-gate text describes the `verdict` gate; PDF rebuilt (docs)](2026-12-04-tseal-00057-whitepaper-build-and-gate.md)
 - 2026-12-04 — [TSEAL-00056 — The seed is the only private-key interchange form in C, C++, CPython ext and TypeScript; new key_interchange.json (8 records) consumed by every seal runner (sec)](2026-12-04-tseal-00056-seed-only-key-interchange.md)
 - 2026-12-04 — [TSEAL-00055 — Python reference: ML-KEM-1024 from `cryptography` >= 51, seed-only private keys, import-time backend check, no public derandomisation hook; kyber-py/pycryptodome generator-only; hash-pinned lock in CI (sec)](2026-12-04-tseal-00055-python-mlkem-backend.md)

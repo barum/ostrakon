@@ -7,6 +7,13 @@
 #   cd ostrakon-seal/rust && cargo +nightly fuzz run fuzz_decrypt -- -max_total_time=60
 #   cd ostrakon-seal/rust && cargo +nightly fuzz run fuzz_peek_header -- -max_total_time=60
 #
+# fuzz_decrypt_known_key (TSEAL-00060) reads ctrl || seed || envelope and is
+# seeded from the frozen conformance records under their own keys, so it
+# reaches successful 0x01/0x02/0x06 decrypts and the AD comparison:
+#
+#   python3 ../conformance/scripts/fuzz_seed_corpus.py fuzz/corpus/fuzz_decrypt_known_key
+#   cargo +nightly fuzz run fuzz_decrypt_known_key -- -max_total_time=60
+#
 # The harness bodies live in src/lib.rs so they also compile and run on
 # STABLE as plain unit tests (a 10k-input random smoke per target):
 #
@@ -25,6 +32,11 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 ostrakon-seal = { path = ".." }
 
+# cargo-fuzz builds with `--cfg fuzzing`; declare it so stable builds do not
+# warn about the cfg-gated progress line in src/lib.rs.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
+
 [lib]
 name = "ostrakon_seal_fuzz"
 path = "src/lib.rs"
@@ -32,6 +44,13 @@ path = "src/lib.rs"
 [[bin]]
 name = "fuzz_decrypt"
 path = "fuzz_targets/fuzz_decrypt.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_decrypt_known_key"
+path = "fuzz_targets/fuzz_decrypt_known_key.rs"
 test = false
 doc = false
 bench = false
