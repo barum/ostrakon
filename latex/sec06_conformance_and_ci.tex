@@ -38,29 +38,11 @@ hybrid_supported() {
 }
 \end{lstlisting}
 
-The four languages without a \tesseraseal{} conformance runner (C++, TypeScript, Java, CPython ext) skip the \texttt{hybrid\_*.json} files in the harness regardless of library support. This runner axis is distinct from \emph{library} support: as of 2026-06-13, C++ (TSEAL-00031), TypeScript (TSEAL-00032), and the CPython extension (TSEAL-00034) implement suite \code{0x06} at the library level --- each verified by an in-suite test that decodes the frozen \texttt{hybrid\_*.json} vectors byte-identically --- and only Java (TSEAL-00033, backlog) still rejects \code{0x06} as \code{UNKNOWN\_SUITE}. When porting hybrid into the \emph{harness} for a new language: (i) implement hybrid in that language, (ii) update the language's conformance runner to accept 96-byte hybrid seeds (the standard runners hard-coded \texttt{len(seed) != 64}), (iii) flip the language's \texttt{hybrid\_supported()} entry, (iv) verify the language's PASS count rises by 9 (one per record across the three hybrid KAT files).
+The four languages without a \tesseraseal{} conformance runner (C++, TypeScript, Java, CPython ext) skip the \texttt{hybrid\_*.json} files in the harness regardless of library support. This runner axis is distinct from \emph{library} support: as of 2026-06-13, C++ (TSEAL-00031), TypeScript (TSEAL-00032), and the CPython extension (TSEAL-00034) implement suite \code{0x06} at the library level --- each verified by an in-suite test that decodes the frozen \texttt{hybrid\_*.json} vectors byte-identically --- and only Java (TSEAL-00033, backlog) still rejects \code{0x06} as \code{UNKNOWN\_SUITE}. When porting hybrid into the \emph{harness} for a new language: (i) implement hybrid in that language, (ii) update the language's conformance runner to accept 96-byte hybrid seeds (the standard runners hard-coded \texttt{len(seed) != 64}), (iii) flip the language's \texttt{hybrid\_supported()} entry, (iv) re-pin \texttt{tools/conformance/expected.json} and check that the only change is the three new \texttt{hybrid\_*.json} entries for that language.
 
-\subsection{Latest cross-language state (2026-06-17)}
+\subsection{Pinned totals}
 
-\begin{center}
-\small
-\begin{tabularx}{\textwidth}{@{}lrrrX@{}}
-\toprule
-\textbf{Language} & \textbf{PASS} & \textbf{FAIL} & \textbf{SKIP} & \textbf{Notes} \\
-\midrule
-Python      & 298 & 0 & 6  & TesseraID + TesseraHash + TesseraSeal v1.x including hybrid \code{0x06} + kyberslash. \\
-C           & 298 & 0 & 6  & TesseraSeal hybrid via OpenSSL 3.5+ \texttt{EVP\_PKEY\_X25519} (TSEAL-00030). \\
-C++         & 229 & 0 & 6  & TesseraID + TesseraHash only (no TesseraSeal runner yet). \\
-Go          & 298 & 0 & 6  & TesseraSeal hybrid via stdlib \texttt{crypto/ecdh} (PQCK-00029). \\
-Rust        & 298 & 0 & 6  & TesseraSeal hybrid via \texttt{x25519-dalek} 2 (PQCK-00028). \\
-TypeScript  & 229 & 0 & 6  & TesseraID + TesseraHash only (no TesseraSeal runner yet). \\
-Java        & 229 & 0 & 6  & TesseraID + TesseraHash only (no TesseraSeal runner yet). \\
-CPython ext & 224 & 0 & 11 & TesseraID + TesseraHash; HLC clock-override records SKIP explicitly. \\
-\bottomrule
-\end{tabularx}
-\end{center}
-
-The four alpha languages each gained one invalid record since 2026-06-10 from the TSEAL-00049 \code{KEM\_CT\_LEN} pin (288 standard records), one \texttt{kyberslash\_regression.json} record, and C rose from 287 to 298 by consuming the 9 \texttt{hybrid\_*.json} records once its hybrid port landed (TSEAL-00030): 288 standard + 9 hybrid + 1 kyberslash = 298.
+Per-language totals are not restated in this paper: the harness pins its own totals in \texttt{tools/conformance/expected.json} --- exact PASS and SKIP counts per language and vector file plus an allow-list of record names that may SKIP --- and a run that deviates from them, or in which a runner SKIPs a record whose op it does not know, fails (TESS-00035). Current totals are read from the harness output, not restated here. On a pull request, \texttt{tools/scripts/check-expected-growth.sh} additionally rejects any pin that shrinks against the base branch. In the full eight-language run, Python, C, Go and Rust consume all three projects' vectors (including \texttt{hybrid\_*.json}); C++, TypeScript and Java consume \tesseraid{} and \tesserahash{} vectors; the CPython extension additionally SKIPs, on its allow-list, the executable HLC clock-override records it has no hooks for.
 
 C++, TypeScript, Java, and the CPython extension have no \texttt{tessera\_seal\_runner} binary and \emph{skip} the TesseraSeal vector directory entirely --- there is \emph{no} Python-runner fallback for TesseraSeal (\texttt{tessera\_seal\_runner\_cmd} in \texttt{tools/conformance/run.sh} simply has no entry for those four languages). Their TesseraSeal conformance coverage begins when their v1.4 TesseraSeal ports land; their per-language suites cover TesseraID and TesseraHash directly today. SKIP counts are explicit, never silent: \texttt{doc} pseudo-records and records a language cannot execute emit \texttt{SKIP} lines that the harness reconciles against each file's record count.
 

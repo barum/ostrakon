@@ -57,23 +57,7 @@ bash tools/conformance/run.sh
 TESSERA_CONFORMANCE_SKIP="cpython java cpp typescript" bash tools/conformance/run.sh
 \end{lstlisting}
 
-Latest state (2026-06-17, Apple M4 Max, alpha quick loop, counts across all three projects --- \pqid{} + \pqhash{} + \pqcrypt{}; +1 invalid record each since 2026-06-10 from the TSEAL-00049 \code{KEM\_CT\_LEN} pin, +1 \texttt{kyberslash\_regression.json} record, and C up to 298 with the TSEAL-00030 hybrid port consuming the 9 \texttt{hybrid\_*.json} records):
-
-\begin{center}
-\small
-\begin{tabular}{@{}lrrl@{}}
-\toprule
-\textbf{Language} & \textbf{PASS} & \textbf{FAIL} & \textbf{Notes} \\
-\midrule
-Python   & 298 & 0 & 288 standard + 9 hybrid + 1 kyberslash \\
-C        & 298 & 0 & 288 + 9 hybrid + 1 kyberslash (TSEAL-00030) \\
-Go       & 298 & 0 & 288 + 9 hybrid + 1 kyberslash (PQCK-00029) \\
-Rust     & 298 & 0 & 288 + 9 hybrid + 1 kyberslash (PQCK-00028) \\
-\bottomrule
-\end{tabular}
-\end{center}
-
-C++, TypeScript, Java, and the CPython extension have no \pqcrypt{} runner and skip the \pqcrypt{} vector directory entirely (including \texttt{hybrid\_*.json}); in the full 8-language run of the same date they consume \pqid{} + \pqhash{} vectors only (229 PASS each for C++, TypeScript, and Java; 224 PASS + 11 SKIP for the CPython extension).
+Totals: the harness pins its own totals in \texttt{tools/conformance/expected.json} --- exact PASS and SKIP counts per language and vector file plus an allow-list of record names that may SKIP --- and a run that deviates from them, or in which a runner SKIPs a record whose op it does not know, fails (TESS-00035). Current totals are read from the harness output, not restated here. Python, C, Go and Rust consume all three projects' vectors, including the \texttt{hybrid\_*.json} files and \texttt{kyberslash\_regression.json}. C++, TypeScript, Java, and the CPython extension have no \pqcrypt{} runner and skip the \pqcrypt{} vector directory entirely (including \texttt{hybrid\_*.json}); they consume \pqid{} + \pqhash{} vectors only.
 
 \subsection{CI gate}
 

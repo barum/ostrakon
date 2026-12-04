@@ -1,0 +1,999 @@
+{
+  "c": {
+    "tessera-hash/conformance/vectors/tessera_hash_decode.json": {
+      "pass": 15,
+      "skip": 1,
+      "skip_ids": [
+        "doc"
+      ]
+    },
+    "tessera-hash/conformance/vectors/tessera_hash_decode_b64.json": {
+      "pass": 15,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-hash/conformance/vectors/tessera_hash_decode_crockford.json": {
+      "pass": 30,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-hash/conformance/vectors/tessera_hash_encode_b64.json": {
+      "pass": 15,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-hash/conformance/vectors/tessera_hash_encode_crockford.json": {
+      "pass": 15,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-hash/conformance/vectors/tessera_hash_hash_only.json": {
+      "pass": 7,
+      "skip": 1,
+      "skip_ids": [
+        "doc"
+      ]
+    },
+    "tessera-hash/conformance/vectors/tessera_hash_invalid.json": {
+      "pass": 24,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-hash/conformance/vectors/tessera_hash_verify.json": {
+      "pass": 14,
+      "skip": 1,
+      "skip_ids": [
+        "doc"
+      ]
+    },
+    "tessera-id/conformance/vectors/decode.json": {
+      "pass": 10,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-id/conformance/vectors/decode_b64url.json": {
+      "pass": 10,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-id/conformance/vectors/decode_crockford.json": {
+      "pass": 21,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-id/conformance/vectors/encode_b64url.json": {
+      "pass": 10,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-id/conformance/vectors/encode_crockford.json": {
+      "pass": 10,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-id/conformance/vectors/hlc_drift.json": {
+      "pass": 2,
+      "skip": 1,
+      "skip_ids": [
+        "doc"
+      ]
+    },
+    "tessera-id/conformance/vectors/hlc_overflow.json": {
+      "pass": 3,
+      "skip": 1,
+      "skip_ids": [
+        "doc"
+      ]
+    },
+    "tessera-id/conformance/vectors/invalid.json": {
+      "pass": 23,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-id/conformance/vectors/min_timestamp.json": {
+      "pass": 5,
+      "skip": 1,
+      "skip_ids": [
+        "doc"
+      ]
+    },
+    "tessera-seal/conformance/vectors/ad_binding.json": {
+      "pass": 6,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-seal/conformance/vectors/commitment.json": {
+      "pass": 3,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-seal/conformance/vectors/decrypt.json": {
+      "pass": 9,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-seal/conformance/vectors/hybrid_ad_binding.json": {
+      "pass": 4,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-seal/conformance/vectors/hybrid_decrypt.json": {
+      "pass": 4,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-seal/conformance/vectors/hybrid_peek_header.json": {
+      "pass": 1,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-seal/conformance/vectors/invalid.json": {
+      "pass": 32,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-seal/conformance/vectors/kyberslash_regression.json": {
+      "pass": 1,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-seal/conformance/vectors/min_timestamp.json": {
+      "pass": 4,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-seal/conformance/vectors/peek_header.json": {
+      "pass": 5,
+      "skip": 0,
+      "skip_ids": []
+    }
+  },
+  "cpp": {
+    "tessera-hash/conformance/vectors/tessera_hash_decode.json": {
+      "pass": 15,
+      "skip": 1,
+      "skip_ids": [
+        "doc"
+      ]
+    },
+    "tessera-hash/conformance/vectors/tessera_hash_decode_b64.json": {
+      "pass": 15,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-hash/conformance/vectors/tessera_hash_decode_crockford.json": {
+      "pass": 30,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-hash/conformance/vectors/tessera_hash_encode_b64.json": {
+      "pass": 15,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-hash/conformance/vectors/tessera_hash_encode_crockford.json": {
+      "pass": 15,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-hash/conformance/vectors/tessera_hash_hash_only.json": {
+      "pass": 7,
+      "skip": 1,
+      "skip_ids": [
+        "doc"
+      ]
+    },
+    "tessera-hash/conformance/vectors/tessera_hash_invalid.json": {
+      "pass": 24,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-hash/conformance/vectors/tessera_hash_verify.json": {
+      "pass": 14,
+      "skip": 1,
+      "skip_ids": [
+        "doc"
+      ]
+    },
+    "tessera-id/conformance/vectors/decode.json": {
+      "pass": 10,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-id/conformance/vectors/decode_b64url.json": {
+      "pass": 10,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-id/conformance/vectors/decode_crockford.json": {
+      "pass": 21,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-id/conformance/vectors/encode_b64url.json": {
+      "pass": 10,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-id/conformance/vectors/encode_crockford.json": {
+      "pass": 10,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-id/conformance/vectors/hlc_drift.json": {
+      "pass": 2,
+      "skip": 1,
+      "skip_ids": [
+        "doc"
+      ]
+    },
+    "tessera-id/conformance/vectors/hlc_overflow.json": {
+      "pass": 3,
+      "skip": 1,
+      "skip_ids": [
+        "doc"
+      ]
+    },
+    "tessera-id/conformance/vectors/invalid.json": {
+      "pass": 23,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-id/conformance/vectors/min_timestamp.json": {
+      "pass": 5,
+      "skip": 1,
+      "skip_ids": [
+        "doc"
+      ]
+    }
+  },
+  "cpython": {
+    "tessera-hash/conformance/vectors/tessera_hash_decode.json": {
+      "pass": 15,
+      "skip": 1,
+      "skip_ids": [
+        "doc"
+      ]
+    },
+    "tessera-hash/conformance/vectors/tessera_hash_decode_b64.json": {
+      "pass": 15,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-hash/conformance/vectors/tessera_hash_decode_crockford.json": {
+      "pass": 30,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-hash/conformance/vectors/tessera_hash_encode_b64.json": {
+      "pass": 15,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-hash/conformance/vectors/tessera_hash_encode_crockford.json": {
+      "pass": 15,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-hash/conformance/vectors/tessera_hash_hash_only.json": {
+      "pass": 7,
+      "skip": 1,
+      "skip_ids": [
+        "doc"
+      ]
+    },
+    "tessera-hash/conformance/vectors/tessera_hash_invalid.json": {
+      "pass": 24,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-hash/conformance/vectors/tessera_hash_verify.json": {
+      "pass": 14,
+      "skip": 1,
+      "skip_ids": [
+        "doc"
+      ]
+    },
+    "tessera-id/conformance/vectors/decode.json": {
+      "pass": 10,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-id/conformance/vectors/decode_b64url.json": {
+      "pass": 10,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-id/conformance/vectors/decode_crockford.json": {
+      "pass": 21,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-id/conformance/vectors/encode_b64url.json": {
+      "pass": 10,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-id/conformance/vectors/encode_crockford.json": {
+      "pass": 10,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-id/conformance/vectors/hlc_drift.json": {
+      "pass": 0,
+      "skip": 3,
+      "skip_ids": [
+        "doc",
+        "drift_60000ms_boundary_accepted",
+        "drift_60001ms_rejected"
+      ]
+    },
+    "tessera-id/conformance/vectors/hlc_overflow.json": {
+      "pass": 0,
+      "skip": 4,
+      "skip_ids": [
+        "doc",
+        "no_observe_same_ms_max",
+        "observe_l_msg_eq_l_new_c_msg_max",
+        "observe_same_l_max_c_old_eq_msg"
+      ]
+    },
+    "tessera-id/conformance/vectors/invalid.json": {
+      "pass": 23,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-id/conformance/vectors/min_timestamp.json": {
+      "pass": 5,
+      "skip": 1,
+      "skip_ids": [
+        "doc"
+      ]
+    }
+  },
+  "go": {
+    "tessera-hash/conformance/vectors/tessera_hash_decode.json": {
+      "pass": 15,
+      "skip": 1,
+      "skip_ids": [
+        "doc"
+      ]
+    },
+    "tessera-hash/conformance/vectors/tessera_hash_decode_b64.json": {
+      "pass": 15,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-hash/conformance/vectors/tessera_hash_decode_crockford.json": {
+      "pass": 30,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-hash/conformance/vectors/tessera_hash_encode_b64.json": {
+      "pass": 15,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-hash/conformance/vectors/tessera_hash_encode_crockford.json": {
+      "pass": 15,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-hash/conformance/vectors/tessera_hash_hash_only.json": {
+      "pass": 7,
+      "skip": 1,
+      "skip_ids": [
+        "doc"
+      ]
+    },
+    "tessera-hash/conformance/vectors/tessera_hash_invalid.json": {
+      "pass": 24,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-hash/conformance/vectors/tessera_hash_verify.json": {
+      "pass": 14,
+      "skip": 1,
+      "skip_ids": [
+        "doc"
+      ]
+    },
+    "tessera-id/conformance/vectors/decode.json": {
+      "pass": 10,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-id/conformance/vectors/decode_b64url.json": {
+      "pass": 10,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-id/conformance/vectors/decode_crockford.json": {
+      "pass": 21,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-id/conformance/vectors/encode_b64url.json": {
+      "pass": 10,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-id/conformance/vectors/encode_crockford.json": {
+      "pass": 10,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-id/conformance/vectors/hlc_drift.json": {
+      "pass": 2,
+      "skip": 1,
+      "skip_ids": [
+        "doc"
+      ]
+    },
+    "tessera-id/conformance/vectors/hlc_overflow.json": {
+      "pass": 3,
+      "skip": 1,
+      "skip_ids": [
+        "doc"
+      ]
+    },
+    "tessera-id/conformance/vectors/invalid.json": {
+      "pass": 23,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-id/conformance/vectors/min_timestamp.json": {
+      "pass": 5,
+      "skip": 1,
+      "skip_ids": [
+        "doc"
+      ]
+    },
+    "tessera-seal/conformance/vectors/ad_binding.json": {
+      "pass": 6,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-seal/conformance/vectors/commitment.json": {
+      "pass": 3,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-seal/conformance/vectors/decrypt.json": {
+      "pass": 9,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-seal/conformance/vectors/hybrid_ad_binding.json": {
+      "pass": 4,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-seal/conformance/vectors/hybrid_decrypt.json": {
+      "pass": 4,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-seal/conformance/vectors/hybrid_peek_header.json": {
+      "pass": 1,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-seal/conformance/vectors/invalid.json": {
+      "pass": 32,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-seal/conformance/vectors/kyberslash_regression.json": {
+      "pass": 1,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-seal/conformance/vectors/min_timestamp.json": {
+      "pass": 4,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-seal/conformance/vectors/peek_header.json": {
+      "pass": 5,
+      "skip": 0,
+      "skip_ids": []
+    }
+  },
+  "java": {
+    "tessera-hash/conformance/vectors/tessera_hash_decode.json": {
+      "pass": 15,
+      "skip": 1,
+      "skip_ids": [
+        "doc"
+      ]
+    },
+    "tessera-hash/conformance/vectors/tessera_hash_decode_b64.json": {
+      "pass": 15,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-hash/conformance/vectors/tessera_hash_decode_crockford.json": {
+      "pass": 30,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-hash/conformance/vectors/tessera_hash_encode_b64.json": {
+      "pass": 15,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-hash/conformance/vectors/tessera_hash_encode_crockford.json": {
+      "pass": 15,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-hash/conformance/vectors/tessera_hash_hash_only.json": {
+      "pass": 7,
+      "skip": 1,
+      "skip_ids": [
+        "doc"
+      ]
+    },
+    "tessera-hash/conformance/vectors/tessera_hash_invalid.json": {
+      "pass": 24,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-hash/conformance/vectors/tessera_hash_verify.json": {
+      "pass": 14,
+      "skip": 1,
+      "skip_ids": [
+        "doc"
+      ]
+    },
+    "tessera-id/conformance/vectors/decode.json": {
+      "pass": 10,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-id/conformance/vectors/decode_b64url.json": {
+      "pass": 10,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-id/conformance/vectors/decode_crockford.json": {
+      "pass": 21,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-id/conformance/vectors/encode_b64url.json": {
+      "pass": 10,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-id/conformance/vectors/encode_crockford.json": {
+      "pass": 10,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-id/conformance/vectors/hlc_drift.json": {
+      "pass": 2,
+      "skip": 1,
+      "skip_ids": [
+        "doc"
+      ]
+    },
+    "tessera-id/conformance/vectors/hlc_overflow.json": {
+      "pass": 3,
+      "skip": 1,
+      "skip_ids": [
+        "doc"
+      ]
+    },
+    "tessera-id/conformance/vectors/invalid.json": {
+      "pass": 23,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-id/conformance/vectors/min_timestamp.json": {
+      "pass": 5,
+      "skip": 1,
+      "skip_ids": [
+        "doc"
+      ]
+    }
+  },
+  "python": {
+    "tessera-hash/conformance/vectors/tessera_hash_decode.json": {
+      "pass": 15,
+      "skip": 1,
+      "skip_ids": [
+        "doc"
+      ]
+    },
+    "tessera-hash/conformance/vectors/tessera_hash_decode_b64.json": {
+      "pass": 15,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-hash/conformance/vectors/tessera_hash_decode_crockford.json": {
+      "pass": 30,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-hash/conformance/vectors/tessera_hash_encode_b64.json": {
+      "pass": 15,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-hash/conformance/vectors/tessera_hash_encode_crockford.json": {
+      "pass": 15,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-hash/conformance/vectors/tessera_hash_hash_only.json": {
+      "pass": 7,
+      "skip": 1,
+      "skip_ids": [
+        "doc"
+      ]
+    },
+    "tessera-hash/conformance/vectors/tessera_hash_invalid.json": {
+      "pass": 24,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-hash/conformance/vectors/tessera_hash_verify.json": {
+      "pass": 14,
+      "skip": 1,
+      "skip_ids": [
+        "doc"
+      ]
+    },
+    "tessera-id/conformance/vectors/decode.json": {
+      "pass": 10,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-id/conformance/vectors/decode_b64url.json": {
+      "pass": 10,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-id/conformance/vectors/decode_crockford.json": {
+      "pass": 21,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-id/conformance/vectors/encode_b64url.json": {
+      "pass": 10,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-id/conformance/vectors/encode_crockford.json": {
+      "pass": 10,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-id/conformance/vectors/hlc_drift.json": {
+      "pass": 2,
+      "skip": 1,
+      "skip_ids": [
+        "doc"
+      ]
+    },
+    "tessera-id/conformance/vectors/hlc_overflow.json": {
+      "pass": 3,
+      "skip": 1,
+      "skip_ids": [
+        "doc"
+      ]
+    },
+    "tessera-id/conformance/vectors/invalid.json": {
+      "pass": 23,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-id/conformance/vectors/min_timestamp.json": {
+      "pass": 5,
+      "skip": 1,
+      "skip_ids": [
+        "doc"
+      ]
+    },
+    "tessera-seal/conformance/vectors/ad_binding.json": {
+      "pass": 6,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-seal/conformance/vectors/commitment.json": {
+      "pass": 3,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-seal/conformance/vectors/decrypt.json": {
+      "pass": 9,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-seal/conformance/vectors/hybrid_ad_binding.json": {
+      "pass": 4,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-seal/conformance/vectors/hybrid_decrypt.json": {
+      "pass": 4,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-seal/conformance/vectors/hybrid_peek_header.json": {
+      "pass": 1,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-seal/conformance/vectors/invalid.json": {
+      "pass": 32,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-seal/conformance/vectors/kyberslash_regression.json": {
+      "pass": 1,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-seal/conformance/vectors/min_timestamp.json": {
+      "pass": 4,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-seal/conformance/vectors/peek_header.json": {
+      "pass": 5,
+      "skip": 0,
+      "skip_ids": []
+    }
+  },
+  "rust": {
+    "tessera-hash/conformance/vectors/tessera_hash_decode.json": {
+      "pass": 15,
+      "skip": 1,
+      "skip_ids": [
+        "doc"
+      ]
+    },
+    "tessera-hash/conformance/vectors/tessera_hash_decode_b64.json": {
+      "pass": 15,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-hash/conformance/vectors/tessera_hash_decode_crockford.json": {
+      "pass": 30,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-hash/conformance/vectors/tessera_hash_encode_b64.json": {
+      "pass": 15,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-hash/conformance/vectors/tessera_hash_encode_crockford.json": {
+      "pass": 15,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-hash/conformance/vectors/tessera_hash_hash_only.json": {
+      "pass": 7,
+      "skip": 1,
+      "skip_ids": [
+        "doc"
+      ]
+    },
+    "tessera-hash/conformance/vectors/tessera_hash_invalid.json": {
+      "pass": 24,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-hash/conformance/vectors/tessera_hash_verify.json": {
+      "pass": 14,
+      "skip": 1,
+      "skip_ids": [
+        "doc"
+      ]
+    },
+    "tessera-id/conformance/vectors/decode.json": {
+      "pass": 10,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-id/conformance/vectors/decode_b64url.json": {
+      "pass": 10,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-id/conformance/vectors/decode_crockford.json": {
+      "pass": 21,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-id/conformance/vectors/encode_b64url.json": {
+      "pass": 10,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-id/conformance/vectors/encode_crockford.json": {
+      "pass": 10,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-id/conformance/vectors/hlc_drift.json": {
+      "pass": 2,
+      "skip": 1,
+      "skip_ids": [
+        "doc"
+      ]
+    },
+    "tessera-id/conformance/vectors/hlc_overflow.json": {
+      "pass": 3,
+      "skip": 1,
+      "skip_ids": [
+        "doc"
+      ]
+    },
+    "tessera-id/conformance/vectors/invalid.json": {
+      "pass": 23,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-id/conformance/vectors/min_timestamp.json": {
+      "pass": 5,
+      "skip": 1,
+      "skip_ids": [
+        "doc"
+      ]
+    },
+    "tessera-seal/conformance/vectors/ad_binding.json": {
+      "pass": 6,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-seal/conformance/vectors/commitment.json": {
+      "pass": 3,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-seal/conformance/vectors/decrypt.json": {
+      "pass": 9,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-seal/conformance/vectors/hybrid_ad_binding.json": {
+      "pass": 4,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-seal/conformance/vectors/hybrid_decrypt.json": {
+      "pass": 4,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-seal/conformance/vectors/hybrid_peek_header.json": {
+      "pass": 1,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-seal/conformance/vectors/invalid.json": {
+      "pass": 32,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-seal/conformance/vectors/kyberslash_regression.json": {
+      "pass": 1,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-seal/conformance/vectors/min_timestamp.json": {
+      "pass": 4,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-seal/conformance/vectors/peek_header.json": {
+      "pass": 5,
+      "skip": 0,
+      "skip_ids": []
+    }
+  },
+  "typescript": {
+    "tessera-hash/conformance/vectors/tessera_hash_decode.json": {
+      "pass": 15,
+      "skip": 1,
+      "skip_ids": [
+        "doc"
+      ]
+    },
+    "tessera-hash/conformance/vectors/tessera_hash_decode_b64.json": {
+      "pass": 15,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-hash/conformance/vectors/tessera_hash_decode_crockford.json": {
+      "pass": 30,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-hash/conformance/vectors/tessera_hash_encode_b64.json": {
+      "pass": 15,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-hash/conformance/vectors/tessera_hash_encode_crockford.json": {
+      "pass": 15,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-hash/conformance/vectors/tessera_hash_hash_only.json": {
+      "pass": 7,
+      "skip": 1,
+      "skip_ids": [
+        "doc"
+      ]
+    },
+    "tessera-hash/conformance/vectors/tessera_hash_invalid.json": {
+      "pass": 24,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-hash/conformance/vectors/tessera_hash_verify.json": {
+      "pass": 14,
+      "skip": 1,
+      "skip_ids": [
+        "doc"
+      ]
+    },
+    "tessera-id/conformance/vectors/decode.json": {
+      "pass": 10,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-id/conformance/vectors/decode_b64url.json": {
+      "pass": 10,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-id/conformance/vectors/decode_crockford.json": {
+      "pass": 21,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-id/conformance/vectors/encode_b64url.json": {
+      "pass": 10,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-id/conformance/vectors/encode_crockford.json": {
+      "pass": 10,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-id/conformance/vectors/hlc_drift.json": {
+      "pass": 2,
+      "skip": 1,
+      "skip_ids": [
+        "doc"
+      ]
+    },
+    "tessera-id/conformance/vectors/hlc_overflow.json": {
+      "pass": 3,
+      "skip": 1,
+      "skip_ids": [
+        "doc"
+      ]
+    },
+    "tessera-id/conformance/vectors/invalid.json": {
+      "pass": 23,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "tessera-id/conformance/vectors/min_timestamp.json": {
+      "pass": 5,
+      "skip": 1,
+      "skip_ids": [
+        "doc"
+      ]
+    }
+  }
+}

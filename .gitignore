@@ -62,7 +62,8 @@ tools/conformance/java/build/
 target/
 tessera-id/rust/target/
 tessera-hash/rust/target/
-# Go tessera_seal_runner build output (rebuilt by tools/conformance/run.sh; the
+# Legacy Go tessera_seal_runner build output (run.sh used it before TESS-00035;
+# it now builds into a per-run mktemp dir). The
 # pattern `target/` does not match `target-go/` — gitignore matches whole
 # path components, so list it explicitly).
 target-go/
@@ -123,7 +124,7 @@ tessera-id/conformance/.build/
 #  option (not recommended) you can uncomment the following to ignore the entire idea folder.
 #.idea/
 
-# Go tessera_seal_runner local build output (run.sh builds to target-go/)
+# Go tessera_seal_runner manual local build output
 tools/conformance/go/tessera_seal_runner/tesseraseal_runner
 
 # generated pkg-config files (templates .pc.in are tracked)

@@ -10,25 +10,49 @@ bash tools/conformance/run.sh                                         # all 8 la
 TESSERA_CONFORMANCE_SKIP="cpython java cpp typescript" bash tools/conformance/run.sh   # alpha quick loop
 ```
 
-## Expected per-language results (TESS-00009, post TSEAL-00030/00049, 2026-06-13)
+## Pinned totals and SKIP allow-list (TESS-00035)
 
-A green run prints exactly this summary. Any deviation — lower PASS, any FAIL, or an unexplained
-SKIP delta — is a regression, not noise:
+[`expected.json`](expected.json) is the expected result of a green run, pinned per language and per
+vector file (repo-relative path):
 
-| language   | PASS | FAIL | SKIP | what it runs |
-|------------|-----:|-----:|-----:|--------------|
-| python     |  298 |    0 |    6 | id + hash + seal (incl. 9 hybrid + 1 kyberslash) |
-| c          |  298 |    0 |    6 | id + hash + seal (incl. 9 hybrid + 1 kyberslash; TSEAL-00030) |
-| cpp        |  229 |    0 |    6 | id + hash only (no seal runner yet) |
-| go         |  298 |    0 |    6 | id + hash + seal (incl. 9 hybrid + 1 kyberslash) |
-| rust       |  298 |    0 |    6 | id + hash + seal (incl. 9 hybrid + 1 kyberslash) |
-| typescript |  229 |    0 |    6 | id + hash only (no seal runner yet) |
-| java       |  229 |    0 |    6 | id + hash only (no seal runner yet) |
-| cpython    |  224 |    0 |   11 | id + hash only; additionally SKIPs the 5 executable `hlc_overflow`-op records (the extension exposes no HLC state/clock hooks — covered by the C runner) |
+```json
+{"<lang>": {"<project>/conformance/vectors/<file>.json": {"pass": 10, "skip": 1, "skip_ids": ["doc"]}}}
+```
 
-SKIP composition: 6 `doc` pseudo-records (tessera-id: `hlc_overflow.json`, `hlc_drift.json`,
-`min_timestamp.json`; tessera-hash: `tessera_hash_hash_only.json`, `tessera_hash_decode.json`,
-`tessera_hash_verify.json`). cpython adds the 5 HLC records noted above.
+After the per-file record-count reconciliation, `run.sh` hands every (language, file) result to
+[`expected.py verify`](expected.py) and fails the run when:
+
+- a PASS or SKIP count differs from the pin (an emptied file, a record renamed to `doc`, a runner that
+  stopped executing an op);
+- a SKIPped record name is not on that file's `skip_ids` allow-list;
+- a vector file ran that has no pin, or a pinned file did not run;
+- a runner SKIPs a record because it does not know its op (`unsupported op`, `unknown op`, `no op field`)
+  — reported as `UNKNOWN OP` and never allow-listable.
+
+FAIL is pinned implicitly at zero. Only the languages selected for the run are verified, so the alpha
+quick loop checks python/c/go/rust only.
+
+Re-pin after appending vector records or files (the update refuses when anything FAILed; review the
+diff before committing):
+
+```bash
+TESSERA_CONFORMANCE_UPDATE_EXPECTED=1 bash tools/conformance/run.sh
+```
+
+Pins may only grow: [`tools/scripts/check-expected-growth.sh <base-ref>`](../scripts/check-expected-growth.sh)
+fails when a language or file pin disappears or a PASS count drops against the base ref; `conformance.yml`
+runs it on every pull request. Documentation does not restate the totals — read them from the harness
+summary or from `expected.json`.
+
+### Scratch state
+
+Each run creates a private `mktemp -d` work directory under `$TMPDIR` (default `/tmp`) holding the build
+logs, per-language results, the record-count table and the C/C++/Go/Rust runner binaries (copied there
+after building; the Rust target directory is taken from `cargo metadata`, so `CARGO_TARGET_DIR` is
+honoured). It is removed on exit. Two concurrent runs therefore never read each other's results. Every
+build step is `&&`-chained, so any failing step fails the language; the Rust runner binaries and the
+CPython extension `.so` are deleted before building so a failed build cannot leave a stale artefact under
+test.
 
 ## Vector record counts (frozen append-only; see `tools/scripts/check-vector-freeze.sh`)
 
