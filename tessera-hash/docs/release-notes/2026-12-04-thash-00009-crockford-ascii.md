@@ -88,8 +88,9 @@ should treat such input as untrusted, since it was never a valid encoding.
   records **accepted**, U+00DF `_len117cp` raised **IndexError** — the records
   catch the bug.
 - Per-language conformance runners over all eight tessera-hash vector files
-  (Python, C, C++, Go, Rust, TypeScript, Java, CPython ext): 156 PASS, 0 FAIL,
-  3 SKIP (doc pseudo-records) each; `tessera_hash_invalid.json` 30/30 PASS.
+  (Python, C, C++, Go, Rust, TypeScript, Java, CPython ext): 141 PASS, 0 FAIL,
+  3 SKIP (doc pseudo-records) each, over 144 records in total
+  (15 + 30 + 16 + 15 + 15 + 8 + 30 + 15); `tessera_hash_invalid.json` 30/30 PASS.
 - `bash tools/scripts/check-vector-freeze.sh origin/main` — OK.
 
 ## Rollback
