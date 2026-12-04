@@ -2,8 +2,9 @@
 
 Thanks for your interest in contributing. Ostrakon is a **specification-first, polyglot
 monorepo**: each project ships a normative wire format, a whitepaper, and reference
-implementations in up to eight languages that must stay byte-identical on the wire. That
-discipline shapes every rule below. The deep, authoritative version of these conventions lives
+implementations in up to eight languages that must stay byte-identical on the wire. Only the
+**Tier 1** ports of each format receive new behaviour; the rest are conformance-only (see the
+[support table](SECURITY.md#support-table)). That discipline shapes every rule below. The deep, authoritative version of these conventions lives
 in [CLAUDE.md](CLAUDE.md) and the per-project `CLAUDE.md` files — when in doubt, read those.
 
 ## Ground rules
@@ -23,8 +24,10 @@ When implementations disagree, fix the outlier — never bend the spec to match 
 
 1. Project whitepaper (LaTeX under `<project>/latex/`)
 2. Python reference (`<project>/python/<project>.py`)
-3. C header (`<project>/c/<project>.h`) — canonical ABI, offsets, error codes
-4. Everything else (Go, Rust, TypeScript, C++, Java, CPython ext)
+3. C header (`<project>/c/<project>.h`) — canonical ABI, offsets, error codes **for OstrakonID and
+   OstrakonHash only** (C is Tier 1 there). For OstrakonSeal, C is conformance-only and
+   `ostrakon_seal.h` has no authority over the Tier 1 ports; OstrakonMark has no C port.
+4. Everything else — Tier 1 ports first (see the [support table](SECURITY.md#support-table))
 
 ## Branch, commit, and PR conventions
 
@@ -45,8 +48,11 @@ Any change to **observable behavior** must ripple through the whole stack, in th
 
 1. **Spec first** — update `<project>/latex/` and rebuild the whitepaper.
 2. **Python next** — land the change in `<project>/python/` (the readable reference).
-3. **Port to every other language in lockstep** — output generated in one language MUST decode
-   byte-identically in every other.
+3. **Port to every Tier 1 port of the format in lockstep** — output generated in one Tier 1 port
+   MUST decode byte-identically in every other. Conformance-only ports do not gain new behaviour;
+   they must keep passing the frozen vectors they already consume. Please do not open PRs adding
+   features to a conformance-only port, or anything listed in [docs/NOT-DOING.md](docs/NOT-DOING.md),
+   without first meeting that item's reopen condition.
 4. **Regenerate conformance vectors** from the Python reference
    (`<project>/conformance/vectors/*.json`) and commit them verbatim.
 5. **Run the cross-language harness** and keep it green.

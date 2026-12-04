@@ -4,6 +4,9 @@ Rust reference implementation of OstrakonHash — the 73-byte SHAKE-256 content 
 whitepaper at `../latex/` is normative; the Python reference at `../python/ostrakon_hash.py` is the readable
 canonical source.
 
+**Support status:** **Tier 1** port for OstrakonHash. Tier, checked platforms, minimum toolchain and review status are in the
+[support table](../../SECURITY.md#support-table) (the single source of truth).
+
 ## Install / consumption
 
 The crate is **publish-ready but not yet published** — crates.io publication is gated on the name-clearance

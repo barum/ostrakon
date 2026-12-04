@@ -3,7 +3,7 @@ name: ostrakon-hash-impl
 description: This skill should be used when the user wants to "add an OstrakonHash feature", "port OstrakonHash across languages", "change the OstrakonHash wire format", "add a new OstrakonHash variant", "update OstrakonHash encoders/decoders", "regenerate OstrakonHash benchmarks", "fix an OstrakonHash cross-language mismatch", "audit OstrakonHash invariants", "modify SHAKE-256 handling in OstrakonHash", or any request that touches the OstrakonHash 73-byte layout, SHAKE-256 digest behavior, variant byte 0x03, Base64URL/Crockford encodings, or the polyglot reference implementations under ostrakon-hash/.
 version: 1.0.0
 created: 2026-05-20T00:00:00Z
-updated: 2026-12-04T18:00:00Z
+updated: 2026-12-04T23:00:00Z
 ---
 
 # ostrakon-hash-impl — Working on the OstrakonHash reference implementations
@@ -47,9 +47,9 @@ Optimization or bug-fix work within one language that keeps observable behavior 
 1. **Update the spec first**: edit `ostrakon-hash/latex/` (once content lands) and rebuild the whitepaper.
 2. **Update the Python reference** ([ostrakon-hash/python/ostrakon_hash.py](../../../ostrakon-hash/python/ostrakon_hash.py)) so it matches the new spec. Make the new Python tests pass.
 3. **Update C** ([ostrakon-hash/c/ostrakon_hash.h](../../../ostrakon-hash/c/ostrakon_hash.h) first if offsets/constants/error-codes change, then `ostrakon_hash.c`).
-4. **Port to remaining languages** — Go, Rust, TypeScript, C++, Java in lockstep. Each must produce byte-identical output for the same input as Python.
+4. **Port to the remaining Tier 1 ports** — Go, Rust (C done in step 3) — in lockstep. Each must produce byte-identical output for the same input as Python. C++, TypeScript and Java are **conformance-only** (D4, [SECURITY.md support table](../../../SECURITY.md#support-table)): they do not gain new behaviour and must keep passing the frozen vectors. The C++ port is an independent implementation (only the Keccak is shared), not a binding — fixes in C do not reach it.
 5. **Regenerate conformance vectors** in `ostrakon-hash/conformance/vectors/` from the Python reference; commit verbatim.
-6. **Mirror tests** to every language.
+6. **Mirror tests** to every Tier 1 port.
 7. **Refresh benchmarks** if performance-relevant.
 8. **Write release notes** at `ostrakon-hash/docs/release-notes/YYYY-MM-DD-<slug>.md` with sections: Summary, Wire/API changes, Migration, Test plan, Rollback (and Security considerations if applicable). Append to `ostrakon-hash/docs/release-notes/CHANGELOG.md`.
 9. **Update READMEs** — root `README.md`, `ostrakon-hash/README.md`, language-specific READMEs.

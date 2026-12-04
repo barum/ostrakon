@@ -4,6 +4,9 @@ Java reference implementation of OstrakonHash — the 73-byte SHAKE-256 content 
 The whitepaper at [../latex/](../latex/) is normative; the Python reference at
 [../python/ostrakon_hash.py](../python/ostrakon_hash.py) is the readable canonical source.
 
+**Support status:** **Conformance-only** port for OstrakonHash. Tier, checked platforms, minimum toolchain and review status are in the
+[support table](../../SECURITY.md#support-table) (the single source of truth).
+
 SHAKE-256 comes from the shared Java Keccak in [../../common/java/](../../common/java/) (compiled in by
 both the Makefile and the Maven build via `build-helper-maven-plugin` — never re-vendored inside this
 project, per the umbrella supply-chain invariants). No third-party dependencies. JDK 17+.

@@ -2,7 +2,9 @@
 
 Java reference implementation of OstrakonSeal v1 (suites `0x01` ML-KEM-1024 + AES-256-GCM and
 `0x02` ML-KEM-1024 + ChaCha20-Poly1305, each with the 32-byte UtC commitment tag). Hybrid suite
-`0x06` is not ported yet (TSEAL-00033 backlog); it is rejected as `UnknownSuite`.
+`0x06` is rejected as `UnknownSuite`; the Java hybrid port (TSEAL-00033) is **not planned**, because Java is a
+conformance-only port for OstrakonSeal ([../../docs/NOT-DOING.md](../../docs/NOT-DOING.md)). Tier, platforms and
+toolchain floor: the [support table](../../SECURITY.md#support-table).
 
 Authoritative spec: [../latex/](../latex/) and the built `../latex/OstrakonSeal_Whitepaper.pdf`.
 

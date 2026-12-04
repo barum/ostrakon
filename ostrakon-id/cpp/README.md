@@ -2,8 +2,12 @@
 
 C++ reference implementation of OstrakonID — the 41-byte sortable identifier (Standard `0x01` + HLC `0x02`
 variants), as a **fully self-contained header-only library** ([ostrakon_id.hpp](ostrakon_id.hpp), C++20, no
-link dependency). The whitepaper at [../latex/](../latex/) is normative; the C header at
-[../c/ostrakon_id.h](../c/ostrakon_id.h) pins the canonical ABI this header mirrors.
+link dependency). It is an **independent implementation**, not a binding of the C library: it includes
+no C source, so a fix in [../c/](../c/) does not reach it. The whitepaper at [../latex/](../latex/) is
+normative; the C header at [../c/ostrakon_id.h](../c/ostrakon_id.h) pins the canonical C ABI whose
+layout and error codes this header mirrors. Support tier: **conformance-only** (see the
+[support table](../../SECURITY.md#support-table)) — it gets no new behaviour and must keep passing the
+frozen vectors.
 
 ## Build / test / bench
 

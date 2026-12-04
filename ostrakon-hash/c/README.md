@@ -4,6 +4,9 @@ C reference implementation of OstrakonHash — the 73-byte SHAKE-256 content has
 The whitepaper at [../latex/](../latex/) is normative; the Python reference at
 [../python/ostrakon_hash.py](../python/ostrakon_hash.py) is the readable canonical source.
 
+**Support status:** **Tier 1** port for OstrakonHash. Tier, checked platforms, minimum toolchain and review status are in the
+[support table](../../SECURITY.md#support-table) (the single source of truth).
+
 SHAKE-256 comes from the shared vendored Keccak in [../../common/c/keccak.c](../../common/c/keccak.c) —
 never re-vendored inside this project, per the umbrella supply-chain invariants. No other dependencies.
 
@@ -28,7 +31,7 @@ make install PREFIX=/opt/ostrakon      # custom prefix
 make install DESTDIR=/tmp/stage       # staged install (packaging)
 ```
 
-This installs `ostrakon_hash.h` **and** `keccak.h` (needed by the header-only C++ wrapper) into
+This installs `ostrakon_hash.h` **and** `keccak.h` (the header-only C++ port, an independent implementation, needs `keccak.h`) into
 `$(PREFIX)/include/ostrakon/`, `libostrakon_hash.a` (ostrakon_hash.o + keccak.o) into `$(PREFIX)/lib/`, and a
 pkg-config file (generated from [ostrakon-hash.pc.in](ostrakon-hash.pc.in)) into `$(PREFIX)/lib/pkgconfig/`.
 A downstream program then builds with (the `.pc` `Cflags` point inside `include/ostrakon/`, so include the

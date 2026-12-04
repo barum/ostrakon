@@ -33,18 +33,16 @@ Wraps a plaintext into an envelope that **only the intended recipient's ML-KEM-1
 - **Not a general-purpose replacement for age, HPKE or CMS.** See
   [docs/hpke-pq-comparison.md](docs/hpke-pq-comparison.md) for when to use which.
 
-## Status (v1.3, 2026-05-21)
+## Status and support tiers
 
-| Language     | Suites `0x01`/`0x02` | Hybrid `0x06` | Notes |
-|--------------|----------------------|---------------|-------|
-| Python       | ✓ (PQCK-00003)       | ✓ (PQCK-00021, v1.2) | Readable canonical reference; `kyber-py >= 1.0`; test count: see `pytest` output |
-| C            | ✓ (PQCK-00005)       | — v1.4 (PQCK-00030)  | OpenSSL 3.5+ `EVP_PKEY` ML-KEM (encapsulate/decapsulate); pins canonical ABI; 20 tests |
-| Go           | ✓ (PQCK-00006)       | ✓ (PQCK-00029, v1.3) | Stdlib `crypto/mlkem` + `crypto/ecdh`; no external dep |
-| Rust         | ✓ (PQCK-00007)       | ✓ (PQCK-00028, v1.3) | RustCrypto `ml-kem` 0.3 + `x25519-dalek` 2; `#![forbid(unsafe_code)]`; 21 tests |
-| C++          | ✓ (v1.1 wrapper)     | — v1.4 (PQCK-00031)  | Header-only wrapper of the C library |
-| TypeScript   | ✓ (v1.1)             | — v1.4 (PQCK-00032)  | `@noble/post-quantum`; browser path uses WebCrypto for AEAD |
-| Java         | ✓ (v1.1)             | — v1.4 (PQCK-00033)  | SunJCE JEP 452 ML-KEM (no BouncyCastle); JDK 24–27, no JVM flags (TSEAL-00052) |
-| CPython ext  | ✓ (v1.1)             | — v1.4 (PQCK-00034)  | Wraps the C reference (`cpython/ostrakon_seal_ext.c` → `../c/ostrakon_seal.c`); a `ostrakon_seal_fast.py` mirror is a planned v1.1 optimization, not yet written |
+Python, Go and Rust are **Tier 1**: they receive new behaviour, including all of v2. C, C++, TypeScript,
+Java and the CPython extension are **conformance-only**: they implement suites `0x01`/`0x02` and must keep
+passing the frozen vectors, but gain nothing new. C, C++, TypeScript and the CPython extension also
+implement hybrid suite `0x06`; Java rejects it and its hybrid port is not planned
+([docs/NOT-DOING.md](../docs/NOT-DOING.md)). C++ and the CPython extension wrap the C library. Only
+Python, C, Go and Rust have an OstrakonSeal conformance runner. Per-port platforms, minimum toolchains,
+pinned ML-KEM sources and review status are in the single
+[support table](../SECURITY.md#support-table).
 
 Conformance totals (PASS/SKIP per language and vector file) are pinned in [tools/conformance/expected.json](../tools/conformance/expected.json) and enforced by the harness (TESS-00035). Languages that are not hybrid-capable do not run the `hybrid_*.json` files — see [tools/conformance/run.sh:hybrid_supported()](../tools/conformance/run.sh).
 

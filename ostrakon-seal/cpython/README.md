@@ -4,6 +4,9 @@ CPython extension binding for OstrakonSeal. Wraps the **C reference** directly â
 `ostrakon_seal_ext.c` against `../c/ostrakon_seal.c` and `../../common/c/hkdf_sha3.c`. (A
 `../python/ostrakon_seal_fast.py` mirror is a planned v1.1 optimization, not an existing file.)
 
+**Support status:** **Conformance-only** port for OstrakonSeal. Tier, checked platforms, minimum toolchain and review status are in the
+[support table](../../SECURITY.md#support-table) (the single source of truth).
+
 Authoritative spec: [../latex/](../latex/) and the built `../latex/OstrakonSeal_Whitepaper.pdf`.
 
 Follows the same convention as [`../../ostrakon-id/cpython/ostrakon_id_ext.c`](../../ostrakon-id/cpython/ostrakon_id_ext.c):

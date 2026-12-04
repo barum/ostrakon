@@ -1,10 +1,13 @@
 /*
- * ostrakon_seal.h — Canonical C ABI for OstrakonSeal v1.
+ * ostrakon_seal.h — C ABI for OstrakonSeal v1.
  *
  * Authority order: whitepaper LaTeX -> Python reference (../python/ostrakon_seal.py)
- * -> THIS HEADER -> all other language ports. Offsets, error codes, and
- * function signatures defined here are normative; do not change without a
- * spec-change PR that also updates the whitepaper and every language.
+ * -> the other Tier 1 ports (Go, Rust). C is a conformance-only port for
+ * OstrakonSeal (owner decision D4; ../../SECURITY.md#support-table): this header
+ * defines the C port's own ABI, which the C++ and CPython wrappers bind, and
+ * has no authority over the Tier 1 ports. Do not change offsets, error codes,
+ * or function signatures without a PR that keeps the C++/CPython wrappers and
+ * the frozen conformance vectors passing.
  *
  * Wire format (whitepaper sec03):
  *

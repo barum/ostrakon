@@ -5,6 +5,9 @@ variants). The whitepaper at [../latex/](../latex/) is normative; the Python ref
 [../python/ostrakon_id.py](../python/ostrakon_id.py) is the readable canonical source. Stdlib only
 (`SecureRandom` for the 32-byte CSPRNG tail); no third-party dependencies. JDK 17+.
 
+**Support status:** **Conformance-only** port for OstrakonID. Tier, checked platforms, minimum toolchain and review status are in the
+[support table](../../SECURITY.md#support-table) (the single source of truth).
+
 ## Build / test / bench
 
 ```bash

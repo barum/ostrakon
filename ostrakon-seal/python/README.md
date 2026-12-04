@@ -2,6 +2,9 @@
 
 Python reference implementation of OstrakonSeal v1. **Readable canonical source** per the authority order in `../CLAUDE.md`.
 
+**Support status:** **Tier 1** (reference) port for OstrakonSeal. Tier, checked platforms, minimum toolchain and review status are in the
+[support table](../../SECURITY.md#support-table) (the single source of truth).
+
 ## Status
 
 - Implementation: complete (PQCK-00003).
@@ -55,4 +58,4 @@ A `ostrakon_seal_fast.py` optimized variant is planned for v1.1 alongside the CP
 
 ## Authority
 
-Whitepaper at `../latex/OstrakonSeal_Whitepaper.pdf` is normative. This file follows the whitepaper. The C reference (`../c/`) pins the ABI. Other languages port byte-identical to this Python reference.
+Whitepaper at `../latex/OstrakonSeal_Whitepaper.pdf` is normative. This file follows the whitepaper. The other Tier 1 ports (Go, Rust) port byte-identical to this Python reference; the conformance-only ports (C, C++, TypeScript, Java, CPython ext) must keep passing the frozen vectors. The C header (`../c/ostrakon_seal.h`) defines only the C port's own ABI.

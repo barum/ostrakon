@@ -3,7 +3,7 @@ name: ostrakon-seal-impl
 description: This skill should be used when the user wants to "add an OstrakonSeal feature", "port OstrakonSeal across languages", "change the OstrakonSeal wire format", "add an OstrakonSeal suite", "modify ML-KEM-1024 binding", "port the hybrid suite 0x06 to a new language", "update OstrakonSeal encoders/decoders", "regenerate OstrakonSeal benchmarks", "fix an OstrakonSeal cross-language mismatch", "audit OstrakonSeal invariants", "add an AEAD construction to OstrakonSeal", "implement the plugin protocol", "extend the ostrakon-seal CLI", "review the side-channel disclaimer", or any request that touches the OstrakonSeal 16-byte header, variant byte 0x04, suite bytes (0x01 / 0x02 / 0x06), ML-KEM-1024 + AES-256-GCM + UtC commit construction, X25519 hybrid combiner, plugin protocol, .tseal-key-v1.1 keyfile format, or polyglot reference implementations under ostrakon-seal/.
 version: 1.3.0
 created: 2026-05-20T00:00:00Z
-updated: 2026-12-04T18:00:00Z
+updated: 2026-12-04T20:00:00Z
 ---
 
 # ostrakon-seal-impl — Working on the OstrakonSeal reference implementations
@@ -27,8 +27,8 @@ When you see one of these in code, leave it exactly as-is and add a comment: `fr
 
 1. OstrakonSeal whitepaper LaTeX at [ostrakon-seal/latex/](../../../ostrakon-seal/latex/), built to `OstrakonSeal_Whitepaper.pdf`. **Normative.**
 2. [ostrakon-seal/python/ostrakon_seal.py](../../../ostrakon-seal/python/ostrakon_seal.py) — readable Python reference (TSEAL-00003).
-3. [ostrakon-seal/c/ostrakon_seal.h](../../../ostrakon-seal/c/ostrakon_seal.h) — canonical C ABI (TSEAL-00005).
-4. Go, Rust follow in v1 alpha. C++, TypeScript, Java, CPython ext follow in v1.1+.
+3. Go and Rust — the other **Tier 1** ports (D4). Only Tier 1 (Python, Go, Rust) receives new behaviour, including all of v2.
+4. Conformance-only ports: C ([ostrakon-seal/c/ostrakon_seal.h](../../../ostrakon-seal/c/ostrakon_seal.h) defines the C-family ABI that the C++ and CPython wrappers bind; it has a seal runner), C++, TypeScript, Java, CPython ext. They must keep passing the frozen vectors they consume and gain nothing new. See the [support table](../../../SECURITY.md#support-table).
 
 Never resolve a cross-language disagreement by changing the spec to match an outlier.
 
@@ -70,8 +70,8 @@ Optimization or bug-fix work within one language that keeps observable behavior 
 
 1. **Update the spec first**: edit `ostrakon-seal/latex/secNN_*.tex`, rebuild via `cd ostrakon-seal/latex && make`. Commit the LaTeX edits + the rebuilt PDF.
 2. **Update the Python reference** ([ostrakon-seal/python/ostrakon_seal.py](../../../ostrakon-seal/python/ostrakon_seal.py)) to match.
-3. **Update C** ([ostrakon-seal/c/ostrakon_seal.h](../../../ostrakon-seal/c/ostrakon_seal.h) first if offsets/constants/error-codes change, then `ostrakon_seal.c`).
-4. **Port to remaining v1 alpha languages** — Go, Rust — in lockstep. Each must produce byte-identical output for the same input as Python.
+3. **C is conformance-only** (D4): touch [ostrakon-seal/c/](../../../ostrakon-seal/c/) only to keep it passing frozen vectors or to fix a bug, never to add behaviour.
+4. **Port to the other Tier 1 ports** — Go, Rust — in lockstep. Each must produce byte-identical output for the same input as Python.
 5. **Regenerate conformance vectors** in `ostrakon-seal/conformance/vectors/` from the Python reference; commit verbatim.
 6. **Mirror tests** to every alpha language.
 7. **Refresh benchmarks** if performance-relevant.
@@ -82,9 +82,9 @@ If the change is **security-relevant** (touches variant byte, suite byte, AEAD/c
 
 Prefer parallel agent execution for the per-language port — each port is independent once Python + spec are settled.
 
-## How to port hybrid suite `0x06` to a new language (v1.4 backlog)
+## How to port hybrid suite `0x06` to a new language (historical playbook)
 
-Hybrid lands in Python (v1.2, TSEAL-00021), Rust (v1.3, TSEAL-00028), and Go (v1.3, TSEAL-00029). Remaining: C (TSEAL-00030), C++ (TSEAL-00031), TypeScript (TSEAL-00032), Java (TSEAL-00033), CPython ext (TSEAL-00034). The pattern from Rust/Go ports:
+Hybrid landed in Python (TSEAL-00021), Rust (TSEAL-00028), Go (TSEAL-00029), C (TSEAL-00030), C++ (TSEAL-00031), TypeScript (TSEAL-00032) and the CPython ext (TSEAL-00034). The Java port (TSEAL-00033) is **not planned** — Java is conformance-only (D4); see [docs/NOT-DOING.md](../../../docs/NOT-DOING.md) for its reopen condition. The pattern from the Rust/Go ports, kept for that case:
 
 1. **Pin the X25519 source.** Prefer stdlib (Go's `crypto/ecdh`); otherwise a constant-time, audited library that does not bring in a userspace PRNG. **For C:** OpenSSL 3.5+ `EVP_PKEY_X25519` (matches the existing ML-KEM source). **For TS:** `@noble/curves/ed25519` X25519 (matches the `@noble` family). **For Java:** SunJCE `XDH` (JEP 339, no BouncyCastle).
 2. **Add the suite constant** (`SUITE_HYBRID_X25519_MLKEM1024_AESGCM = 0x06`) and the hybrid size constants (X25519: 32 B all sizes; hybrid pk=1600, sk=3200, KEM_CT=1600, seed=96).
@@ -136,7 +136,7 @@ OSTRAKON_CONFORMANCE_SKIP="cpython java cpp typescript" bash tools/conformance/r
 - [ostrakon-seal/python/ostrakon_seal.py](../../../ostrakon-seal/python/ostrakon_seal.py) — Python reference (TSEAL-00003 + hybrid TSEAL-00021).
 - `ostrakon-seal/python/ostrakon_seal_fast.py` — **planned v1.1 optimized variant, not yet written.** Until it lands, the CPython extension wraps the C reference directly (see below), not a `ostrakon_seal_fast.py` mirror.
 - [ostrakon-seal/python/cli.py](../../../ostrakon-seal/python/cli.py) — CLI binary (TSEAL-00022).
-- [ostrakon-seal/c/ostrakon_seal.{h,c}](../../../ostrakon-seal/c/) — canonical ABI. Uses **OpenSSL 3.5+ `EVP_PKEY` ML-KEM (encapsulate/decapsulate)** for ML-KEM-1024 (TSEAL-00005). Bench at `bench_ostrakon_seal.c`.
+- [ostrakon-seal/c/ostrakon_seal.{h,c}](../../../ostrakon-seal/c/) — C port ABI (conformance-only; the C++/CPython wrappers bind it; no authority over Tier 1 ports). Uses **OpenSSL 3.5+ `EVP_PKEY` ML-KEM (encapsulate/decapsulate)** for ML-KEM-1024 (TSEAL-00005). Bench at `bench_ostrakon_seal.c`.
 - [ostrakon-seal/go/ostrakon_seal.go](../../../ostrakon-seal/go/ostrakon_seal.go) — uses **stdlib `crypto/mlkem`** (Go 1.27+) and **stdlib `crypto/ecdh`** for hybrid (TSEAL-00029).
 - [ostrakon-seal/rust/src/lib.rs](../../../ostrakon-seal/rust/src/lib.rs) — uses **RustCrypto `ml-kem` 0.3** and **`x25519-dalek` 3** for hybrid (TSEAL-00028). Bench bin at `benches/bench_bin.rs`.
 - [ostrakon-seal/cpython/ostrakon_seal_ext.c](../../../ostrakon-seal/cpython/ostrakon_seal_ext.c) — CPython extension; `setup.py` compiles it against `../c/ostrakon_seal.c` (+ `../../common/c/hkdf_sha3.c`), so it wraps the C reference directly. No `ostrakon_seal_fast.py` mirror exists yet.

@@ -55,4 +55,4 @@ timestamps in tests, pass any nonzero `tsMs` (the KAT vectors do), or use
 
 ## Authority
 
-The Python reference at `../python/ostrakon_seal.py` is the readable canonical source. The C header at `../c/ostrakon_seal.h` pins the canonical ABI for stack-level FFI ports; this Go package mirrors that ABI in idiomatic Go.
+The Python reference at `../python/ostrakon_seal.py` is the readable canonical source. Go is a Tier 1 port for OstrakonSeal ([support table](../../SECURITY.md#support-table)); when sources disagree, the whitepaper wins, then Python, then the Tier 1 ports. The C header at `../c/ostrakon_seal.h` defines only the conformance-only C port's ABI and has no authority over this package.

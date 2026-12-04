@@ -50,10 +50,11 @@ European agencies take the opposite position:
 both ciphertext halves) satisfies this posture: an attacker must break *both* X25519 and ML-KEM-1024 to recover the
 session key, and the envelope keeps the 32-byte key-committing tag.
 
-Per-language availability is the honest catch: as of v1.3, suite `0x06` is implemented in **Python, Go, and Rust**
-only. C, C++, TypeScript, Java, and the CPython extension MUST reject `0x06` as `UNKNOWN_SUITE` until their v1.4
-hybrid ports land (tracked as TSEAL-00030 C, TSEAL-00031 C++, TSEAL-00032 TypeScript, TSEAL-00033 Java,
-TSEAL-00034 CPython ext — see [../CLAUDE.md](../CLAUDE.md) status table).
+Per-language availability is the honest catch: suite `0x06` is implemented in Python, Go, Rust and C (all checked
+by the conformance harness) and, at the library level only, in C++, TypeScript and the CPython extension (TSEAL-00030
+to TSEAL-00032, TSEAL-00034). **Java rejects `0x06` as `UNKNOWN_SUITE`**, and its hybrid port (TSEAL-00033) is
+**not planned**: Java is conformance-only for OstrakonSeal ([../../docs/NOT-DOING.md](../../docs/NOT-DOING.md)).
+Per-port status: the [support table](../../SECURITY.md#support-table).
 
 ## Selection table
 

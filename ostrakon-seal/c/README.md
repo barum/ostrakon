@@ -1,6 +1,9 @@
 # ostrakon_seal/c
 
-C reference implementation of OstrakonSeal v1. **Canonical ABI** per the authority order in `../CLAUDE.md`.
+C implementation of OstrakonSeal v1. C is a **conformance-only** port for OstrakonSeal (owner decision D4;
+see the [support table](../../SECURITY.md#support-table)): `ostrakon_seal.h` defines the C port's own ABI, which
+the C++ and CPython wrappers bind, and has **no authority** over the Tier 1 ports (Python, Go, Rust). See the
+authority order in [`../CLAUDE.md`](../CLAUDE.md).
 
 ## Status
 
@@ -75,7 +78,7 @@ cc app.c $(pkg-config --cflags --libs ostrakon-seal) -lcrypto
 
 | File | Purpose |
 |------|---------|
-| `ostrakon_seal.h` | Canonical ABI: constants, error codes, function signatures, key types |
+| `ostrakon_seal.h` | C port ABI: constants, error codes, function signatures, key types |
 | `ostrakon_seal.c` | Implementation: ML-KEM Encaps/Decaps via OpenSSL EVP, AEAD via `EVP_aes_256_gcm`/`EVP_chacha20_poly1305`, KDF via `common/c/hkdf_sha3`, deterministic nonce derivation, UtC commit, constant-time decrypt path |
 | `test_ostrakon_seal.c` | Self-contained tests + KAT consumption |
 | `Makefile` | Build orchestration with OpenSSL auto-detection |
@@ -126,4 +129,4 @@ Verified in both directions:
 
 ## Authority
 
-This file (`ostrakon_seal.h`) pins the canonical C ABI: every constant value, error code, and function signature is normative for downstream language ports (Go, Rust, future C++/Java/TS). The Python reference at `../python/ostrakon_seal.py` remains the readable canonical source for *semantics*; this header pins the *ABI*.
+`ostrakon_seal.h` defines the C port's ABI: constants, error codes and function signatures for C callers and for the C++ and CPython wrappers that bind it. It is **not** normative for the other ports. The authority order for OstrakonSeal is the whitepaper, then the Python reference at `../python/ostrakon_seal.py`, then the other Tier 1 ports (Go, Rust); C is conformance-only and must keep passing the frozen vectors.

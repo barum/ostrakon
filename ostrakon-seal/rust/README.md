@@ -2,6 +2,9 @@
 
 Rust reference implementation of OstrakonSeal v1.
 
+**Support status:** **Tier 1** port for OstrakonSeal. Tier, checked platforms, minimum toolchain and review status are in the
+[support table](../../SECURITY.md#support-table) (the single source of truth).
+
 ## Install / consumption
 
 The crate is **publish-ready but not yet published** — crates.io publication is gated on the name-clearance
@@ -54,4 +57,4 @@ The Rust port consumes the 64-byte FIPS 203 seed (d || z) from KAT vectors via `
 
 ## Authority
 
-Whitepaper at `../latex/OstrakonSeal_Whitepaper.pdf` is normative. The Python reference at `../python/ostrakon_seal.py` is the readable canonical source; the C header at `../c/ostrakon_seal.h` pins the ABI; this Rust crate mirrors both with idiomatic Rust types and error handling.
+Whitepaper at `../latex/OstrakonSeal_Whitepaper.pdf` is normative. The Python reference at `../python/ostrakon_seal.py` is the readable canonical source; this Rust crate is a Tier 1 port and mirrors it with idiomatic Rust types and error handling. The C header at `../c/ostrakon_seal.h` defines only the conformance-only C port's ABI and has no authority over this crate.
