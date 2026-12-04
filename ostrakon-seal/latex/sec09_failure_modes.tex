@@ -31,15 +31,16 @@ The literal label \texttt{"pqcrypt v1 timing pad"} is a frozen v1 wire tag (\cre
 
 The Python reference additionally executes a synthetic AEAD verify on the KEM-decaps-failure path. \emph{Structural} errors --- invalid length, unknown variant, unknown suite, \texttt{BAD\_KEY} suite mismatch --- MAY return early without running the synthetic schedule: they are caller errors that are distinguishable by design (see the structural-error list above), and their detection touches no per-key secret-correlated bytes, so an early return discloses nothing beyond the error class itself. The C reference's failure-path comment was aligned to this implemented behavior in TSEAL-00043. (An earlier revision of this section required a synthetic AEAD verify \emph{even on structural failure paths}; no port implemented that stronger wording, and this revision replaces it with the contract the eight implementations actually share.)
 
-\subsection{Timing measurement (automated script; blocking CI gate)}
+\subsection{Timing measurement (automated script; informational in CI)}
 
 An automated timing-histogram regression ships at \texttt{tools/scripts/timing-histogram.py}
 (TSEAL-00048): it measures $N$ good-vs-bad decrypt pairs against the Python reference (default
 $N = 20\,000$; ``bad'' flips one bit in the on-wire commitment tag, so both sides execute the full
 KEM-decaps + KDF + AEAD path), reports median and p99 deltas, writes a JSON artifact for cross-run
-trend tracking, and gates on the cropped median per-pair delta. It is a \textbf{blocking PR gate} in
-\texttt{.github/workflows/conformance.yml} (\texttt{--profile ci}: $N = 5\,000$, hard-fail above
-50\,$\mu$s --- calibrated for noisy shared runners) and also runs in the manual
+trend tracking, and gates on the cropped median per-pair delta. It runs as an \textbf{informational} job in
+\texttt{.github/workflows/conformance.yml} (\texttt{--profile ci}: $N = 5\,000$, threshold
+50\,$\mu$s), which does not gate merges: on shared CI runners its unmodified readings varied too
+much for a threshold to mean anything (TESS-00040) and also runs in the manual
 \texttt{ostrakon-seal.yml} dispatch with the default profile (warn above 50\,ns, hard-fail above
 500\,ns, with a \texttt{--strict} flag). On contended hosts the single-run noise floor of this
 statistic is on the order of $\pm 1\,\mu$s (initial 2026-06-10 runs on a heavily loaded Apple M4 Max
