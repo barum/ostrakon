@@ -89,24 +89,55 @@ ostrakon_id_status_t ostrakon_id_hlc_new(ostrakon_id_hlc_generator_t *g,
 void ostrakon_id_encode_b64url(const uint8_t in[OSTRAKON_ID_SIZE_BYTES],
                         char out[OSTRAKON_ID_ENCODED_LEN_B64]);
 
+/* Text-decoder contract (TID-00027), shared by the four decoders below:
+ *
+ *  - Bounded reads. The fixed-array decoders read in[] strictly left to
+ *    right and stop at the first byte outside the alphabet. NUL is outside
+ *    both alphabets, so a NUL-terminated string shorter than the encoded
+ *    length is never read past its terminator; it is rejected with
+ *    OSTRAKON_ID_E_INVALID_LEN. A non-NUL-terminated buffer MUST still
+ *    provide the full encoded length — prefer the _n variants, which take an
+ *    explicit length, reject len != encoded length with
+ *    OSTRAKON_ID_E_INVALID_LEN before reading any byte, and never read more
+ *    than len bytes (an embedded NUL there is OSTRAKON_ID_E_INVALID_CHAR).
+ *  - All-or-nothing output. out is written only after the whole input —
+ *    every character, the pad bits and the variant byte — has validated.
+ *    On any error out is zero-filled: it never holds a partial decode or
+ *    attacker-chosen bytes. out must not be NULL; a NULL in is
+ *    OSTRAKON_ID_E_INVALID_LEN.
+ *  - Error precedence: length, then characters (left to right), then pad
+ *    bits, then variant byte.
+ */
+
 /* Decode 55-char Base64URL into 41 bytes. Returns OSTRAKON_ID_OK or OSTRAKON_ID_E_*.
  * Validates the variant byte (TID-00020): inputs whose decoded variant is not
- * 0x01/0x02 are rejected with OSTRAKON_ID_E_UNKNOWN_VARIANT. On any error the
- * contents of out are unspecified. */
+ * 0x01/0x02 are rejected with OSTRAKON_ID_E_UNKNOWN_VARIANT. The low 2 bits of
+ * the final character are pad bits and must be zero (OSTRAKON_ID_E_PADDING_BITS).
+ * On any error out is zero-filled (TID-00027). */
 ostrakon_id_status_t ostrakon_id_decode_b64url(const char in[OSTRAKON_ID_ENCODED_LEN_B64],
                                  uint8_t out[OSTRAKON_ID_SIZE_BYTES]);
+
+/* Length-checked Base64URL decode (TID-00027): reads at most len bytes of in. */
+ostrakon_id_status_t ostrakon_id_decode_b64url_n(const char *in, size_t len,
+                                   uint8_t out[OSTRAKON_ID_SIZE_BYTES]);
 
 /* Encode 41-byte OstrakonID to 66-char Crockford Base32 (no NUL appended). */
 void ostrakon_id_encode_crockford(const uint8_t in[OSTRAKON_ID_SIZE_BYTES],
                            char out[OSTRAKON_ID_ENCODED_LEN_B32]);
 
-/* Decode 66-char Crockford Base32 into 41 bytes. Case-insensitive,
- * accepts I/L→1, O→0 confusables. Returns OSTRAKON_ID_OK or OSTRAKON_ID_E_*.
+/* Decode 66-char Crockford Base32 into 41 bytes. Case-insensitive (ASCII
+ * only), accepts I/L→1, O→0 confusables. Returns OSTRAKON_ID_OK or OSTRAKON_ID_E_*.
+ * The 2 stream-trailing pad bits — the low 2 bits of the final character —
+ * must be zero (OSTRAKON_ID_E_PADDING_BITS).
  * Validates the variant byte (TID-00020): inputs whose decoded variant is not
- * 0x01/0x02 are rejected with OSTRAKON_ID_E_UNKNOWN_VARIANT. On any error the
- * contents of out are unspecified. */
+ * 0x01/0x02 are rejected with OSTRAKON_ID_E_UNKNOWN_VARIANT. On any error out
+ * is zero-filled (TID-00027). */
 ostrakon_id_status_t ostrakon_id_decode_crockford(const char in[OSTRAKON_ID_ENCODED_LEN_B32],
                                     uint8_t out[OSTRAKON_ID_SIZE_BYTES]);
+
+/* Length-checked Crockford decode (TID-00027): reads at most len bytes of in. */
+ostrakon_id_status_t ostrakon_id_decode_crockford_n(const char *in, size_t len,
+                                      uint8_t out[OSTRAKON_ID_SIZE_BYTES]);
 
 /* Field accessors (no validation; use ostrakon_id_validate first if needed). */
 uint64_t ostrakon_id_timestamp_ms(const uint8_t in[OSTRAKON_ID_SIZE_BYTES]);

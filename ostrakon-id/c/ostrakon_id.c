@@ -241,31 +241,90 @@ void ostrakon_id_encode_b64url(const uint8_t in[OSTRAKON_ID_SIZE_BYTES], char ou
     out[j+2] = B64URL_ALPHA[(v <<  2) & 0x3F];  /* low 4 bits + 2 zero pad */
 }
 
-ostrakon_id_status_t ostrakon_id_decode_b64url(const char in[OSTRAKON_ID_ENCODED_LEN_B64], uint8_t out[OSTRAKON_ID_SIZE_BYTES]) {
-    size_t i = 0, j = 0;
-    for (; i + 4 <= OSTRAKON_ID_ENCODED_LEN_B64 - 3; i += 4, j += 3) {
-        uint8_t a = b64url_lookup[(uint8_t)in[i+0]];
-        uint8_t b = b64url_lookup[(uint8_t)in[i+1]];
-        uint8_t c = b64url_lookup[(uint8_t)in[i+2]];
-        uint8_t d = b64url_lookup[(uint8_t)in[i+3]];
-        if ((a | b | c | d) == 0xFF) return OSTRAKON_ID_E_INVALID_CHAR;
-        uint32_t v = ((uint32_t)a << 18) | ((uint32_t)b << 12) | ((uint32_t)c << 6) | (uint32_t)d;
-        out[j+0] = (uint8_t)(v >> 16);
-        out[j+1] = (uint8_t)(v >>  8);
-        out[j+2] = (uint8_t)(v      );
+/* Map each of the n characters of in to its 6-/5-bit value via lookup,
+ * reading strictly left to right and stopping at the first character that is
+ * not in the alphabet (TID-00027). The lookup tables map NUL to 0xFF, so a
+ * NUL-terminated string shorter than n is never read past its terminator: a
+ * NUL is reported as OSTRAKON_ID_E_INVALID_LEN (short string), any other
+ * out-of-alphabet byte as OSTRAKON_ID_E_INVALID_CHAR. */
+static ostrakon_id_status_t map_chars(const char *in, size_t n,
+                                      const uint8_t lookup[256], uint8_t *vals) {
+    for (size_t i = 0; i < n; i++) {
+        uint8_t ch = (uint8_t)in[i];
+        uint8_t v = lookup[ch];
+        if (v == 0xFF) {
+            return ch == 0 ? OSTRAKON_ID_E_INVALID_LEN : OSTRAKON_ID_E_INVALID_CHAR;
+        }
+        vals[i] = v;
     }
-    /* Trailing 3 chars carry 16 bits + 2 zero-pad. */
-    uint8_t a = b64url_lookup[(uint8_t)in[i+0]];
-    uint8_t b = b64url_lookup[(uint8_t)in[i+1]];
-    uint8_t c = b64url_lookup[(uint8_t)in[i+2]];
-    if ((a | b | c) == 0xFF) return OSTRAKON_ID_E_INVALID_CHAR;
-    uint32_t v = ((uint32_t)a << 10) | ((uint32_t)b << 4) | ((uint32_t)c >> 2);
-    if (((uint32_t)c & 0x03) != 0) return OSTRAKON_ID_E_PADDING_BITS;
-    out[j+0] = (uint8_t)(v >> 8);
-    out[j+1] = (uint8_t)(v     );
+    return OSTRAKON_ID_OK;
+}
+
+/* Wipe a decoder scratch buffer; volatile stores so the compiler cannot
+ * elide them (the decoded random tail is a bearer value in some uses). */
+static void wipe(void *p, size_t n) {
+    volatile uint8_t *q = (volatile uint8_t *)p;
+    while (n--) *q++ = 0;
+}
+
+/* Finish a text decode (TID-00027): out is written only after the whole
+ * input — characters, pad bits and variant byte — has validated. On any error
+ * out is zero-filled (never partially decoded, never attacker-chosen bytes). */
+static ostrakon_id_status_t finish_decode(ostrakon_id_status_t st,
+                                          uint8_t tmp[OSTRAKON_ID_SIZE_BYTES],
+                                          uint8_t out[OSTRAKON_ID_SIZE_BYTES]) {
     /* String-decode variant contract (TID-00020): text decoders MUST reject
      * unknown variant bytes; do not hand back undecodable payloads. */
-    return ostrakon_id_validate(out);
+    if (st == OSTRAKON_ID_OK) st = ostrakon_id_validate(tmp);
+    if (st == OSTRAKON_ID_OK) {
+        memcpy(out, tmp, OSTRAKON_ID_SIZE_BYTES);
+    } else {
+        memset(out, 0, OSTRAKON_ID_SIZE_BYTES);
+    }
+    wipe(tmp, OSTRAKON_ID_SIZE_BYTES);
+    return st;
+}
+
+static ostrakon_id_status_t decode_b64url_body(const char *in, uint8_t tmp[OSTRAKON_ID_SIZE_BYTES]) {
+    uint8_t vals[OSTRAKON_ID_ENCODED_LEN_B64];
+    ostrakon_id_status_t st = map_chars(in, OSTRAKON_ID_ENCODED_LEN_B64, b64url_lookup, vals);
+    if (st == OSTRAKON_ID_OK) {
+        /* Trailing 3 chars carry 16 bits + 2 zero-pad; the pad bits are the
+         * low 2 bits of the final character. */
+        if ((vals[OSTRAKON_ID_ENCODED_LEN_B64 - 1] & 0x03) != 0) {
+            st = OSTRAKON_ID_E_PADDING_BITS;
+        } else {
+            size_t i = 0, j = 0;
+            for (; i + 4 <= OSTRAKON_ID_ENCODED_LEN_B64 - 3; i += 4, j += 3) {
+                uint32_t v = ((uint32_t)vals[i] << 18) | ((uint32_t)vals[i+1] << 12) |
+                             ((uint32_t)vals[i+2] << 6) | (uint32_t)vals[i+3];
+                tmp[j+0] = (uint8_t)(v >> 16);
+                tmp[j+1] = (uint8_t)(v >>  8);
+                tmp[j+2] = (uint8_t)(v      );
+            }
+            uint32_t v = ((uint32_t)vals[i] << 10) | ((uint32_t)vals[i+1] << 4) |
+                         ((uint32_t)vals[i+2] >> 2);
+            tmp[j+0] = (uint8_t)(v >> 8);
+            tmp[j+1] = (uint8_t)(v     );
+        }
+    }
+    wipe(vals, sizeof vals);
+    return st;
+}
+
+ostrakon_id_status_t ostrakon_id_decode_b64url(const char in[OSTRAKON_ID_ENCODED_LEN_B64], uint8_t out[OSTRAKON_ID_SIZE_BYTES]) {
+    uint8_t tmp[OSTRAKON_ID_SIZE_BYTES] = {0};
+    return finish_decode(in == NULL ? OSTRAKON_ID_E_INVALID_LEN : decode_b64url_body(in, tmp), tmp, out);
+}
+
+ostrakon_id_status_t ostrakon_id_decode_b64url_n(const char *in, size_t len, uint8_t out[OSTRAKON_ID_SIZE_BYTES]) {
+    uint8_t tmp[OSTRAKON_ID_SIZE_BYTES] = {0};
+    ostrakon_id_status_t st = (in == NULL || len != OSTRAKON_ID_ENCODED_LEN_B64)
+        ? OSTRAKON_ID_E_INVALID_LEN : decode_b64url_body(in, tmp);
+    if (st == OSTRAKON_ID_E_INVALID_LEN && in != NULL && len == OSTRAKON_ID_ENCODED_LEN_B64) {
+        st = OSTRAKON_ID_E_INVALID_CHAR;  /* embedded NUL inside a counted buffer */
+    }
+    return finish_decode(st, tmp, out);
 }
 
 /* ---------- Crockford Base32 ---------- */
@@ -321,32 +380,49 @@ void ostrakon_id_encode_crockford(const uint8_t in[OSTRAKON_ID_SIZE_BYTES], char
     out[j+1] = CROCKFORD_ALPHA[acc & 0x1F];
 }
 
-ostrakon_id_status_t ostrakon_id_decode_crockford(const char in[OSTRAKON_ID_ENCODED_LEN_B32], uint8_t out[OSTRAKON_ID_SIZE_BYTES]) {
-    size_t i = 0, j = 0;
-    while (i + 8 <= OSTRAKON_ID_ENCODED_LEN_B32 - 2) {
-        uint64_t acc = 0;
-        for (int k = 0; k < 8; k++) {
-            uint8_t v = crockford_lookup[(uint8_t)in[i+k]];
-            if (v == 0xFF) return OSTRAKON_ID_E_INVALID_CHAR;
-            acc = (acc << 5) | v;
+static ostrakon_id_status_t decode_crockford_body(const char *in, uint8_t tmp[OSTRAKON_ID_SIZE_BYTES]) {
+    uint8_t vals[OSTRAKON_ID_ENCODED_LEN_B32];
+    ostrakon_id_status_t st = map_chars(in, OSTRAKON_ID_ENCODED_LEN_B32, crockford_lookup, vals);
+    if (st == OSTRAKON_ID_OK) {
+        /* 66 chars carry 330 bits for a 328-bit value: the 2 stream-trailing
+         * pad bits — the low 2 bits of the FINAL character — must be zero
+         * (Crockford 2-bit guard; never relax). */
+        if ((vals[OSTRAKON_ID_ENCODED_LEN_B32 - 1] & 0x03) != 0) {
+            st = OSTRAKON_ID_E_PADDING_BITS;
+        } else {
+            size_t i = 0, j = 0;
+            while (i + 8 <= OSTRAKON_ID_ENCODED_LEN_B32 - 2) {
+                uint64_t acc = 0;
+                for (int k = 0; k < 8; k++) acc = (acc << 5) | vals[i+k];
+                tmp[j+0] = (uint8_t)(acc >> 32);
+                tmp[j+1] = (uint8_t)(acc >> 24);
+                tmp[j+2] = (uint8_t)(acc >> 16);
+                tmp[j+3] = (uint8_t)(acc >>  8);
+                tmp[j+4] = (uint8_t)(acc      );
+                i += 8; j += 5;
+            }
+            /* Trailing 2 chars carry 10 bits; emit the high 8. */
+            uint16_t acc = (uint16_t)(((uint16_t)vals[i] << 5) | (uint16_t)vals[i+1]);
+            tmp[j] = (uint8_t)(acc >> 2);
         }
-        out[j+0] = (uint8_t)(acc >> 32);
-        out[j+1] = (uint8_t)(acc >> 24);
-        out[j+2] = (uint8_t)(acc >> 16);
-        out[j+3] = (uint8_t)(acc >>  8);
-        out[j+4] = (uint8_t)(acc      );
-        i += 8; j += 5;
     }
-    /* Trailing 2 chars carry 10 bits, but we only emit 1 byte; low 2 bits must be zero. */
-    uint8_t a = crockford_lookup[(uint8_t)in[i+0]];
-    uint8_t b = crockford_lookup[(uint8_t)in[i+1]];
-    if ((a | b) == 0xFF) return OSTRAKON_ID_E_INVALID_CHAR;
-    uint16_t acc = ((uint16_t)a << 5) | (uint16_t)b;
-    if ((acc & 0x03) != 0) return OSTRAKON_ID_E_PADDING_BITS;
-    out[j] = (uint8_t)(acc >> 2);
-    /* String-decode variant contract (TID-00020): text decoders MUST reject
-     * unknown variant bytes; do not hand back undecodable payloads. */
-    return ostrakon_id_validate(out);
+    wipe(vals, sizeof vals);
+    return st;
+}
+
+ostrakon_id_status_t ostrakon_id_decode_crockford(const char in[OSTRAKON_ID_ENCODED_LEN_B32], uint8_t out[OSTRAKON_ID_SIZE_BYTES]) {
+    uint8_t tmp[OSTRAKON_ID_SIZE_BYTES] = {0};
+    return finish_decode(in == NULL ? OSTRAKON_ID_E_INVALID_LEN : decode_crockford_body(in, tmp), tmp, out);
+}
+
+ostrakon_id_status_t ostrakon_id_decode_crockford_n(const char *in, size_t len, uint8_t out[OSTRAKON_ID_SIZE_BYTES]) {
+    uint8_t tmp[OSTRAKON_ID_SIZE_BYTES] = {0};
+    ostrakon_id_status_t st = (in == NULL || len != OSTRAKON_ID_ENCODED_LEN_B32)
+        ? OSTRAKON_ID_E_INVALID_LEN : decode_crockford_body(in, tmp);
+    if (st == OSTRAKON_ID_E_INVALID_LEN && in != NULL && len == OSTRAKON_ID_ENCODED_LEN_B32) {
+        st = OSTRAKON_ID_E_INVALID_CHAR;  /* embedded NUL inside a counted buffer */
+    }
+    return finish_decode(st, tmp, out);
 }
 
 /* ---------- Field accessors ---------- */

@@ -17,9 +17,23 @@ security invariants). No other dependencies.
 ```bash
 cd ostrakon-id/c
 make          # builds test + bench binaries
-make test
+make test     # optimised build, then the same suite under ASan + UBSan
+make test-plain   # optimised build only (no sanitizer runtime needed)
 make bench
 ```
+
+## Text decoder contract (TID-00027)
+
+- `ostrakon_id_decode_b64url` / `ostrakon_id_decode_crockford` take a fixed-size array and read it
+  left to right, stopping at the first byte outside the alphabet. A NUL-terminated string shorter than
+  55 / 66 characters is never read past its terminator and returns `OSTRAKON_ID_E_INVALID_LEN`.
+- `ostrakon_id_decode_b64url_n` / `ostrakon_id_decode_crockford_n` take an explicit length, reject any
+  `len` other than 55 / 66 with `OSTRAKON_ID_E_INVALID_LEN` before reading, and never read more than
+  `len` bytes. Use them for input that is not NUL-terminated.
+- All four write `out` only after the whole input validates (characters, pad bits, variant byte). On any
+  error `out` is zero-filled.
+- The Crockford guard is unchanged: the low 2 bits of the final character must be zero
+  (`OSTRAKON_ID_E_PADDING_BITS`).
 
 ## Install / consumption
 
