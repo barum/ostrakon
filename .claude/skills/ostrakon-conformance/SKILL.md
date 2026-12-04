@@ -3,7 +3,7 @@ name: ostrakon-conformance
 description: This skill should be used when the user wants to "run the conformance harness", "regenerate KAT vectors", "add a new conformance test", "debug a cross-language mismatch", "fix a failing conformance runner", "skip a language in conformance", "update conformance for a new variant", "add a hybrid_*.json vector", "flip a language to hybrid-supported", or any task that touches tools/conformance/, the per-language runners, or the JSON KAT vectors under ostrakon-id/conformance/vectors/, ostrakon-hash/conformance/vectors/, and ostrakon-seal/conformance/vectors/.
 version: 1.4.0
 created: 2026-05-20T00:00:00Z
-updated: 2026-12-04T18:00:00Z
+updated: 2026-12-04T19:00:00Z
 ---
 
 # ostrakon-conformance — Cross-language KAT harness
@@ -35,6 +35,7 @@ The conformance harness is the single quality signal that catches polyglot drift
     - `hybrid_ad_binding.json` (4 records) — hybrid AD binding positive + negative
     - `hybrid_peek_header.json` (1 record) — hybrid header parse
     - `key_interchange.json` (8 records, TSEAL-00056) — seed → public key (0x01/0x02/0x06), one seed-only envelope every port must open, `BAD_KEY` for expanded-only keys and for a seed paired with a foreign public key, the 86-byte seed-only PKCS#8. Not a `hybrid_*` file: every seal runner must handle its suite-`0x06` records. Runners load private keys from `private_key_seed_hex`; the expanded `private_key_hex` is legacy material
+- **Agent guard-rail (TESS-00043)**: the committed [.claude/settings.json](../../settings.json) denies the Edit/Write/NotebookEdit tools on `/*/conformance/vectors/**`. Append records by running the project's generator script, never by hand-editing a vector file. The rule binds only Claude's file tools, not shell commands; `tools/scripts/check-vector-freeze.sh` and the `verdict` merge gate in `conformance.yml` remain the controls.
 - **Schema docs**: [ostrakon-id/conformance/README.md](../../../ostrakon-id/conformance/README.md), [ostrakon-seal/conformance/README.md](../../../ostrakon-seal/conformance/README.md).
 
 ## Hybrid suite `0x06` skip logic

@@ -3,7 +3,9 @@
 debug
 target
 
-# Claude Code harness runtime files (only .claude/skills/**/SKILL.md is tracked)
+# Claude Code harness runtime files (tracked: .claude/skills/**/SKILL.md,
+# .claude/settings.json and .claude/hooks/; settings.local.json stays personal)
+.claude/settings.local.json
 .claude/*.lock
 
 # Python
