@@ -4,7 +4,8 @@
 //! segment watermarks, audio, image, text). It is a keyed permutation of a per-asset allocation
 //! index, so codes are unique per asset, look random, and invert to the index without a search.
 //! The variant byte appears only in the 16-byte storage [`Record`], never in the embedded word.
-//! Normative text: `ostrakon-mark/SPEC.md`.
+//! Normative text for this (v0) code: `ostrakon-mark/docs/spec-v0.md`; `spec-v0 §` references
+//! point there. `ostrakon-mark/SPEC.md` is the v0.2 draft, not implemented yet.
 
 #![forbid(unsafe_code)]
 

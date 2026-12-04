@@ -1,6 +1,6 @@
 //! FF1 format-preserving encryption (NIST SP 800-38G §5.1) with AES-256.
 //!
-//! Used only by the optional FIPS PRP mode (SPEC §4.1.1). Numeral values are held in `u128`, so
+//! Used only by the optional FIPS PRP mode (spec-v0 §4.1.1). Numeral values are held in `u128`, so
 //! the implementation supports radix^len < 2^128 and `d <= 16`, which covers every OstrakonMark
 //! profile (radix 2, n <= 64) and the NIST sample vectors.
 

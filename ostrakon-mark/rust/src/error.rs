@@ -1,10 +1,10 @@
-//! Error codes (SPEC §10). Messages never reveal more than the code.
+//! Error codes (spec-v0 §10). Messages never reveal more than the code.
 
 use core::fmt;
 
 /// Every OstrakonMark failure the Rust port can produce.
 ///
-/// SPEC §10 also lists `BAD_PROFILE` (a profile with an odd code width). [`crate::Profile`] is a
+/// spec-v0 §10 also lists `BAD_PROFILE` (a profile with an odd code width). [`crate::Profile`] is a
 /// closed enum of the five specified profiles, so that error cannot arise here and has no variant
 /// (`mark-impl-11`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -24,7 +24,7 @@ pub enum MarkError {
 }
 
 impl MarkError {
-    /// The SPEC §10 code string, e.g. `"CHECK_FAILED"`.
+    /// The spec-v0 §10 code string, e.g. `"CHECK_FAILED"`.
     pub fn code(self) -> &'static str {
         match self {
             Self::ShortKey => "SHORT_KEY",

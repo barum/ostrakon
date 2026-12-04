@@ -1,4 +1,4 @@
-//! Profiles (SPEC §2).
+//! Profiles (spec-v0 §2).
 
 use crate::MarkError;
 

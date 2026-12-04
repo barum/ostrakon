@@ -1,4 +1,4 @@
-//! 16-byte record (SPEC §6) and human text form (SPEC §7).
+//! 16-byte record (spec-v0 §6) and human text form (spec-v0 §7).
 
 use crate::kmac::{encode_string, shake256};
 use crate::{MarkError, Profile};
@@ -104,7 +104,7 @@ pub fn to_text(p: Profile, code: u64) -> Result<String, MarkError> {
     ))
 }
 
-/// Parses the text form under the SPEC §7 grammar (`mark-impl-6`):
+/// Parses the text form under the spec-v0 §7 grammar (`mark-impl-6`):
 ///
 /// 1. Any non-ASCII character → `BAD_TEXT`. No Unicode case mapping or whitespace is applied.
 /// 2. Leading and trailing SP, HT, LF and CR are removed; nothing else is trimmed.
@@ -154,12 +154,12 @@ pub fn from_text(text: &str) -> Result<(Profile, u64), MarkError> {
     Ok((p, code))
 }
 
-/// Union-bound false-match probability for maximum-likelihood accusation (SPEC §5.2):
+/// Union-bound false-match probability for maximum-likelihood accusation (spec-v0 §5.2):
 /// `min(1, candidates · P[Bin(observations, 1/2) >= agreements])`.
 ///
 /// Returns `None` when `agreements > observations` (`mark-design-9`): such input is a caller
 /// error (for example agreements summed over repeated cycles but observations counted once), and
-/// it must not pass an accusation gate as a probability of 0. SPEC §10 has no code for it.
+/// it must not pass an accusation gate as a probability of 0. spec-v0 §10 has no code for it.
 ///
 /// This is the v0 bound, which is invalid for accusation (`mark-design-0`, SPEC banner): a
 /// decoded mark MUST NOT be used as the basis of an accusation.

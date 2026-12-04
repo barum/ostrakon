@@ -1,4 +1,4 @@
-"""OstrakonMark DRAFT v0.1 reference prototype (see ../SPEC.md).
+"""OstrakonMark v0 reference (see ../docs/spec-v0.md; ../SPEC.md is the unimplemented v0.2 draft).
 
 An OstrakonMark is a short keyed code (24-64 bits) embedded in a forensic watermark. It is a
 keyed permutation of a per-asset allocation index, so codes are unique per asset, look random,
@@ -78,7 +78,7 @@ def asset_tag(asset_id: bytes) -> bytes:
 class Ff1:
     """FF1 format-preserving encryption, NIST SP 800-38G section 5.1 (Algorithms 7 and 8), AES-256.
 
-    Used only by the optional FIPS PRP mode (SPEC 4.1.1). The block cipher is AES-256 from the
+    Used only by the optional FIPS PRP mode (spec-v0 §4.1.1). The block cipher is AES-256 from the
     pinned ``cryptography`` package; everything else follows the SP 800-38G pseudocode step by step
     with Python integers, so any radix in [2, 2^16] and any length with radix^len >= 100 works.
     """
@@ -157,7 +157,7 @@ PRP_MODES = ("kmac", "ff1")
 class Mark:
     """Per-(asset, profile) codec. Holds subkeys derived from the asset key.
 
-    ``mode`` selects the PRP (SPEC 4.1): ``"kmac"`` (default, 12-round KMAC256 Feistel) or
+    ``mode`` selects the PRP (spec-v0 §4.1): ``"kmac"`` (default, 12-round KMAC256 Feistel) or
     ``"ff1"`` (FIPS mode, SP 800-38G FF1 on AES-256, radix 2, tweak = profile id byte).
     """
 
@@ -295,13 +295,13 @@ class Mark:
 
 # ---- accusation arithmetic ----
 def false_match_probability(candidates: int, observations: int, agreements: int) -> float:
-    """Union-bound false-match probability for maximum-likelihood scoring (SPEC 5.2).
+    """Union-bound false-match probability for maximum-likelihood scoring (spec-v0 §5.2).
 
     ``min(1, candidates * P[Bin(observations, 1/2) >= agreements])``, computed exactly with
     integers and rounded once to the nearest float. Same signature and order as the Rust
     ``false_match_probability`` and the TypeScript ``falseMatchProbability``.
 
-    WARNING: SPEC 5.2 is invalid in v0 (``mark-design-0``): it treats repeated cycles of the same
+    WARNING: spec-v0 §5.2 is invalid in v0 (``mark-design-0``): it treats repeated cycles of the same
     word as independent observations. The value is NOT evidence; spec v0.2 (T4.3) replaces it with
     the bound over independent segments.
     """

@@ -212,7 +212,7 @@ test("BAD_PROFILE: a Profile object that is not registered", () => {
   throwsCode(() => profile("TM33"), "UNKNOWN_PROFILE");
 });
 
-test("record string encodings (SPEC §6): Base64URL 22 and Crockford 26", () => {
+test("record string encodings (spec-v0 §6): Base64URL 22 and Crockford 26", () => {
   for (const v of load("allocate")) {
     const rec = MarkRecord.fromBytes(hex(v.expected.record_hex));
     const b64 = rec.toBase64Url();
