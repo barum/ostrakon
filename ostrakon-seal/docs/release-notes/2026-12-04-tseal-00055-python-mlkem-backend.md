@@ -105,10 +105,17 @@ All of these were run locally on 2026-12-04:
   process. The plaintext matched. A keyfile wrapping a 3168-byte expanded key is refused by `serve` with
   the re-issue message.
 - `tools/scripts/timing-histogram.py --profile ci`: **OK** (cropped median delta 1.4 µs; the fail
-  threshold is 50 µs). The `--c-runner auto` path also ran for suites `0x01` and `0x06`, using the
-  borrowed vector key described above.
+  threshold is 50 µs). The `--c-runner auto` path also ran for suites `0x01` and `0x06`.
 - `examples/python/example.py`, `examples/python/interop_encrypt.py` and `bench.py` all run.
 - `bash tools/scripts/check-vector-freeze.sh origin/main` passes.
+- **After rebasing onto TSEAL-00056** (`key_interchange.json`, 8 records): `generate.py --check`
+  reproduces **77/77** records (the key_interchange generator now derives its expanded-only keys with
+  the generator's kyber-py `key_derive`, since `ostrakon_seal.MLKem1024` is gone). The Python runner's
+  two `expanded_only_private_key_rejected*` records, allow-listed as SKIP until this change, now PASS
+  (`BadKey`); `tools/conformance/expected.json` re-pinned for Python (key_interchange: 8 pass, 0 skip).
+  The `--c-runner auto` timing path now hands the C runner the seed directly. The kyber-py-free
+  subprocess test skips key_interchange's key-only records and also opens its seed-only envelope
+  (36 keyed records).
 
 ## Security considerations
 
@@ -130,9 +137,8 @@ All of these were run locally on 2026-12-04:
 - **Supply chain:** the runtime drops two dependencies (kyber-py, pycryptodome) and gains no new
   package. `cryptography` was already a runtime dependency for X25519 and the AEADs. CI installs exact,
   hash-pinned versions. Updating the lock is a dependency change and needs review.
-- **Timing gate:** `timing-histogram.py --c-runner` no longer writes the Python private key as the C
-  runner's `private_key_hex` (it is now a seed). It borrows the frozen vector record of the same suite,
-  whose seed and expanded form match.
+- **Timing gate:** `timing-histogram.py --c-runner` passes the Python private key (now a seed) to the C
+  runner as `private_key_seed_hex`, which the C runner loads since TSEAL-00056.
 
 ## Rollback
 

@@ -1070,7 +1070,7 @@ def make_key_interchange_vectors():
     })
 
     # Expanded-only private keys: refused by the default import entry.
-    _, dk_aes = ostrakon_seal.MLKem1024.key_derive(s_aes)
+    _, dk_aes = _KAT_MLKEM.key_derive(s_aes)
     assert len(dk_aes) == ostrakon_seal.MLKEM1024_SK_BYTES
     records.append({
         "name": "expanded_only_private_key_rejected",
@@ -1079,7 +1079,7 @@ def make_key_interchange_vectors():
         "private_key_hex": _hex(dk_aes),
         "error_kind": "BAD_KEY",
     })
-    _, dk_hyb = ostrakon_seal.MLKem1024.key_derive(s_hyb[:ostrakon_seal.KEYPAIR_SEED_BYTES])
+    _, dk_hyb = _KAT_MLKEM.key_derive(s_hyb[:ostrakon_seal.KEYPAIR_SEED_BYTES])
     hyb_expanded = dk_hyb + s_hyb[ostrakon_seal.KEYPAIR_SEED_BYTES:]
     assert len(hyb_expanded) == 3200
     records.append({

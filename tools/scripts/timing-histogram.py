@@ -173,26 +173,21 @@ def measure_c_runner(ts, runner: str, suite: int, batch: int, reps: int) -> Opti
     """Coarse process-granularity C comparison; informational only, never gates."""
     if not (os.path.isfile(runner) and os.access(runner, os.X_OK)):
         return None
-    # The C runner loads only the expanded private key, which the Python
-    # reference no longer produces (it holds the seed, TSEAL-00055). Borrow a
-    # frozen decrypt record of the same suite: its seed rebuilds the public key
-    # here and its private_key_hex is the matching expanded form.
-    vec = "hybrid_decrypt.json" if suite == 0x06 else "decrypt.json"
-    with open(os.path.join(REPO_ROOT, "ostrakon-seal", "conformance", "vectors", vec)) as fh:
-        rec = next(r for r in json.load(fh) if r.get("suite") == suite)
-    _, pub = ts.generate_keypair_from_seed(bytes.fromhex(rec["private_key_seed_hex"]), suite)
+    # The Python reference holds the seed (TSEAL-00055), and the C runner loads
+    # private keys from `private_key_seed_hex` (TSEAL-00056).
+    priv, pub = ts.generate_keypair(suite)
     env = ts.encrypt(b"c-runner timing plaintext", pub, suite=suite, associated_data=AD)
     bad = bytearray(env)
     bad[-1] ^= 0x01
-    sk_hex = rec["private_key_hex"]
+    seed_hex = priv.to_bytes().hex()
     good_recs = [{
         "name": f"timing_good_{i:04d}", "op": "decrypt", "suite": suite,
-        "private_key_hex": sk_hex, "envelope_hex": env.hex(),
+        "private_key_seed_hex": seed_hex, "envelope_hex": env.hex(),
         "expected_ad_hex": AD.hex(), "expected_plaintext_hex": b"c-runner timing plaintext".hex(),
     } for i in range(batch)]
     bad_recs = [{
         "name": f"timing_bad_{i:04d}", "op": "decrypt_should_fail", "suite": suite,
-        "private_key_hex": sk_hex, "envelope_hex": bytes(bad).hex(),
+        "private_key_seed_hex": seed_hex, "envelope_hex": bytes(bad).hex(),
         "expected_ad_hex": AD.hex(), "error_kind": "DECRYPT_FAILED",
     } for i in range(batch)]
 

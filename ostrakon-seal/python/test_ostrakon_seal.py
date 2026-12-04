@@ -687,8 +687,8 @@ vec = sys.argv[1]
 n = 0
 for name in sorted(os.listdir(vec)):
     for rec in json.load(open(os.path.join(vec, name))):
-        if "private_key_seed_hex" not in rec:
-            continue
+        if "private_key_seed_hex" not in rec or "envelope_hex" not in rec:
+            continue  # key_interchange.json key-only records carry no envelope
         suite = rec.get("suite", ostrakon_seal.SUITE_MLKEM1024_AESGCM)
         priv, _ = ostrakon_seal.generate_keypair_from_seed(
             bytes.fromhex(rec["private_key_seed_hex"]), suite=suite)
@@ -715,5 +715,6 @@ print(n)
             cwd=here, capture_output=True, text=True, check=True,
             env={**os.environ, "PYTHONPATH": here},
         )
-        # 9 decrypt + 6 ad_binding + 11 invalid + 1 kyberslash + 4 + 4 hybrid.
-        assert int(out.stdout.strip()) == 35
+        # 9 decrypt + 6 ad_binding + 11 invalid + 1 kyberslash + 4 + 4 hybrid
+        # + 1 seed-only envelope in key_interchange.json (TSEAL-00056).
+        assert int(out.stdout.strip()) == 36

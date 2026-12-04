@@ -434,14 +434,9 @@ def run_ostrakon_seal_private_key_import_should_fail(rec):
     key = bytes.fromhex(rec["private_key_hex"])
     try:
         ostrakon_seal.generate_keypair_from_seed(key, suite=_rec_suite(rec))
-    except ostrakon_seal.BadKey as e:
-        return _check_error_kind(rec, e)
     except ostrakon_seal.OstrakonSealError as e:
-        if type(e) is ostrakon_seal.OstrakonSealError:
-            # The reference refuses the key, but with the generic error class.
-            # Its seed-only import (BadKey on a non-seed) lands in TSEAL-00055;
-            # until then this record is an allow-listed SKIP, never a PASS.
-            return None, "pending TSEAL-00055: reference raises the generic error class"
+        # Since TSEAL-00055 the reference's seed-only import raises BadKey on
+        # any non-seed length; any other error class fails the error_kind check.
         return _check_error_kind(rec, e)
     return False, "expanded key accepted by the seed entry"
 
