@@ -694,7 +694,7 @@ for name in sorted(os.listdir(vec)):
             bytes.fromhex(rec["private_key_seed_hex"]), suite=suite)
         env = bytes.fromhex(rec["envelope_hex"])
         ad = bytes.fromhex(rec.get("expected_ad_hex", ""))
-        if rec["op"] == "decrypt":
+        if rec["op"] in ("decrypt", "key_id_route"):
             pt = ostrakon_seal.decrypt(env, priv, expected_ad=ad)
             assert pt == bytes.fromhex(rec["expected_plaintext_hex"]), rec["name"]
         else:
@@ -716,5 +716,70 @@ print(n)
             env={**os.environ, "PYTHONPATH": here},
         )
         # 9 decrypt + 6 ad_binding + 11 invalid + 1 kyberslash + 4 + 4 hybrid
-        # + 1 seed-only envelope in key_interchange.json (TSEAL-00056).
-        assert int(out.stdout.strip()) == 36
+        # + 1 seed-only envelope in key_interchange.json (TSEAL-00056)
+        # + 1 routing-hint envelope in key_id.json (TSEAL-00058).
+        assert int(out.stdout.strip()) == 37
+
+
+# ---------------------------------------------------------------------------
+# Key identifier and routing recipe (TSEAL-00058, remediation T6.4).
+# ---------------------------------------------------------------------------
+
+
+class TestKeyId:
+    def test_definition(self):
+        import hashlib
+        _, pub = ostrakon_seal.generate_keypair()
+        kid = ostrakon_seal.key_id(pub)
+        assert len(kid) == ostrakon_seal.KEY_ID_BYTES == 48
+        want = hashlib.sha384(
+            b"ostrakon key id v1" + bytes([pub.suite]) + pub.to_bytes()
+        ).digest()
+        assert kid == want
+
+    def test_suite_is_bound(self):
+        _, pub = ostrakon_seal.generate_keypair()
+        other = ostrakon_seal.PublicKey(pub.to_bytes(), suite=SUITE_MLKEM1024_CHACHA)
+        assert ostrakon_seal.key_id(pub) != ostrakon_seal.key_id(other)
+
+    def test_hybrid_covers_x25519_half(self):
+        suite = ostrakon_seal.SUITE_HYBRID_X25519_MLKEM1024_AESGCM
+        _, pub = ostrakon_seal.generate_keypair(suite)
+        pk = bytearray(pub.to_bytes())
+        pk[-1] ^= 0x01
+        flipped = ostrakon_seal.PublicKey(bytes(pk), suite=suite)
+        assert ostrakon_seal.key_id(pub) != ostrakon_seal.key_id(flipped)
+
+    def test_not_a_public_key(self):
+        with pytest.raises(BadKey):
+            ostrakon_seal.key_id(b"\x00" * MLKEM1024_PK_BYTES)
+
+    def test_routing_recipe(self, small_plaintext):
+        keys = [ostrakon_seal.generate_keypair() for _ in range(3)]
+        table = {
+            ostrakon_seal.key_id(pub)[:ostrakon_seal.KEY_ID_HINT_BYTES]: priv
+            for priv, pub in keys
+        }
+        assert len(table) == 3
+        _, pub = keys[1]
+        hint = ostrakon_seal.key_id(pub)[:ostrakon_seal.KEY_ID_HINT_BYTES]
+        ad = hint + b"record-42"
+        env = ostrakon_seal.encrypt(small_plaintext, pub, associated_data=ad)
+        got = ostrakon_seal.peek_ad(env)
+        priv = table[got[:ostrakon_seal.KEY_ID_HINT_BYTES]]
+        assert priv is keys[1][0]
+        assert ostrakon_seal.decrypt(env, priv, expected_ad=got) == small_plaintext
+
+    def test_kat(self):
+        with open(os.path.join(_VECTORS, "key_id.json")) as f:
+            records = json.load(f)
+        assert len(records) == 5
+        for rec in records:
+            if rec["op"] == "key_id_should_fail":
+                with pytest.raises(ostrakon_seal.UnknownSuite):
+                    ostrakon_seal.key_id(ostrakon_seal.PublicKey(
+                        bytes.fromhex(rec["public_key_hex"]), suite=rec["suite"]))
+                continue
+            pub = ostrakon_seal.PublicKey(
+                bytes.fromhex(rec["public_key_hex"]), suite=rec["suite"])
+            assert ostrakon_seal.key_id(pub).hex() == rec["expected_key_id_hex"], rec["name"]

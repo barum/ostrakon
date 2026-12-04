@@ -473,6 +473,52 @@ def run_ostrakon_seal_pkcs8_seed_only(rec):
     return True, ""
 
 
+# --- Key identifier ops (TSEAL-00058) --------------------------------------
+
+def run_ostrakon_seal_key_id(rec):
+    _ensure_ostrakon_seal()
+    try:
+        pub = ostrakon_seal.PublicKey(bytes.fromhex(rec["public_key_hex"]), suite=rec["suite"])
+        kid = ostrakon_seal.key_id(pub)
+    except Exception as e:
+        return False, f"raised {type(e).__name__}: {e}"
+    if kid.hex() != rec["expected_key_id_hex"]:
+        return False, "key id mismatch"
+    return True, ""
+
+
+def run_ostrakon_seal_key_id_should_fail(rec):
+    _ensure_ostrakon_seal()
+    try:
+        pub = ostrakon_seal.PublicKey(bytes.fromhex(rec["public_key_hex"]), suite=rec["suite"])
+        ostrakon_seal.key_id(pub)
+    except ostrakon_seal.OstrakonSealError as e:
+        return _check_error_kind(rec, e)
+    return False, "expected failure, got a key id"
+
+
+def run_ostrakon_seal_key_id_route(rec):
+    _ensure_ostrakon_seal()
+    try:
+        pub = ostrakon_seal.PublicKey(bytes.fromhex(rec["public_key_hex"]), suite=rec["suite"])
+        kid = ostrakon_seal.key_id(pub)
+        hint = bytes.fromhex(rec["key_id_hint_hex"])
+        if kid.hex() != rec["expected_key_id_hex"]:
+            return False, "key id mismatch"
+        if len(hint) != ostrakon_seal.KEY_ID_HINT_BYTES or kid[:len(hint)] != hint:
+            return False, "hint != key_id[:8]"
+        env = bytes.fromhex(rec["envelope_hex"])
+        ad = ostrakon_seal.peek_ad(env)
+        if ad.hex() != rec["expected_ad_hex"] or ad[:len(hint)] != hint:
+            return False, "peek_ad does not start with the hint"
+        pt = ostrakon_seal.decrypt(env, _pqc_priv(rec), expected_ad=ad)
+    except Exception as e:
+        return False, f"raised {type(e).__name__}: {e}"
+    if pt.hex() != rec["expected_plaintext_hex"]:
+        return False, "plaintext mismatch"
+    return True, ""
+
+
 DISPATCH = {
     "decode": run_decode,
     "encode_b64": run_encode_b64,
@@ -501,6 +547,10 @@ DISPATCH = {
     "private_key_import_should_fail": run_ostrakon_seal_private_key_import_should_fail,
     "keypair_import_should_fail": run_ostrakon_seal_keypair_import_should_fail,
     "pkcs8_seed_only": run_ostrakon_seal_pkcs8_seed_only,
+    # Key identifier (TSEAL-00058)
+    "key_id": run_ostrakon_seal_key_id,
+    "key_id_should_fail": run_ostrakon_seal_key_id_should_fail,
+    "key_id_route": run_ostrakon_seal_key_id_route,
     # NB: validate_min_timestamp is already mapped above for OstrakonID; OstrakonSeal
     # vectors use the SAME op name and the same {envelope_hex, min_ms, expected}
     # schema. The OstrakonID handler accidentally works only because of name overlap;

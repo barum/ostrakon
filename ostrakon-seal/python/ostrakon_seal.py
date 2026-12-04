@@ -1095,3 +1095,43 @@ def validate_min_timestamp(envelope: bytes, min_ms: int) -> bool:
     except (UnknownVariant, UnknownSuite, InvalidLength):
         return False
     return h.timestamp_ms >= min_ms
+
+
+# ---------------------------------------------------------------------------
+# Key identifier (TSEAL-00058, remediation T6.4) — whitepaper §8 "Routing by
+# key identifier". Not a wire change: v1 envelopes carry no recipient field.
+# ---------------------------------------------------------------------------
+
+# Domain-separation label of the key identifier. Minted after the rename (the
+# remediation plan's pre-rename "tessera key id v1" never shipped); pinned by
+# conformance/vectors/key_id.json, so it is frozen from now on.
+_KEY_ID_LABEL = b"ostrakon key id v1"
+KEY_ID_BYTES = 48       # SHA-384 output
+KEY_ID_HINT_BYTES = 8   # routing hint = the first 8 bytes of the key id
+
+
+def key_id(pub: PublicKey) -> bytes:
+    """
+    Return the 48-byte key identifier of a recipient public key:
+
+        key_id = SHA-384("ostrakon key id v1" || suite (1 byte) || public_key)
+
+    ``public_key`` is the full encoding (1568 B for suites 0x01/0x02, 1600 B
+    for hybrid 0x06), so the same ML-KEM-1024 key under two suites has two
+    identifiers. SHA-384 so the same definition serves the v2 CNSA profile
+    (remediation V2.1). The key id is public data: it is a hash of the public
+    key, never of private material.
+
+    Routing recipe (whitepaper §8): the sender puts
+    ``key_id(pub)[:KEY_ID_HINT_BYTES]`` at the start of the associated data;
+    the recipient reads it back with ``peek_ad()`` and selects the private
+    key without trial decryption, then calls ``decrypt()`` with the full AD.
+    The hint is unauthenticated until ``decrypt()`` succeeds, and a static
+    hint LINKS every envelope sealed to that key to one recipient — do not
+    use it where recipient unlinkability matters.
+    """
+    if not isinstance(pub, PublicKey):
+        raise BadKey("key_id expects a PublicKey")
+    if pub.suite not in _ALLOWED_SUITES:
+        raise UnknownSuite(f"suite 0x{pub.suite:02x} is not allocated")
+    return hashlib.sha384(_KEY_ID_LABEL + bytes([pub.suite]) + pub.to_bytes()).digest()

@@ -34,10 +34,12 @@ Cargo workspace; the shared `[profile.release]` lives in the root `Cargo.toml`.
 ## Dependencies (stable RustCrypto)
 
 - `ml-kem = "0.3"` — RustCrypto ML-KEM-1024 (FIPS 203 final).
-- `aes-gcm = "0.10"` — AES-256-GCM with constant-time tag verification.
-- `chacha20poly1305 = "0.10"` — optional ChaCha suite.
-- `sha3 = "0.10"` — SHA3-256 and SHAKE-256.
-- `hmac = "0.12"`, `hkdf = "0.12"` — HMAC-SHA3-256 and HKDF over SHA3-256.
+- `aes-gcm = "0.11"` — AES-256-GCM with constant-time tag verification.
+- `chacha20poly1305 = "0.11"` — optional ChaCha suite.
+- `sha3 = "0.11"` — SHA3-256 and SHAKE-256.
+- `sha2 = "0.11"` — SHA-384 for the key identifier helper only (TSEAL-00058).
+- `hmac = "0.13"`, `hkdf = "0.13"` — HMAC-SHA3-256 and HKDF over SHA3-256.
+- `x25519-dalek = "3"` — X25519 for hybrid suite `0x06`.
 
 `#![forbid(unsafe_code)]` at the crate root. OS CSPRNG via direct `/dev/urandom` read; no userspace PRNG fallback per the umbrella security invariants.
 
@@ -50,6 +52,10 @@ cargo test --release
 ```
 
 Integration tests read `../conformance/vectors/*.json` at runtime; the cargo working directory is the crate root, so paths use `../conformance/...`.
+
+## Key identifier (TSEAL-00058)
+
+`key_id(&pub)` returns the 48-byte key identifier `SHA-384("ostrakon key id v1" ‖ suite ‖ public key)`. Put `key_id(&pub)?[..KEY_ID_HINT_BYTES]` at the start of the AD and read it back with `peek_ad` to select the private key without trial decryption. The hint is unauthenticated until `decrypt` succeeds and links every envelope to its recipient; see [../docs/key-id-routing.md](../docs/key-id-routing.md).
 
 ## ML-KEM key encoding
 

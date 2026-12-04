@@ -33,7 +33,9 @@ Dependencies:
 python3 -m pytest test_ostrakon_seal.py -v
 ```
 
-Pinned coverage classes: constants, round-trip per suite, envelope structure, variant-byte rejection (10 cases), suite-byte rejection (7 cases), AD binding (positive + negative), tamper detection (every header byte + body sections), length limits, determinism, peek-header + min-timestamp helpers, sender context, cross-suite interop, key-wrapper validation.
+Pinned coverage classes: constants, round-trip per suite, envelope structure, variant-byte rejection (10 cases), suite-byte rejection (7 cases), AD binding (positive + negative), tamper detection (every header byte + body sections), length limits, determinism, peek-header + min-timestamp helpers, sender context, cross-suite interop, key-wrapper validation, key identifier and routing recipe (`key_id`, TSEAL-00058).
+
+`key_id(pub)` returns the 48-byte key identifier `SHA-384("ostrakon key id v1" ‖ suite ‖ public_key)`; put its first `KEY_ID_HINT_BYTES` (8) bytes at the start of the AD and read them back with `peek_ad` to pick the private key without trial decryption. A static hint links every envelope to its recipient — see [../docs/key-id-routing.md](../docs/key-id-routing.md).
 
 ## Bench
 

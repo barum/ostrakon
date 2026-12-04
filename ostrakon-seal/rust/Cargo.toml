@@ -22,6 +22,9 @@ chacha20poly1305 = "0.11"
 # Hybrid suite 0x06 — X25519 KEX combined with ML-KEM-1024 via SHAKE-256.
 x25519-dalek = { version = "3", default-features = false, features = ["static_secrets"] }
 sha3 = "0.11"
+# SHA-384 for the key identifier helper (TSEAL-00058); the same RustCrypto
+# hashes family as sha3, and the pin owner decision D14 accepted for v2.
+sha2 = "0.11"
 hmac = "0.13"
 hkdf = "0.13"
 # OS CSPRNG (umbrella security invariant #1). Pinned exactly; same source as

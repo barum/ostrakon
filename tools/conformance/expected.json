@@ -139,6 +139,17 @@
       "skip": 0,
       "skip_ids": []
     },
+    "ostrakon-seal/conformance/vectors/key_id.json": {
+      "pass": 0,
+      "skip": 5,
+      "skip_ids": [
+        "key_id_aesgcm",
+        "key_id_chacha_same_public_key",
+        "key_id_hybrid",
+        "key_id_unallocated_suite_rejected",
+        "routing_hint_envelope_aesgcm"
+      ]
+    },
     "ostrakon-seal/conformance/vectors/key_interchange.json": {
       "pass": 8,
       "skip": 0,
@@ -557,6 +568,11 @@
       "skip": 0,
       "skip_ids": []
     },
+    "ostrakon-seal/conformance/vectors/key_id.json": {
+      "pass": 5,
+      "skip": 0,
+      "skip_ids": []
+    },
     "ostrakon-seal/conformance/vectors/key_interchange.json": {
       "pass": 8,
       "skip": 0,
@@ -824,6 +840,11 @@
       "skip": 0,
       "skip_ids": []
     },
+    "ostrakon-seal/conformance/vectors/key_id.json": {
+      "pass": 5,
+      "skip": 0,
+      "skip_ids": []
+    },
     "ostrakon-seal/conformance/vectors/key_interchange.json": {
       "pass": 8,
       "skip": 0,
@@ -982,6 +1003,11 @@
     },
     "ostrakon-seal/conformance/vectors/invalid.json": {
       "pass": 32,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "ostrakon-seal/conformance/vectors/key_id.json": {
+      "pass": 5,
       "skip": 0,
       "skip_ids": []
     },

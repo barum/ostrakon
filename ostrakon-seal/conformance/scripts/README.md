@@ -4,8 +4,8 @@ Vector-generation scripts for OstrakonSeal v1.
 
 ## Status
 
-- `generate.py` — complete (PQCK-00003). Produces the eleven KAT files under `../vectors/`
-  (77 records). Every shipped record reproduces byte for byte (TSEAL-00053). `key_interchange.json`
+- `generate.py` — complete (PQCK-00003). Produces the twelve KAT files under `../vectors/`
+  (82 records; `key_id.json` added by TSEAL-00058). Every shipped record reproduces byte for byte (TSEAL-00053). `key_interchange.json`
   (TSEAL-00056) takes its expanded keys from kyber-py's `key_derive` directly, so it does not depend
   on which private-key form the reference's `PrivateKey` exposes.
 - `fuzz_seed_corpus.py OUT_DIR` (TSEAL-00060) — stdlib-only; writes the known-key fuzz seed corpus

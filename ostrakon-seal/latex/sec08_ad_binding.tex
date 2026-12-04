@@ -31,3 +31,31 @@ plaintext = ostrakon_seal.decrypt(envelope, recipient_priv,
 \textbf{Status: prose only.} No library composes \pqcrypt{} with \pqid{} or \pqhash{}, and no conformance vector exercises such a composition; composition vectors and a signer covering the plaintext digest are planned (remediation plan items V2.3 and V2.7).
 
 \textbf{Conformance.} The KAT file \texttt{ostrakon-seal/conformance/vectors/ad\_binding.json} exercises generic AD binding: positive cases (envelope decrypts with the matching AD) and negative cases (a substituted AD, a single-bit AD change, or a truncated AD causes a generic \texttt{DECRYPT\_FAILED}). Its ADs are 41-byte placeholders (the byte sequences \code{00..28} and \code{01..29}) that have the length of a \pqid{} but are not valid \pqid{}s. The KAT asserts the error class only; decrypt-path timing posture is described in \cref{sec:failure-modes} and \cref{sec:side-channels}.
+
+\subsection{Routing by key identifier}
+\label{sec:key-id}
+
+A v1 envelope names no recipient: the header (\cref{sec:wire-format}) has no key field, so a receiver that holds several private keys --- during key rotation, or as a gateway for several tenants --- must otherwise try each key in turn. Trial decryption costs one ML-KEM-1024 decapsulation per candidate key and keeps every old key on the hot path during rotation. \pqcrypt{} defines a \emph{key identifier} and a routing recipe that use the existing AD field (TSEAL-00058). Neither changes the wire format.
+
+\textbf{Definition.} For a recipient public key $\mathit{pk}$ under suite byte $s$:
+\[
+  \mathit{key\_id}(\mathit{pk}) = \text{SHA-384}\bigl(\texttt{"ostrakon key id v1"} \,\|\, s \,\|\, \mathit{pk}\bigr) \qquad \text{(48 bytes)}
+\]
+where $s$ is one byte and $\mathit{pk}$ is the full public-key encoding: 1\,568 bytes for suites \code{0x01}/\code{0x02}, 1\,600 bytes (ML-KEM-1024 $\|$ X25519) for \code{0x06}. Because the suite byte is hashed, the same ML-KEM-1024 key used under \code{0x01} and under \code{0x02} has two identifiers. An unallocated suite byte has no identifier (\texttt{UNKNOWN\_SUITE}). The label \texttt{"ostrakon key id v1"} is new with this definition --- it is not one of the frozen \texttt{"pqcrypt v1 \ldots"} wire tags --- and is frozen from TSEAL-00058 on by the conformance file \texttt{key\_id.json}. The hash is SHA-384 rather than SHA3-256 so that the same definition serves the CNSA-profile v2 format, whose key identifiers are SHA-384. The key identifier is a hash of the public key only; it reveals nothing that the public key does not.
+
+The helper ships in the Tier~1 ports only: Python \code{key\_id(pub)}, Go \code{KeyID(pub)}, Rust \code{key\_id(\&pub)}, with the constants \code{KEY\_ID\_BYTES} $= 48$ and \code{KEY\_ID\_HINT\_BYTES} $= 8$. The conformance-only ports (C, C++, TypeScript, Java, CPython extension) gain no API; the C runner skips \texttt{key\_id.json} by name.
+
+\textbf{Routing recipe.}
+\begin{enumerate}
+\item The recipient publishes its public key; anyone can compute its \code{key\_id}.
+\item The sender sets AD $=$ \code{key\_id(pk)[0:8]} $\|$ \emph{application AD} (for example a \pqid{}) and seals as usual.
+\item The receiver calls \code{peek\_ad(envelope)} (no decryption), reads the first 8 bytes, and looks up the private key in a table indexed by those 8 bytes.
+\item The receiver calls \code{decrypt(envelope, priv, expected\_ad)}. When the hint is the only routing input, \code{expected\_ad} is the AD that \code{peek\_ad} returned; when the receiver knows which application AD it expects, it rebuilds \code{expected\_ad} from the selected key's hint and that application AD, so the AD pins both.
+\end{enumerate}
+Eight bytes keep the per-envelope overhead small. With $n$ keys in one routing table the chance that two of them share a hint is about $n^2 / 2^{65}$; a receiver that finds a collision when it enrols a key indexes by the full 48-byte identifier instead (and the sender then carries more of it).
+
+\textbf{What the hint is and is not.} The hint is unauthenticated until \code{decrypt} succeeds: anyone can write any 8 bytes there, so a wrong or forged hint leads at worst to a table miss or to one failed decryption with the selected key (\texttt{DecryptionError}). After decryption succeeds, the hint is authenticated as part of the AD. It is a routing aid, not an access-control decision.
+
+\textbf{Linkability.} A static hint \emph{links} every envelope sealed to the same key: any observer of the envelopes learns that they share a recipient, and anyone who holds the recipient's public key learns which recipient. That is the recipient-privacy cost of routing without trial decryption. Where recipient unlinkability matters, do not use the hint; use trial decryption over the candidate keys instead. v1 has no anonymous recipient tag; an on-wire recipient tag arrives with the v2 format (remediation plan V2.1).
+
+\textbf{Conformance.} \texttt{key\_id.json} (5 records) pins the key identifier for suites \code{0x01}, \code{0x02} (same public key, different identifier) and \code{0x06}, the \texttt{UNKNOWN\_SUITE} rejection, and the recipe end to end: one suite-\code{0x01} envelope whose AD starts with the 8-byte hint, which the runner reads back with \code{peek\_ad} before decrypting from the seed.

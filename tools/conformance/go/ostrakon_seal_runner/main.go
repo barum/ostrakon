@@ -28,6 +28,8 @@ type Record struct {
 	PrivateKeyHex        string `json:"private_key_hex,omitempty"`
 	PublicKeyHex         string `json:"public_key_hex,omitempty"`
 	ExpectedPublicKeyHex string `json:"expected_public_key_hex,omitempty"`
+	ExpectedKeyIDHex     string `json:"expected_key_id_hex,omitempty"`
+	KeyIDHintHex         string `json:"key_id_hint_hex,omitempty"`
 	Pkcs8PrefixHex       string `json:"pkcs8_prefix_hex,omitempty"`
 	Pkcs8Hex             string `json:"pkcs8_hex,omitempty"`
 	EnvelopeHex          string `json:"envelope_hex,omitempty"`
@@ -283,6 +285,58 @@ func runPkcs8SeedOnly(r Record) (string, string) {
 	return statusPass, ""
 }
 
+// --- Key identifier ops (TSEAL-00058) ---------------------------------------
+
+func keyIDOf(r Record) ([]byte, error) {
+	pub, err := ostrakonseal.PublicKeyFromBytes(unhex(r.PublicKeyHex), suiteOf(r))
+	if err != nil {
+		return nil, err
+	}
+	return ostrakonseal.KeyID(pub)
+}
+
+func runKeyID(r Record) (string, string) {
+	kid, err := keyIDOf(r)
+	if err != nil {
+		return statusFail, "key id: " + err.Error()
+	}
+	if !bytes.Equal(kid, unhex(r.ExpectedKeyIDHex)) {
+		return statusFail, "key id mismatch"
+	}
+	return statusPass, ""
+}
+
+func runKeyIDShouldFail(r Record) (string, string) {
+	if _, err := keyIDOf(r); err != nil {
+		return checkErrorKind(r, err)
+	}
+	return statusFail, "expected failure, got a key id"
+}
+
+// The routing recipe end to end: key id, hint = key id[:8], PeekAD starts
+// with the hint, then decrypt with the seed.
+func runKeyIDRoute(r Record) (string, string) {
+	kid, err := keyIDOf(r)
+	if err != nil {
+		return statusFail, "key id: " + err.Error()
+	}
+	if !bytes.Equal(kid, unhex(r.ExpectedKeyIDHex)) {
+		return statusFail, "key id mismatch"
+	}
+	hint := unhex(r.KeyIDHintHex)
+	if len(hint) != ostrakonseal.KeyIDHintBytes || !bytes.Equal(kid[:len(hint)], hint) {
+		return statusFail, "hint != key_id[:8]"
+	}
+	ad, err := ostrakonseal.PeekAD(unhex(r.EnvelopeHex))
+	if err != nil {
+		return statusFail, "peek ad: " + err.Error()
+	}
+	if !bytes.Equal(ad, unhex(r.ExpectedADHex)) || !bytes.Equal(ad[:len(hint)], hint) {
+		return statusFail, "peek_ad does not start with the hint"
+	}
+	return runDecrypt(r, false)
+}
+
 func dispatch(r Record) (string, string) {
 	switch r.Op {
 	case "decrypt":
@@ -319,6 +373,12 @@ func dispatch(r Record) (string, string) {
 		return runKeypairImportShouldFail(r)
 	case "pkcs8_seed_only":
 		return runPkcs8SeedOnly(r)
+	case "key_id":
+		return runKeyID(r)
+	case "key_id_should_fail":
+		return runKeyIDShouldFail(r)
+	case "key_id_route":
+		return runKeyIDRoute(r)
 	default:
 		return statusSkip, "unsupported op " + r.Op
 	}
