@@ -29,7 +29,8 @@ Tests read `../conformance/vectors/*.json` at runtime; run from `ostrakon-seal/g
 Go's `crypto/mlkem` exposes `DecapsulationKey1024.Bytes()` as the **64-byte FIPS 203 seed** (d || z), not the expanded 3168-byte private key. The conformance vectors emit both forms:
 
 - `private_key_seed_hex` (64 B) — what Go consumes via `mlkem.NewDecapsulationKey1024(seed)`.
-- `private_key_hex` (3168 B) — what Python and C consume directly.
+- `private_key_hex` (3168 B) — what C consumes directly. The Python reference consumes only `private_key_seed_hex`
+  (since TSEAL-00055) and rejects the expanded form with `BadKey`.
 
 Either form yields the same envelope decryptions; the seed form is the canonical FIPS 203 representation.
 
