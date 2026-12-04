@@ -11,7 +11,7 @@ This part is the practical decision guide. We work through the question ``should
 Use OstrakonID when one or more of the following apply:
 
 \begin{itemize}
-  \item \textbf{Long-lived, high-volume identifiers of record.} The identifier must stay unique and unguessable across many independent generators for ten years or longer: training-corpus records, archival keys, financial records, and the record keys of audit logs. OstrakonID does \emph{not} make such records unforgeable or prove when or by whom they were made; anyone can mint, copy or back-date a valid OstrakonID. Tamper evidence needs signatures and an append-only log with independent witnesses (\S\ref{sec:ai-audit}).
+  \item \textbf{Long-lived, high-volume identifiers of record.} The identifier must stay unique and unguessable across many independent generators for ten years or longer: training-corpus records, archival keys, financial records, and the record keys of audit logs. OstrakonID does \emph{not} make such records unforgeable or prove when or by whom they were made; anyone can mint, copy or back-date a valid OstrakonID. Tamper evidence needs signatures and an append-only log with independent witnesses (\S\ref{sec:not-evidence}).
   \item \textbf{Distributed-systems semantics.} Multiple nodes generate identifiers and the order of events across nodes matters for correctness. This is the HLC variant's home turf.
   \item \textbf{Heterogeneous implementations.} A deployment spans multiple languages or frameworks, and you need a guarantee that all of them produce sortable identifiers regardless of library choice. UUIDv7's optional intra-millisecond ordering breaks this; OstrakonID's mandatory counter does not.
   \item \textbf{Large scale.} Identifier streams reach $10^9$ IDs/sec or beyond, where birthday-bound math on 80- or 128-bit fields starts to matter even classically.
@@ -38,7 +38,7 @@ In all of these cases, the HLC variant's causal-ordering property comes from a d
 
 \subsection{When to reach for something else}
 
-Part \ref{sec:compare} works through each of these in feature-level detail; the one-line verdicts:
+The one-line verdicts:
 
 \begin{itemize}
   \item \textbf{UUIDv4} for throwaway operational IDs where you need broad library compatibility and don't care about ordering.

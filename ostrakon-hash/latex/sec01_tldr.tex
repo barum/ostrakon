@@ -23,7 +23,7 @@ Offset  Size  Field
 \begin{itemize}
 \item \textbf{Content-addressed, not random.} Two \ostrakonhash{}es of the same content share the 64-byte tail; the 9-byte header gives a sortable view but is not authenticated and is not part of the identity. Deduplicate with \code{same\_content(a, b)}, never with whole-value equality.
 \item \textbf{Not a hash function.} \ostrakonhash{} is a wire format \emph{built on} SHAKE-256; it is not itself a primitive you would substitute for SHA-3 in a protocol.
-\item \textbf{Not a MAC, not a signature, not an envelope.} \ostrakonhash{} provides no authentication and no confidentiality; pair with \ostrakonseal{} (\cref{sec:monorepo}) when those properties are required.
+\item \textbf{Not a MAC, not a signature, not an envelope.} \ostrakonhash{} provides no authentication and no confidentiality; pair with \ostrakonseal{} (\cref{sec:appendix-monorepo}) when those properties are required.
 \item \textbf{Inherits monorepo discipline.} Spec-first LaTeX; Python is the readable reference; C pins the canonical ABI; cross-language KAT vectors gate CI.
 \end{itemize}
 \end{calloutinfo}

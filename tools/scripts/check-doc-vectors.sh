@@ -4,7 +4,7 @@
 #
 # Scans:
 #   ostrakon-id/latex/sec*.tex      (LaTeX whitepaper sources, incl. Appendix A/C)
-#   ostrakon-id/docs/wp_*.js        (non-normative DOCX pipeline sources)
+#   (the DOCX pipeline that was also scanned here was retired in TESS-00045)
 #
 # Rules enforced (TID-00021 / TP-047):
 #   * every 55-char Base64URL token must decode via ostrakon_id.decode_b64()
@@ -36,7 +36,6 @@ import ostrakon_id  # noqa: E402  (the readable canonical reference)
 
 SCAN_GLOBS = [
     os.path.join(repo_root, "ostrakon-id", "latex", "sec*.tex"),
-    os.path.join(repo_root, "ostrakon-id", "docs", "wp_*.js"),
 ]
 
 # Maximal runs of the Base64URL alphabet (a superset of the uppercase Crockford

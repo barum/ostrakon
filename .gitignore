@@ -88,12 +88,11 @@ dist/
 # artifact in its latex/ dir; main.pdf is a transient byte-identical duplicate
 # of that artifact and stays untracked (TESS-00017).
 */latex/main.pdf
-/latex/main.pdf
 
-# Root-level whitepaper PDFs: the repo root publishes ONE tracked artifact — the
-# umbrella Ostrakon_Whitepaper.pdf (the unifying project narrative front door, TESS-00024).
-# Every project's own whitepaper is tracked in its <project>/latex/ dir; the root
-# single-project copies are transient build byproducts and stay untracked.
+# Root-level whitepaper PDFs: the repo root publishes none (the umbrella
+# Ostrakon_Whitepaper.pdf was retired in TESS-00045). Every project's own whitepaper
+# is tracked in its <project>/latex/ dir; root copies are build byproducts.
+/Ostrakon_Whitepaper.pdf
 /OstrakonSeal_Whitepaper.pdf
 /OstrakonHash_Whitepaper.pdf
 /OstrakonID_Whitepaper.pdf

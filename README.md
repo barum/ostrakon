@@ -5,7 +5,13 @@
   </picture>
 </p>
 
-# ostrakon — Post-Quantum Identifier, Hash & Encryption Toolkit
+# ostrakon — sortable identifiers, a content-hash wrapper, a sealed-envelope format and a forensic mark, defined by test vectors
+
+> **Experimental, not externally reviewed.** No format here has had an independent cryptographic
+> or security review, none has a tagged release, and wire formats may still change. Do not use
+> them to protect anything that matters. For production work, use the established tools in
+> [Use this instead](#use-this-instead). Claims withdrawn from earlier revisions are listed in
+> [ERRATA.md](ERRATA.md).
 
 [![conformance](https://github.com/barum/ostrakon/actions/workflows/conformance.yml/badge.svg?branch=main)](https://github.com/barum/ostrakon/actions/workflows/conformance.yml)
 
@@ -14,9 +20,10 @@ to `main`. The per-language suites (python, c, cpp, go, rust, typescript, java, 
 ostrakon-seal, latex) are manual-dispatch workflows — see the
 [Actions tab](https://github.com/barum/ostrakon/actions) for their latest runs.
 
-`ostrakon` is a specification-first, polyglot monorepo of post-quantum-era data formats.
-Each project under this root is an independent spec with normative wire format, polyglot
-reference implementations, and (where applicable) its own whitepaper.
+`ostrakon` is a specification-first, polyglot monorepo. Each project under this root is an
+independent format with a normative wire layout, reference implementations in several languages,
+and a set of known-answer test vectors that every implementation must reproduce byte for byte.
+The vectors are the contract; the prose around them is secondary.
 
 > **Renamed from "tessera" on 2026-12-04** (owner decision D2) — see the
 > [rename record](docs/decisions/2026-12-04-rename-to-ostrakon.md). The old name collided with
@@ -25,65 +32,49 @@ reference implementations, and (where applicable) its own whitepaper.
 > [name-clearance record](docs/decisions/2026-06-10-name-clearance.md) documents that collision. A
 > trademark search for "Ostrakon" is still outstanding.
 
-## Why ostrakon — coordination-free data identity at hyperscale
+## Use this instead
 
-Two forces are reshaping how large systems handle data, and they pull in the same direction.
+Each format here overlaps with an established, standardized, widely deployed tool. Unless you need
+the specific property in the right-hand column — and accept that this code is unreviewed — use the
+established tool.
 
-**1. Scale-out with no coordinator.** Distributed systems — and machine-learning training
-clusters in particular, now pushing past **1M+ accelerators** — mint identifiers on every node
-with no central allocator in the hot path. Every shard, sample, checkpoint, row, event, and
-lineage record needs a unique, ideally sortable handle generated *locally*. A worker-ID scheme
-(Snowflake's 10-bit worker field caps at **1,024** workers) cannot even enumerate such a fleet;
-the alternative is a random-field ID whose field is wide enough that independent generators
-*never* collide. Using the birthday bound, P(collision) ≈ n² / 2^(b+1), a fleet that mints on the
-order of 10¹⁸ IDs over its lifetime sees:
-
-| Format | Random bits | P(≥1 collision) @ ~10¹⁸ IDs |
+| You need | Use this instead | Consider ostrakon only if you need |
 |---|---|---|
-| ULID | 80 | ≈ 1 (effectively certain) |
-| UUIDv4 | 122 | ~9% |
-| **OstrakonID** | **256** | **~10⁻⁴¹ (never)** |
+| A sortable unique identifier | **UUIDv7** ([RFC 9562](https://www.rfc-editor.org/rfc/rfc9562)) | a 256-bit unguessable tail, a mandatory intra-millisecond counter, or a Hybrid-Logical-Clock variant, at 41 bytes per ID (OstrakonID) |
+| A content address or digest | **SHA-256** or **BLAKE3**, wrapped in **[multihash](https://github.com/multiformats/multihash)** / a CID when the algorithm must be self-describing | a fixed 73-byte SHAKE-256 value carrying a producer timestamp and counter (OstrakonHash) |
+| File or blob encryption | **[age](https://age-encryption.org)** v1.4.0 or later (post-quantum hybrid recipients by default) | key commitment on a single-recipient, fixed-layout envelope with a polyglot KAT contract, without sender authentication or forward secrecy (OstrakonSeal) |
+| Encryption under CNSA 2.0 or an existing PKI | **CMS** with ML-KEM ([RFC 9936](https://www.rfc-editor.org/rfc/rfc9936)) from a FIPS 140-3 validated module | — (no OstrakonSeal v1 suite is CNSA 2.0-compliant) |
+| Signatures or provenance statements | **SSHSIG**, **CMS** `SignedData` or **OpenPGP** | — (ostrakon defines no signature format) |
+| Tamper-evident audit logs | a transparency log with independent witnesses (Rekor v2, Sigsum, SCITT, C2SP tlog-tiles) | — (an identifier proves nothing about when or by whom a record was made) |
 
-OstrakonID keeps a 48-bit millisecond prefix so IDs stay **time-sortable** (index locality on
-append-heavy checkpoint/sample stores — the thing UUIDv4 destroys) and spends a full 256 bits on
-the random tail, putting collisions permanently out of reach no matter how large the fleet grows.
-UUIDv7 and ULID already brought sortability to random IDs; ostrakon's difference is the PQ-era
-field width *plus* a Hybrid-Logical-Clock variant for causal ordering across the fleet.
+OstrakonMark (a keyed forensic mark) has no direct standardized equivalent; it is being redesigned
+(remediation plan Phase 4) and is the least mature format here.
 
-**2. Data outlives the cryptography.** Datasets, checkpoints, ledgers, and provenance are retained
-for years — across the arrival of cryptographically-relevant quantum computers. ostrakon sizes
-every field for that horizon: OstrakonID's 256-bit tail retains ~128-bit second-preimage strength
-against Grover search (an attacker can't feasibly target or forge a specific record's ID),
-OstrakonHash carries a 512-bit SHAKE-256 content tail — the dedup key — whose width is classical
-safety margin rather than a post-quantum property, and OstrakonSeal encrypts artifacts under ML-KEM-1024 with a key-committing AEAD — so
-*harvest-now, decrypt-later* fails against what is sealed today **as long as ML-KEM-1024 (Module-LWE)
-stays unbroken and the recipient's static private key is never exposed**. OstrakonSeal has no forward
-secrecy (one compromised recipient key opens everything ever sealed to it) and no sender
-authentication (anyone holding the public key can seal); see
-[ostrakon-seal/docs/forward-secrecy.md](ostrakon-seal/docs/forward-secrecy.md). The three share one variant-byte
-namespace, so an artifact can be **identified** (OstrakonID), **content-addressed** (OstrakonHash),
-and **sealed** (OstrakonSeal) with primitives that interlock — e.g. binding an OstrakonID as an
-envelope's associated data pins ciphertext to the record it belongs to.
+Only OstrakonSeal makes a post-quantum claim, and that claim is conditional: *harvest-now,
+decrypt-later* fails against an envelope **only as long as ML-KEM-1024 (Module-LWE) stays unbroken and
+the recipient's static private key is never exposed**. OstrakonSeal has no forward secrecy (one
+compromised recipient key opens everything ever sealed to it) and no sender authentication (anyone
+holding the public key can seal); see
+[ostrakon-seal/docs/forward-secrecy.md](ostrakon-seal/docs/forward-secrecy.md). OstrakonID's random
+tail and OstrakonHash's digest are classical constructions; quantum computers neither weaken the
+former nor turn the latter's extra width into a post-quantum property.
 
 ## Projects
 
-- **Start here — the unifying narrative:** [Ostrakon_Whitepaper.pdf](Ostrakon_Whitepaper.pdf)
-  (sources: [latex/](latex/)). The repo-root front door: why three formats (identity, integrity,
-  confidentiality) instead of one, how they compose end-to-end for a single record, and the shared
-  variant-byte namespace, polyglot discipline, and conformance harness that keep them one system.
-  **Non-normative** relative to the three project whitepapers below; when they disagree, the
-  project whitepaper wins.
+The normative documents are the per-project whitepapers below. There is no umbrella paper: the
+former repo-root `Ostrakon_Whitepaper.pdf` and its `latex/` sources were retired in TESS-00045
+(see [ERRATA.md](ERRATA.md)). How the formats compose is described, non-normatively and without
+test coverage, in [docs/composition-patterns.md](docs/composition-patterns.md).
 
 ### [ostrakon-id/](ostrakon-id/) — Time-Sortable Identifier
 
 A 41-byte, time-sortable identifier with a 256-bit random tail: unguessable, with a collision
-margin that holds at any plausible generation rate, and a practical drop-in for
-ULID/UUIDv7-shaped workloads. It makes no post-quantum claim (a random ID gives quantum search
-nothing to attack) and does not make records unforgeable. Two variants share the wire format: Standard (wall-clock +
-monotonic counter) and HLC (Hybrid Logical Clock for distributed causality).
+margin that holds at any plausible generation rate. It makes no post-quantum claim (a random ID
+gives quantum search nothing to attack) and does not make records unforgeable. Two variants share
+the wire format: Standard (wall-clock + monotonic counter) and HLC (Hybrid Logical Clock for
+distributed causality).
 
-- Whitepaper: [ostrakon-id/latex/OstrakonID_Whitepaper.pdf](ostrakon-id/latex/OstrakonID_Whitepaper.pdf)
-- Whitepaper sources: [ostrakon-id/latex/](ostrakon-id/latex/) (LaTeX) and [ostrakon-id/docs/](ostrakon-id/docs/) (DOCX pipeline)
+- Whitepaper: [ostrakon-id/latex/OstrakonID_Whitepaper.pdf](ostrakon-id/latex/OstrakonID_Whitepaper.pdf) (sources: [ostrakon-id/latex/](ostrakon-id/latex/))
 - Project README: [ostrakon-id/README.md](ostrakon-id/README.md)
 - Project CLAUDE.md (invariants + per-language guide): [ostrakon-id/CLAUDE.md](ostrakon-id/CLAUDE.md)
 - CLI (Python): `ostrakon-id` after `pip install -e ostrakon-id/python`, or

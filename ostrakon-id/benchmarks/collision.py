@@ -2,8 +2,9 @@
 """
 Collision arithmetic for the OstrakonID whitepaper (TID-00025).
 
-Every collision figure quoted in ostrakon-id/latex/sec07_part6_security.tex and
-ostrakon-id/latex/sec12_part11_ai.tex is produced by this script. Re-run it and
+Every collision figure quoted in ostrakon-id/latex/sec07_part6_security.tex is
+produced by this script (the AI-scale chapter that also quoted it, sec12, was
+retired in TESS-00045; its scenario output is kept for reference). Re-run it and
 paste the output when a figure changes; do not edit the numbers by hand.
 
     python3 ostrakon-id/benchmarks/collision.py            # plain-text report

@@ -1,8 +1,0 @@
-\section{Why \ostrakonhash{} at scale}
-\label{sec:why-hash}
-
-Distributed systems --- and machine-learning training clusters in particular --- generate data on every node faster than any central index can track, and keep it for years.
-
-\ostrakonhash{} addresses this by content: the same bytes always produce the same 64-byte SHAKE-256 \citep{fips202} tail, so duplicate shards, samples and checkpoints are found by comparing tails --- no coordinator, no central manifest. The tail, not the 73-byte value, is the identity: two \ostrakonhash{}es of the same content made at different times differ in their 9-byte header, which is an unauthenticated creation receipt (\cref{sec:wire-identity}). The 512-bit tail width is classical safety margin, not a post-quantum property (\cref{sec:security-why512}): with the birthday estimate $P \approx n^{2}/2^{\,b+1}$, even $10^{18}$ distinct contents give a collision probability of about $4 \times 10^{-119}$.
-
-The header --- a 48-bit millisecond timestamp and a counter --- makes the identifiers time-sortable for the same index-locality reasons its sibling \ostrakonid{} is. In the \ostrakon{} monorepo a receiver can compare the \ostrakonhash{} tail of a decrypted \ostrakonseal{} payload against a pin it obtained under a signature or over an authenticated channel, so identity, integrity, and confidentiality interlock across one shared variant-byte namespace (\cref{sec:monorepo}). The hash is never carried as the envelope's associated data: that field travels in cleartext.

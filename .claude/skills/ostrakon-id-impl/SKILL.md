@@ -3,7 +3,7 @@ name: ostrakon-id-impl
 description: This skill should be used when the user wants to "add an OstrakonID feature", "port OstrakonID across languages", "change the OstrakonID wire format", "modify the HLC drift bound", "add a new variant byte", "update OstrakonID encoders/decoders", "regenerate OstrakonID benchmarks", "fix an OstrakonID cross-language mismatch", "audit OstrakonID invariants", or any request that touches generator semantics, encodings (Base64URL/Crockford), variant bytes, HLC behavior, or the 41-byte layout across the polyglot reference implementations under ostrakon-id/.
 version: 1.0.0
 created: 2026-05-19T13:18:49Z
-updated: 2026-12-04T15:00:00Z
+updated: 2026-12-04T22:00:00Z
 ---
 
 # ostrakon-id-impl — Working on the OstrakonID reference implementations
@@ -45,7 +45,7 @@ For optimization or bug-fix work within one language that keeps observable behav
 
 ## How to make a spec change (cross-language)
 
-1. **Update the spec first**: edit `ostrakon-id/latex/secNN_*.tex` (and `ostrakon-id/docs/wp_section*.js` if the same content lives there), rebuild the whitepaper.
+1. **Update the spec first**: edit `ostrakon-id/latex/secNN_*.tex` (the only whitepaper source; the DOCX pipeline was retired in TESS-00045), rebuild the whitepaper.
 2. **Update the Python reference** (`ostrakon-id/python/ostrakon_id.py`) so it matches the new spec. Make the new tests pass.
 3. **Update C** (`ostrakon-id/c/ostrakon_id.h` first if any constants/offsets change, then `ostrakon_id.c`).
 4. **Port to remaining languages** — Go, Rust, TypeScript, C++, Java, CPython ext. Each must produce byte-identical output for the same input as Python.

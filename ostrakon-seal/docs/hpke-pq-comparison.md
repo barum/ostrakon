@@ -1,8 +1,8 @@
 # OstrakonSeal vs age, HPKE-PQ, CMS and MLS — when to use which
 
 **Date:** 2026-12-04 (rewritten in TSEAL-00054; first version 2026-06-10, TESS-00018) · **Status:** decision record,
-**non-normative**. The whitepaper's comparison chapter ([latex/sec13_comparison.tex](../latex/sec13_comparison.tex))
-carries the same table. Facts are dated; re-check them before relying on them.
+**non-normative**. This page is the only comparison table: the whitepaper's comparison chapter was retired in
+TESS-00045 (see [ERRATA.md](../../ERRATA.md)). Facts are dated; re-check them before relying on them.
 
 The 2026-06-10 version of this page compared OstrakonSeal with HPKE-PQ alone, described age's post-quantum support
 as experimental, and recommended OstrakonSeal for "CNSA 2.0 parameter alignment". All three were stale or misleading

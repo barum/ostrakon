@@ -141,7 +141,7 @@
     \textbf{Spec version:} v1.1 \quad\textbf{Wire variants:} \texttt{0x01} (Standard), \texttt{0x02} (HLC)
   \end{tcolorbox}
   \vfill
-  {\small This document is the canonical reference for OstrakonID v1. OstrakonID is the identifier project in the \ostrakon{} monorepo, which also contains \ostrakonhash{} (variant \code{0x03}, 73-byte SHAKE-256 content hash) and \ostrakonseal{} (variant \code{0x04}, ML-KEM-1024 encryption envelope). When OstrakonID identifies a record whose content needs integrity, use \ostrakonhash{}; when that content also needs confidentiality, use \ostrakonseal{} with the OstrakonID as AEAD associated data --- the canonical ``\ostrakonid{}-as-AD'' pattern. See Appendix~\ref{sec:appendix-monorepo}.\par}
+  {\small This document is the canonical reference for OstrakonID v1. OstrakonID is the identifier project in the \ostrakon{} monorepo, which also contains \ostrakonhash{} (variant \code{0x03}, 73-byte SHAKE-256 content hash) and \ostrakonseal{} (variant \code{0x04}, ML-KEM-1024 encryption envelope). When OstrakonID identifies a record whose content needs integrity, use \ostrakonhash{}; when that content also needs confidentiality, use \ostrakonseal{}; an OstrakonID passed as its associated data stops an envelope being re-pointed at another record, but does not stop anyone holding the recipient's public key from minting one. See Appendix~\ref{sec:appendix-monorepo}.\par}
   \vspace{0.5cm}
 \end{titlepage}
 
@@ -151,7 +151,6 @@
 
 % ---- Sections (one file per part) ----
 \input{sec01_tldr_summary.tex}
-\input{sec01b_why.tex}
 \input{sec02_part1_why.tex}
 \input{sec03_part2_spec.tex}
 \input{sec04_part3_rationale.tex}
@@ -159,10 +158,7 @@
 \input{sec06_part5_implement.tex}
 \input{sec07_part6_security.tex}
 \input{sec08_part7_distributed.tex}
-\input{sec09_part8_compare.tex}
 \input{sec10_part9_implementations.tex}
-\input{sec11_part10_migration.tex}
-\input{sec12_part11_ai.tex}
 \input{sec13_part12_future.tex}
 \input{sec14_appendices.tex}
 

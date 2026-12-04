@@ -37,9 +37,9 @@ The single sentence: \textbf{OstrakonID is an identifier, not a cryptographic ha
   \item[Do not use OstrakonID where you would use a hash.] OstrakonID is not a SHA-2, SHA-3, BLAKE3, or KMAC substitute. The random tail has no relation to any input the generator has seen; OstrakonID cannot be used to fingerprint content, prove possession of a preimage, derive a key, or authenticate a message.
 \end{description}
 
-If a system needs second-preimage resistance against an adversary who controls the input, use a hash function. If it needs message authentication, use a MAC. If it needs proof of when or by whom a record was made, use a signature and an append-only transparency log (\S\ref{sec:ai-audit}). If it needs a sortable, unguessable identifier with a collision margin that holds at any scale, OstrakonID is the right tool.
+If a system needs second-preimage resistance against an adversary who controls the input, use a hash function. If it needs message authentication, use a MAC. If it needs proof of when or by whom a record was made, use a signature and an append-only transparency log (\S\ref{sec:not-evidence}). If it needs a sortable, unguessable identifier with a collision margin that holds at any scale, OstrakonID is the right tool.
 
 \subsection{The cost: bytes}
 
-OstrakonID's distinguishing properties are the 256-bit random field --- the widest of the formats compared here --- and the dual-variant design that makes the same wire format usable for both centralized and distributed generation. The cost is byte-count: at 41 bytes binary or 55 characters Base64URL, OstrakonID is roughly $2.5\times$ the size of UUIDv4. Part \ref{sec:compare} works through the format-by-format tradeoffs; Part \ref{sec:when} maps them onto specific use cases.
+OstrakonID's distinguishing properties are the 256-bit random field --- the widest of the formats compared here --- and the dual-variant design that makes the same wire format usable for both centralized and distributed generation. The cost is byte-count: at 41 bytes binary or 55 characters Base64URL, OstrakonID is roughly $2.5\times$ the size of UUIDv4. Part \ref{sec:when} maps the tradeoffs onto specific use cases.
 

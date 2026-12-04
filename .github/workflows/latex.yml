@@ -6,7 +6,8 @@ on:
 permissions:
   contents: read
 
-# Builds all four whitepapers (TP-012): the umbrella paper plus one per project.
+# Builds the three project whitepapers (TP-012). The umbrella paper (latex/) was
+# retired in TESS-00045 and is no longer built.
 # Every main.tex loads lmodern, so the apt set must include the `lmodern`
 # package (texlive-fonts-recommended alone does not ship lmodern.sty).
 jobs:
@@ -16,9 +17,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - paper: ostrakon-umbrella
-            dir: latex
-            pdf: latex/Ostrakon_Whitepaper.pdf
           - paper: ostrakon-id
             dir: ostrakon-id/latex
             pdf: ostrakon-id/latex/OstrakonID_Whitepaper.pdf
@@ -38,6 +36,8 @@ jobs:
             texlive-latex-extra texlive-fonts-recommended \
             texlive-fonts-extra texlive-bibtex-extra \
             texlive-science biber lmodern
+      - name: Check cross-references resolve
+        run: python3 tools/scripts/check-latex-refs.py ${{ matrix.dir }}
       - name: Build ${{ matrix.paper }} whitepaper
         run: |
           cd ${{ matrix.dir }}

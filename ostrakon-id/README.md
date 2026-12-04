@@ -53,7 +53,7 @@ typescript/  Node 18+ / browser, tsc + node test runner
 java/        Plain make-driven build
 cpython/     CPython C extension; mirrors ostrakon_id_fast.py's API, not ostrakon_id.py's
 benchmarks/  Checked-in bench output, one file per language (see benchmarks/methodology.md)
-docs/        Whitepaper DOCX-generation pipeline (build_whitepaper.js + wp_* modules)
+docs/        Non-normative notes (positioning, HLC interop) and release notes
 latex/       LaTeX source for the typeset whitepaper PDF
 ```
 
