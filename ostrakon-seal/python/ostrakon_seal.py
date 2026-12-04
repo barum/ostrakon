@@ -1053,6 +1053,14 @@ def _open(envelope: bytes, h: DecodedHeader, decaps, expected_ad: bytes) -> byte
     ``decaps(kem_ct) -> ss_session`` may raise CustodyError, which propagates
     unchanged; any other exception takes the synthetic-key path and ends in
     DecryptionError.
+
+    NOT VERIFIED CONSTANT-TIME (TSEAL-00064). The comparisons use
+    ``hmac.compare_digest`` and every check runs before the verdict, but
+    CPython gives no timing guarantee and no measurement backs this port. The
+    rule it follows is whitepaper §9 "Constant-time discipline": no
+    secret-dependent timing; the failure class is determined by
+    attacker-chosen bytes. The synthetic-key schedule below is non-normative
+    since TSEAL-00064 and changes no output.
     """
     # 2. Verify total length matches what the header declares.
     expected_len = (

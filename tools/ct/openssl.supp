@@ -1,0 +1,22 @@
+# tools/ct/openssl.supp — Memcheck suppressions for tools/ct/memcheck.sh (TSEAL-00064).
+#
+# Exactly one place is suppressed: OpenSSL's own branch on the AEAD tag
+# comparison inside EVP_DecryptFinal_ex (AES-256-GCM: gcm_cipher_internal /
+# ossl_gcm_stream_final; ChaCha20-Poly1305: chacha20_poly1305_aead_cipher /
+# chacha20_poly1305_final). OpenSSL compares the tag with CRYPTO_memcmp and
+# then branches on the result to return 0 or 1; that is where the AEAD tag
+# verdict becomes public. It is a pinned-library internal, outside the code
+# this check covers, and the instruction-count comparison in memcheck.sh is
+# what measures its effect (whether the AEAD tag failed is a failure class,
+# and failure classes are determined by the bytes the sender chose).
+#
+# The frame anchor `fun:EVP_DecryptFinal_ex` called from `fun:aead_decrypt`
+# keeps the suppression from hiding anything in this repository's code: a
+# branch in aead_decrypt itself, or anywhere else, is still reported.
+{
+   openssl-aead-final-tag-verdict
+   Memcheck:Cond
+   ...
+   fun:EVP_DecryptFinal_ex
+   fun:aead_decrypt
+}

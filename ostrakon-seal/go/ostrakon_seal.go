@@ -890,10 +890,15 @@ func openEnvelope(env []byte, h DecodedHeader, decaps func([]byte) ([]byte, erro
 		aeadOK = aeadErr == nil
 	}
 
+	// TSEAL-00064 (whitepaper §9): every flag above is computed before this
+	// verdict. The stdlib AEADs verify the tag before decrypting, so a bad
+	// AEAD tag skips the keystream pass; that depends only on which bytes the
+	// sender changed, never on a secret. Not measured for this port.
 	if ssOK && kdfOK && nonceMatch && adMatch && commitMatch && aeadOK {
 		return pt, nil
 	}
-	// Run synthetic schedule for flat timing.
+	// Synthetic-key schedule: non-normative since TSEAL-00064; it changes no
+	// output.
 	_ = deriveSyntheticKeys(headerBytes)
 	return nil, ErrDecrypt
 }

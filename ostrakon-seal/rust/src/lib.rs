@@ -743,12 +743,24 @@ where
     ct_tag.extend_from_slice(aead_ct);
     ct_tag.extend_from_slice(aead_tag);
 
+    // TSEAL-00064 (whitepaper §9, "Constant-time discipline"): the pinned
+    // `aes-gcm` / `chacha20poly1305` crates verify the AEAD tag before they
+    // decrypt, so a bad AEAD tag skips the keystream pass (the 2026-12-04
+    // audit measured a ~4.5 % instruction gap, ~7 % wall-clock, between
+    // failing checks). That gap is
+    // accepted, not restructured: which check fails is determined by the
+    // bytes the sender chose, and the timing depends on no secret. The
+    // commitment is computed and compared before the AEAD runs, and the
+    // verdict below combines the checks with non-short-circuit `&`.
     let pt_result = aead_decrypt(h.suite, &sk.k_aead, nonce_wire, &ct_tag, &aad);
     let aead_ok = pt_result.is_ok();
 
-    if nonce_match && ad_match && commit_match && aead_ok {
-        return Ok(pt_result.unwrap());
+    if nonce_match & ad_match & commit_match & aead_ok {
+        return pt_result;
     }
+    // Non-normative since TSEAL-00064 (the whitepaper no longer requires a
+    // synthetic-key timing pad); kept because it costs nothing and changes
+    // no output.
     let _ = derive_synthetic_keys(header_bytes);
     Err(Error::DecryptFailed)
 }

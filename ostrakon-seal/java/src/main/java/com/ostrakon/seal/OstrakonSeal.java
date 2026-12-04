@@ -886,9 +886,15 @@ public final class OstrakonSeal {
             ? SUITE_MLKEM1024_AESGCM : SUITE_MLKEM1024_CHACHA,
             sk.kAead, nonceWire, aad, ctTag);
         boolean aeadOk = pt != null;
-        if (ssOk && nonceMatch && adMatch && commitMatch && aeadOk) {
+        // TSEAL-00064: NOT VERIFIED CONSTANT-TIME. The JCE AEADs verify the
+        // tag before decrypting, so which check failed shows in the timing
+        // for large payloads (finding seal-ts-java-7, ChaCha20-Poly1305 most
+        // visibly). Permitted by whitepaper §9 ("failure class is determined
+        // by attacker-chosen bytes"); no measurement backs this port.
+        if (ssOk & nonceMatch & adMatch & commitMatch & aeadOk) {
             return pt;
         }
+        // Non-normative since TSEAL-00064; kept, it changes no output.
         deriveSyntheticKeys(header);
         throw new DecryptionError();
     }

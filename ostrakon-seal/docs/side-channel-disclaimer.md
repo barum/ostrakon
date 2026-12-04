@@ -26,13 +26,27 @@ authoritative table in [ostrakon-seal/CLAUDE.md](../CLAUDE.md):
 X25519 sources for the hybrid suite `0x06` (hybrid-capable languages only): `x25519-dalek` 2 (Rust), stdlib
 `crypto/ecdh` (Go), `cryptography` (Python).
 
-AEAD tag and UtC commitment tag verification are constant-time `memcmp`-equivalents in every language. On
-**authentication-class** failure paths (bad AEAD tag, bad commit tag, KEM implicit-reject, AD mismatch) the decrypt
-routine runs the synthetic-key schedule — the HKDF derivations against a zero PRK, results discarded — as a timing
-pad; the Python reference additionally executes a synthetic AEAD verify on the KEM-decaps-failure path.
-**Structural** errors (invalid length, unknown variant/suite, BadKey suite mismatch) may return early: they are
-caller errors, distinguishable by design, and their detection touches no per-key secret-correlated bytes
-(whitepaper §9.2).
+**The decrypt-path rule (TSEAL-00064, whitepaper §9 "Constant-time discipline"):** no secret-dependent timing; the
+failure class is determined by attacker-chosen bytes. Secret-derived values (derived nonce, expected commitment tag,
+AEAD tag) are compared in constant time; every authentication-class check (KEM implicit-reject, nonce, AD, UtC
+commitment, AEAD tag) runs on every call that reaches decapsulation; the checks are combined into one verdict, the
+only secret-derived value the code branches on. Which check fails *may* change the work done (an AEAD that verifies
+the tag before decrypting skips the keystream pass on a bad tag), because that depends only on which bytes the
+sender changed. **Structural** errors (invalid length, unknown variant/suite, BadKey suite mismatch) return early:
+they are decided by public bytes before any secret is touched. The earlier "synthetic-key timing pad" is no longer
+required — it added work to failures only, making timing less uniform; ports may keep it (it produces no output),
+and the C reference dropped it.
+
+**What backs that rule, per port:**
+
+| Port | Status | Evidence |
+|------|--------|----------|
+| C (and C++, CPython ext, which wrap it) | **Checked** | [`tools/ct/memcheck.sh`](../../tools/ct/memcheck.sh): Valgrind Memcheck with the decapsulated secrets marked undefined (zero reports over `ct_eq`, the single bitwise verdict, HMAC-SHA3-256, HKDF-SHA3-256 and full decrypts for `0x01`/`0x02`/`0x06`), calibrated by two planted leaks that must be reported (early return on commitment mismatch; `memcmp` on the commitment tag); callgrind instruction counts across eight failure classes within 0.5 % at 1 KiB and 1 MiB (measured 2026-12-04: ≤ 0.06 % at 1 KiB, ≤ 0.002 % at 1 MiB). Manual job `ct-evidence` in `ostrakon-seal.yml`; `make -C ostrakon-seal/c ct`. Out of scope: OpenSSL internals (one suppression: OpenSSL's own branch on its AEAD tag comparison). |
+| Rust | Follows the rule, **not measured** | Non-short-circuit verdict; the pinned `aes-gcm`/`chacha20poly1305` crates verify the tag before decrypting (the audit measured a ~4.5 % instruction gap between a bad AEAD tag and a bad commitment) — permitted by the rule. |
+| Go | Follows the rule, **not measured** | stdlib AEADs verify the tag before decrypting; same reasoning as Rust. |
+| Python | **Not verified constant-time** | `hmac.compare_digest`; CPython gives no timing guarantee. |
+| TypeScript | **Not verified constant-time** | JavaScript gives no timing guarantee; `@noble/ciphers` AES-GCM verifies before decrypting, so the failing check shows for large payloads (finding `seal-ts-java-7`). |
+| Java | **Not verified constant-time** | JCE ChaCha20-Poly1305 and AES-GCM verify before decrypting (finding `seal-ts-java-7`). |
 
 **Timing posture, honestly stated.** An automated timing-histogram script ships at
 [`tools/scripts/timing-histogram.py`](../../tools/scripts/timing-histogram.py) (TSEAL-00048). It runs on every PR as an **informational** job in `.github/workflows/conformance.yml` (`--profile ci`: 5000 pairs, fail > 50 µs on the cropped median per-pair delta — calibrated for noisy shared runners); since TESS-00040 it does not block merges, because shared runners are too noisy for a blocking timing gate (T7.8 owns a real one) and also runs in the manual `ostrakon-seal.yml` dispatch (default profile: warn > 50 ns / fail > 500 ns). The script emits a machine-readable JSON artifact (`schema_version` 1, fields `verdict`, `exit_code`, `gate_passed`, `primary_metric_ns`) for trend tracking. On contended hosts single-run medians wander in the ±1 µs band, so read manual-dispatch artifacts as trend points. The most recent **manual** measurement (Python reference, 2026-05-19, Apple M4 Max, quiet host) observed a median good-vs-bad decrypt difference under 50 ns over 100,000 pairs — see [security-audit-v1.2.md](security-audit-v1.2.md). Functional KyberSlash-class rejection is pinned by `conformance/vectors/kyberslash_regression.json` (append-only); timing flatness is this script's job, not a conformance-vector assertion.
