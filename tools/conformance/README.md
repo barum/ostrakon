@@ -60,10 +60,11 @@ test.
 |---------|------|--------:|
 | ostrakon-id | decode.json | 10 |
 | ostrakon-id | encode_b64url.json / decode_b64url.json | 10 / 10 |
-| ostrakon-id | encode_crockford.json / decode_crockford.json | 10 / 21 |
-| ostrakon-id | invalid.json | 23 |
+| ostrakon-id | encode_crockford.json / decode_crockford.json | 10 / 28 |
+| ostrakon-id | invalid.json | 45 |
 | ostrakon-id | hlc_overflow.json | 4 |
 | ostrakon-id | hlc_drift.json | 3 |
+| ostrakon-id | hlc_merge.json | 41 |
 | ostrakon-id | min_timestamp.json | 6 |
 | ostrakon-hash | tessera_hash_hash_only.json | 8 |
 | ostrakon-hash | tessera_hash_decode.json | 16 |

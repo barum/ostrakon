@@ -479,6 +479,12 @@ static Result op_hlc_overflow(const std::string& rec) {
     set_now_ms_for_testing(UINT64_MAX);
     if (expects_error)
         return {false, "expected HLC_DRIFT error, got success"};
+    // TID-00026: an HLC generator emits variant 0x02, never 0x01.
+    if (out.bytes[kVariantOffset] != 0x02) {
+        std::ostringstream e;
+        e << "HLC output variant 0x" << std::hex << (int)out.bytes[kVariantOffset] << ", want 0x02";
+        return {false, e.str()};
+    }
     int64_t got_l = (int64_t)detail::get_be48(out.bytes.data());
     int64_t got_c = ((int64_t)out.bytes[kCounterOffset] << 8) | out.bytes[kCounterOffset + 1];
     if (got_l != *exp_l || got_c != *exp_c) {
