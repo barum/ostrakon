@@ -3,6 +3,6 @@
 //     go run ./tessera-hash/examples/go
 module github.com/barum/tessera/tessera-hash/examples/go
 
-go 1.26
+go 1.27.4
 
 require github.com/barum/tessera/tessera-hash/go v0.0.0

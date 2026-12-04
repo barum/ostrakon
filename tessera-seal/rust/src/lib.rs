@@ -12,7 +12,7 @@
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use aes_gcm::{Aes256Gcm, Key as AesKey, aead::{Aead, KeyInit as AeadKeyInit, Payload}};
+use aes_gcm::{Aes256Gcm, Key as AesKey, aead::{Aead, KeyInit as AeadKeyInit, Nonce as AeadNonce, Payload}};
 use chacha20poly1305::ChaCha20Poly1305;
 use hkdf::Hkdf;
 use hmac::{Hmac, Mac};
@@ -499,13 +499,15 @@ fn derive_synthetic_keys(header_bytes: &[u8]) -> SessionKeys {
 fn aead_encrypt(suite: u8, key: &[u8], nonce: &[u8], pt: &[u8], aad: &[u8]) -> Result<Vec<u8>, Error> {
     let payload = Payload { msg: pt, aad };
     if aead_is_aesgcm(suite) {
-        let k = AesKey::<Aes256Gcm>::from_slice(key);
-        Aes256Gcm::new(k).encrypt(nonce.into(), payload)
+        let k = AesKey::<Aes256Gcm>::try_from(key).map_err(|_| Error::Internal("AES-GCM key"))?;
+        let n = AeadNonce::<Aes256Gcm>::try_from(nonce).map_err(|_| Error::Internal("AES-GCM encrypt"))?;
+        Aes256Gcm::new(&k).encrypt(&n, payload)
             .map_err(|_| Error::Internal("AES-GCM encrypt"))
     } else if suite == SUITE_MLKEM1024_CHACHA {
+        let n = AeadNonce::<ChaCha20Poly1305>::try_from(nonce).map_err(|_| Error::Internal("ChaCha encrypt"))?;
         ChaCha20Poly1305::new_from_slice(key)
             .map_err(|_| Error::Internal("ChaCha key"))?
-            .encrypt(nonce.into(), payload)
+            .encrypt(&n, payload)
             .map_err(|_| Error::Internal("ChaCha encrypt"))
     } else {
         Err(Error::UnknownSuite(suite))
@@ -515,13 +517,15 @@ fn aead_encrypt(suite: u8, key: &[u8], nonce: &[u8], pt: &[u8], aad: &[u8]) -> R
 fn aead_decrypt(suite: u8, key: &[u8], nonce: &[u8], ct_with_tag: &[u8], aad: &[u8]) -> Result<Vec<u8>, Error> {
     let payload = Payload { msg: ct_with_tag, aad };
     if aead_is_aesgcm(suite) {
-        let k = AesKey::<Aes256Gcm>::from_slice(key);
-        Aes256Gcm::new(k).decrypt(nonce.into(), payload)
+        let k = AesKey::<Aes256Gcm>::try_from(key).map_err(|_| Error::Internal("AES-GCM key"))?;
+        let n = AeadNonce::<Aes256Gcm>::try_from(nonce).map_err(|_| Error::DecryptFailed)?;
+        Aes256Gcm::new(&k).decrypt(&n, payload)
             .map_err(|_| Error::DecryptFailed)
     } else if suite == SUITE_MLKEM1024_CHACHA {
+        let n = AeadNonce::<ChaCha20Poly1305>::try_from(nonce).map_err(|_| Error::DecryptFailed)?;
         ChaCha20Poly1305::new_from_slice(key)
             .map_err(|_| Error::Internal("ChaCha key"))?
-            .decrypt(nonce.into(), payload)
+            .decrypt(&n, payload)
             .map_err(|_| Error::DecryptFailed)
     } else {
         Err(Error::UnknownSuite(suite))

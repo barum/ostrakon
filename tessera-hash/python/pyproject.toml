@@ -7,7 +7,7 @@
 # reference is a single readable module. The console command is `tessera-hash`;
 # the from-checkout form `python3 tessera-hash/python/cli.py ...` also works.
 [build-system]
-requires = ["setuptools>=77"]
+requires = ["setuptools>=84.2.1"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -15,7 +15,7 @@ name = "tessera-hash"
 version = "1.3.1"
 description = "TesseraHash — 73-byte SHAKE-256 content identifier with provenance header, Python reference implementation"
 license = "Apache-2.0"
-requires-python = ">=3.9"
+requires-python = ">=3.11"
 authors = [{ name = "Bahram Samani", email = "bsamani@samani.com" }]
 keywords = ["content-hash", "shake-256", "content-addressing", "post-quantum", "sortable"]
 classifiers = [

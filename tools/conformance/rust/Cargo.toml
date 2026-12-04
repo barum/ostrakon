@@ -14,8 +14,8 @@ tessera-seal = { path = "../../../tessera-seal/rust" }
 serde   = { version = "1", features = ["derive"] }
 serde_json = "1"
 hex     = "0.4"
-hmac    = "0.12"
-sha3    = "0.10"
+hmac    = "0.13"
+sha3    = "0.11"
 
 [[bin]]
 name = "conformance_runner"

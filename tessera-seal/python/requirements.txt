@@ -3,8 +3,8 @@
 # Pinned to versions whose ML-KEM-1024 and AEAD implementations have been
 # reviewed and are known to be constant-time at the API surface. Update
 # requires a security-review note in the PR.
-cryptography>=46.0.0
-kyber-py>=1.0.0
+cryptography>=51.0.1
+kyber-py>=1.2.0
 # Only required for the conformance-vector generator's deterministic mode
 # (kyber-py uses pycryptodome's AES-256-CTR-DRBG when set_drbg_seed is used).
-pycryptodome>=3.20.0
+pycryptodome>=4.7.0

@@ -7,7 +7,7 @@
 # reference is a single readable module. The console command is `tessera-seal`;
 # the from-checkout form `python3 tessera-seal/python/cli.py ...` also works.
 [build-system]
-requires = ["setuptools>=77"]
+requires = ["setuptools>=84.2.1"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -16,7 +16,7 @@ version = "1.3.1"
 description = "TesseraSeal — post-quantum encryption envelope (ML-KEM-1024 + AES-256-GCM + UtC commit), Python reference implementation"
 readme = "README.md"
 license = "Apache-2.0"
-requires-python = ">=3.9"
+requires-python = ">=3.11"
 authors = [{ name = "Bahram Samani", email = "bsamani@samani.com" }]
 keywords = ["post-quantum", "ml-kem", "fips-203", "encryption", "envelope", "aead", "key-committing"]
 classifiers = [
@@ -35,10 +35,10 @@ classifiers = [
 # fails closed on key wrap without it (TSEAL-00040). The tessera_seal library
 # module itself does not import it.
 dependencies = [
-    "cryptography>=46.0.0",
-    "kyber-py>=1.0.0",
-    "pycryptodome>=3.20.0",
-    "argon2-cffi>=23.1.0",
+    "cryptography>=51.0.1",
+    "kyber-py>=1.2.0",
+    "pycryptodome>=4.7.0",
+    "argon2-cffi>=25.1.0",
 ]
 
 [project.scripts]

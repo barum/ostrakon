@@ -10,6 +10,9 @@
   },
   "private": false,
   "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
   "main": "./dist/tessera_seal.js",
   "types": "./dist/tessera_seal.d.ts",
   "exports": {
@@ -28,13 +31,13 @@
     "test": "tsc && node --test dist/test_tessera_seal.js"
   },
   "dependencies": {
-    "@noble/ciphers": "1.3.0",
-    "@noble/curves": "2.0.1",
-    "@noble/hashes": "1.8.0",
-    "@noble/post-quantum": "0.5.4"
+    "@noble/ciphers": "2.4.0",
+    "@noble/curves": "2.4.0",
+    "@noble/hashes": "2.4.0",
+    "@noble/post-quantum": "0.7.1"
   },
   "devDependencies": {
-    "@types/node": "^20.0.0",
-    "typescript": "^5.0.0"
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2"
   }
 }

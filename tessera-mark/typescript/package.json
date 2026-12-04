@@ -10,6 +10,9 @@
   },
   "private": false,
   "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
   "main": "./dist/tessera_mark.js",
   "types": "./dist/tessera_mark.d.ts",
   "exports": {
@@ -25,7 +28,7 @@
     "prepare": "npm run build"
   },
   "devDependencies": {
-    "@types/node": "^20.0.0",
-    "typescript": "^5.0.0"
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2"
   }
 }

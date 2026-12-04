@@ -7,7 +7,7 @@
 # reference is a single readable module. The console command is `tessera-id`;
 # the from-checkout form `python3 tessera-id/python/cli.py ...` also works.
 [build-system]
-requires = ["setuptools>=77"]
+requires = ["setuptools>=84.2.1"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -15,7 +15,7 @@ name = "tessera-id"
 version = "1.3.1"
 description = "TesseraID — 41-byte sortable post-quantum-era identifier (Standard + HLC variants), Python reference implementation"
 license = "Apache-2.0"
-requires-python = ">=3.9"
+requires-python = ">=3.11"
 authors = [{ name = "Bahram Samani", email = "bsamani@samani.com" }]
 keywords = ["identifier", "uuid", "ulid", "sortable", "post-quantum", "hlc", "hybrid-logical-clock"]
 classifiers = [

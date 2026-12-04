@@ -13,13 +13,13 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
-        # go.mod declares `go 1.26` in every module; older entries here were
+        # go.mod declares `go 1.27.x` in every module; older entries here were
         # silently auto-upgraded by GOTOOLCHAIN, making the matrix fiction
         # (TP-014). Test the version that actually executes.
-        go: ["1.26"]
+        go: ["1.27"]
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ matrix.go }}
           cache-dependency-path: "**/go.sum"

@@ -8,6 +8,7 @@ whitepaper, repo-wide doc/git hygiene. Per-project changes live in
 reference the former PQToolkit / PQID / PQHash / PQCrypt names are a historical
 ledger — kept verbatim; see TESS-00001 for the rename.)
 
+- 2026-12-04 — [TESS-00031 — Upgrade every dependency, toolchain and CI action to the latest release; invariant 7 pins moved (sec)](2026-12-04-tess-00031-upgrade-latest.md)
 - 2026-06-20 — [TESS-00027/28/29/30 — tessera-vectors v1.3.2 propagation to all 8 mirrors; mirror-generator Java Makefile, freeze-gate ROOT, and cpp gitignore fixes (chore/fix)](2026-06-20-tess-00027-vectors-v1.3.2-propagation.md)
 - 2026-06-15 — [TESS-00026 — Logo wordmark + social card + PNG exports; logos on the whitepaper title pages + README wordmark (docs)](2026-06-15-tess-00026-logo-exports-and-wordmark.md)
 - 2026-06-15 — [TESS-00025 — Logo set (SVG) for tessera + the three formats; wired into the READMEs (docs)](2026-06-15-tess-00025-logo-set.md)
