@@ -316,6 +316,54 @@ def build_invalid_vectors() -> list:
             "input_str": tessera_id.encode_b32(bad_raw),
             "expected_error": "UnknownVariant",
         })
+
+    # --- TID-00024 (T2.5, seed_id-0): non-ASCII Crockford input. The
+    # Crockford alphabet is ASCII-only; Unicode case folding turns U+0131
+    # (dotless i) into "I", U+017F (long s) into "S" and U+00DF (sharp s)
+    # into "SS", so a decoder that folds case before checking the alphabet
+    # accepts aliases (or, for sharp s, overruns its buffer). Every decoder
+    # MUST reject these with InvalidEncoding.
+    #
+    # Two shapes per character, because ports measure length differently:
+    #   *_66_chars — one ASCII char replaced, so the string is 66 code points
+    #                (Python, TypeScript, Java, CPython ext reach the
+    #                character check) but 67 UTF-8 bytes.
+    #   *_66_bytes — two ASCII chars replaced by one 2-byte UTF-8 char, so
+    #                the string is 66 bytes (C, C++, Go, Rust reach the
+    #                character check) but 65 code points.
+    # Positions are chosen so that case folding would yield an alias of the
+    # canonical string: valid_b32[5] is "S"; U+0131 replaces a "0", which a
+    # folding decoder reads as "1" (a different, still well-formed ID).
+    assert valid_b32[5] == "S" and valid_b32[0] == "0"
+    for label, ch, pos in (
+        ("u0131", "\u0131", 0),
+        ("u017f", "\u017f", 5),
+        ("u00df", "\u00df", 5),
+    ):
+        out.append({
+            "name": f"crockford_non_ascii_{label}_66_chars",
+            "op": "validate_invalid",
+            "input_kind": "crockford",
+            "input_str": valid_b32[:pos] + ch + valid_b32[pos + 1:],
+            "expected_error": "InvalidEncoding",
+        })
+        out.append({
+            "name": f"crockford_non_ascii_{label}_66_bytes",
+            "op": "validate_invalid",
+            "input_kind": "crockford",
+            "input_str": valid_b32[:pos] + ch + valid_b32[pos + 2:],
+            "expected_error": "InvalidEncoding",
+        })
+    # Two U+00DF in a 66-code-point string fold to 68 ASCII chars (340 bits,
+    # 42 bytes): the pre-TID-00024 Python reference overran its 41-byte
+    # output buffer and raised IndexError instead of a TesseraIDError.
+    out.append({
+        "name": "crockford_non_ascii_u00df_x2_66_chars",
+        "op": "validate_invalid",
+        "input_kind": "crockford",
+        "input_str": valid_b32[:5] + "\u00df" + valid_b32[6:64] + "\u00df" + valid_b32[65:],
+        "expected_error": "InvalidEncoding",
+    })
     return out
 
 
@@ -508,25 +556,25 @@ def build_min_timestamp_vectors() -> list:
     return out
 
 
-def render_json(data: list) -> str:
-    return json.dumps(data, indent=2) + "\n"
+def render_json(data: list, ensure_ascii: bool = True) -> str:
+    return json.dumps(data, indent=2, ensure_ascii=ensure_ascii) + "\n"
 
 
-def emit_json(path: Path, data: list, write: bool) -> None:
+def emit_json(path: Path, data: list, write: bool, ensure_ascii: bool = True) -> None:
     """Write (or, by default, dry-run-report) one vector file.
 
     TESS-00009 / TP-113: the default is a DRY RUN — nothing on disk changes
     unless --write is passed, so an accidental invocation (or `--help`) can
     never silently rewrite frozen vectors.
     """
-    content = render_json(data)
+    content = render_json(data, ensure_ascii)
     if path.exists():
-        status = "unchanged" if path.read_text() == content else "WOULD CHANGE"
+        status = "unchanged" if path.read_text(encoding="utf-8") == content else "WOULD CHANGE"
     else:
         status = "NEW FILE"
     rel = path.relative_to(ROOT.parent)
     if write:
-        with path.open("w") as f:
+        with path.open("w", encoding="utf-8") as f:
             f.write(content)
         print(f"wrote {rel} ({len(data)} records, was {status})")
     else:
@@ -555,7 +603,14 @@ def main(argv: list | None = None) -> None:
     emit_json(VECTORS_DIR / "decode_b64url.json", build_decode_b64_vectors(), args.write)
     emit_json(VECTORS_DIR / "encode_crockford.json", build_encode_crockford_vectors(), args.write)
     emit_json(VECTORS_DIR / "decode_crockford.json", build_decode_crockford_vectors(), args.write)
-    emit_json(VECTORS_DIR / "invalid.json", build_invalid_vectors(), args.write)
+    # invalid.json is written with raw UTF-8 (ensure_ascii=False): the
+    # TID-00024 non-ASCII records must reach the minimal JSON scanners in
+    # the C/C++ runners as real bytes, since those scanners do not decode
+    # \uXXXX escapes. Every earlier record in the file is pure ASCII, so
+    # this changes no shipped byte. Other files keep the default escaping
+    # (hlc_drift.json / min_timestamp.json carry escaped non-ASCII notes).
+    emit_json(VECTORS_DIR / "invalid.json", build_invalid_vectors(), args.write,
+              ensure_ascii=False)
     emit_json(VECTORS_DIR / "hlc_overflow.json", build_hlc_overflow_vectors(), args.write)
     emit_json(VECTORS_DIR / "hlc_drift.json", build_hlc_drift_vectors(), args.write)
     emit_json(VECTORS_DIR / "min_timestamp.json", build_min_timestamp_vectors(), args.write)

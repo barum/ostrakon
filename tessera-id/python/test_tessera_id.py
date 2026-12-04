@@ -198,6 +198,32 @@ def test_decode_text_unknown_variant():
     print("✓ text decoders reject unknown variants (0x00/0x05/0xFF, b64 + crockford)")
 
 
+def test_decode_b32_rejects_non_ascii():
+    """TID-00024: non-ASCII input is InvalidEncoding, never an alias or IndexError.
+
+    str.upper() folds U+0131 -> "I", U+017F -> "S" and U+00DF -> "SS"; the
+    decoder must reject before folding.
+    """
+    raw = bytes.fromhex("018bcfe5680001000100") + bytes(31)
+    s = tessera_id.encode_b32(raw)
+    assert s[5] == "S"
+    cases = [
+        "ı" + s[1:],                       # dotless i, folds to "I" -> "1"
+        s[:5] + "ſ" + s[6:],               # long s, folds to canonical "S"
+        s[:5] + "ß" + s[6:],               # sharp s, folds to "SS"
+        s[:5] + "ß" + s[6:64] + "ß" + s[65:],  # used to raise IndexError
+        "０" + s[1:],                       # fullwidth digit zero
+    ]
+    for bad in cases:
+        assert len(bad) == 66
+        try:
+            tessera_id.decode_b32(bad)
+            assert False, f"decode_b32 accepted non-ASCII input {bad!r}"
+        except tessera_id.InvalidEncoding:
+            pass
+    print("✓ decode_b32 rejects non-ASCII input with InvalidEncoding")
+
+
 def test_fast_exception_parity():
     """tessera_id_fast must raise the SAME exception classes as tessera_id."""
     assert tessera_id_fast.TesseraIDError is tessera_id.TesseraIDError
@@ -297,6 +323,7 @@ if __name__ == "__main__":
     test_clock_clamp()
     test_spin_clock_regression_counter_exhaust()
     test_decode_text_unknown_variant()
+    test_decode_b32_rejects_non_ascii()
     test_fast_exception_parity()
     test_hlc_threads_global_uniqueness_and_monotonicity()
     test_canonical_vs_fast_compatibility()

@@ -149,7 +149,7 @@ RFC 4648 Section 5 (``Base 64 Encoding with URL and Filename Safe Alphabet''), n
 
 \subsubsection{Human-typable: Crockford Base32 (66 characters)}
 
-Crockford's alphabet (\code{0123456789ABCDEFGHJKMNPQRSTVWXYZ}) and its case-insensitive decoding (with the I/L→1 and O→0 confusables canonicalized) make this encoding suitable for human transcription. Encoding 41 bytes produces $\lceil 41 \cdot 8 / 5 \rceil = 66$ characters; the final character carries 3 bits of value plus 2 bits of zero padding.
+Crockford's alphabet (\code{0123456789ABCDEFGHJKMNPQRSTVWXYZ}) and its case-insensitive decoding (with the I/L→1 and O→0 confusables canonicalized) make this encoding suitable for human transcription. Case folding applies to ASCII letters only; a string containing any non-ASCII character is an invalid encoding. Encoding 41 bytes produces $\lceil 41 \cdot 8 / 5 \rceil = 66$ characters; the final character carries 3 bits of value plus 2 bits of zero padding.
 
 The Crockford form is intended for use cases where humans handle the identifier directly: pasted into chat messages, read aloud over phones, written on paper, or appearing in CLI tools where mixed-case is hostile. The Base64URL form is intended for everything else.
 

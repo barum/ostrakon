@@ -242,7 +242,7 @@ def main(argv):
     if len(argv) != 2:
         print("usage: conformance_runner.py <vectors.json>", file=sys.stderr)
         return 2
-    with open(argv[1]) as f:
+    with open(argv[1], encoding="utf-8") as f:
         records = json.load(f)
 
     failures = 0

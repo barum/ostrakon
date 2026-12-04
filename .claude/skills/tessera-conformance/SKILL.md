@@ -3,7 +3,7 @@ name: tessera-conformance
 description: This skill should be used when the user wants to "run the conformance harness", "regenerate KAT vectors", "add a new conformance test", "debug a cross-language mismatch", "fix a failing conformance runner", "skip a language in conformance", "update conformance for a new variant", "add a hybrid_*.json vector", "flip a language to hybrid-supported", or any task that touches tools/conformance/, the per-language runners, or the JSON KAT vectors under tessera-id/conformance/vectors/, tessera-hash/conformance/vectors/, and tessera-seal/conformance/vectors/.
 version: 1.3.0
 created: 2026-05-20T00:00:00Z
-updated: 2026-06-10T00:00:00Z
+updated: 2026-12-04T00:00:00Z
 ---
 
 # tessera-conformance — Cross-language KAT harness
@@ -19,7 +19,7 @@ The conformance harness is the single quality signal that catches polyglot drift
     - `decode.json` — 41-byte hex → field decomposition
     - `encode_b64url.json`, `decode_b64url.json` — Base64URL round-trip
     - `encode_crockford.json`, `decode_crockford.json` — Crockford Base32 round-trip
-    - `invalid.json` — malformed inputs, expected per-impl errors (includes TesseraSeal `0x04` cross-rejection)
+    - `invalid.json` — malformed inputs, expected per-impl errors (includes TesseraSeal `0x04` cross-rejection). Since TID-00024 it also carries non-ASCII Crockford records (U+0131, U+017F, U+00DF) in two shapes — 66 code points and 66 UTF-8 bytes — so both code-point-counting and byte-counting ports reach their character check. This file is written as **raw UTF-8** (`ensure_ascii=False`) because the C/C++ runners' minimal JSON scanners do not decode `\uXXXX`; runners must read it as UTF-8 (the Python runners pass `encoding="utf-8"`).
     - `hlc_overflow.json` — HLC counter saturation regression (TESSERA_ID-00001)
     - `min_timestamp.json` — `MIN_TIMESTAMP_MS` helper vectors (TESSERA_ID-00013)
   - TesseraHash: [tessera-hash/conformance/vectors/](../../../tessera-hash/conformance/vectors/) — analogous coverage. Includes TesseraSeal `0x04` cross-rejection in `tessera_hash_invalid.json`.

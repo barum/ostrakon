@@ -400,6 +400,13 @@ def decode_b32(s: str) -> bytes:
     """
     if len(s) != 66:
         raise InvalidEncoding(f"Crockford Base32 TesseraID must be 66 chars, got {len(s)}")
+    # TID-00024: the Crockford alphabet is ASCII-only. Reject any non-ASCII
+    # character BEFORE case folding: str.upper() maps U+0131 (dotless i) to
+    # "I" and U+017F (long s) to "S", which would otherwise be accepted as
+    # aliases, and U+00DF (sharp s) to "SS", which lengthens the string and
+    # used to overrun the output buffer with an IndexError.
+    if not s.isascii():
+        raise InvalidEncoding("Crockford Base32 TesseraID must be ASCII")
     out = bytearray(TESSERA_ID_SIZE_BYTES)
     buf = 0
     bits = 0
