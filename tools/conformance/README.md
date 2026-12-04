@@ -88,10 +88,9 @@ python3 tessera-seal/conformance/scripts/generate.py [--write]
 ```
 
 After any `--write`, run `bash tools/scripts/check-vector-freeze.sh` — committed records are
-frozen append-only. Known pre-existing caveat: the TesseraSeal `ad_binding.json`,
-`hybrid_decrypt.json`, and `hybrid_ad_binding.json` files do NOT regenerate byte-identically
-(hybrid X25519 ephemerals come from the OS CSPRNG, not the seeded DRBG); do not commit rewrites
-of those three without deliberately re-pinning them.
+frozen append-only. The TesseraSeal generator also takes `--check`, which regenerates in memory
+and fails unless every shipped record reproduces byte for byte (69/69 since TSEAL-00053; run by
+`conformance.yml`).
 
 See also: [.claude/skills/tessera-conformance/SKILL.md](../../.claude/skills/tessera-conformance/SKILL.md),
 [tessera-id/conformance/README.md](../../tessera-id/conformance/README.md),
