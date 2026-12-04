@@ -85,7 +85,10 @@ loudly if it moves).
   left to CI).
 - Unit suites: Rust (`cargo test --release`), Go (`go test ./...`, `go vet`), Python (98 pass), TypeScript (33
   pass), Java (137 pass).
-- `bash tools/check/all.sh lint validators`; `tools/scripts/check-vector-freeze.sh origin/main`.
+- `bash tools/check/all.sh lint validators` — GREEN (all ten checks, actionlint included), after adding
+  `tools/ct/ct_harness.c` to `tools/scripts/pq-invariant-allowlist.txt` (`x25519\w*`): the harness drives hybrid
+  `0x06`, so `validator:pq-invariant` was red without the entry. `tools/scripts/check-vector-freeze.sh origin/main`
+  — OK.
 - Not wired into `tools/check/all.sh`: Valgrind is not a baseline dependency, and a check that skips when it is
   missing could not fail. The `ct-evidence` job in `ostrakon-seal.yml` (manual dispatch) installs Valgrind and runs
   the script on the CI OpenSSL build.
