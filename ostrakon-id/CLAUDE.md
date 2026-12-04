@@ -77,6 +77,7 @@ When changing generator, encoder, or decoder code, the test surface that has to 
 
 - Variant byte validation (accept 0x01/0x02, reject everything else).
 - Strict monotonicity / sort order within a single generator across ≥10k IDs.
+- Two IDs from one generator have different 32-byte random tails (TESS-00052; uniqueness alone passes with a constant random source). Killer for the `csprng-not-constant` canaries in [../tools/invariants/canaries.toml](../tools/invariants/canaries.toml).
 - Binary ↔ Base64URL round-trip (55 chars, no padding).
 - Binary ↔ Crockford Base32 round-trip (66 chars, including confusable folding).
 - Clock-regression handling for Standard (timestamp clamps, never goes backward).

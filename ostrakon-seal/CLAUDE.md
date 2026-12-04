@@ -132,6 +132,7 @@ When changing wire / encoding / KDF / AEAD / commit / decrypt logic:
 - OstrakonID-as-AD interop: a generated OstrakonID, used as AD, round-trips; mutating the OstrakonID by one byte fails decrypt.
 - **Hybrid suite `0x06` (where supported):** wire `KEM_CT_LEN = 1600`, public key = 1600 B, private key seed = 96 B, X25519-half tamper (flip a byte in the trailing 32 B of `KEM_CT`) → `DecryptionError` via combiner divergence.
 - **Suite/key consistency:** `encrypt()` rejects when `pub.suite != suite`; `decrypt()` rejects when `priv.suite != header.suite` (mismatch is `BadKey`, not auth-class).
+- **Canary killers (TESS-00052):** a commit-tag flip on every suite, pure and hybrid, fails with exactly `DecryptionError` / `ErrDecrypt` / `DecryptFailed`, and encrypt with a key tagged for another suite is `BadKey` (`python/test_ostrakon_seal.py`, `go/invariants_test.go`, `rust/tests/invariants.rs`, C `commit_flip_each_path`). The mutants these tests must kill are listed in [../tools/invariants/canaries.toml](../tools/invariants/canaries.toml); when the decrypt or encrypt code moves, update the canary anchors in the same PR.
 
 If you add a new test, mirror it to the other v1 alpha languages (and to the hybrid-capable subset if the test exercises suite `0x06`).
 

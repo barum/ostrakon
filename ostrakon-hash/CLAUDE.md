@@ -69,6 +69,7 @@ Per-language commands (run from repo root):
 - Hash → Base64URL round-trip (exact length, no padding).
 - Hash → Crockford Base32 round-trip (exact length, confusable folding).
 - Invalid-variant decode rejection.
+- `verify` compares all 64 digest bytes (a last-byte flip is rejected) — the `full-digest-verify` canaries in [../tools/invariants/canaries.toml](../tools/invariants/canaries.toml) (TESS-00052) mutate it to 63 bytes and require `tessera_hash_verify.json` to fail. When the decoder or `verify` code moves, update the canary anchors in the same PR.
 - Cross-language conformance: a hash produced in one language MUST decode identically in every other (see [conformance/vectors/](conformance/vectors/)).
 
 If you add a new test, mirror it to the other languages.

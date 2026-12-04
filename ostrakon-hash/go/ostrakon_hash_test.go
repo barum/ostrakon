@@ -53,6 +53,24 @@ func TestOstrakonHashMonotonic(t *testing.T) {
 	}
 }
 
+// TestOstrakonHashDecodeUnknownVariant: binary Decode rejects every variant
+// byte other than 0x03 with ErrUnknownVariant (TESS-00052 / T7.6 killer).
+func TestOstrakonHashDecodeUnknownVariant(t *testing.T) {
+	g := &Generator{}
+	h := g.New([]byte("x"))
+	for v := 0; v < 256; v++ {
+		b := byte(v)
+		if b == VariantHash {
+			continue
+		}
+		bad := h
+		bad[6] = b
+		if _, err := Decode(bad[:]); !errors.Is(err, ErrUnknownVariant) {
+			t.Fatalf("variant 0x%02x: got %v, want ErrUnknownVariant", v, err)
+		}
+	}
+}
+
 func TestOstrakonHashCrossRejectOstrakonID(t *testing.T) {
 	// OstrakonID buffer must not decode as OstrakonHash.
 	p, _ := ostrakonid.New()

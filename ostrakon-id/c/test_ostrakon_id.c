@@ -67,6 +67,23 @@ int main(void) {
     }
     CHECK(unique_ok, "100,000 std IDs are pairwise distinct in succession");
 
+    /* -- two IDs have different 32-byte tails (TESS-00052 / T7.6) -------- */
+    /* Uniqueness above passes even with a constant CSPRNG (the counter moves);
+     * this check fails when the random tail stops changing. It does not show
+     * the bytes come from the OS CSPRNG (tools/invariants/check-csprng-apis.sh
+     * bans the usual userspace PRNGs). */
+    {
+        uint8_t t1[OSTRAKON_ID_SIZE_BYTES], t2[OSTRAKON_ID_SIZE_BYTES];
+        ostrakon_id_std_init(&g);
+        int ok = ostrakon_id_std_new(&g, t1) == OSTRAKON_ID_OK &&
+                 ostrakon_id_std_new(&g, t2) == OSTRAKON_ID_OK;
+        CHECK(ok && memcmp(t1 + 9, t2 + 9, 32) != 0, "two std IDs have different 32-byte tails");
+        ostrakon_id_hlc_init(&h);
+        ok = ostrakon_id_hlc_new(&h, NULL, t1) == OSTRAKON_ID_OK &&
+             ostrakon_id_hlc_new(&h, NULL, t2) == OSTRAKON_ID_OK;
+        CHECK(ok && memcmp(t1 + 9, t2 + 9, 32) != 0, "two hlc IDs have different 32-byte tails");
+    }
+
     /* -- monotonic within a generator ----------------------------------- */
     ostrakon_id_std_init(&g);
     int mono_ok = 1;

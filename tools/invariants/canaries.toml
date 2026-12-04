@@ -1,0 +1,656 @@
+# tools/invariants/canaries.toml — canary mutants for the Tier 1 ports (TESS-00052 / T7.6).
+#
+# One [[canary]] per (project, port, invariant) cell that tools/invariants/run_canaries.py requires
+# (REQUIRED there: remediation plan T7.6 and Appendix B). Each canary is the smallest source edit that
+# breaks one security invariant; at least one of its `killed_by` checks must fail when it is applied
+# (any may kill). The runner first proves every listed killer passes on the unmodified tree, and
+# that the mutated port still builds (`build`), so neither a red baseline nor a compile error can
+# pass for a kill.
+#
+# Fields:
+#   id             unique, <project>-<port>-<invariant>
+#   project/port   owning project and Tier 1 port (owner decision D4)
+#   invariant      one of: variant-rejection, full-digest-verify, csprng-not-constant,
+#                  commitment-check, encrypt-suite-key, single-error-class
+#   path           (optional) which code path the anchor sits on, e.g. "shared pure + hybrid"
+#   file           the file the mutant edits
+#   anchor         exact text that must occur exactly once in `file` (the runner fails if the code
+#                  moved: update anchor and mutant together, never delete the canary)
+#   mutant         the replacement text
+#   build          a [builds] id that must succeed with the mutant applied
+#   killed_by      [killers] ids; any one failing kills the mutant
+#   shows          what a kill demonstrates
+#   does_not_show  what it does not demonstrate (required)
+#
+# Commands run under `bash -euo pipefail -c` from the root of a scratch copy of the tree.
+# Keep this file at or below ~40 entries (plan T7.6).
+
+schema = 1
+
+# ---------------------------------------------------------------------------
+# Builds: must pass with the mutant applied (a compile error is not a kill)
+# ---------------------------------------------------------------------------
+
+[builds.py-id]
+cmd = "python3 -B -c 'import ast,sys; [ast.parse(open(f).read(), f) for f in sys.argv[1:]]' ostrakon-id/python/ostrakon_id.py"
+[builds.py-hash]
+cmd = "python3 -B -c 'import ast,sys; [ast.parse(open(f).read(), f) for f in sys.argv[1:]]' ostrakon-hash/python/ostrakon_hash.py"
+[builds.py-seal]
+cmd = "python3 -B -c 'import ast,sys; [ast.parse(open(f).read(), f) for f in sys.argv[1:]]' ostrakon-seal/python/ostrakon_seal.py"
+[builds.go-id]
+cmd = "cd ostrakon-id/go && go test -count=1 -run '^$' ."
+[builds.go-hash]
+cmd = "cd ostrakon-hash/go && go test -count=1 -run '^$' ."
+[builds.go-seal]
+cmd = "cd ostrakon-seal/go && go test -count=1 -run '^$' ."
+[builds.rust-id]
+cmd = "cargo test -q --locked -p ostrakon-id --no-run"
+[builds.rust-hash]
+cmd = "cargo test -q --locked -p ostrakon-hash --no-run"
+[builds.rust-seal]
+cmd = "cargo test -q --locked -p ostrakon-seal --no-run"
+[builds.c-id]
+cmd = "make -s -C ostrakon-id/c test_ostrakon_id"
+[builds.c-hash]
+cmd = "make -s -C ostrakon-hash/c test_ostrakon_hash"
+[builds.c-seal]
+cmd = "make -s -C ostrakon-seal/c test_ostrakon_seal"
+
+# ---------------------------------------------------------------------------
+# Killers: unit tests (narrowed to the tests that pin the invariant) and conformance runners
+# over one frozen vector file
+# ---------------------------------------------------------------------------
+
+# Python
+[killers.py-id-tails]
+cmd = "cd ostrakon-id/python && python3 -m pytest -q -p no:cacheprovider test_ostrakon_id.py -k two_ids_have_different_tails"
+[killers.py-id-variant]
+cmd = "cd ostrakon-id/python && python3 -m pytest -q -p no:cacheprovider test_ostrakon_id.py -k unknown_variant"
+[killers.py-conf-id-invalid]
+cmd = "python3 tools/conformance/python/python_runner.py ostrakon-id/conformance/vectors/invalid.json"
+[killers.py-hash-variant]
+cmd = "cd ostrakon-hash/python && python3 -m pytest -q -p no:cacheprovider test_ostrakon_hash.py -k 'decode_unknown_variant or rejects_ostrakon_id'"
+[killers.py-conf-hash-invalid]
+cmd = "python3 tools/conformance/python/python_runner.py ostrakon-hash/conformance/vectors/tessera_hash_invalid.json"
+[killers.py-conf-hash-verify]
+cmd = "python3 tools/conformance/python/python_runner.py ostrakon-hash/conformance/vectors/tessera_hash_verify.json"
+[killers.py-seal-variant]
+cmd = "cd ostrakon-seal/python && python3 -m pytest -q -p no:cacheprovider test_ostrakon_seal.py -k TestVariantRejection"
+[killers.py-seal-commit]
+cmd = "cd ostrakon-seal/python && python3 -m pytest -q -p no:cacheprovider test_ostrakon_seal.py -k flip_commit_tag"
+[killers.py-seal-suite-key]
+cmd = "cd ostrakon-seal/python && python3 -m pytest -q -p no:cacheprovider test_ostrakon_seal.py -k mismatched_pub_suite"
+[killers.py-conf-seal-invalid]
+cmd = "python3 tools/conformance/python/python_runner.py ostrakon-seal/conformance/vectors/invalid.json"
+
+# Go
+[killers.go-id-tails]
+cmd = "cd ostrakon-id/go && go test -count=1 -run '^TestTwoIDsHaveDifferentTails$' ."
+[killers.go-id-variant]
+cmd = "cd ostrakon-id/go && go test -count=1 -run '^TestDecodeUnknownVariant$' ."
+[killers.go-conf-id-invalid]
+cmd = "go -C tools/conformance/go run . \"$PWD/ostrakon-id/conformance/vectors/invalid.json\""
+[killers.go-hash-unit]
+cmd = "cd ostrakon-hash/go && go test -count=1 -run '^TestOstrakonHash(Verify|DecodeUnknownVariant)$' ."
+[killers.go-conf-hash-invalid]
+cmd = "go -C tools/conformance/go run . \"$PWD/ostrakon-hash/conformance/vectors/tessera_hash_invalid.json\""
+[killers.go-conf-hash-verify]
+cmd = "go -C tools/conformance/go run . \"$PWD/ostrakon-hash/conformance/vectors/tessera_hash_verify.json\""
+[killers.go-seal-variant]
+cmd = "cd ostrakon-seal/go && go test -count=1 -run '^TestUnknownVariantRejected$' ."
+[killers.go-seal-invariants]
+cmd = "cd ostrakon-seal/go && go test -count=1 -run '^(TestEncryptRejectsMismatchedPubSuite|TestCommitFlipIsErrDecrypt)$' ."
+[killers.go-conf-seal-invalid]
+cmd = "go -C tools/conformance/go/ostrakon_seal_runner run . \"$PWD/ostrakon-seal/conformance/vectors/invalid.json\""
+
+# Rust (debug profile: the release profile's LTO would make every mutant a full rebuild)
+[killers.rust-id-tails]
+cmd = "cargo test -q --locked -p ostrakon-id --lib two_ids_have_different_tails"
+[killers.rust-id-variant]
+cmd = "cargo test -q --locked -p ostrakon-id --lib unknown_variant"
+[killers.rust-conf-id-invalid]
+cmd = "cargo run -q --locked -p conformance_runner --bin conformance_runner -- ostrakon-id/conformance/vectors/invalid.json"
+[killers.rust-hash-vectors]
+cmd = "cargo test -q --locked -p ostrakon-hash --test vectors"
+[killers.rust-conf-hash-invalid]
+cmd = "cargo run -q --locked -p conformance_runner --bin conformance_runner -- ostrakon-hash/conformance/vectors/tessera_hash_invalid.json"
+[killers.rust-conf-hash-verify]
+cmd = "cargo run -q --locked -p conformance_runner --bin conformance_runner -- ostrakon-hash/conformance/vectors/tessera_hash_verify.json"
+[killers.rust-seal-variant]
+cmd = "cargo test -q --locked -p ostrakon-seal --test integration variant_rejection"
+[killers.rust-seal-invariants]
+cmd = "cargo test -q --locked -p ostrakon-seal --test invariants"
+[killers.rust-conf-seal-invalid]
+cmd = "cargo run -q --locked -p conformance_runner --bin ostrakon_seal_runner -- ostrakon-seal/conformance/vectors/invalid.json"
+
+# C
+[killers.c-id-unit]
+cmd = "make -s -C ostrakon-id/c test"
+[killers.c-conf-id-invalid]
+cmd = "make -s -C tools/conformance/c conformance_runner && tools/conformance/c/conformance_runner ostrakon-id/conformance/vectors/invalid.json"
+[killers.c-hash-unit]
+cmd = "make -s -C ostrakon-hash/c test"
+[killers.c-conf-hash-invalid]
+cmd = "make -s -C tools/conformance/c conformance_runner && tools/conformance/c/conformance_runner ostrakon-hash/conformance/vectors/tessera_hash_invalid.json"
+[killers.c-conf-hash-verify]
+cmd = "make -s -C tools/conformance/c conformance_runner && tools/conformance/c/conformance_runner ostrakon-hash/conformance/vectors/tessera_hash_verify.json"
+[killers.c-seal-unit]
+cmd = "make -s -C ostrakon-seal/c test"
+[killers.c-conf-seal-invalid]
+cmd = "make -s -C tools/conformance/c ostrakon_seal_runner && tools/conformance/c/ostrakon_seal_runner ostrakon-seal/conformance/vectors/invalid.json"
+
+# ===========================================================================
+# OstrakonID (Tier 1: Python, Go, Rust, C)
+# ===========================================================================
+
+[[canary]]
+id = "id-python-variant-rejection"
+project = "ostrakon-id"
+port = "python"
+invariant = "variant-rejection"
+file = "ostrakon-id/python/ostrakon_id.py"
+anchor = '''
+        raise InvalidEncoding(f"OstrakonID must be {OSTRAKON_ID_SIZE_BYTES} bytes, got {len(raw)}")
+    variant = raw[6]
+    if variant not in (VARIANT_STANDARD, VARIANT_HLC):
+'''
+mutant = '''
+        raise InvalidEncoding(f"OstrakonID must be {OSTRAKON_ID_SIZE_BYTES} bytes, got {len(raw)}")
+    variant = raw[6]
+    if False:
+'''
+build = "py-id"
+killed_by = ["py-id-variant", "py-conf-id-invalid"]
+shows = "binary decode() rejects a variant byte other than 0x01/0x02"
+does_not_show = "the text decoders' own variant checks, or the ostrakon_id_fast mirror (separate code)"
+
+[[canary]]
+id = "id-python-csprng-not-constant"
+project = "ostrakon-id"
+port = "python"
+invariant = "csprng-not-constant"
+file = "ostrakon-id/python/ostrakon_id.py"
+anchor = '''
+            + self._counter.to_bytes(COUNTER_BYTES, "big")
+            + os.urandom(RANDOM_FIELD_BYTES)
+'''
+mutant = '''
+            + self._counter.to_bytes(COUNTER_BYTES, "big")
+            + bytes(RANDOM_FIELD_BYTES)
+'''
+build = "py-id"
+killed_by = ["py-id-tails"]
+shows = "a constant StandardGenerator random tail is caught"
+does_not_show = "that the tail comes from the OS CSPRNG, or its quality; a non-constant userspace PRNG survives (check-csprng-apis.sh bans the common ones by name)"
+
+[[canary]]
+id = "id-go-variant-rejection"
+project = "ostrakon-id"
+port = "go"
+invariant = "variant-rejection"
+file = "ostrakon-id/go/ostrakon_id.go"
+anchor = "\tv := raw[6]\n\tif v != VariantStandard && v != VariantHLC {\n"
+mutant = "\tv := raw[6]\n\tif false && v != VariantStandard && v != VariantHLC {\n"
+build = "go-id"
+killed_by = ["go-conf-id-invalid", "go-id-variant"]
+shows = "binary Decode rejects a variant byte other than 0x01/0x02"
+does_not_show = "the text decoders' own variant checks (separate code paths)"
+
+[[canary]]
+id = "id-go-csprng-not-constant"
+project = "ostrakon-id"
+port = "go"
+invariant = "csprng-not-constant"
+file = "ostrakon-id/go/ostrakon_id.go"
+anchor = "\tvar rnd [RandomFieldBytes + 1]byte\n\tif _, err := rand.Read(rnd[:]); err != nil {\n"
+mutant = "\tvar rnd [RandomFieldBytes + 1]byte\n\tif _, err := rand.Read(rnd[:0]); err != nil {\n"
+build = "go-id"
+killed_by = ["go-id-tails"]
+shows = "a constant (all-zero) StandardGenerator random tail is caught"
+does_not_show = "that the tail comes from crypto/rand, or its quality; a non-constant math/rand source survives (check-csprng-apis.sh bans it by name)"
+
+[[canary]]
+id = "id-rust-variant-rejection"
+project = "ostrakon-id"
+port = "rust"
+invariant = "variant-rejection"
+file = "ostrakon-id/rust/src/lib.rs"
+anchor = '''
+        let v = bytes[6];
+        if v != VARIANT_STANDARD && v != VARIANT_HLC {
+'''
+mutant = '''
+        let v = bytes[6];
+        if false && v != VARIANT_STANDARD && v != VARIANT_HLC {
+'''
+build = "rust-id"
+killed_by = ["rust-id-variant", "rust-conf-id-invalid"]
+shows = "OstrakonId::from_bytes rejects a variant byte other than 0x01/0x02"
+does_not_show = "the text decoders' own variant checks (separate code paths)"
+
+[[canary]]
+id = "id-rust-csprng-not-constant"
+project = "ostrakon-id"
+port = "rust"
+invariant = "csprng-not-constant"
+file = "ostrakon-id/rust/src/lib.rs"
+anchor = '''
+        let mut rnd = [0u8; RANDOM_FIELD_BYTES + 1];
+        getrandom::fill(&mut rnd)?;
+'''
+mutant = '''
+        let mut rnd = [0u8; RANDOM_FIELD_BYTES + 1];
+        getrandom::fill(&mut rnd[..0])?;
+'''
+build = "rust-id"
+killed_by = ["rust-id-tails"]
+shows = "a constant (all-zero) StandardGenerator random tail is caught"
+does_not_show = "that the tail comes from getrandom, or its quality; a non-constant userspace PRNG survives (check-csprng-apis.sh bans the common ones by name)"
+
+[[canary]]
+id = "id-c-variant-rejection"
+project = "ostrakon-id"
+port = "c"
+invariant = "variant-rejection"
+file = "ostrakon-id/c/ostrakon_id.c"
+anchor = '''
+    uint8_t v = in[OSTRAKON_ID_VARIANT_OFFSET];
+    if (v != OSTRAKON_ID_VARIANT_STANDARD && v != OSTRAKON_ID_VARIANT_HLC) {
+'''
+mutant = '''
+    uint8_t v = in[OSTRAKON_ID_VARIANT_OFFSET];
+    if (0 && v != OSTRAKON_ID_VARIANT_STANDARD && v != OSTRAKON_ID_VARIANT_HLC) {
+'''
+build = "c-id"
+killed_by = ["c-conf-id-invalid", "c-id-unit"]
+shows = "ostrakon_id_validate rejects a variant byte other than 0x01/0x02"
+does_not_show = "that every C caller invokes ostrakon_id_validate; the text decoders' own checks"
+
+[[canary]]
+id = "id-c-csprng-not-constant"
+project = "ostrakon-id"
+port = "c"
+invariant = "csprng-not-constant"
+file = "ostrakon-id/c/ostrakon_id.c"
+anchor = '''
+static int ostrakon_id_getrandom(uint8_t *buf, size_t len) {
+    return ostrakon_csprng(buf, len);
+'''
+mutant = '''
+static int ostrakon_id_getrandom(uint8_t *buf, size_t len) {
+    memset(buf, 0, len);
+    return 0;
+'''
+build = "c-id"
+killed_by = ["c-id-unit"]
+shows = "a constant (all-zero) random tail from both C generators is caught"
+does_not_show = "that common/c/random.c reaches getrandom/getentropy, or the quality of its output; a non-constant rand() survives (check-csprng-apis.sh bans it by name)"
+
+# ===========================================================================
+# OstrakonHash (Tier 1: Python, Go, Rust, C)
+# ===========================================================================
+
+[[canary]]
+id = "hash-python-variant-rejection"
+project = "ostrakon-hash"
+port = "python"
+invariant = "variant-rejection"
+file = "ostrakon-hash/python/ostrakon_hash.py"
+anchor = '''
+    variant = raw[6]
+    if variant != VARIANT_HASH:
+'''
+mutant = '''
+    variant = raw[6]
+    if False:
+'''
+build = "py-hash"
+killed_by = ["py-hash-variant", "py-conf-hash-invalid"]
+shows = "binary decode() rejects a variant byte other than 0x03"
+does_not_show = "verify()'s or the text decoders' own variant checks (separate code paths)"
+
+[[canary]]
+id = "hash-python-full-digest-verify"
+project = "ostrakon-hash"
+port = "python"
+invariant = "full-digest-verify"
+file = "ostrakon-hash/python/ostrakon_hash.py"
+anchor = "    return hmac.compare_digest(raw[9:73], expected)\n"
+mutant = "    return hmac.compare_digest(raw[9:72], expected[:63])\n"
+build = "py-hash"
+killed_by = ["py-conf-hash-verify"]
+shows = "verify() compares all 64 digest bytes (a last-byte flip is rejected)"
+does_not_show = "that the comparison is constant-time, or that the digest is SHAKE-256 (the hash_only KATs pin that)"
+
+[[canary]]
+id = "hash-go-variant-rejection"
+project = "ostrakon-hash"
+port = "go"
+invariant = "variant-rejection"
+file = "ostrakon-hash/go/ostrakon_hash.go"
+anchor = "\tif raw[6] != VariantHash {\n\t\treturn d, fmt.Errorf(\"%w: got 0x%02x\", ErrUnknownVariant, raw[6])\n"
+mutant = "\tif false && raw[6] != VariantHash {\n\t\treturn d, fmt.Errorf(\"%w: got 0x%02x\", ErrUnknownVariant, raw[6])\n"
+build = "go-hash"
+killed_by = ["go-hash-unit", "go-conf-hash-invalid"]
+shows = "binary Decode rejects a variant byte other than 0x03"
+does_not_show = "Validate's, Verify's or the text decoders' own variant checks (separate code paths)"
+
+[[canary]]
+id = "hash-go-full-digest-verify"
+project = "ostrakon-hash"
+port = "go"
+invariant = "full-digest-verify"
+file = "ostrakon-hash/go/ostrakon_hash.go"
+anchor = "\treturn subtle.ConstantTimeCompare(raw[TailOffset:], expected[:]) == 1\n"
+mutant = "\treturn subtle.ConstantTimeCompare(raw[TailOffset:SizeBytes-1], expected[:TailBytes-1]) == 1\n"
+build = "go-hash"
+killed_by = ["go-conf-hash-verify"]
+shows = "Verify compares all 64 digest bytes (a last-byte flip is rejected)"
+does_not_show = "that the comparison is constant-time, or that the digest is SHAKE-256 (the hash_only KATs pin that)"
+
+[[canary]]
+id = "hash-rust-variant-rejection"
+project = "ostrakon-hash"
+port = "rust"
+invariant = "variant-rejection"
+file = "ostrakon-hash/rust/src/lib.rs"
+anchor = '''
+        if bytes[6] != VARIANT_OSTRAKON_HASH {
+            return Err(OstrakonHashError::UnknownVariant(bytes[6]));
+'''
+mutant = '''
+        if false && bytes[6] != VARIANT_OSTRAKON_HASH {
+            return Err(OstrakonHashError::UnknownVariant(bytes[6]));
+'''
+build = "rust-hash"
+killed_by = ["rust-hash-vectors", "rust-conf-hash-invalid"]
+shows = "OstrakonHash::from_bytes rejects a variant byte other than 0x03"
+does_not_show = "verify()'s or the text decoders' own variant checks (separate code paths)"
+
+[[canary]]
+id = "hash-rust-full-digest-verify"
+project = "ostrakon-hash"
+port = "rust"
+invariant = "full-digest-verify"
+file = "ostrakon-hash/rust/src/lib.rs"
+anchor = '''
+        for i in 0..OSTRAKON_HASH_TAIL_BYTES {
+            diff |= self.0[OSTRAKON_HASH_TAIL_OFFSET + i] ^ expected[i];
+'''
+mutant = '''
+        for i in 0..OSTRAKON_HASH_TAIL_BYTES - 1 {
+            diff |= self.0[OSTRAKON_HASH_TAIL_OFFSET + i] ^ expected[i];
+'''
+build = "rust-hash"
+killed_by = ["rust-hash-vectors", "rust-conf-hash-verify"]
+shows = "verify() compares all 64 digest bytes (a last-byte flip is rejected)"
+does_not_show = "that the comparison is constant-time after compilation, or that the digest is SHAKE-256 (the hash_only KATs pin that)"
+
+[[canary]]
+id = "hash-c-variant-rejection"
+project = "ostrakon-hash"
+port = "c"
+invariant = "variant-rejection"
+file = "ostrakon-hash/c/ostrakon_hash.c"
+anchor = '''
+ostrakon_hash_status_t ostrakon_hash_validate(const uint8_t in[OSTRAKON_HASH_SIZE_BYTES]) {
+    if (in[OSTRAKON_HASH_VARIANT_OFFSET] != OSTRAKON_HASH_VARIANT) {
+'''
+mutant = '''
+ostrakon_hash_status_t ostrakon_hash_validate(const uint8_t in[OSTRAKON_HASH_SIZE_BYTES]) {
+    if (0 && in[OSTRAKON_HASH_VARIANT_OFFSET] != OSTRAKON_HASH_VARIANT) {
+'''
+build = "c-hash"
+killed_by = ["c-conf-hash-invalid", "c-hash-unit"]
+shows = "ostrakon_hash_validate rejects a variant byte other than 0x03"
+does_not_show = "that every C caller invokes ostrakon_hash_validate; verify's and the text decoders' own checks"
+
+[[canary]]
+id = "hash-c-full-digest-verify"
+project = "ostrakon-hash"
+port = "c"
+invariant = "full-digest-verify"
+file = "ostrakon-hash/c/ostrakon_hash.c"
+anchor = "    return ct_memcmp(in + OSTRAKON_HASH_TAIL_OFFSET, expected, OSTRAKON_HASH_TAIL_BYTES);\n"
+mutant = "    return ct_memcmp(in + OSTRAKON_HASH_TAIL_OFFSET, expected, OSTRAKON_HASH_TAIL_BYTES - 1);\n"
+build = "c-hash"
+killed_by = ["c-conf-hash-verify"]
+shows = "ostrakon_hash_verify compares all 64 digest bytes (a last-byte flip is rejected)"
+does_not_show = "that ct_memcmp is constant-time after compilation, or that the digest is SHAKE-256 (the hash_only KATs pin that)"
+
+# ===========================================================================
+# OstrakonSeal (Tier 1: Python, Go, Rust; C listed by Appendix B for the commitment check)
+# In the Tier 1 ports decrypt() and the decapsulator entry share one open path for the pure and
+# the hybrid suites, so one commitment canary per port covers both; C has two decrypt paths.
+# ===========================================================================
+
+[[canary]]
+id = "seal-python-variant-rejection"
+project = "ostrakon-seal"
+port = "python"
+invariant = "variant-rejection"
+file = "ostrakon-seal/python/ostrakon_seal.py"
+anchor = '''
+    if h.variant != VARIANT_SEAL:
+        raise UnknownVariant(
+'''
+mutant = '''
+    if False:
+        raise UnknownVariant(
+'''
+build = "py-seal"
+killed_by = ["py-seal-variant", "py-conf-seal-invalid"]
+shows = "peek_header (and so decrypt/validate/peek_ad) rejects a variant byte other than 0x04"
+does_not_show = "rejection order relative to the suite check, or the error class a port reports for it"
+
+[[canary]]
+id = "seal-python-commitment-check"
+project = "ostrakon-seal"
+port = "python"
+invariant = "commitment-check"
+path = "shared pure + hybrid (_open)"
+file = "ostrakon-seal/python/ostrakon_seal.py"
+anchor = "    commit_ok = _constant_time_compare(bytes(commit), expected_commit)\n"
+mutant = "    commit_ok = _constant_time_compare(bytes(commit), expected_commit) or True\n"
+build = "py-seal"
+killed_by = ["py-seal-commit", "py-conf-seal-invalid"]
+shows = "decrypt rejects an envelope whose UtC commitment tag is wrong (pure and hybrid tests)"
+does_not_show = "key commitment against a crafted second key (no such vector), or constant-time verification"
+
+[[canary]]
+id = "seal-python-encrypt-suite-key"
+project = "ostrakon-seal"
+port = "python"
+invariant = "encrypt-suite-key"
+file = "ostrakon-seal/python/ostrakon_seal.py"
+anchor = '''
+    if recipient_pub.suite != suite:
+        raise BadKey(
+'''
+mutant = '''
+    if False:
+        raise BadKey(
+'''
+build = "py-seal"
+killed_by = ["py-seal-suite-key"]
+shows = "encrypt() refuses a recipient key tagged for another suite, as BadKey"
+does_not_show = "decrypt-side priv/header suite consistency (separate check), or keys whose suite tag is itself wrong"
+
+[[canary]]
+id = "seal-python-single-error-class"
+project = "ostrakon-seal"
+port = "python"
+invariant = "single-error-class"
+file = "ostrakon-seal/python/ostrakon_seal.py"
+anchor = '''
+    if not (nonce_ok and ad_ok and commit_ok and aead_ok):
+        raise DecryptionError("envelope failed authentication")
+'''
+mutant = '''
+    if not commit_ok:
+        raise OstrakonSealError("commitment mismatch")
+    if not (nonce_ok and ad_ok and commit_ok and aead_ok):
+        raise DecryptionError("envelope failed authentication")
+'''
+build = "py-seal"
+killed_by = ["py-seal-commit", "py-conf-seal-invalid"]
+shows = "a bad commitment surfaces as DecryptionError, not a distinguishable class"
+does_not_show = "that messages, timing or other side channels do not distinguish failure causes"
+
+[[canary]]
+id = "seal-go-variant-rejection"
+project = "ostrakon-seal"
+port = "go"
+invariant = "variant-rejection"
+file = "ostrakon-seal/go/ostrakon_seal.go"
+anchor = "\tif h.Variant != VariantOstrakonSeal {\n\t\treturn h, fmt.Errorf(\"%w: 0x%02x\", ErrUnknownVariant, h.Variant)\n"
+mutant = "\tif false && h.Variant != VariantOstrakonSeal {\n\t\treturn h, fmt.Errorf(\"%w: 0x%02x\", ErrUnknownVariant, h.Variant)\n"
+build = "go-seal"
+killed_by = ["go-seal-variant", "go-conf-seal-invalid"]
+shows = "PeekHeader (and so Decrypt/Validate/PeekAD) rejects a variant byte other than 0x04"
+does_not_show = "rejection order relative to the suite check, or the error class a port reports for it"
+
+[[canary]]
+id = "seal-go-commitment-check"
+project = "ostrakon-seal"
+port = "go"
+invariant = "commitment-check"
+path = "shared pure + hybrid (openEnvelope)"
+file = "ostrakon-seal/go/ostrakon_seal.go"
+anchor = "\tcommitMatch := hmac.Equal(commitWire, expectedCommit)\n"
+mutant = "\tcommitMatch := hmac.Equal(commitWire, expectedCommit) || true\n"
+build = "go-seal"
+killed_by = ["go-seal-invariants", "go-conf-seal-invalid"]
+shows = "Decrypt rejects an envelope whose UtC commitment tag is wrong (pure and hybrid tests)"
+does_not_show = "key commitment against a crafted second key (no such vector), or constant-time verification"
+
+[[canary]]
+id = "seal-go-encrypt-suite-key"
+project = "ostrakon-seal"
+port = "go"
+invariant = "encrypt-suite-key"
+file = "ostrakon-seal/go/ostrakon_seal.go"
+anchor = "\tif pub.Suite != suite {\n\t\treturn nil, fmt.Errorf(\"%w: recipient key suite mismatch\", ErrBadKey)\n"
+mutant = "\tif false && pub.Suite != suite {\n\t\treturn nil, fmt.Errorf(\"%w: recipient key suite mismatch\", ErrBadKey)\n"
+build = "go-seal"
+killed_by = ["go-seal-invariants"]
+shows = "Encrypt refuses a recipient key tagged for another suite, as ErrBadKey"
+does_not_show = "decrypt-side priv/header suite consistency (separate check), or keys whose suite tag is itself wrong"
+
+[[canary]]
+id = "seal-go-single-error-class"
+project = "ostrakon-seal"
+port = "go"
+invariant = "single-error-class"
+file = "ostrakon-seal/go/ostrakon_seal.go"
+anchor = "\tif ssOK && kdfOK && nonceMatch && adMatch && commitMatch && aeadOK {\n"
+mutant = "\tif !commitMatch {\n\t\treturn nil, ErrInvalidLength\n\t}\n\tif ssOK && kdfOK && nonceMatch && adMatch && commitMatch && aeadOK {\n"
+build = "go-seal"
+killed_by = ["go-seal-invariants", "go-conf-seal-invalid"]
+shows = "a bad commitment surfaces as ErrDecrypt, not a distinguishable error"
+does_not_show = "that messages, timing or other side channels do not distinguish failure causes"
+
+[[canary]]
+id = "seal-rust-variant-rejection"
+project = "ostrakon-seal"
+port = "rust"
+invariant = "variant-rejection"
+file = "ostrakon-seal/rust/src/lib.rs"
+anchor = "    if h.variant != VARIANT_OSTRAKON_SEAL { return Err(Error::UnknownVariant(h.variant)); }\n"
+mutant = "    if false && h.variant != VARIANT_OSTRAKON_SEAL { return Err(Error::UnknownVariant(h.variant)); }\n"
+build = "rust-seal"
+killed_by = ["rust-seal-variant", "rust-conf-seal-invalid"]
+shows = "peek_header (and so decrypt/validate/peek_ad) rejects a variant byte other than 0x04"
+does_not_show = "rejection order relative to the suite check, or the error class a port reports for it"
+
+[[canary]]
+id = "seal-rust-commitment-check"
+project = "ostrakon-seal"
+port = "rust"
+invariant = "commitment-check"
+path = "shared pure + hybrid (open_envelope)"
+file = "ostrakon-seal/rust/src/lib.rs"
+anchor = "    let commit_match = ct_eq(commit_wire, &expected_commit);\n"
+mutant = "    let commit_match = ct_eq(commit_wire, &expected_commit) || true;\n"
+build = "rust-seal"
+killed_by = ["rust-seal-invariants", "rust-conf-seal-invalid"]
+shows = "decrypt rejects an envelope whose UtC commitment tag is wrong (pure and hybrid tests)"
+does_not_show = "key commitment against a crafted second key (no such vector), or constant-time verification"
+
+[[canary]]
+id = "seal-rust-encrypt-suite-key"
+project = "ostrakon-seal"
+port = "rust"
+invariant = "encrypt-suite-key"
+file = "ostrakon-seal/rust/src/lib.rs"
+anchor = '''
+    if recipient_pub.suite != suite {
+        return Err(Error::BadKey("recipient key suite mismatch"));
+'''
+mutant = '''
+    if false && recipient_pub.suite != suite {
+        return Err(Error::BadKey("recipient key suite mismatch"));
+'''
+build = "rust-seal"
+killed_by = ["rust-seal-invariants"]
+shows = "encrypt() refuses a recipient key tagged for another suite, as BadKey"
+does_not_show = "decrypt-side priv/header suite consistency (separate check), or keys whose suite tag is itself wrong"
+
+[[canary]]
+id = "seal-rust-single-error-class"
+project = "ostrakon-seal"
+port = "rust"
+invariant = "single-error-class"
+file = "ostrakon-seal/rust/src/lib.rs"
+anchor = "    if nonce_match && ad_match && commit_match && aead_ok {\n"
+mutant = "    if !commit_match { return Err(Error::InvalidLength(\"commitment mismatch\")); }\n    if nonce_match && ad_match && commit_match && aead_ok {\n"
+build = "rust-seal"
+killed_by = ["rust-seal-invariants", "rust-conf-seal-invalid"]
+shows = "a bad commitment surfaces as DecryptFailed, not a distinguishable error"
+does_not_show = "that messages, timing or other side channels do not distinguish failure causes"
+
+[[canary]]
+id = "seal-c-commitment-check-pure"
+project = "ostrakon-seal"
+port = "c"
+invariant = "commitment-check"
+path = "pure (ostrakon_seal_decrypt)"
+file = "ostrakon-seal/c/ostrakon_seal.c"
+anchor = '''
+        : 0;
+
+    /* 8. AEAD decrypt with AAD = header || kem_ct || ad. */
+'''
+mutant = '''
+        : 0;
+    commit_match = 1;
+
+    /* 8. AEAD decrypt with AAD = header || kem_ct || ad. */
+'''
+build = "c-seal"
+killed_by = ["c-conf-seal-invalid", "c-seal-unit"]
+shows = "ostrakon_seal_decrypt rejects an envelope whose UtC commitment tag is wrong"
+does_not_show = "the hybrid path (separate canary), key commitment against a crafted second key, or constant-time verification (T7.7)"
+
+[[canary]]
+id = "seal-c-commitment-check-hybrid"
+project = "ostrakon-seal"
+port = "c"
+invariant = "commitment-check"
+path = "hybrid (ostrakon_seal_decrypt_hybrid)"
+file = "ostrakon-seal/c/ostrakon_seal.c"
+anchor = '''
+        : 0;
+
+    /* 9. AEAD decrypt with AAD = header || kem_ct || ad. */
+'''
+mutant = '''
+        : 0;
+    commit_match = 1;
+
+    /* 9. AEAD decrypt with AAD = header || kem_ct || ad. */
+'''
+build = "c-seal"
+killed_by = ["c-seal-unit"]
+shows = "ostrakon_seal_decrypt_hybrid rejects an envelope whose UtC commitment tag is wrong"
+does_not_show = "key commitment against a crafted second key, or constant-time verification (T7.7); no frozen hybrid commit-tag vector exists yet (T7.2 seal part)"
