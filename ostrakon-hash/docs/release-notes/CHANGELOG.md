@@ -2,6 +2,7 @@
 
 Reverse-chronological. One entry per PR (or per logical change shipped together).
 
+- 2026-12-04 — [TESS-00054 — Generator never stalls: one clock read, `last_ts + 1` on counter exhaustion, `ClockRangeError` for readings outside [0, 2^48), `lead_ms()`; spec erratum + Python reference (cross-project entry) (sec)](../../../docs/release-notes/2026-12-04-tess-00054-generators-never-stall.md)
 - 2026-12-04 — [THASH-00011 — Append the missing conformance records: rate boundary, confusables, wrong-variant and tampered verify (fix)](2026-12-04-thash-00011-missing-records.md)
 - 2026-12-04 — [THASH-00012 — Rust unit suite checks every frozen vector file; unknown ops fail (fix)](2026-12-04-thash-00012-rust-unit-vectors.md)
 - 2026-12-04 — [THASH-00010 — Honest strength statement; the tail is the content identity; multihash form; size limits; `same_content` (docs)](2026-12-04-thash-00010-hash-identity.md)

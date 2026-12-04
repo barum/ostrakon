@@ -18,7 +18,7 @@ Two practical consequences:
 
 \subsection{Clock clamping}
 
-If the wall clock moves backward (NTP \citep{rfc5905} correction, leap second, system clock adjustment), we use the last-known timestamp instead. This preserves local monotonicity at the cost of generating IDs whose timestamps are slightly ahead of the actual wall clock for as long as the regression lasts. This is the right tradeoff: a non-monotonic ID stream breaks B-tree indexes, replication ordering, and human intuition; a brief future-skew of a few hundred milliseconds is invisible to virtually all consumers.
+If the wall clock moves backward (NTP \citep{rfc5905} correction, leap second, system clock adjustment), we use the last-known timestamp instead. This preserves local monotonicity at the cost of generating IDs whose timestamps are slightly ahead of the actual wall clock for as long as the regression lasts; \code{lead\_ms()} reports by how much (Listing~\ref{lst:gen-std}). This is the right tradeoff: a non-monotonic ID stream breaks B-tree indexes, replication ordering, and human intuition; a brief future-skew of a few hundred milliseconds is invisible to virtually all consumers.
 
 A more sophisticated implementation could use a monotonic clock to detect regressions and recompute timestamps based on the monotonic offset. The reference implementations don't do this because the simple ``clamp to last\_ts'' approach is correct, simple, and never visible in practice except during clock-correction events.
 
@@ -28,7 +28,7 @@ The 16-bit counter holds 65{,}536 values. With a random step in $[1, 16]$, the a
 
 In practice, no single-threaded generator hits this rate. The CSPRNG syscall caps single-threaded throughput well below 7M ops/sec in every environment measured to date (current per-language figures live in the \texttt{benchmarks/} directory). The exhaustion case is therefore largely theoretical for single-threaded use.
 
-When it does happen --- typically because the system clock is frozen or moving backward and the generator is being driven hard --- the implementation spins in a tight loop waiting for \code{now\_ms()} to advance, then reseeds the counter from \code{rnd[0]}. The spin is bounded because clocks are guaranteed to advance eventually; in practice the spin lasts at most one millisecond.
+When it does happen --- typically because the system clock is frozen or moving backward and the generator is being driven hard --- the generator emits the next identifier at \code{last\_ts + 1} and reseeds the counter from \code{rnd[0]}, without reading or waiting for the clock again (TESS-00054). Generation never stalls. Under sustained exhaustion the timestamps run ahead of the clock and \code{lead\_ms()} grows until the load drops and the clock catches up. Earlier revisions spun until \code{now\_ms()} exceeded \code{last\_ts}; after a backward clock step of $N$ seconds that spin lasted $N$ seconds, which is why it was replaced.
 
 \subsection{Thread safety}
 

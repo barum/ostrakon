@@ -88,6 +88,13 @@ class UnknownVariant(OstrakonHashError):
     """Raised when decoding an OstrakonHash with variant != 0x03."""
 
 
+class ClockRangeError(OstrakonHashError):
+    """Raised by the generator when the clock reading is outside the 48-bit
+    timestamp range [0, 2**48 - 1] (e.g. a pre-1970 clock), or when the
+    counter is exhausted at the maximum timestamp. Generator state is left
+    unchanged (TESS-00054)."""
+
+
 # ---------------------------------------------------------------------------
 # Time source (monkey-patchable for testing)
 # ---------------------------------------------------------------------------
@@ -134,39 +141,49 @@ class Generator:
         self._counter: int = 0
         self._lock = threading.Lock()
 
+    def lead_ms(self) -> int:
+        """Milliseconds by which the last emitted timestamp is ahead of the
+        clock now (``max(0, last_ts - now_ms())``); non-zero after a backward
+        clock step or sustained counter exhaustion. Callers may alarm on it."""
+        with self._lock:
+            return max(0, self._last_ts - _now_ms())
+
     def new(self, content: Union[bytes, bytearray, memoryview]) -> bytes:
-        """Return a 73-byte OstrakonHash over the given content."""
+        """Return a 73-byte OstrakonHash over the given content.
+
+        Raises:
+            ClockRangeError: the clock reading is outside ``[0, 2**48 - 1]``
+                or the counter is exhausted at ``2**48 - 1``; state unchanged.
+        """
         if not isinstance(content, (bytes, bytearray, memoryview)):
             raise TypeError("content must be bytes-like")
         tail = _shake256_64(bytes(content))
 
         with self._lock:
-            ts = _now_ms()
-            if ts < self._last_ts:
-                # Clock regression: clamp, matching OstrakonID Standard semantics.
-                ts = self._last_ts
-
-            if ts == self._last_ts:
-                # Same ms: counter advances; consecutive IDs from one
-                # generator must be strictly sortable.
-                self._counter += 1
-                if self._counter > MAX_COUNTER:
-                    # Counter exhausted — spin until the clock passes last_ts
-                    # (strictly greater). Spinning on `<= last_ts` (not `== ts`)
-                    # matters after a backward clock jump: the loop must not
-                    # exit while the wall clock still reads at or before the
-                    # last emitted timestamp, or the next ID would sort before
-                    # its predecessor. Matches spec / c/ostrakon_hash.c.
-                    ts = _now_ms()
-                    while ts <= self._last_ts:
-                        ts = _now_ms()
-                    self._counter = 0
+            # Never blocks (TESS-00054, spec sec03 "Counter"): one clock read
+            # per call; stay on last_ts when the clock is at or behind it;
+            # on counter exhaustion borrow last_ts + 1 instead of spinning.
+            now = _now_ms()
+            if now < 0 or now > MAX_TIMESTAMP_MS:
+                raise ClockRangeError(
+                    f"clock reading {now} ms outside [0, {MAX_TIMESTAMP_MS}]"
+                )
+            if now > self._last_ts:
+                ts = now
+                counter = 0
             else:
-                # New ms: counter resets.
-                self._counter = 0
-
+                # Same ms, or a backward clock step: timestamps never regress.
+                ts = self._last_ts
+                counter = self._counter + 1
+                if counter > MAX_COUNTER:
+                    if self._last_ts >= MAX_TIMESTAMP_MS:
+                        raise ClockRangeError(
+                            "counter exhausted at the maximum 48-bit timestamp"
+                        )
+                    ts = self._last_ts + 1
+                    counter = 0
             self._last_ts = ts
-            counter = self._counter
+            self._counter = counter
 
         return (
             ts.to_bytes(TIMESTAMP_BYTES, "big")

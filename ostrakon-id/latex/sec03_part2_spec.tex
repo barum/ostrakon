@@ -53,32 +53,42 @@ An OstrakonID is exactly 41 bytes (328 bits), structured as four contiguous fiel
 
 \subsection{Standard variant generation (variant \code{0x01})}
 
-The Standard generation algorithm assumes a wall-clock time source that returns milliseconds since the Unix epoch. It maintains two pieces of per-generator state: \code{last\_ts} (initially 0) and \code{counter} (initially 0).
+The Standard generation algorithm assumes a wall-clock time source that returns milliseconds since the Unix epoch. It maintains two pieces of per-generator state: \code{last\_ts} (initially 0) and \code{counter} (initially 0). Generation never waits on the clock (TESS-00054): the clock is read exactly once per call, the emitted timestamp never moves backward, and counter exhaustion borrows the next millisecond instead of spinning.
 
 \begin{lstlisting}[language=Pseudocode,caption={Standard OstrakonID generation},label={lst:gen-std}]
 procedure new_standard():
+    now  <-  now_ms()                  # read the clock exactly once
+    if now < 0 or now > 2^48 - 1:      # unrepresentable reading
+        error  ClockRangeError         # state unchanged, no output
     rnd[0..32]  <-  csprng()           # 33 bytes total
-    ts          <-  now_ms()
-    if ts < last_ts:                   # clamp on regression
-        ts  <-  last_ts
-    if ts == last_ts:                  # same ms as previous ID
-        step    <-  1 + (rnd[0] & 0x0F)    # random step in [1, 16]
-        next    <-  counter + step
-        if next > 0xFFFF:              # counter exhausted, spin
-            while now_ms() <= last_ts: pass
-            ts       <-  now_ms()
+    if now > last_ts:                  # new ms
+        ts       <-  now
+        counter  <-  rnd[0]            # randomized initial offset
+    else:                              # same ms, or clock behind last_ts
+        ts       <-  last_ts           # never move backward
+        next     <-  counter + 1 + (rnd[0] & 0x0F)   # step in [1, 16]
+        if next > 0xFFFF:              # counter exhausted: borrow next ms
+            if last_ts == 2^48 - 1:
+                error  ClockRangeError # state unchanged, no output
+            ts       <-  last_ts + 1
             counter  <-  rnd[0]        # reseed at small value
         else:
             counter  <-  next
-    else:                              # new ms
-        counter  <-  rnd[0]            # randomized initial offset
     last_ts <-  ts
     return  be48(ts) || 0x01 || be16(counter) || rnd[1..32]
 \end{lstlisting}
 
 The random step (rather than a fixed +1 increment) is a deliberate choice. It provides modest unlinkability of consecutive IDs from a single generator while preserving strict monotonicity (the step is always at least 1, so consecutive IDs always increase).
 
-\emph{Non-normative remark on the exhaustion spin:} the spin condition \code{while now\_ms() <= last\_ts} is deliberately \code{<=}, not \code{==}. After a clock regression, \code{last\_ts} may sit ahead of the wall clock; spinning until \code{now\_ms()} strictly exceeds \code{last\_ts} guarantees the post-spin timestamp is strictly greater than every previously emitted timestamp, preserving strict monotonicity even when the regression spans the exhaustion event. An implementation that spins only while \code{now\_ms() == last\_ts} exits the loop immediately during a regression and can emit an identifier that sorts before its predecessor.
+\textbf{Clock rules (normative, TESS-00054).}
+\begin{itemize}
+  \item A generator MUST read the clock exactly once per call and MUST derive the emitted timestamp from that one reading and its own state. Reading the clock a second time after a decision (for example after an exhaustion wait) is what let earlier implementations emit regressed or duplicate identifiers.
+  \item A generator MUST NOT wait for the clock. When the reading is at or behind \code{last\_ts} (the same millisecond, or a backward clock step of any size), it continues on \code{last\_ts}; when the counter is exhausted, it emits at \code{last\_ts + 1}. The emitted timestamp therefore never moves backward, and it may run ahead of the clock.
+  \item A reading below 0 (a pre-1970 clock) or at or above $2^{48}$ MUST raise \code{ClockRangeError} (or the language's idiomatic equivalent), emit nothing, and leave \code{last\_ts} and \code{counter} unchanged. An out-of-range reading never reaches the state, so it cannot poison later calls. Counter exhaustion at \code{last\_ts} $= 2^{48}-1$ raises the same error, because no later timestamp exists. No other condition raises it.
+  \item Implementations SHOULD expose \code{lead\_ms()}, returning $\max(0,\ \code{last\_ts} - \code{now\_ms()})$, so that callers can alarm when the generator runs ahead of the clock (after a backward step, or under sustained exhaustion). There is no resynchronisation and no strict-mode policy: the lead drains as the clock catches up.
+\end{itemize}
+
+\emph{Non-normative remark (erratum, TESS-00054).} Earlier revisions of this listing spun on \code{while now\_ms() <= last\_ts} after counter exhaustion and then read the clock a second time. After a backward clock step of $N$ seconds the spin lasted $N$ seconds, not one millisecond; the second read could return a value other than the one that ended the spin; and a C or C++ test clock hook could be compiled into a loop that never terminates. The rules above replace the spin. Identifiers produced under the old rule remain valid: the wire format is unchanged, and both rules emit strictly increasing values from one generator.
 
 \subsection{Optional defensive helper: \code{validate\_min\_timestamp}}
 \label{sec:min-timestamp}
@@ -228,9 +238,9 @@ A conformant OstrakonHash implementation MUST expose a \code{verify(raw, content
 The OstrakonHash generator maintains \code{last\_ts} and \code{counter}. On every call:
 \begin{enumerate}
   \item Compute \code{tail = SHAKE256(content, 64)}.
-  \item Read the wall clock; clamp on regression (as for OstrakonID Standard).
-  \item If the new timestamp equals \code{last\_ts}, increment the counter (spin to next ms on overflow).
-  \item Otherwise reset the counter to 0.
+  \item Read the wall clock once; a reading outside $[0,\ 2^{48}-1]$ raises \code{ClockRangeError} with the state unchanged (as for OstrakonID Standard).
+  \item If the reading is at or behind \code{last\_ts}, stay on \code{last\_ts} and increment the counter; on overflow, emit at \code{last\_ts + 1} with counter 0 (no spin; TESS-00054).
+  \item Otherwise take the reading as the timestamp and reset the counter to 0.
 \end{enumerate}
 
 Consecutive calls from a single generator produce strictly monotonic identifiers (binary order, and ASCII order under Crockford). Two callers that OstrakonHash the same content at different times produce identifiers that differ only in \code{(ts, counter)} and share the 64-byte tail.

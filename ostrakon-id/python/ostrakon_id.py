@@ -93,6 +93,13 @@ class UnknownVariant(OstrakonIDError):
     """Raised when decoding an OstrakonID with an unrecognized variant byte."""
 
 
+class ClockRangeError(OstrakonIDError):
+    """Raised by the Standard generator when the clock reading is outside the
+    48-bit timestamp range [0, 2**48 - 1] (e.g. a pre-1970 clock), or when the
+    counter is exhausted at the maximum timestamp. Generator state is left
+    unchanged (TESS-00054)."""
+
+
 # ---------------------------------------------------------------------------
 # Time source (monkey-patchable for testing)
 # ---------------------------------------------------------------------------
@@ -122,48 +129,68 @@ class StandardGenerator:
         self._counter: int = 0
 
     def new(self) -> bytes:
-        # Read clock; clamp on backward jumps to preserve local monotonicity.
-        ts = _now_ms()
-        if ts < self._last_ts:
-            ts = self._last_ts
+        """Return the next Standard OstrakonID.
 
-        if ts == self._last_ts:
-            # Same millisecond as previous ID: advance by a random step in
-            # {1..16}. The +1 is the monotonicity guarantee; the random
-            # component is a defense-in-depth flourish (it spreads the
-            # counter overflow point over the ms more uniformly than +1
-            # would), but it is NOT the source of unlinkability — that's
-            # the randomized initial offset on each new ms (below) and,
-            # more importantly, the 256-bit random tail.
-            step = 1 + (os.urandom(1)[0] & 0x0F)
-            self._counter += step
-            if self._counter > MAX_COUNTER:
-                # Counter exhausted in this ms — spin until the wall clock
-                # strictly exceeds last_ts (spec sec03 pseudocode:
-                # `while now_ms() <= last_ts`; C reference ostrakon_id.c).
-                # Spinning on equality alone would exit immediately after a
-                # clock regression and emit a regressed timestamp, moving
-                # last_ts backward and breaking strict monotonicity.
-                while _now_ms() <= self._last_ts:
-                    pass
-                ts = _now_ms()
-                self._counter = os.urandom(1)[0]
-        else:
+        Never blocks (TESS-00054, spec sec03 "Standard variant generation"):
+        the clock is read exactly once; a reading at or behind ``last_ts``
+        reuses ``last_ts``; counter exhaustion borrows the next millisecond
+        (``last_ts + 1``) instead of waiting for the clock. Timestamps never
+        move backward.
+
+        Raises:
+            ClockRangeError: the clock reading is outside ``[0, 2**48 - 1]``,
+                or the counter is exhausted at ``last_ts == 2**48 - 1``.
+                Generator state is left unchanged.
+        """
+        now = _now_ms()  # read once per call
+        if now < 0 or now > MAX_TIMESTAMP_MS:
+            raise ClockRangeError(
+                f"clock reading {now} ms outside [0, {MAX_TIMESTAMP_MS}]"
+            )
+
+        if now > self._last_ts:
             # New ms — randomize the starting offset (0..255). This avoids
             # an observable "counter resets to 0 at every ms boundary"
             # pattern; combined with the 256-bit random tail, it makes
             # consecutive IDs from one generator unlinkable to anyone who
             # doesn't already have insider state.
-            self._counter = os.urandom(1)[0]
+            ts = now
+            counter = os.urandom(1)[0]
+        else:
+            # Same ms as the previous ID, or the clock is behind last_ts
+            # (backward step): stay on last_ts. Advance by a random step in
+            # {1..16}. The +1 is the monotonicity guarantee; the random
+            # component is a defense-in-depth flourish, not the source of
+            # unlinkability (that is the per-ms random offset above and,
+            # more importantly, the 256-bit random tail).
+            ts = self._last_ts
+            counter = self._counter + 1 + (os.urandom(1)[0] & 0x0F)
+            if counter > MAX_COUNTER:
+                # Counter exhausted: borrow the next millisecond instead of
+                # spinning on the clock. The generator may run ahead of the
+                # clock; lead_ms() reports by how much.
+                if self._last_ts >= MAX_TIMESTAMP_MS:
+                    raise ClockRangeError(
+                        "counter exhausted at the maximum 48-bit timestamp"
+                    )
+                ts = self._last_ts + 1
+                counter = os.urandom(1)[0]
 
         self._last_ts = ts
+        self._counter = counter
 
         return (
             ts.to_bytes(TIMESTAMP_BYTES, "big")
             + bytes([VARIANT_STANDARD])
-            + self._counter.to_bytes(COUNTER_BYTES, "big")
+            + counter.to_bytes(COUNTER_BYTES, "big")
             + os.urandom(RANDOM_FIELD_BYTES)
         )
+
+    def lead_ms(self) -> int:
+        """Milliseconds by which the last emitted timestamp is ahead of the
+        clock now (``max(0, last_ts - now_ms())``). Non-zero after a backward
+        clock step or sustained counter exhaustion; callers may alarm on it."""
+        return max(0, self._last_ts - _now_ms())
 
 
 # ---------------------------------------------------------------------------

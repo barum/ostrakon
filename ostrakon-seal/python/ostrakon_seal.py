@@ -188,6 +188,9 @@ _INFO_TIMING_PAD = b"pqcrypt v1 timing pad"  # frozen v1 wire tag — not a rebr
 # both halves of the KEM ciphertext, and a fixed protocol label.
 _HYBRID_COMBINER_LABEL = b"pqcrypt v1 hybrid combiner"  # frozen v1 wire tag — not a rebrandable name
 
+# Largest timestamp the 48-bit TS field can carry.
+MAX_TIMESTAMP_MS = (1 << 48) - 1
+
 # Test-only clock override.
 _NOW_MS_OVERRIDE: Optional[int] = None
 
@@ -245,6 +248,14 @@ class BadKey(OstrakonSealError):
     a DecryptionError subclass; splitting auth-class failures is forbidden, but
     a suite/key mismatch is a caller/configuration error, not an auth failure.
     """
+
+
+class ClockRangeError(OstrakonSealError):
+    """The sender clock reading is outside the 48-bit timestamp range
+    [0, 2**48 - 1] (e.g. a pre-1970 clock), or the sender counter is
+    exhausted at the maximum timestamp (TESS-00054). Raised by
+    ``SenderContext`` before any KEM or AEAD work; the sender state is left
+    unchanged. Not auth-class: it never arises on the decrypt path."""
 
 
 class DecryptionError(OstrakonSealError):
@@ -713,17 +724,35 @@ class SenderContext:
         self._counter: int = 0
 
     def _next_ts_ctr(self) -> Tuple[int, int]:
+        # Never blocks (TESS-00054, whitepaper sec03 "Sender timestamp and
+        # counter"): one clock read; stay on last_ts when the clock is at or
+        # behind it; on counter exhaustion borrow last_ts + 1. Out-of-range
+        # readings raise ClockRangeError and leave the state unchanged.
         with self._lock:
             now = _now_ms()
+            if now < 0 or now > MAX_TIMESTAMP_MS:
+                raise ClockRangeError(
+                    f"clock reading {now} ms outside [0, {MAX_TIMESTAMP_MS}]"
+                )
             if now > self._last_ts:
-                self._last_ts = now
-                self._counter = 0
+                ts, ctr = now, 0
             else:
-                self._counter = (self._counter + 1) & 0xFFFF
-                if self._counter == 0:
-                    # Wrapped within the same ms; bump ts to keep monotonic.
-                    self._last_ts += 1
-            return self._last_ts, self._counter
+                ts, ctr = self._last_ts, self._counter + 1
+                if ctr > 0xFFFF:
+                    if self._last_ts >= MAX_TIMESTAMP_MS:
+                        raise ClockRangeError(
+                            "counter exhausted at the maximum 48-bit timestamp"
+                        )
+                    ts, ctr = self._last_ts + 1, 0
+            self._last_ts, self._counter = ts, ctr
+            return ts, ctr
+
+    def lead_ms(self) -> int:
+        """Milliseconds by which the last issued timestamp is ahead of the
+        clock now (``max(0, last_ts - now_ms())``); non-zero after a backward
+        clock step or sustained counter exhaustion. Callers may alarm on it."""
+        with self._lock:
+            return max(0, self._last_ts - _now_ms())
 
     def encrypt(
         self,

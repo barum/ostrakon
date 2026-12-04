@@ -25,7 +25,8 @@ These are checked by tests in every language. Breaking them in one implementatio
   - `StandardGenerator` is **not** internally locked. One-per-thread, or caller wraps it. The module-level `new()` in Python does its own locking — don't push that locking into the class.
   - `HLCGenerator` **is** internally locked. The (l, c) read-modify-write must be atomic.
 - **Counter behavior**:
-  - Standard: random starting offset per new ms; small random step (1..16) on same-ms collisions; on counter exhaust, spin to next ms and reseed.
+  - Standard: random starting offset per new ms; small random step (1..16) on same-ms collisions; on counter exhaust, emit at `last_ts + 1` and reseed — **never spin or wait on the clock** (TESS-00054, whitepaper sec03 "Clock rules").
+- **Generators never stall (TESS-00054).** Standard generator: read the clock **once** per call; a reading at or behind `last_ts` stays on `last_ts` (timestamp clamps, never goes backward); a reading `< 0` or `≥ 2^48` raises `ClockRangeError` with state unchanged (so a pre-1970 clock cannot poison the generator); exhaustion at `last_ts = 2^48 − 1` raises the same error; `lead_ms()` = `max(0, last_ts − now)` lets callers alarm. No resync or strict-mode policy. Python reference (`ostrakon_id.py`, `ostrakon_id_fast.py`) implements it; Go, Rust, C (Tier 1) and the conformance-only ports still spin until their per-port T8.1 follow-ups land. HLC clock-range rules are T8.2.
   - HLC: counter increments are deterministic from (l_old, l_msg, pt) — see [python/ostrakon_id.py:170-225](python/ostrakon_id.py#L170-L225) for the canonical merge rule. Counter overflow bumps `l` by 1 and resets `c` to 0.
 
 If a change is meant to alter any of the above, it is a spec change: update [latex/](latex/) AND every **Tier 1** port in lockstep.
