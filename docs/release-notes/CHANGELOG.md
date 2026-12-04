@@ -9,6 +9,7 @@ reference the former PQToolkit / PQID / PQHash / PQCrypt names are a historical
 ledger — kept verbatim; see TESS-00001 for the rename.)
 
 - 2026-12-04 — [TESS-00037 — Owner decisions D1–D4: IP record closed on the owner's statement, rename to Ostrakon planned, hub publishing (docs)](2026-12-04-tess-00037-owner-decisions.md)
+- 2026-12-04 — [TESS-00033 — Export-control record corrected against 15 CFR 742.15(b)(2) (determination pending counsel); repository security settings recorded (docs)](2026-12-04-tess-00033-export-record-and-security-settings.md)
 - 2026-12-04 — [TESS-00031 — Upgrade every dependency, toolchain and CI action to the latest release; invariant 7 pins moved (sec)](2026-12-04-tess-00031-upgrade-latest.md)
 - 2026-06-20 — [TESS-00027/28/29/30 — tessera-vectors v1.3.2 propagation to all 8 mirrors; mirror-generator Java Makefile, freeze-gate ROOT, and cpp gitignore fixes (chore/fix)](2026-06-20-tess-00027-vectors-v1.3.2-propagation.md)
 - 2026-06-15 — [TESS-00026 — Logo wordmark + social card + PNG exports; logos on the whitepaper title pages + README wordmark (docs)](2026-06-15-tess-00026-logo-exports-and-wordmark.md)

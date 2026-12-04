@@ -17,14 +17,18 @@ only the maintainer can do them.
 
 ## B. Per repo, in this order: export email → public → registry → flip
 
-The BIS/NSA export notification (TP-116, ECCN 5D002) is **per public URL** — the hub's email does NOT
-cover the mirrors. For **each** repo you make public (hub + the 9), send the email first.
+The BIS/NSA export notification (TP-116, ECCN 5D002) is needed **only if counsel determines** that the
+code is "non-standard cryptography" under 15 CFR 742.15(b)(2); that determination is pending (see
+[export-control.md](../export-control.md), amended 2026-12-04, TESS-00033). If a notice is required it is
+**per public URL** — the hub's email does NOT cover the mirrors (one email may list several URLs). For
+**each** repo you make public (hub + the 9), send the email first.
 
 For each of: `tessera`, `tessera-vectors`, `tessera-rust`, `tessera-python`, `tessera-go`,
 `tessera-typescript`, `tessera-c`, `tessera-cpp`, `tessera-java`, `tessera-cpython`:
 
-1. **Send the export email** to `crypto@bis.doc.gov` and `enc@nsa.gov` with that repo's URL
-   (template in each repo's `docs/export-control.md`); file the sent copy.
+1. **If counsel requires it, send the export email** to `crypt@bis.doc.gov` and `enc@nsa.gov` with
+   that repo's URL (template in `docs/export-control.md`); file the sent copy. (Corrected 2026-12-04,
+   TESS-00033: this line previously gave the address as `crypto@` — wrong.)
 2. **Make it public:** `GH_HOST=github.com gh repo edit barum/<repo> --visibility public --accept-visibility-change-consequences`
 3. **Verify CI** goes green on the now-public repo (especially `tessera-java`, first real JDK run).
 
@@ -58,5 +62,5 @@ git -C <repo> tag v1.3.1 && git -C <repo> push origin v1.3.1
   publish `tessera-vectors` to CCTV (TP-141).
 - Recruit an independent implementer against the now-public `tessera-vectors` (TP-142).
 
-Until A.1 (IP) and each repo's B.1 (export email) are done, **nothing goes public** — that is the line
+Until A.1 (IP) and each repo's B.1 (export determination, and the email if required) are done, **nothing goes public** — that is the line
 the automation deliberately will not cross on its own.
