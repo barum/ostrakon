@@ -217,7 +217,7 @@ See each project's CLAUDE.md for the canonical command per language:
 - One project per PR. Cross-cutting (e.g., `common/` extraction) PRs explicitly noted in the title.
 - Branch naming: `<type>/<short-description>` (e.g., `feat/tessera-hash-keccak-vendoring`).
 - Commit messages: `<type>(<TICKET>) - <short description>` where TICKET names the project
-  (`TID-NNNNN`, `THASH-NNNNN`, `TSEAL-NNNNN` for TesseraSeal, `TESS-NNNNN` for umbrella/repo changes).
+  (`TID-NNNNN`, `THASH-NNNNN`, `TSEAL-NNNNN` for TesseraSeal, `TMARK-NNNNN` for TesseraMark, `TESS-NNNNN` for umbrella/repo changes).
 
 ## License
 
