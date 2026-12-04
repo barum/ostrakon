@@ -3,6 +3,7 @@
 Reverse-chronological. One entry per PR (or per logical change shipped together).
 
 - 2026-12-04 — [THASH-00011 — Append the missing conformance records: rate boundary, confusables, wrong-variant and tampered verify (fix)](2026-12-04-thash-00011-missing-records.md)
+- 2026-12-04 — [THASH-00012 — Rust unit suite checks every frozen vector file; unknown ops fail (fix)](2026-12-04-thash-00012-rust-unit-vectors.md)
 - 2026-12-04 — [THASH-00010 — Honest strength statement; the tail is the content identity; multihash form; size limits; `same_content` (docs)](2026-12-04-thash-00010-hash-identity.md)
 - 2026-12-04 — [THASH-00009 — Crockford decoder rejects non-ASCII input before case folding (sec)](2026-12-04-thash-00009-crockford-ascii.md)
 - 2026-06-10 — [THASH-00008 — Python packaging: pyproject, tessera-hash CLI, py.typed (feat)](2026-06-10-thash-00008-python-packaging-cli.md)
