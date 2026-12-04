@@ -110,6 +110,77 @@ static int get_str(const char *rec, const char *key, char *out, size_t out_len) 
     return read_string(p, out, out_len) != NULL;
 }
 
+static int hex4(const char *p, unsigned *out) {
+    unsigned v = 0;
+    for (int i = 0; i < 4; i++) {
+        char c = p[i];
+        v <<= 4;
+        if (c >= '0' && c <= '9') v |= (unsigned)(c - '0');
+        else if (c >= 'a' && c <= 'f') v |= (unsigned)(c - 'a' + 10);
+        else if (c >= 'A' && c <= 'F') v |= (unsigned)(c - 'A' + 10);
+        else return 0;
+    }
+    *out = v;
+    return 1;
+}
+
+/* Like get_str, but decodes JSON escapes properly, including \uXXXX (and
+ * surrogate pairs) to UTF-8, so text-form invalid vectors carrying non-ASCII
+ * characters (THASH-00009) reach the library as the real UTF-8 bytes.
+ * Returns the decoded byte length, or -1 on missing / malformed / overflow. */
+static long get_str_json(const char *rec, const char *key, char *out, size_t out_len) {
+    const char *p = find_key(rec, key);
+    if (!p || *p != '"') return -1;
+    p++;
+    size_t i = 0;
+    while (*p && *p != '"') {
+        unsigned cp;
+        if (*p == '\\') {
+            p++;
+            switch (*p) {
+                case '"': cp = '"'; break;
+                case '\\': cp = '\\'; break;
+                case '/': cp = '/'; break;
+                case 'b': cp = '\b'; break;
+                case 'f': cp = '\f'; break;
+                case 'n': cp = '\n'; break;
+                case 'r': cp = '\r'; break;
+                case 't': cp = '\t'; break;
+                case 'u': {
+                    if (!hex4(p + 1, &cp)) return -1;
+                    p += 4;
+                    if (cp >= 0xD800 && cp < 0xDC00 && p[1] == '\\' && p[2] == 'u') {
+                        unsigned lo;
+                        if (!hex4(p + 3, &lo) || lo < 0xDC00 || lo > 0xDFFF) return -1;
+                        cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+                        p += 6;
+                    }
+                    break;
+                }
+                default: return -1;
+            }
+            p++;
+        } else {
+            cp = (unsigned char)*p++;
+            if (i + 1 >= out_len) return -1;
+            out[i++] = (char)cp;
+            continue;
+        }
+        unsigned char enc[4];
+        size_t n;
+        if (cp < 0x80) { enc[0] = (unsigned char)cp; n = 1; }
+        else if (cp < 0x800) { enc[0] = (unsigned char)(0xC0 | (cp >> 6)); enc[1] = (unsigned char)(0x80 | (cp & 0x3F)); n = 2; }
+        else if (cp < 0x10000) { enc[0] = (unsigned char)(0xE0 | (cp >> 12)); enc[1] = (unsigned char)(0x80 | ((cp >> 6) & 0x3F)); enc[2] = (unsigned char)(0x80 | (cp & 0x3F)); n = 3; }
+        else { enc[0] = (unsigned char)(0xF0 | (cp >> 18)); enc[1] = (unsigned char)(0x80 | ((cp >> 12) & 0x3F)); enc[2] = (unsigned char)(0x80 | ((cp >> 6) & 0x3F)); enc[3] = (unsigned char)(0x80 | (cp & 0x3F)); n = 4; }
+        if (i + n >= out_len) return -1;
+        memcpy(out + i, enc, n);
+        i += n;
+    }
+    if (*p != '"') return -1;
+    out[i] = '\0';
+    return (long)i;
+}
+
 /* Extract an int field. Returns 1 on success, 0 if missing or non-numeric. */
 static int get_int(const char *rec, const char *key, int64_t *out) {
     const char *p = find_key(rec, key);
@@ -604,16 +675,18 @@ static int op_tessera_hash_validate_invalid(const char *rec, char *err) {
         if (tessera_hash_validate(raw) != TESSERA_HASH_OK) return 1;
         snprintf(err, 256, "expected error, got success"); return 0;
     } else if (strcmp(kind, "b64") == 0) {
-        char input[128];
-        if (!get_str(rec, "input_str", input, sizeof(input))) { snprintf(err, 256, "no input_str"); return 0; }
-        if (strlen(input) != TESSERA_HASH_ENCODED_LEN_B64) return 1;
+        char input[512];
+        long n = get_str_json(rec, "input_str", input, sizeof(input));
+        if (n < 0) { snprintf(err, 256, "no input_str"); return 0; }
+        if ((size_t)n != TESSERA_HASH_ENCODED_LEN_B64) return 1;
         uint8_t raw[TESSERA_HASH_SIZE_BYTES];
         if (tessera_hash_decode_b64url(input, raw) != TESSERA_HASH_OK) return 1;
         snprintf(err, 256, "expected error, got success"); return 0;
     } else if (strcmp(kind, "crockford") == 0) {
-        char input[160];
-        if (!get_str(rec, "input_str", input, sizeof(input))) { snprintf(err, 256, "no input_str"); return 0; }
-        if (strlen(input) != TESSERA_HASH_ENCODED_LEN_B32) return 1;
+        char input[512];
+        long n = get_str_json(rec, "input_str", input, sizeof(input));
+        if (n < 0) { snprintf(err, 256, "no input_str"); return 0; }
+        if ((size_t)n != TESSERA_HASH_ENCODED_LEN_B32) return 1;
         uint8_t raw[TESSERA_HASH_SIZE_BYTES];
         if (tessera_hash_decode_crockford(input, raw) != TESSERA_HASH_OK) return 1;
         snprintf(err, 256, "expected error, got success"); return 0;

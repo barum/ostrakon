@@ -263,6 +263,32 @@ def test_crockford_non_canonical_rejected():
     print("✓ non-canonical Crockford padding rejected")
 
 
+def test_crockford_non_ascii_rejected():
+    """THASH-00009: Unicode case folding must not reach the Crockford table.
+
+    U+0131 -> "I", U+017F -> "S", U+00DF -> "SS" under str.upper(); each
+    must be rejected as InvalidEncoding (never accepted, never IndexError).
+    """
+    h = tessera_hash.hash_at(b"valid", timestamp_ms=1_700_000_000_000, counter=1)
+    s = tessera_hash.encode_b32(h)
+    assert "1" in s and "S" in s
+    cases = [
+        s.replace("1", "ı", 1),        # would fold back to s itself
+        s.replace("S", "ſ", 1),        # would fold back to s itself
+        s[:1] + "ß" + s[2:],           # folds to 118 chars
+        s[:1] + "ßß" + s[3:],     # folds to 119 chars (old IndexError)
+        "ı" * 117,
+    ]
+    for bad in cases:
+        assert len(bad) == tessera_hash.ENCODED_LEN_B32
+        try:
+            tessera_hash.decode_b32(bad)
+            raise AssertionError(f"non-ASCII Crockford accepted: {bad!r}")
+        except tessera_hash.InvalidEncoding:
+            pass
+    print("✓ non-ASCII Crockford input rejected")
+
+
 def test_validate_min_timestamp():
     old = tessera_hash.hash_at(b"x", timestamp_ms=0)
     new = tessera_hash.hash_at(b"x", timestamp_ms=tessera_hash.MIN_TIMESTAMP_MS)
@@ -312,6 +338,7 @@ if __name__ == "__main__":
     test_hash_at_validation()
     test_b64_non_canonical_rejected()
     test_crockford_non_canonical_rejected()
+    test_crockford_non_ascii_rejected()
     test_validate_min_timestamp()
     test_concurrent_safety()
     print("\nAll TesseraHash tests passed.")

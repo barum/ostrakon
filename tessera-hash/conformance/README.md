@@ -46,7 +46,7 @@ Op-specific fields:
 | `tessera_hash_encode_crockford` | `input_hex` | `expected_str` — exactly 117 chars |
 | `tessera_hash_decode_crockford` | `input_str` (incl. lowercase / `I`/`L`/`O` confusables) | `expected_hex` |
 | `tessera_hash_verify` | `input_hex` (hash) + `content_hex` | `expected` — boolean: tail matches content |
-| `tessera_hash_validate_invalid` | `input_kind` (`raw`/`b64`/`crockford`) + `input_hex` or `input_str` | `expected_error` — the error class the implementation must raise (invalid length, unknown variant incl. reserved bytes 0x05/0x10/0x7F/0xFE, non-zero pad bits, bad characters) |
+| `tessera_hash_validate_invalid` | `input_kind` (`raw`/`b64`/`crockford`) + `input_hex` or `input_str` | `expected_error` — the error class the implementation must raise (invalid length, unknown variant incl. reserved bytes 0x05/0x10/0x7F/0xFE, non-zero pad bits, bad characters, non-ASCII Crockford input such as U+0131/U+017F/U+00DF — THASH-00009) |
 
 ## Running the harness
 

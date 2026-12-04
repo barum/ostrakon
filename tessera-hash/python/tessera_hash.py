@@ -357,11 +357,22 @@ def decode_b32(s: str) -> bytes:
     Rejects any variant byte other than 0x03 with UnknownVariant — text
     decoders validate the variant (spec sec03: every other byte is rejected
     at decode).
+
+    Only ASCII input is accepted (THASH-00009). The check runs before
+    ``str.upper()`` because Unicode case mapping folds some non-ASCII
+    characters onto Crockford letters: U+0131 (dotless i) -> "I",
+    U+017F (long s) -> "S", U+00DF (sharp s) -> "SS". Without it those
+    inputs decoded as if they were canonical (a malleability hole), and the
+    length-changing U+00DF fold could raise IndexError instead of
+    InvalidEncoding. Every other port decodes byte-wise against an ASCII
+    table and already rejected them.
     """
     if len(s) != ENCODED_LEN_B32:
         raise InvalidEncoding(
             f"Crockford Base32 TesseraHash must be {ENCODED_LEN_B32} chars, got {len(s)}"
         )
+    if not s.isascii():
+        raise InvalidEncoding("Crockford Base32 TesseraHash must be ASCII")
     out = bytearray(TESSERA_HASH_SIZE_BYTES)
     buf = 0
     bits = 0

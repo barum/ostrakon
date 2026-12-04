@@ -329,6 +329,49 @@ def build_invalid_vectors() -> list:
             "input_str": tessera_hash.encode_b32(bad_raw),
             "expected_error": "UnknownVariant",
         })
+
+    # --- THASH-00009 (T2.5, seed_id-0): non-ASCII Crockford input. Python's
+    # str.upper() folds U+0131 -> "I", U+017F -> "S" and U+00DF -> "SS", so a
+    # decoder that case-folds before checking for ASCII accepts these as
+    # canonical (or, for the length-changing U+00DF fold, crashes). Every
+    # port MUST reject them with InvalidEncoding.
+    #
+    # Two shapes per character, because ports measure length differently:
+    #   *_len117cp — 117 code points (UTF-16 units). Passes the length check
+    #                in Python / TypeScript / Java, so it reaches the
+    #                character check. The U+0131 / U+017F records fold back
+    #                to valid_b32 exactly; the U+00DF record carries two
+    #                sharp s and folds to 119 chars (the old IndexError).
+    #   *_len117b  — 117 UTF-8 bytes (two ASCII chars replaced by one
+    #                2-byte character). Passes the length check in C / C++
+    #                / Go / Rust, so it reaches the byte-table check.
+    # json.dumps escapes the characters as \uXXXX (ensure_ascii default), so
+    # the file stays pure ASCII; the hand-rolled C / C++ / Java runner
+    # parsers decode \uXXXX escapes (THASH-00009) before calling the library.
+    assert "1" in valid_b32 and "S" in valid_b32 and "11" in valid_b32
+    sharp_cp = valid_b32
+    for _ in range(2):
+        sharp_cp = sharp_cp.replace("S", "ß", 1)
+    nonascii = [
+        ("u0131_dotless_i_len117cp", valid_b32.replace("1", "ı", 1)),
+        ("u017f_long_s_len117cp",    valid_b32.replace("S", "ſ", 1)),
+        ("u00df_sharp_s_len117cp",   sharp_cp),
+        ("u0131_dotless_i_len117b",  valid_b32.replace("11", "ı", 1)),
+        ("u017f_long_s_len117b",     valid_b32[:5] + "ſ" + valid_b32[7:]),
+        ("u00df_sharp_s_len117b",    valid_b32[:5] + "ß" + valid_b32[7:]),
+    ]
+    for name, s in nonascii:
+        if name.endswith("_len117cp"):
+            assert len(s) == tessera_hash.ENCODED_LEN_B32, name
+        else:
+            assert len(s.encode("utf-8")) == tessera_hash.ENCODED_LEN_B32, name
+        out.append({
+            "name": f"crockford_nonascii_{name}",
+            "op": "tessera_hash_validate_invalid",
+            "input_kind": "crockford",
+            "input_str": s,
+            "expected_error": "InvalidEncoding",
+        })
     return out
 
 
