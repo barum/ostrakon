@@ -59,7 +59,9 @@ endif
 CFLAGS  += $(OPENSSL_CFLAGS)
 LDFLAGS += $(OPENSSL_LDFLAGS)
 
-all: test_ostrakon_seal
+# `all` builds the shipped library object too: the C++ binding and other
+# consumers link ostrakon_seal.o, and the test binary no longer pulls it in.
+all: ostrakon_seal.o hkdf_sha3.o test_ostrakon_seal
 
 hkdf_sha3.o: $(COMMON)/hkdf_sha3.c $(COMMON)/hkdf_sha3.h
 	$(CC) $(CFLAGS) -c $(COMMON)/hkdf_sha3.c -o hkdf_sha3.o

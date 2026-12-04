@@ -42,7 +42,7 @@ C_OBJS := $(C_DIR)/ostrakon_seal.o $(C_DIR)/hkdf_sha3.o
 all: test_ostrakon_seal
 
 $(C_OBJS):
-	$(MAKE) -C $(C_DIR)
+	$(MAKE) -C $(C_DIR) ostrakon_seal.o hkdf_sha3.o
 
 test_ostrakon_seal: test_ostrakon_seal.cpp ostrakon_seal.hpp $(C_OBJS)
 	$(CXX) $(CXXFLAGS) test_ostrakon_seal.cpp $(C_OBJS) -o test_ostrakon_seal $(LDFLAGS)
