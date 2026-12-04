@@ -5,7 +5,7 @@ CPython extension conformance runner.
 The extension exposes a thin C API (encode_b64, decode_b64, encode_b32,
 decode_b32, plus field accessors). It does not expose HLC state hooks, so
 hlc_overflow vectors are SKIPPED here — the underlying C reference (which
-the extension links to) covers them via tessera-id/c/conformance_runner.
+the extension links to) covers them via ostrakon-id/c/conformance_runner.
 
 Usage: python3 conformance_runner.py <vectors.json>
 """
@@ -16,18 +16,18 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-# tessera_id_ext extension is built in tessera-id/cpython/ via setup.py build_ext --inplace.
-sys.path.insert(0, str(HERE.parent.parent.parent / "tessera-id" / "cpython"))
+# ostrakon_id_ext extension is built in ostrakon-id/cpython/ via setup.py build_ext --inplace.
+sys.path.insert(0, str(HERE.parent.parent.parent / "ostrakon-id" / "cpython"))
 
-import tessera_id_ext  # type: ignore
+import ostrakon_id_ext  # type: ignore
 
 
 def run_decode(rec):
     raw = bytes.fromhex(rec["input_hex"])
     try:
-        variant = tessera_id_ext.variant(raw)
-        ts = tessera_id_ext.timestamp_ms(raw)
-        counter = tessera_id_ext.counter(raw)
+        variant = ostrakon_id_ext.variant(raw)
+        ts = ostrakon_id_ext.timestamp_ms(raw)
+        counter = ostrakon_id_ext.counter(raw)
     except Exception as e:
         return False, f"raised {type(e).__name__}: {e}"
     if variant not in (0x01, 0x02):
@@ -46,7 +46,7 @@ def run_decode(rec):
 
 def run_encode_b64(rec):
     raw = bytes.fromhex(rec["input_hex"])
-    s = tessera_id_ext.encode_b64(raw)
+    s = ostrakon_id_ext.encode_b64(raw)
     if s != rec["expected_str"]:
         return False, f"got={s!r} want={rec['expected_str']!r}"
     return True, ""
@@ -54,7 +54,7 @@ def run_encode_b64(rec):
 
 def run_decode_b64(rec):
     try:
-        raw = tessera_id_ext.decode_b64(rec["input_str"])
+        raw = ostrakon_id_ext.decode_b64(rec["input_str"])
     except Exception as e:
         return False, f"raised {type(e).__name__}: {e}"
     if raw.hex() != rec["expected_hex"]:
@@ -64,7 +64,7 @@ def run_decode_b64(rec):
 
 def run_encode_crockford(rec):
     raw = bytes.fromhex(rec["input_hex"])
-    s = tessera_id_ext.encode_b32(raw)
+    s = ostrakon_id_ext.encode_b32(raw)
     if s != rec["expected_str"]:
         return False, f"got={s!r} want={rec['expected_str']!r}"
     return True, ""
@@ -72,7 +72,7 @@ def run_encode_crockford(rec):
 
 def run_decode_crockford(rec):
     try:
-        raw = tessera_id_ext.decode_b32(rec["input_str"])
+        raw = ostrakon_id_ext.decode_b32(rec["input_str"])
     except Exception as e:
         return False, f"raised {type(e).__name__}: {e}"
     if raw.hex() != rec["expected_hex"]:
@@ -82,7 +82,7 @@ def run_decode_crockford(rec):
 
 def run_validate_invalid(rec):
     """TESS-00009 / TP-027: every branch calls the EXTENSION's own rejection
-    path — tessera_id_ext.validate() for binary buffers (raises
+    path — ostrakon_id_ext.validate() for binary buffers (raises
     UnknownVariantError / InvalidEncodingError) and the ext string decoders
     for text forms (which enforce the variant contract at decode, TID-00020).
     The harness no longer reimplements any variant/length check itself, so a
@@ -90,29 +90,29 @@ def run_validate_invalid(rec):
     kind = rec["input_kind"]
     try:
         if kind == "binary_hex":
-            tessera_id_ext.validate(bytes.fromhex(rec["input_hex"]))
+            ostrakon_id_ext.validate(bytes.fromhex(rec["input_hex"]))
         elif kind == "b64":
-            tessera_id_ext.decode_b64(rec["input_str"])
+            ostrakon_id_ext.decode_b64(rec["input_str"])
         elif kind == "crockford":
-            tessera_id_ext.decode_b32(rec["input_str"])
+            ostrakon_id_ext.decode_b32(rec["input_str"])
         else:
             return False, f"unknown input_kind {kind!r}"
-    except tessera_id_ext.TesseraIdError:
+    except ostrakon_id_ext.OstrakonIdError:
         return True, ""
     except Exception as e:
-        return False, f"non-TesseraIdError: {type(e).__name__}: {e}"
+        return False, f"non-OstrakonIdError: {type(e).__name__}: {e}"
     return False, "expected error, got success"
 
 
-def run_tessera_hash_hash_only(rec):
+def run_ostrakon_hash_hash_only(rec):
     content = bytes.fromhex(rec["input_hex"])
-    got = tessera_id_ext.tessera_hash_hash_only(content)
+    got = ostrakon_id_ext.ostrakon_hash_hash_only(content)
     if got.hex() != rec["expected_tail_hex"]:
         return False, "tail mismatch"
     return True, ""
 
 
-def run_tessera_hash_decode(rec):
+def run_ostrakon_hash_decode(rec):
     raw = bytes.fromhex(rec["input_hex"])
     if len(raw) != 73:
         return False, "wrong length"
@@ -132,17 +132,17 @@ def run_tessera_hash_decode(rec):
     return True, ""
 
 
-def run_tessera_hash_encode_b64(rec):
+def run_ostrakon_hash_encode_b64(rec):
     raw = bytes.fromhex(rec["input_hex"])
-    got = tessera_id_ext.tessera_hash_encode_b64(raw)
+    got = ostrakon_id_ext.ostrakon_hash_encode_b64(raw)
     if got != rec["expected_str"]:
         return False, f"got={got!r} want={rec['expected_str']!r}"
     return True, ""
 
 
-def run_tessera_hash_decode_b64(rec):
+def run_ostrakon_hash_decode_b64(rec):
     try:
-        raw = tessera_id_ext.tessera_hash_decode_b64(rec["input_str"])
+        raw = ostrakon_id_ext.ostrakon_hash_decode_b64(rec["input_str"])
     except Exception as e:
         return False, f"raised {type(e).__name__}: {e}"
     if raw.hex() != rec["expected_hex"]:
@@ -150,17 +150,17 @@ def run_tessera_hash_decode_b64(rec):
     return True, ""
 
 
-def run_tessera_hash_encode_crockford(rec):
+def run_ostrakon_hash_encode_crockford(rec):
     raw = bytes.fromhex(rec["input_hex"])
-    got = tessera_id_ext.tessera_hash_encode_b32(raw)
+    got = ostrakon_id_ext.ostrakon_hash_encode_b32(raw)
     if got != rec["expected_str"]:
         return False, f"got={got!r} want={rec['expected_str']!r}"
     return True, ""
 
 
-def run_tessera_hash_decode_crockford(rec):
+def run_ostrakon_hash_decode_crockford(rec):
     try:
-        raw = tessera_id_ext.tessera_hash_decode_b32(rec["input_str"])
+        raw = ostrakon_id_ext.ostrakon_hash_decode_b32(rec["input_str"])
     except Exception as e:
         return False, f"raised {type(e).__name__}: {e}"
     if raw.hex() != rec["expected_hex"]:
@@ -168,7 +168,7 @@ def run_tessera_hash_decode_crockford(rec):
     return True, ""
 
 
-def run_tessera_hash_validate_invalid(rec):
+def run_ostrakon_hash_validate_invalid(rec):
     kind = rec["input_kind"]
     try:
         if kind == "binary_hex":
@@ -176,23 +176,23 @@ def run_tessera_hash_validate_invalid(rec):
             if len(h) != 2 * 73:
                 return True, ""
             raw = bytes.fromhex(h)
-            tessera_id_ext.tessera_hash_validate(raw)
+            ostrakon_id_ext.ostrakon_hash_validate(raw)
             return False, "expected error, got success"
         elif kind == "b64":
-            tessera_id_ext.tessera_hash_decode_b64(rec["input_str"])
+            ostrakon_id_ext.ostrakon_hash_decode_b64(rec["input_str"])
             return False, "expected error, got success"
         elif kind == "crockford":
-            tessera_id_ext.tessera_hash_decode_b32(rec["input_str"])
+            ostrakon_id_ext.ostrakon_hash_decode_b32(rec["input_str"])
             return False, "expected error, got success"
     except Exception:
         return True, ""
     return False, "expected error, got success"
 
 
-def run_tessera_hash_verify(rec):
+def run_ostrakon_hash_verify(rec):
     raw = bytes.fromhex(rec["input_hex"])
     content = bytes.fromhex(rec["content_hex"])
-    got = tessera_id_ext.tessera_hash_verify(raw, content)
+    got = ostrakon_id_ext.ostrakon_hash_verify(raw, content)
     want = rec["expected"]
     if got != want:
         return False, f"got={got} want={want}"
@@ -211,7 +211,7 @@ def run_hlc_overflow(rec):
 
 def run_validate_min_timestamp(rec):
     raw = bytes.fromhex(rec["input_hex"])
-    got = tessera_id_ext.validate_min_timestamp(raw)
+    got = ostrakon_id_ext.validate_min_timestamp(raw)
     want = rec["expected"]
     if got != want:
         return False, f"got={got} want={want}"
@@ -227,14 +227,14 @@ DISPATCH = {
     "validate_invalid": run_validate_invalid,
     "hlc_overflow": run_hlc_overflow,
     "validate_min_timestamp": run_validate_min_timestamp,
-    "tessera_hash_hash_only": run_tessera_hash_hash_only,
-    "tessera_hash_decode": run_tessera_hash_decode,
-    "tessera_hash_encode_b64": run_tessera_hash_encode_b64,
-    "tessera_hash_decode_b64": run_tessera_hash_decode_b64,
-    "tessera_hash_encode_crockford": run_tessera_hash_encode_crockford,
-    "tessera_hash_decode_crockford": run_tessera_hash_decode_crockford,
-    "tessera_hash_validate_invalid": run_tessera_hash_validate_invalid,
-    "tessera_hash_verify": run_tessera_hash_verify,
+    "tessera_hash_hash_only": run_ostrakon_hash_hash_only,
+    "tessera_hash_decode": run_ostrakon_hash_decode,
+    "tessera_hash_encode_b64": run_ostrakon_hash_encode_b64,
+    "tessera_hash_decode_b64": run_ostrakon_hash_decode_b64,
+    "tessera_hash_encode_crockford": run_ostrakon_hash_encode_crockford,
+    "tessera_hash_decode_crockford": run_ostrakon_hash_decode_crockford,
+    "tessera_hash_validate_invalid": run_ostrakon_hash_validate_invalid,
+    "tessera_hash_verify": run_ostrakon_hash_verify,
 }
 
 

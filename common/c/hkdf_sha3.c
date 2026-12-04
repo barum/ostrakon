@@ -127,51 +127,51 @@ static void keccak_sponge(const uint8_t *in, size_t in_len,
 
 #define SHA3_256_RATE 136   /* (1600 - 2*256)/8 */
 
-void tessera_sha3_256(const uint8_t *msg, size_t msg_len,
-                   uint8_t out[TESSERA_SHA3_256_DIGEST_BYTES]) {
-    keccak_sponge(msg, msg_len, 0x06, SHA3_256_RATE, out, TESSERA_SHA3_256_DIGEST_BYTES);
+void ostrakon_sha3_256(const uint8_t *msg, size_t msg_len,
+                   uint8_t out[OSTRAKON_SHA3_256_DIGEST_BYTES]) {
+    keccak_sponge(msg, msg_len, 0x06, SHA3_256_RATE, out, OSTRAKON_SHA3_256_DIGEST_BYTES);
 }
 
 /* --------------------------- HMAC-SHA3-256 ------------------------------ */
 
-void tessera_hmac_sha3_256(const uint8_t *key, size_t key_len,
+void ostrakon_hmac_sha3_256(const uint8_t *key, size_t key_len,
                         const uint8_t *msg, size_t msg_len,
-                        uint8_t out[TESSERA_SHA3_256_DIGEST_BYTES]) {
-    uint8_t k_block[TESSERA_SHA3_256_BLOCK_BYTES];
-    uint8_t ipad[TESSERA_SHA3_256_BLOCK_BYTES];
-    uint8_t opad[TESSERA_SHA3_256_BLOCK_BYTES];
-    uint8_t inner[TESSERA_SHA3_256_DIGEST_BYTES];
+                        uint8_t out[OSTRAKON_SHA3_256_DIGEST_BYTES]) {
+    uint8_t k_block[OSTRAKON_SHA3_256_BLOCK_BYTES];
+    uint8_t ipad[OSTRAKON_SHA3_256_BLOCK_BYTES];
+    uint8_t opad[OSTRAKON_SHA3_256_BLOCK_BYTES];
+    uint8_t inner[OSTRAKON_SHA3_256_DIGEST_BYTES];
 
     /* Step 1: key normalization. If key > block size, hash it. Else pad. */
     memset(k_block, 0, sizeof(k_block));
-    if (key_len > TESSERA_SHA3_256_BLOCK_BYTES) {
-        tessera_sha3_256(key, key_len, k_block);
+    if (key_len > OSTRAKON_SHA3_256_BLOCK_BYTES) {
+        ostrakon_sha3_256(key, key_len, k_block);
         /* digest is 32 bytes; remaining bytes are zero from memset above */
     } else if (key_len > 0) {
         memcpy(k_block, key, key_len);
     }
 
     /* Step 2: ipad and opad. */
-    for (size_t i = 0; i < TESSERA_SHA3_256_BLOCK_BYTES; i++) {
+    for (size_t i = 0; i < OSTRAKON_SHA3_256_BLOCK_BYTES; i++) {
         ipad[i] = k_block[i] ^ 0x36;
         opad[i] = k_block[i] ^ 0x5c;
     }
 
     /* Step 3: inner = SHA3-256(ipad || msg). Build in a temp buffer to
      * keep the keccak_sponge() interface single-pass. For the per-envelope
-     * sizes tessera_seal uses (msg ≤ ~few KB), a stack-allocated buffer is
+     * sizes ostrakon_seal uses (msg ≤ ~few KB), a stack-allocated buffer is
      * appropriate; for very large msgs the caller should chunk via a
      * future streaming API. */
     {
         /* Heap-free path: build inner-hash input on the stack if it fits,
          * else fall back to two-call streaming via the keccak_sponge.
-         * For tessera_seal v1 messages (header || KEM_CT || AD || AEAD_CT)
+         * For ostrakon_seal v1 messages (header || KEM_CT || AD || AEAD_CT)
          * the typical size is < 8 KB. Cap stack use at 16 KB. */
         if (msg_len <= 16384) {
-            uint8_t buf[16384 + TESSERA_SHA3_256_BLOCK_BYTES];
-            memcpy(buf, ipad, TESSERA_SHA3_256_BLOCK_BYTES);
-            if (msg_len > 0) memcpy(buf + TESSERA_SHA3_256_BLOCK_BYTES, msg, msg_len);
-            tessera_sha3_256(buf, TESSERA_SHA3_256_BLOCK_BYTES + msg_len, inner);
+            uint8_t buf[16384 + OSTRAKON_SHA3_256_BLOCK_BYTES];
+            memcpy(buf, ipad, OSTRAKON_SHA3_256_BLOCK_BYTES);
+            if (msg_len > 0) memcpy(buf + OSTRAKON_SHA3_256_BLOCK_BYTES, msg, msg_len);
+            ostrakon_sha3_256(buf, OSTRAKON_SHA3_256_BLOCK_BYTES + msg_len, inner);
         } else {
             /* Streaming fallback. Build absorb manually so we don't need
              * dynamic allocation. This path is used only when msg_len
@@ -222,45 +222,45 @@ void tessera_hmac_sha3_256(const uint8_t *key, size_t key_len,
 
     /* Step 4: outer = SHA3-256(opad || inner). */
     {
-        uint8_t outer_buf[TESSERA_SHA3_256_BLOCK_BYTES + TESSERA_SHA3_256_DIGEST_BYTES];
-        memcpy(outer_buf, opad, TESSERA_SHA3_256_BLOCK_BYTES);
-        memcpy(outer_buf + TESSERA_SHA3_256_BLOCK_BYTES, inner, TESSERA_SHA3_256_DIGEST_BYTES);
-        tessera_sha3_256(outer_buf, sizeof(outer_buf), out);
+        uint8_t outer_buf[OSTRAKON_SHA3_256_BLOCK_BYTES + OSTRAKON_SHA3_256_DIGEST_BYTES];
+        memcpy(outer_buf, opad, OSTRAKON_SHA3_256_BLOCK_BYTES);
+        memcpy(outer_buf + OSTRAKON_SHA3_256_BLOCK_BYTES, inner, OSTRAKON_SHA3_256_DIGEST_BYTES);
+        ostrakon_sha3_256(outer_buf, sizeof(outer_buf), out);
     }
 }
 
 /* ----------------------------- HKDF ------------------------------------- */
 
-void tessera_hkdf_sha3_256_extract(const uint8_t *salt, size_t salt_len,
+void ostrakon_hkdf_sha3_256_extract(const uint8_t *salt, size_t salt_len,
                                 const uint8_t *ikm,  size_t ikm_len,
-                                uint8_t prk[TESSERA_SHA3_256_DIGEST_BYTES]) {
-    static const uint8_t zero_salt[TESSERA_SHA3_256_DIGEST_BYTES] = {0};
+                                uint8_t prk[OSTRAKON_SHA3_256_DIGEST_BYTES]) {
+    static const uint8_t zero_salt[OSTRAKON_SHA3_256_DIGEST_BYTES] = {0};
     if (salt == NULL || salt_len == 0) {
         salt     = zero_salt;
-        salt_len = TESSERA_SHA3_256_DIGEST_BYTES;
+        salt_len = OSTRAKON_SHA3_256_DIGEST_BYTES;
     }
-    tessera_hmac_sha3_256(salt, salt_len, ikm, ikm_len, prk);
+    ostrakon_hmac_sha3_256(salt, salt_len, ikm, ikm_len, prk);
 }
 
-int tessera_hkdf_sha3_256_expand(const uint8_t prk[TESSERA_SHA3_256_DIGEST_BYTES],
+int ostrakon_hkdf_sha3_256_expand(const uint8_t prk[OSTRAKON_SHA3_256_DIGEST_BYTES],
                               const uint8_t *info, size_t info_len,
                               uint8_t *out, size_t out_len) {
-    const size_t N = (out_len + TESSERA_SHA3_256_DIGEST_BYTES - 1)
-                     / TESSERA_SHA3_256_DIGEST_BYTES;
+    const size_t N = (out_len + OSTRAKON_SHA3_256_DIGEST_BYTES - 1)
+                     / OSTRAKON_SHA3_256_DIGEST_BYTES;
     if (N > 255) return -1;  /* RFC 5869 §2.3 hard limit */
 
-    uint8_t T[TESSERA_SHA3_256_DIGEST_BYTES];
+    uint8_t T[OSTRAKON_SHA3_256_DIGEST_BYTES];
     /* Scratch buffer for T(i) input: T(i-1) || info || counter.
      * Max size: digest + info + 1. Cap info at 4 KB for stack safety. */
     if (info_len > 4096) return -1;
-    uint8_t buf[TESSERA_SHA3_256_DIGEST_BYTES + 4096 + 1];
+    uint8_t buf[OSTRAKON_SHA3_256_DIGEST_BYTES + 4096 + 1];
 
     size_t written = 0;
     for (size_t i = 1; i <= N; i++) {
         size_t buf_len = 0;
         if (i > 1) {
-            memcpy(buf, T, TESSERA_SHA3_256_DIGEST_BYTES);
-            buf_len += TESSERA_SHA3_256_DIGEST_BYTES;
+            memcpy(buf, T, OSTRAKON_SHA3_256_DIGEST_BYTES);
+            buf_len += OSTRAKON_SHA3_256_DIGEST_BYTES;
         }
         if (info_len > 0) {
             memcpy(buf + buf_len, info, info_len);
@@ -268,11 +268,11 @@ int tessera_hkdf_sha3_256_expand(const uint8_t prk[TESSERA_SHA3_256_DIGEST_BYTES
         }
         buf[buf_len++] = (uint8_t)i;
 
-        tessera_hmac_sha3_256(prk, TESSERA_SHA3_256_DIGEST_BYTES,
+        ostrakon_hmac_sha3_256(prk, OSTRAKON_SHA3_256_DIGEST_BYTES,
                            buf, buf_len, T);
 
         size_t take = out_len - written;
-        if (take > TESSERA_SHA3_256_DIGEST_BYTES) take = TESSERA_SHA3_256_DIGEST_BYTES;
+        if (take > OSTRAKON_SHA3_256_DIGEST_BYTES) take = OSTRAKON_SHA3_256_DIGEST_BYTES;
         memcpy(out + written, T, take);
         written += take;
     }

@@ -17,35 +17,35 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parent.parent.parent  # tools/conformance/python/ → repo root
-sys.path.insert(0, str(REPO_ROOT / "tessera-id" / "python"))
-sys.path.insert(0, str(REPO_ROOT / "tessera-hash" / "python"))
-sys.path.insert(0, str(REPO_ROOT / "tessera-seal" / "python"))
+sys.path.insert(0, str(REPO_ROOT / "ostrakon-id" / "python"))
+sys.path.insert(0, str(REPO_ROOT / "ostrakon-hash" / "python"))
+sys.path.insert(0, str(REPO_ROOT / "ostrakon-seal" / "python"))
 
-import tessera_id  # noqa: E402
-import tessera_hash  # noqa: E402
+import ostrakon_id  # noqa: E402
+import ostrakon_hash  # noqa: E402
 
-# tessera_seal is imported LAZILY (TESS-00007 / TP-010): it pulls crypto
+# ostrakon_seal is imported LAZILY (TESS-00007 / TP-010): it pulls crypto
 # dependencies (kyber-py, cryptography, pycryptodome) that id/hash-only
 # environments — e.g. python.yml CI legs — do not need. The import happens on
-# first dispatch of a TesseraSeal op; tessera-id/tessera-hash vector files
+# first dispatch of an OstrakonSeal op; ostrakon-id/ostrakon-hash vector files
 # never trigger it.
-tessera_seal = None  # type: ignore[assignment]
+ostrakon_seal = None  # type: ignore[assignment]
 
 
-def _ensure_tessera_seal():
-    """Import tessera_seal on first TesseraSeal-op dispatch (lazy, TP-010)."""
-    global tessera_seal
-    if tessera_seal is None:
+def _ensure_ostrakon_seal():
+    """Import ostrakon_seal on first OstrakonSeal-op dispatch (lazy, TP-010)."""
+    global ostrakon_seal
+    if ostrakon_seal is None:
         import importlib
 
-        tessera_seal = importlib.import_module("tessera_seal")
-    return tessera_seal
+        ostrakon_seal = importlib.import_module("ostrakon_seal")
+    return ostrakon_seal
 
 
 def run_decode(rec: dict) -> tuple[bool, str]:
     raw = bytes.fromhex(rec["input_hex"])
     try:
-        d = tessera_id.decode(raw)
+        d = ostrakon_id.decode(raw)
     except Exception as e:
         return False, f"raised {type(e).__name__}: {e}"
     exp = rec["expected"]
@@ -62,7 +62,7 @@ def run_decode(rec: dict) -> tuple[bool, str]:
 
 def run_encode_b64(rec: dict) -> tuple[bool, str]:
     raw = bytes.fromhex(rec["input_hex"])
-    s = tessera_id.encode_b64(raw)
+    s = ostrakon_id.encode_b64(raw)
     if s != rec["expected_str"]:
         return False, f"got={s!r} want={rec['expected_str']!r}"
     return True, ""
@@ -70,7 +70,7 @@ def run_encode_b64(rec: dict) -> tuple[bool, str]:
 
 def run_decode_b64(rec: dict) -> tuple[bool, str]:
     try:
-        raw = tessera_id.decode_b64(rec["input_str"])
+        raw = ostrakon_id.decode_b64(rec["input_str"])
     except Exception as e:
         return False, f"raised {type(e).__name__}: {e}"
     if raw.hex() != rec["expected_hex"]:
@@ -80,7 +80,7 @@ def run_decode_b64(rec: dict) -> tuple[bool, str]:
 
 def run_encode_crockford(rec: dict) -> tuple[bool, str]:
     raw = bytes.fromhex(rec["input_hex"])
-    s = tessera_id.encode_b32(raw)
+    s = ostrakon_id.encode_b32(raw)
     if s != rec["expected_str"]:
         return False, f"got={s!r} want={rec['expected_str']!r}"
     return True, ""
@@ -88,7 +88,7 @@ def run_encode_crockford(rec: dict) -> tuple[bool, str]:
 
 def run_decode_crockford(rec: dict) -> tuple[bool, str]:
     try:
-        raw = tessera_id.decode_b32(rec["input_str"])
+        raw = ostrakon_id.decode_b32(rec["input_str"])
     except Exception as e:
         return False, f"raised {type(e).__name__}: {e}"
     if raw.hex() != rec["expected_hex"]:
@@ -98,27 +98,27 @@ def run_decode_crockford(rec: dict) -> tuple[bool, str]:
 
 def run_validate_invalid(rec: dict) -> tuple[bool, str]:
     """Ensure the implementation raises *some* error of the right family.
-    We accept any exception under TesseraIDError, since error-class names differ
+    We accept any exception under OstrakonIDError, since error-class names differ
     across languages but the contract is "MUST reject"."""
     kind = rec["input_kind"]
     try:
         if kind == "binary_hex":
-            tessera_id.decode(bytes.fromhex(rec["input_hex"]))
+            ostrakon_id.decode(bytes.fromhex(rec["input_hex"]))
         elif kind == "b64":
-            raw = tessera_id.decode_b64(rec["input_str"])
+            raw = ostrakon_id.decode_b64(rec["input_str"])
             # decode_b64 returns bytes; if it succeeded, run decode for variant
             # check (which is where Unknown/Variant errors come from for the
             # variant-byte invalid vectors).
-            tessera_id.decode(raw)
+            ostrakon_id.decode(raw)
         elif kind == "crockford":
-            raw = tessera_id.decode_b32(rec["input_str"])
-            tessera_id.decode(raw)
+            raw = ostrakon_id.decode_b32(rec["input_str"])
+            ostrakon_id.decode(raw)
         else:
             return False, f"unknown input_kind {kind!r}"
-    except tessera_id.TesseraIDError:
+    except ostrakon_id.OstrakonIDError:
         return True, ""
     except Exception as e:
-        return False, f"raised non-TesseraIDError: {type(e).__name__}: {e}"
+        return False, f"raised non-OstrakonIDError: {type(e).__name__}: {e}"
     return False, "expected error, got success"
 
 
@@ -132,13 +132,13 @@ def run_hlc_overflow(rec: dict) -> tuple[bool, str]:
     'doc' pseudo-records never reach this handler — main() emits SKIP for them.
     """
     expects_error = rec.get("expects_error")
-    g = tessera_id.HLCGenerator()
+    g = ostrakon_id.HLCGenerator()
     g._state.l = rec["start"]["l_old"]
     g._state.c = rec["start"]["c_old"]
 
     # Pin physical time.
-    orig = tessera_id._now_ms
-    tessera_id._now_ms = lambda: rec["physical_time_ms"]
+    orig = ostrakon_id._now_ms
+    ostrakon_id._now_ms = lambda: rec["physical_time_ms"]
     try:
         if rec["observe"] is None:
             raw = g.new()
@@ -150,17 +150,17 @@ def run_hlc_overflow(rec: dict) -> tuple[bool, str]:
                 + b"\x00" * 32
             )
             raw = g.new(observe=peer)
-    except tessera_id.HLCDriftError:
+    except ostrakon_id.HLCDriftError:
         if expects_error == "HLC_DRIFT":
             return True, ""
         return False, "raised HLCDriftError unexpectedly"
     finally:
-        tessera_id._now_ms = orig
+        ostrakon_id._now_ms = orig
 
     if expects_error is not None:
         return False, f"expected {expects_error} error, got success"
 
-    d = tessera_id.decode(raw)
+    d = ostrakon_id.decode(raw)
     exp = rec["expected"]
     if d.timestamp_ms != exp["l_new"] or d.counter != exp["c_new"]:
         return False, (
@@ -172,7 +172,7 @@ def run_hlc_overflow(rec: dict) -> tuple[bool, str]:
 
 def run_validate_min_timestamp(rec):
     raw = bytes.fromhex(rec["input_hex"])
-    got = tessera_id.validate_min_timestamp(raw)
+    got = ostrakon_id.validate_min_timestamp(raw)
     want = rec["expected"]
     if got != want:
         return False, f"got={got} want={want}"
@@ -180,21 +180,21 @@ def run_validate_min_timestamp(rec):
 
 
 # ---------------------------------------------------------------------------
-# TesseraHash ops
+# OstrakonHash ops
 # ---------------------------------------------------------------------------
 
-def run_tessera_hash_hash_only(rec):
+def run_ostrakon_hash_hash_only(rec):
     content = bytes.fromhex(rec["input_hex"])
-    got = tessera_hash.hash_only(content)
+    got = ostrakon_hash.hash_only(content)
     if got.hex() != rec["expected_tail_hex"]:
         return False, f"tail mismatch"
     return True, ""
 
 
-def run_tessera_hash_decode(rec):
+def run_ostrakon_hash_decode(rec):
     raw = bytes.fromhex(rec["input_hex"])
     try:
-        d = tessera_hash.decode(raw)
+        d = ostrakon_hash.decode(raw)
     except Exception as e:
         return False, f"raised {type(e).__name__}: {e}"
     exp = rec["expected"]
@@ -209,17 +209,17 @@ def run_tessera_hash_decode(rec):
     return True, ""
 
 
-def run_tessera_hash_encode_b64(rec):
+def run_ostrakon_hash_encode_b64(rec):
     raw = bytes.fromhex(rec["input_hex"])
-    s = tessera_hash.encode_b64(raw)
+    s = ostrakon_hash.encode_b64(raw)
     if s != rec["expected_str"]:
         return False, f"got={s!r} want={rec['expected_str']!r}"
     return True, ""
 
 
-def run_tessera_hash_decode_b64(rec):
+def run_ostrakon_hash_decode_b64(rec):
     try:
-        raw = tessera_hash.decode_b64(rec["input_str"])
+        raw = ostrakon_hash.decode_b64(rec["input_str"])
     except Exception as e:
         return False, f"raised {type(e).__name__}: {e}"
     if raw.hex() != rec["expected_hex"]:
@@ -227,17 +227,17 @@ def run_tessera_hash_decode_b64(rec):
     return True, ""
 
 
-def run_tessera_hash_encode_crockford(rec):
+def run_ostrakon_hash_encode_crockford(rec):
     raw = bytes.fromhex(rec["input_hex"])
-    s = tessera_hash.encode_b32(raw)
+    s = ostrakon_hash.encode_b32(raw)
     if s != rec["expected_str"]:
         return False, f"got={s!r} want={rec['expected_str']!r}"
     return True, ""
 
 
-def run_tessera_hash_decode_crockford(rec):
+def run_ostrakon_hash_decode_crockford(rec):
     try:
-        raw = tessera_hash.decode_b32(rec["input_str"])
+        raw = ostrakon_hash.decode_b32(rec["input_str"])
     except Exception as e:
         return False, f"raised {type(e).__name__}: {e}"
     if raw.hex() != rec["expected_hex"]:
@@ -245,52 +245,52 @@ def run_tessera_hash_decode_crockford(rec):
     return True, ""
 
 
-def run_tessera_hash_validate_invalid(rec):
+def run_ostrakon_hash_validate_invalid(rec):
     kind = rec["input_kind"]
     try:
         if kind == "binary_hex":
-            tessera_hash.decode(bytes.fromhex(rec["input_hex"]))
+            ostrakon_hash.decode(bytes.fromhex(rec["input_hex"]))
         elif kind == "b64":
-            raw = tessera_hash.decode_b64(rec["input_str"])
-            tessera_hash.decode(raw)
+            raw = ostrakon_hash.decode_b64(rec["input_str"])
+            ostrakon_hash.decode(raw)
         elif kind == "crockford":
-            raw = tessera_hash.decode_b32(rec["input_str"])
-            tessera_hash.decode(raw)
+            raw = ostrakon_hash.decode_b32(rec["input_str"])
+            ostrakon_hash.decode(raw)
         else:
             return False, f"unknown input_kind {kind!r}"
-    except tessera_hash.TesseraHashError:
+    except ostrakon_hash.OstrakonHashError:
         return True, ""
     except Exception as e:
-        return False, f"non-TesseraHashError: {type(e).__name__}: {e}"
+        return False, f"non-OstrakonHashError: {type(e).__name__}: {e}"
     return False, "expected error, got success"
 
 
-def run_tessera_hash_verify(rec):
+def run_ostrakon_hash_verify(rec):
     raw = bytes.fromhex(rec["input_hex"])
     content = bytes.fromhex(rec["content_hex"])
-    got = tessera_hash.verify(raw, content)
+    got = ostrakon_hash.verify(raw, content)
     if got != rec["expected"]:
         return False, f"got={got} want={rec['expected']}"
     return True, ""
 
 
 # ---------------------------------------------------------------------------
-# TesseraSeal ops
+# OstrakonSeal ops
 # ---------------------------------------------------------------------------
 
 def _seal_error_kind(exc) -> str:
-    """Map a tessera_seal exception to the vector schema's error_kind enum
+    """Map an ostrakon_seal exception to the vector schema's error_kind enum
     (TESS-00007 / TP-022). The harness asserts this per should-fail record so
     the normative BAD_KEY-vs-auth-class distinction is mechanically enforced."""
-    if isinstance(exc, tessera_seal.UnknownVariant):
+    if isinstance(exc, ostrakon_seal.UnknownVariant):
         return "UNKNOWN_VARIANT"
-    if isinstance(exc, tessera_seal.UnknownSuite):
+    if isinstance(exc, ostrakon_seal.UnknownSuite):
         return "UNKNOWN_SUITE"
-    if isinstance(exc, tessera_seal.InvalidLength):
+    if isinstance(exc, ostrakon_seal.InvalidLength):
         return "INVALID_LEN"
-    if isinstance(exc, tessera_seal.BadKey):
+    if isinstance(exc, ostrakon_seal.BadKey):
         return "BAD_KEY"
-    if isinstance(exc, tessera_seal.DecryptionError):
+    if isinstance(exc, ostrakon_seal.DecryptionError):
         return "DECRYPT_FAILED"
     return f"<unmapped {type(exc).__name__}>"
 
@@ -308,25 +308,25 @@ def _check_error_kind(rec, exc):
 
 
 def _pqc_priv(rec):
-    """Reconstruct a TesseraSeal PrivateKey from the record's key form."""
+    """Reconstruct an OstrakonSeal PrivateKey from the record's key form."""
     if "private_key_seed_hex" in rec:
         seed = bytes.fromhex(rec["private_key_seed_hex"])
-        priv, _ = tessera_seal.generate_keypair_from_seed(
-            seed, suite=rec.get("suite", tessera_seal.SUITE_MLKEM1024_AESGCM)
+        priv, _ = ostrakon_seal.generate_keypair_from_seed(
+            seed, suite=rec.get("suite", ostrakon_seal.SUITE_MLKEM1024_AESGCM)
         )
         return priv
-    return tessera_seal.PrivateKey(
+    return ostrakon_seal.PrivateKey(
         bytes.fromhex(rec["private_key_hex"]),
-        suite=rec.get("suite", tessera_seal.SUITE_MLKEM1024_AESGCM),
+        suite=rec.get("suite", ostrakon_seal.SUITE_MLKEM1024_AESGCM),
     )
 
 
-def run_tessera_seal_decrypt(rec):
-    _ensure_tessera_seal()
+def run_ostrakon_seal_decrypt(rec):
+    _ensure_ostrakon_seal()
     env = bytes.fromhex(rec["envelope_hex"])
     ad = bytes.fromhex(rec.get("expected_ad_hex", ""))
     try:
-        pt = tessera_seal.decrypt(env, _pqc_priv(rec), expected_ad=ad)
+        pt = ostrakon_seal.decrypt(env, _pqc_priv(rec), expected_ad=ad)
     except Exception as e:
         return False, f"raised {type(e).__name__}: {e}"
     want = bytes.fromhex(rec["expected_plaintext_hex"])
@@ -335,35 +335,35 @@ def run_tessera_seal_decrypt(rec):
     return True, ""
 
 
-def run_tessera_seal_decrypt_should_fail(rec):
-    _ensure_tessera_seal()
+def run_ostrakon_seal_decrypt_should_fail(rec):
+    _ensure_ostrakon_seal()
     env = bytes.fromhex(rec["envelope_hex"])
     ad = bytes.fromhex(rec.get("expected_ad_hex", ""))
     if "private_key_hex" in rec or "private_key_seed_hex" in rec:
         try:
-            tessera_seal.decrypt(env, _pqc_priv(rec), expected_ad=ad)
-        except (tessera_seal.DecryptionError, tessera_seal.UnknownVariant,
-                tessera_seal.UnknownSuite, tessera_seal.InvalidLength, tessera_seal.BadKey) as e:
+            ostrakon_seal.decrypt(env, _pqc_priv(rec), expected_ad=ad)
+        except (ostrakon_seal.DecryptionError, ostrakon_seal.UnknownVariant,
+                ostrakon_seal.UnknownSuite, ostrakon_seal.InvalidLength, ostrakon_seal.BadKey) as e:
             return _check_error_kind(rec, e)
         except Exception as e:
-            return False, f"non-TesseraSealError: {type(e).__name__}: {e}"
+            return False, f"non-OstrakonSealError: {type(e).__name__}: {e}"
         return False, "expected failure, got success"
     # No key — exercise peek_header / validate.
     try:
-        tessera_seal.peek_header(env)
-    except (tessera_seal.UnknownVariant, tessera_seal.UnknownSuite, tessera_seal.InvalidLength) as e:
+        ostrakon_seal.peek_header(env)
+    except (ostrakon_seal.UnknownVariant, ostrakon_seal.UnknownSuite, ostrakon_seal.InvalidLength) as e:
         return _check_error_kind(rec, e)
     except Exception as e:
-        return False, f"non-TesseraSealError: {type(e).__name__}: {e}"
+        return False, f"non-OstrakonSealError: {type(e).__name__}: {e}"
     return False, "expected failure, got success"
 
 
-def run_tessera_seal_peek_header(rec):
-    _ensure_tessera_seal()
+def run_ostrakon_seal_peek_header(rec):
+    _ensure_ostrakon_seal()
     # The vector stores header_hex (16 bytes); pad with zeros for the runner.
     header = bytes.fromhex(rec["header_hex"]) + b"\x00" * 2000
     try:
-        h = tessera_seal.peek_header(header)
+        h = ostrakon_seal.peek_header(header)
     except Exception as e:
         return False, f"raised {type(e).__name__}: {e}"
     exp = rec["expected"]
@@ -373,21 +373,21 @@ def run_tessera_seal_peek_header(rec):
     return True, ""
 
 
-def run_tessera_seal_peek_header_should_fail(rec):
-    _ensure_tessera_seal()
+def run_ostrakon_seal_peek_header_should_fail(rec):
+    _ensure_ostrakon_seal()
     env = bytes.fromhex(rec["envelope_hex"])
     try:
-        tessera_seal.peek_header(env)
-    except (tessera_seal.UnknownVariant, tessera_seal.UnknownSuite, tessera_seal.InvalidLength) as e:
+        ostrakon_seal.peek_header(env)
+    except (ostrakon_seal.UnknownVariant, ostrakon_seal.UnknownSuite, ostrakon_seal.InvalidLength) as e:
         return _check_error_kind(rec, e)
     except Exception as e:
-        return False, f"non-TesseraSealError: {type(e).__name__}: {e}"
+        return False, f"non-OstrakonSealError: {type(e).__name__}: {e}"
     return False, "expected failure, got success"
 
 
-def run_tessera_seal_utc_commit(rec):
-    _ensure_tessera_seal()
-    got = tessera_seal._utc_commit(
+def run_ostrakon_seal_utc_commit(rec):
+    _ensure_ostrakon_seal()
+    got = ostrakon_seal._utc_commit(
         bytes.fromhex(rec["k_commit_hex"]),
         bytes.fromhex(rec["header_hex"]),
         bytes.fromhex(rec["kem_ct_hex"]),
@@ -399,10 +399,10 @@ def run_tessera_seal_utc_commit(rec):
     return True, ""
 
 
-def run_tessera_seal_validate_min_timestamp(rec):
-    _ensure_tessera_seal()
+def run_ostrakon_seal_validate_min_timestamp(rec):
+    _ensure_ostrakon_seal()
     env = bytes.fromhex(rec["envelope_hex"])
-    got = tessera_seal.validate_min_timestamp(env, rec["min_ms"])
+    got = ostrakon_seal.validate_min_timestamp(env, rec["min_ms"])
     if got != rec["expected"]:
         return False, f"got={got} want={rec['expected']}"
     return True, ""
@@ -417,37 +417,37 @@ DISPATCH = {
     "validate_invalid": run_validate_invalid,
     "hlc_overflow": run_hlc_overflow,
     "validate_min_timestamp": run_validate_min_timestamp,
-    "tessera_hash_hash_only": run_tessera_hash_hash_only,
-    "tessera_hash_decode": run_tessera_hash_decode,
-    "tessera_hash_encode_b64": run_tessera_hash_encode_b64,
-    "tessera_hash_decode_b64": run_tessera_hash_decode_b64,
-    "tessera_hash_encode_crockford": run_tessera_hash_encode_crockford,
-    "tessera_hash_decode_crockford": run_tessera_hash_decode_crockford,
-    "tessera_hash_validate_invalid": run_tessera_hash_validate_invalid,
-    "tessera_hash_verify": run_tessera_hash_verify,
-    # TesseraSeal ops (PQCK-00009)
-    "decrypt": run_tessera_seal_decrypt,
-    "decrypt_should_fail": run_tessera_seal_decrypt_should_fail,
-    "peek_header": run_tessera_seal_peek_header,
-    "peek_header_should_fail": run_tessera_seal_peek_header_should_fail,
-    "utc_commit": run_tessera_seal_utc_commit,
-    # NB: validate_min_timestamp is already mapped above for TesseraID; TesseraSeal
+    "tessera_hash_hash_only": run_ostrakon_hash_hash_only,
+    "tessera_hash_decode": run_ostrakon_hash_decode,
+    "tessera_hash_encode_b64": run_ostrakon_hash_encode_b64,
+    "tessera_hash_decode_b64": run_ostrakon_hash_decode_b64,
+    "tessera_hash_encode_crockford": run_ostrakon_hash_encode_crockford,
+    "tessera_hash_decode_crockford": run_ostrakon_hash_decode_crockford,
+    "tessera_hash_validate_invalid": run_ostrakon_hash_validate_invalid,
+    "tessera_hash_verify": run_ostrakon_hash_verify,
+    # OstrakonSeal ops (PQCK-00009)
+    "decrypt": run_ostrakon_seal_decrypt,
+    "decrypt_should_fail": run_ostrakon_seal_decrypt_should_fail,
+    "peek_header": run_ostrakon_seal_peek_header,
+    "peek_header_should_fail": run_ostrakon_seal_peek_header_should_fail,
+    "utc_commit": run_ostrakon_seal_utc_commit,
+    # NB: validate_min_timestamp is already mapped above for OstrakonID; OstrakonSeal
     # vectors use the SAME op name and the same {envelope_hex, min_ms, expected}
-    # schema. The TesseraID handler accidentally works only because of name overlap;
-    # we replace the binding here to use the TesseraSeal handler when called from
-    # tessera-seal vector files.
+    # schema. The OstrakonID handler accidentally works only because of name overlap;
+    # we replace the binding here to use the OstrakonSeal handler when called from
+    # ostrakon-seal vector files.
 }
 
-# The same op name "validate_min_timestamp" appears in TesseraID and TesseraSeal
-# vector files but with slightly different payload shapes. TesseraID's expects an
-# "input_hex" field; TesseraSeal uses "envelope_hex". We dispatch by which key
+# The same op name "validate_min_timestamp" appears in OstrakonID and OstrakonSeal
+# vector files but with slightly different payload shapes. OstrakonID's expects an
+# "input_hex" field; OstrakonSeal uses "envelope_hex". We dispatch by which key
 # is present.
 _orig_min_ts = DISPATCH["validate_min_timestamp"]
 
 
 def _dispatch_validate_min_timestamp(rec):
     if "envelope_hex" in rec:
-        return run_tessera_seal_validate_min_timestamp(rec)
+        return run_ostrakon_seal_validate_min_timestamp(rec)
     return _orig_min_ts(rec)
 
 

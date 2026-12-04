@@ -7,7 +7,7 @@
 \small
 \begin{tabularx}{\textwidth}{@{}lXXX@{}}
 \toprule
-\textbf{Property} & \textbf{\tesseraid{}}                    & \textbf{\tesserahash{}}                & \textbf{\tesseraseal{}} \\
+\textbf{Property} & \textbf{\ostrakonid{}}                    & \textbf{\ostrakonhash{}}                & \textbf{\ostrakonseal{}} \\
 \midrule
 Variant byte      & \code{0x01} / \code{0x02}           & \code{0x03}                       & \code{0x04} (+ suite byte at offset 7) \\
 Wire size         & 41 B fixed                          & 73 B fixed                        & 16-byte header + variable body \\
@@ -31,20 +31,20 @@ Round-trip determinism & N/A (random)                  & Yes (content-determinis
 \textbf{Byte} & \textbf{Owner} & \textbf{Project / variant} & \textbf{First spec version} & \textbf{Status} \\
 \midrule
 \code{0x00}     & ---        & Permanently reserved (defensive)  & ---     & MUST reject \\
-\code{0x01}     & \tesseraid{}    & Standard generator                & v1.0    & assigned \\
-\code{0x02}     & \tesseraid{}    & HLC generator                     & v1.0    & assigned \\
-\code{0x03}     & \tesserahash{}  & SHAKE-256 / 64-byte tail          & v1.0    & assigned \\
-\code{0x04}     & \tesseraseal{} & Encryption envelope (suite byte at offset 7) & v1.0 & assigned \\
+\code{0x01}     & \ostrakonid{}    & Standard generator                & v1.0    & assigned \\
+\code{0x02}     & \ostrakonid{}    & HLC generator                     & v1.0    & assigned \\
+\code{0x03}     & \ostrakonhash{}  & SHAKE-256 / 64-byte tail          & v1.0    & assigned \\
+\code{0x04}     & \ostrakonseal{} & Encryption envelope (suite byte at offset 7) & v1.0 & assigned \\
 \code{0x05}--\code{0xFE} & --- & Reserved-future                & ---     & MUST reject \\
 \code{0xFF}     & ---        & Permanently reserved (defensive)  & ---     & MUST reject \\
 \bottomrule
 \end{tabular}
 \end{center}
 
-\section{TesseraSeal Suite-Byte Allocation}
-\label{sec:appendix-tessera-seal-suites}
+\section{OstrakonSeal Suite-Byte Allocation}
+\label{sec:appendix-ostrakon-seal-suites}
 
-(Header offset 7 within a \tesseraseal{} envelope; only valid when \code{VARIANT == 0x04}.)
+(Header offset 7 within a \ostrakonseal{} envelope; only valid when \code{VARIANT == 0x04}.)
 
 \begin{center}
 \small
@@ -64,31 +64,31 @@ Round-trip determinism & N/A (random)                  & Yes (content-determinis
 \label{sec:appendix-layout}
 
 \begin{lstlisting}[language=Pseudocode]
-tessera/
+ostrakon/
 |-- CLAUDE.md                  # umbrella discipline file
 |-- README.md                  # repo entry point
 |-- latex/                     # this umbrella whitepaper
 |   `-- main.tex, sec*.tex, references.bib, Makefile
 |
-|-- tessera-id/                      # Project 1: identifier
+|-- ostrakon-id/                      # Project 1: identifier
 |   |-- CLAUDE.md, README.md
-|   |-- latex/                 # TesseraID whitepaper sources
+|   |-- latex/                 # OstrakonID whitepaper sources
 |   |-- python/, c/, cpp/, go/, rust/, typescript/, java/, cpython/
 |   |-- conformance/vectors/   # KAT files
 |   |-- benchmarks/            # per-language bench data
 |   `-- docs/                  # release notes, docs site sources
 |
-|-- tessera-hash/                    # Project 2: content hash
-|   |-- (mirror TesseraID layout; latex/ added in TesseraHash v1.0)
+|-- ostrakon-hash/                    # Project 2: content hash
+|   |-- (mirror OstrakonID layout; latex/ added in OstrakonHash v1.0)
 |   `-- ...
 |
-|-- tessera-seal/                   # Project 3: encryption envelope
-|   |-- (mirror TesseraID layout)
+|-- ostrakon-seal/                   # Project 3: encryption envelope
+|   |-- (mirror OstrakonID layout)
 |   |-- plugin/                # plugin protocol + reference plugin
 |   `-- docs/                  # incl. side-channel-disclaimer.md, security-audit-v1.2.md
 |
 |-- common/                    # shared library code
-|   |-- c/                     # keccak, tessera_header, random, hkdf_sha3
+|   |-- c/                     # keccak, ostrakon_header, random, hkdf_sha3
 |   `-- java/                  # Keccak.java
 |
 `-- tools/
@@ -98,22 +98,22 @@ tessera/
 \section{Author and Document Provenance}
 \label{sec:appendix-provenance}
 
-\textbf{Author:} Bahram Samani, \tessera{} monorepo maintainer.
+\textbf{Author:} Bahram Samani, \ostrakon{} monorepo maintainer.
 
-This umbrella whitepaper is built from LaTeX sources under \texttt{latex/} (\texttt{main.tex} + \texttt{secNN\_*.tex}); the build chain is \texttt{pdflatex $\rightarrow$ bibtex $\rightarrow$ pdflatex $\times$ 2} per the Makefile. The artifact at \texttt{latex/Tessera\_Whitepaper.pdf} is regenerated and committed alongside any normative change to the umbrella.
+This umbrella whitepaper is built from LaTeX sources under \texttt{latex/} (\texttt{main.tex} + \texttt{secNN\_*.tex}); the build chain is \texttt{pdflatex $\rightarrow$ bibtex $\rightarrow$ pdflatex $\times$ 2} per the Makefile. The artifact at \texttt{latex/Ostrakon\_Whitepaper.pdf} is regenerated and committed alongside any normative change to the umbrella.
 
 \textbf{Per-project documents.} This umbrella does not restate normative content from the per-project whitepapers. Refer to:
 
 \begin{itemize}
-\item \tesseraid{}: \texttt{tessera-id/latex/TesseraID\_Whitepaper.pdf}. 46-page document covering wire format, security analysis, distributed-systems model, comparisons with UUIDv4/v7/ULID/KSUID/Snowflake, eight-language reference implementations.
-\item \tesserahash{}: \texttt{tessera-hash/latex/TesseraHash\_Whitepaper.pdf}. 21-page document covering wire format, SHAKE-256 binding, encodings, security argument, conformance, comparison with adjacent hash formats.
-\item \tesseraseal{}: \texttt{tessera-seal/latex/TesseraSeal\_Whitepaper.pdf}. 26-page document covering wire format, ML-KEM-1024 binding, hybrid suite \code{0x06}, AEAD + UtC commitment, KDF, AD-binding patterns, failure modes, side channels, plugin protocol, conformance, comparisons.
+\item \ostrakonid{}: \texttt{ostrakon-id/latex/OstrakonID\_Whitepaper.pdf}. 46-page document covering wire format, security analysis, distributed-systems model, comparisons with UUIDv4/v7/ULID/KSUID/Snowflake, eight-language reference implementations.
+\item \ostrakonhash{}: \texttt{ostrakon-hash/latex/OstrakonHash\_Whitepaper.pdf}. 21-page document covering wire format, SHAKE-256 binding, encodings, security argument, conformance, comparison with adjacent hash formats.
+\item \ostrakonseal{}: \texttt{ostrakon-seal/latex/OstrakonSeal\_Whitepaper.pdf}. 26-page document covering wire format, ML-KEM-1024 binding, hybrid suite \code{0x06}, AEAD + UtC commitment, KDF, AD-binding patterns, failure modes, side channels, plugin protocol, conformance, comparisons.
 
-\item This umbrella document is the repo-root published artifact (\texttt{Tessera\_Whitepaper.pdf}); it is \emph{non-normative} relative to the three project whitepapers above (when they disagree, the project whitepaper wins).
+\item This umbrella document is the repo-root published artifact (\texttt{Ostrakon\_Whitepaper.pdf}); it is \emph{non-normative} relative to the three project whitepapers above (when they disagree, the project whitepaper wins).
 \end{itemize}
 
 \textbf{Authority order} (when sources disagree): the per-project whitepaper for project-specific content; this umbrella whitepaper for cross-project content; then the per-project Python reference; then the per-project canonical C ABI; then every other language port. A cross-language disagreement is never resolved by changing the spec to match an outlier.
 
-\textbf{Conformance gate}: \texttt{tools/conformance/run.sh}, run automatically by \texttt{.github/workflows/conformance.yml} on every PR and push to \texttt{main}; branch protection on \texttt{main} requires that workflow's \texttt{cross-language} job (the 4-language alpha step and the TesseraSeal timing-histogram step block). C++, TypeScript, Java and the CPython extension have no TesseraSeal runner yet and skip the TesseraSeal vector directory; the harness pins its own totals in \texttt{tools/conformance/expected.json} --- exact PASS and SKIP counts per language and vector file plus an allow-list of record names that may SKIP --- and a run that deviates from them, or in which a runner SKIPs a record whose op it does not know, fails (TESS-00035). Current totals are read from the harness output, not restated here.
+\textbf{Conformance gate}: \texttt{tools/conformance/run.sh}, run automatically by \texttt{.github/workflows/conformance.yml} on every PR and push to \texttt{main}; branch protection on \texttt{main} requires that workflow's \texttt{cross-language} job (the 4-language alpha step and the OstrakonSeal timing-histogram step block). C++, TypeScript, Java and the CPython extension have no OstrakonSeal runner yet and skip the OstrakonSeal vector directory; the harness pins its own totals in \texttt{tools/conformance/expected.json} --- exact PASS and SKIP counts per language and vector file plus an allow-list of record names that may SKIP --- and a run that deviates from them, or in which a runner SKIPs a record whose op it does not know, fails (TESS-00035). Current totals are read from the harness output, not restated here.
 
-\textbf{Acknowledgments.} Bellare and Hoang for the UtC commitment construction. The OpenSSL, RustCrypto, Go core team, \texttt{kyber-py}, SunJCE, and \texttt{@noble} maintainers for the cryptographic primitive sources \tesseraseal{} pins per language. The Cryspen team for \texttt{mlkem-native}, evaluated during C-backend selection. The X-Wing draft authors \citep{xwing-draft} for the combiner design idiom \tesseraseal{}'s hybrid suite borrows. The KyberSlash, PQShield, and GoFetch disclosure teams, whose findings shape \tesseraseal{}'s side-channel disclaimer. The SHAKE-256 / SHA-3 standardization team (Bertoni, Daemen, Peeters, Van Assche) whose primitive is the load-bearing element of every \tessera{} project.
+\textbf{Acknowledgments.} Bellare and Hoang for the UtC commitment construction. The OpenSSL, RustCrypto, Go core team, \texttt{kyber-py}, SunJCE, and \texttt{@noble} maintainers for the cryptographic primitive sources \ostrakonseal{} pins per language. The Cryspen team for \texttt{mlkem-native}, evaluated during C-backend selection. The X-Wing draft authors \citep{xwing-draft} for the combiner design idiom \ostrakonseal{}'s hybrid suite borrows. The KyberSlash, PQShield, and GoFetch disclosure teams, whose findings shape \ostrakonseal{}'s side-channel disclaimer. The SHAKE-256 / SHA-3 standardization team (Bertoni, Daemen, Peeters, Van Assche) whose primitive is the load-bearing element of every \ostrakon{} project.

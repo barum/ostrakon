@@ -1,5 +1,5 @@
 % ============================================================================
-%  tessera — Identifier, Hash, and Encryption for the Post-Quantum Era
+%  ostrakon — Identifier, Hash, and Encryption for the Post-Quantum Era
 %  Umbrella whitepaper, version 1.0 (2026-05-21)
 %
 %  Author: Bahram Samani
@@ -35,7 +35,7 @@
 \usepackage{fancyhdr}
 \pagestyle{fancy}
 \fancyhf{}
-\fancyhead[L]{\small\textsl{tessera Umbrella Whitepaper}}
+\fancyhead[L]{\small\textsl{ostrakon Umbrella Whitepaper}}
 \fancyhead[R]{\small\textsl{\leftmark}}
 \fancyfoot[C]{\small \thepage}
 \renewcommand{\headrulewidth}{0.4pt}
@@ -45,7 +45,7 @@
 \definecolor{codekw}{rgb}{0.10,0.30,0.70}
 \definecolor{codestr}{rgb}{0.65,0.20,0.20}
 \definecolor{codenum}{rgb}{0.50,0.50,0.50}
-\lstdefinestyle{tesseracode}{
+\lstdefinestyle{ostrakoncode}{
   backgroundcolor=\color{codebg},
   basicstyle=\ttfamily\footnotesize,
   keywordstyle=\color{codekw}\bfseries,
@@ -66,7 +66,7 @@
   tabsize=2,
   captionpos=b,
 }
-\lstset{style=tesseracode}
+\lstset{style=ostrakoncode}
 \lstdefinelanguage{Pseudocode}{
   morekeywords={if,else,then,return,for,while,procedure,function,end,true,false,when,or,and,not,case,default,is,error},
   morecomment=[l]{//},
@@ -89,10 +89,10 @@
 \titlespacing{\section}{0pt}{18pt}{8pt}
 \titlespacing{\subsection}{0pt}{14pt}{6pt}
 
-\newcommand{\tessera}{\textsf{tessera}}
-\newcommand{\tesseraid}{\textsf{TesseraID}}
-\newcommand{\tesserahash}{\textsf{TesseraHash}}
-\newcommand{\tesseraseal}{\textsf{TesseraSeal}}
+\newcommand{\ostrakon}{\textsf{ostrakon}}
+\newcommand{\ostrakonid}{\textsf{OstrakonID}}
+\newcommand{\ostrakonhash}{\textsf{OstrakonHash}}
+\newcommand{\ostrakonseal}{\textsf{OstrakonSeal}}
 \newcommand{\code}[1]{\texttt{#1}}
 
 \usepackage{graphicx}
@@ -102,17 +102,17 @@
 \begin{titlepage}
   \centering
   \vspace*{1.8cm}
-  \includegraphics[width=2.6cm]{../assets/logo/png/tessera-512.png}\par
+  \includegraphics[width=2.6cm]{../assets/logo/png/ostrakon-512.png}\par
   \vspace{0.55cm}
-  {\Huge\bfseries tessera\par}
+  {\Huge\bfseries ostrakon\par}
   \vspace{0.4cm}
   {\Large One Wire Discipline for Identity, Integrity, and Confidentiality\\in the Post-Quantum Era\par}
   \vspace{0.3cm}
-  {\large\itshape Why \tesseraid{}, \tesserahash{}, and \tesseraseal{} each exist, and how they compose\par}
+  {\large\itshape Why \ostrakonid{}, \ostrakonhash{}, and \ostrakonseal{} each exist, and how they compose\par}
   \vspace{1.4cm}
   {\large\bfseries Bahram Samani\par}
   \vspace{0.4em}
-  {\small\itshape \tessera{} monorepo maintainer\par}
+  {\small\itshape \ostrakon{} monorepo maintainer\par}
   \vspace{1.4cm}
   {\large\itshape Project Whitepaper, Version 1.1\par}
   \vspace{0.3em}
@@ -123,12 +123,12 @@
     \textbf{Build date:} \buildDate \quad\textbf{Build time:} \buildTime\\[0.4em]
     \textbf{Source:} \texttt{latex/main.tex} \quad\textbf{Doc version:} v1.1 (non-normative)\\[0.4em]
     \textbf{Project artifacts:}
-    \tesseraid{} (v1.1, variants \texttt{0x01}/\texttt{0x02}, 41 B);
-    \tesserahash{} (v1.0, variant \texttt{0x03}, 73 B);
-    \tesseraseal{} (v1.3, variant \texttt{0x04}, suites \texttt{0x01}/\texttt{0x02}/\texttt{0x06}).
+    \ostrakonid{} (v1.1, variants \texttt{0x01}/\texttt{0x02}, 41 B);
+    \ostrakonhash{} (v1.0, variant \texttt{0x03}, 73 B);
+    \ostrakonseal{} (v1.3, variant \texttt{0x04}, suites \texttt{0x01}/\texttt{0x02}/\texttt{0x06}).
   \end{tcolorbox}
   \vfill
-  {\small Each project has its own normative whitepaper (\texttt{tessera-id/latex/TesseraID\_Whitepaper.pdf}, \texttt{tessera-hash/latex/TesseraHash\_Whitepaper.pdf}, \texttt{tessera-seal/latex/TesseraSeal\_Whitepaper.pdf}). This umbrella document is \emph{non-normative} and does not duplicate their normative content; it covers why the three formats exist, how they compose, and the shared namespace, discipline, and tooling across them. When it and a project whitepaper disagree, the project whitepaper wins.\par}
+  {\small Each project has its own normative whitepaper (\texttt{ostrakon-id/latex/OstrakonID\_Whitepaper.pdf}, \texttt{ostrakon-hash/latex/OstrakonHash\_Whitepaper.pdf}, \texttt{ostrakon-seal/latex/OstrakonSeal\_Whitepaper.pdf}). This umbrella document is \emph{non-normative} and does not duplicate their normative content; it covers why the three formats exist, how they compose, and the shared namespace, discipline, and tooling across them. When it and a project whitepaper disagree, the project whitepaper wins.\par}
   \vspace{0.5cm}
 \end{titlepage}
 

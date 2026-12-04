@@ -26,7 +26,7 @@ jobs:
   # Full conformance gate, mirroring conformance.yml (same SHA-pinned actions,
   # same OpenSSL source build). The 4-language alpha step blocks the
   # release; the full-8 step stays informational until C++/TypeScript/Java/
-  # CPython ext gain tessera-seal runners.
+  # CPython ext gain ostrakon-seal runners.
   conformance:
     runs-on: ubuntu-latest
     steps:
@@ -36,11 +36,11 @@ jobs:
         with:
           python-version: "3.15"
           cache: pip
-          cache-dependency-path: tessera-seal/python/requirements.txt
-      - name: Install Python deps (TesseraSeal requires kyber-py + cryptography)
+          cache-dependency-path: ostrakon-seal/python/requirements.txt
+      - name: Install Python deps (OstrakonSeal requires kyber-py + cryptography)
         run: |
           python3 -m pip install --upgrade pip setuptools
-          pip install -r tessera-seal/python/requirements.txt
+          pip install -r ostrakon-seal/python/requirements.txt
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -97,8 +97,8 @@ jobs:
             *) echo "::error::OpenSSL $v < 3.5 — no ML-KEM provider; C seal leg would fail all positive decrypts"; exit 1 ;;
           esac
 
-      - name: TesseraSeal alpha conformance (Python + C + Go + Rust)
-        run: TESSERA_CONFORMANCE_SKIP="cpp typescript java cpython" bash tools/conformance/run.sh
+      - name: OstrakonSeal alpha conformance (Python + C + Go + Rust)
+        run: OSTRAKON_CONFORMANCE_SKIP="cpp typescript java cpython" bash tools/conformance/run.sh
 
       - name: Full cross-language conformance (all 8 ports)
         run: bash tools/conformance/run.sh
@@ -112,18 +112,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - paper: tessera-umbrella
+          - paper: ostrakon-umbrella
             dir: latex
-            pdf: latex/Tessera_Whitepaper.pdf
-          - paper: tessera-id
-            dir: tessera-id/latex
-            pdf: tessera-id/latex/TesseraID_Whitepaper.pdf
-          - paper: tessera-hash
-            dir: tessera-hash/latex
-            pdf: tessera-hash/latex/TesseraHash_Whitepaper.pdf
-          - paper: tessera-seal
-            dir: tessera-seal/latex
-            pdf: tessera-seal/latex/TesseraSeal_Whitepaper.pdf
+            pdf: latex/Ostrakon_Whitepaper.pdf
+          - paper: ostrakon-id
+            dir: ostrakon-id/latex
+            pdf: ostrakon-id/latex/OstrakonID_Whitepaper.pdf
+          - paper: ostrakon-hash
+            dir: ostrakon-hash/latex
+            pdf: ostrakon-hash/latex/OstrakonHash_Whitepaper.pdf
+          - paper: ostrakon-seal
+            dir: ostrakon-seal/latex
+            pdf: ostrakon-seal/latex/OstrakonSeal_Whitepaper.pdf
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install TeX Live
@@ -179,7 +179,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          for crate in tessera-id/rust tessera-hash/rust tessera-seal/rust; do
+          for crate in ostrakon-id/rust ostrakon-hash/rust ostrakon-seal/rust; do
             (cd "$crate" && cargo package --no-verify)
           done
           cp target/package/*.crate dist/
@@ -188,7 +188,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          for pkg in tessera-id/typescript tessera-hash/typescript tessera-seal/typescript; do
+          for pkg in ostrakon-id/typescript ostrakon-hash/typescript ostrakon-seal/typescript; do
             (cd "$pkg" && npm ci && npm pack --pack-destination "$GITHUB_WORKSPACE/dist")
           done
 
@@ -200,7 +200,7 @@ jobs:
             echo "::warning::maven not available on runner; skipping jar artifacts"
             exit 0
           fi
-          for proj in tessera-id/java tessera-hash/java tessera-seal/java; do
+          for proj in ostrakon-id/java ostrakon-hash/java ostrakon-seal/java; do
             (cd "$proj" && mvn -q package -DskipTests)
             cp "$proj"/target/*.jar dist/
           done
@@ -210,7 +210,7 @@ jobs:
           set -euo pipefail
           mkdir -p dist
           python3 -m pip install --upgrade build
-          for proj in tessera-id/python tessera-hash/python tessera-seal/python; do
+          for proj in ostrakon-id/python ostrakon-hash/python ostrakon-seal/python; do
             python3 -m build --outdir dist "$proj"
           done
 
@@ -266,7 +266,7 @@ jobs:
           gh release create "$TAG" \
             --draft \
             --target "$GITHUB_SHA" \
-            --title "tessera $TAG" \
+            --title "ostrakon $TAG" \
             --notes-file release-notes-body.md \
             release-assets/*
 
@@ -282,14 +282,14 @@ jobs:
       # - name: Publish Rust crates (GATED on docs/decisions/2026-06-10-name-clearance.md)
       #   run: |
       #     set -euo pipefail
-      #     for crate in tessera-id/rust tessera-hash/rust tessera-seal/rust; do
+      #     for crate in ostrakon-id/rust ostrakon-hash/rust ostrakon-seal/rust; do
       #       (cd "$crate" && cargo publish)
       #     done
       #
       # - name: Publish npm packages (GATED on docs/decisions/2026-06-10-name-clearance.md)
       #   run: |
       #     set -euo pipefail
-      #     for pkg in tessera-id/typescript tessera-hash/typescript tessera-seal/typescript; do
+      #     for pkg in ostrakon-id/typescript ostrakon-hash/typescript ostrakon-seal/typescript; do
       #       (cd "$pkg" && npm publish --access public --provenance)
       #     done
       #

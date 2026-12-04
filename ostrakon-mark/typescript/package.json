@@ -1,0 +1,34 @@
+{
+  "name": "ostrakon-mark",
+  "version": "0.1.0",
+  "description": "OstrakonMark: keyed compact forensic mark (variant 0x05) - TypeScript reference implementation",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/barum/ostrakon.git",
+    "directory": "ostrakon-mark/typescript"
+  },
+  "private": false,
+  "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "main": "./dist/ostrakon_mark.js",
+  "types": "./dist/ostrakon_mark.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/ostrakon_mark.d.ts",
+      "default": "./dist/ostrakon_mark.js"
+    }
+  },
+  "files": ["dist", "ostrakon_mark.ts", "keccak.ts", "ff1.ts"],
+  "scripts": {
+    "build": "tsc",
+    "test": "tsc && node dist/test_ostrakon_mark.js",
+    "prepare": "npm run build"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2"
+  }
+}

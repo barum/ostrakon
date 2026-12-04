@@ -1,0 +1,9 @@
+OstrakonID CPython extension benchmarks (single thread)
+------------------------------------------------------
+
+  Standard generation                      999,564 ops/sec   (  1000 ns/op)
+  HLC generation (no observe)              998,045 ops/sec   (  1002 ns/op)
+  encode Base64URL                      19,010,752 ops/sec   (    53 ns/op)
+  encode Crockford Base32               20,067,913 ops/sec   (    50 ns/op)
+  decode Base64URL                      20,133,248 ops/sec   (    50 ns/op)
+  decode Crockford Base32               21,506,272 ops/sec   (    46 ns/op)

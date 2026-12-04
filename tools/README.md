@@ -1,15 +1,15 @@
 # tools/
 
-Cross-project tooling that exercises more than one `tessera` project from a single binary per language. The most important inhabitant is the conformance runner family.
+Cross-project tooling that exercises more than one `ostrakon` project from a single binary per language. The most important inhabitant is the conformance runner family.
 
 ## What belongs here vs. `common/`
 
-- **`common/<lang>/`** — *library code* compiled into shipped projects (e.g., Keccak primitives linked into tessera-hash). Subject to spec-level review.
+- **`common/<lang>/`** — *library code* compiled into shipped projects (e.g., Keccak primitives linked into ostrakon-hash). Subject to spec-level review.
 - **`tools/<lang>/`** — *test/harness code* that consumes multiple projects but is **not** part of any project's normative surface. Spec changes don't require updating tools/; tool changes don't require updating any spec.
 
 ## Current contents
 
-- `tools/conformance/<lang>/` — one conformance runner per language. Reads vectors from `tessera-id/conformance/vectors/` and `tessera-hash/conformance/vectors/`, links against both libraries, and reports PASS/FAIL per record.
+- `tools/conformance/<lang>/` — one conformance runner per language. Reads vectors from `ostrakon-id/conformance/vectors/` and `ostrakon-hash/conformance/vectors/`, links against both libraries, and reports PASS/FAIL per record.
 
 ## Why one runner per language instead of two
 
@@ -21,8 +21,8 @@ Each language's runner has its own build file under `tools/conformance/<lang>/`:
 
 ```
 cd tools/conformance/c && make
-./conformance_runner ../../../tessera-id/conformance/vectors/decode.json
-./conformance_runner ../../../tessera-hash/conformance/vectors/tessera_hash_decode.json
+./conformance_runner ../../../ostrakon-id/conformance/vectors/decode.json
+./conformance_runner ../../../ostrakon-hash/conformance/vectors/tessera_hash_decode.json
 ```
 
 The CI workflow at `.github/workflows/conformance.yml` runs every language's runner against every vector file from both projects.

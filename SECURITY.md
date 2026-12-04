@@ -1,8 +1,8 @@
 # Security Policy
 
-Tessera is a specification-first, polyglot suite of post-quantum-era reference formats:
-**TesseraID** (41-byte identifier), **TesseraHash** (73-byte SHAKE-256 content hash), and
-**TesseraSeal** (ML-KEM-1024 + AEAD encryption envelope). Because these are *reference
+Ostrakon is a specification-first, polyglot suite of post-quantum-era reference formats:
+**OstrakonID** (41-byte identifier), **OstrakonHash** (73-byte SHAKE-256 content hash), and
+**OstrakonSeal** (ML-KEM-1024 + AEAD encryption envelope). Because these are *reference
 implementations of a wire specification*, the vulnerability surface is broader than ordinary
 application code — see [What counts as a vulnerability](#what-counts-as-a-vulnerability-here).
 
@@ -11,15 +11,15 @@ application code — see [What counts as a vulnerability](#what-counts-as-a-vuln
 **Canonical channel: GitHub private vulnerability reporting.**
 Report privately via the repository's Security tab:
 
-<https://github.com/barum/tessera/security/advisories>
+<https://github.com/barum/ostrakon/security/advisories>
 
 Click "Report a vulnerability" and fill in the advisory form. This keeps the report private
 between you and the maintainer until a fix and coordinated disclosure are ready.
 
 **Fallback channel (if you cannot use GitHub):** email the maintainer directly at
-<bsamani@samani.com> with the subject line prefix `[TESSERA SECURITY]`. Please include:
+<bsamani@samani.com> with the subject line prefix `[OSTRAKON SECURITY]`. Please include:
 
-- the affected project(s) (`tessera-id/`, `tessera-hash/`, `tessera-seal/`, `common/`, `tools/`),
+- the affected project(s) (`ostrakon-id/`, `ostrakon-hash/`, `ostrakon-seal/`, `common/`, `tools/`),
 - the affected language port(s) and version/commit,
 - a minimal reproduction (a hex-encoded wire artifact or KAT-style input/output pair is ideal),
 - your assessment of impact (confidentiality / integrity / oracle / interoperability).
@@ -31,13 +31,13 @@ believe is a security vulnerability.
 
 | Surface | Status | Security support |
 |---------|--------|------------------|
-| TesseraSeal suites `0x01`/`0x02` in **Python, C, Go, Rust** | Reference surface | **Full** — fixes prioritized, advisories issued |
-| TesseraSeal hybrid suite `0x06` in **Python, C, Go, Rust** | Reference surface (4-way harness KAT) | **Full** — wire frozen; Java still rejects `0x06` (TSEAL-00033 backlog) |
-| TesseraSeal hybrid suite `0x06` in **C++, TypeScript, CPython ext** | Library-level (in-suite KAT; no harness runner) | Best-effort — byte-identical decode of frozen `hybrid_*.json` vectors |
-| TesseraID (`0x01`/`0x02`) and TesseraHash (`0x03`) in Python, C, Go, Rust | Reference surface | **Full** |
-| TesseraID / TesseraHash in **C++, TypeScript, Java, CPython ext** | Ports | **Best-effort** |
-| TesseraSeal in **Java** | Partial — suites `0x01`/`0x02` only; hybrid `0x06` rejects `UNKNOWN_SUITE` | Best-effort until TSEAL-00033 lands |
-| TesseraSeal in **C++, TypeScript, CPython ext** (suites `0x01`/`0x02`) | Library-level (no tessera-seal conformance runner) | Best-effort — in-suite tests; harness runs id + hash only |
+| OstrakonSeal suites `0x01`/`0x02` in **Python, C, Go, Rust** | Reference surface | **Full** — fixes prioritized, advisories issued |
+| OstrakonSeal hybrid suite `0x06` in **Python, C, Go, Rust** | Reference surface (4-way harness KAT) | **Full** — wire frozen; Java still rejects `0x06` (TSEAL-00033 backlog) |
+| OstrakonSeal hybrid suite `0x06` in **C++, TypeScript, CPython ext** | Library-level (in-suite KAT; no harness runner) | Best-effort — byte-identical decode of frozen `hybrid_*.json` vectors |
+| OstrakonID (`0x01`/`0x02`) and OstrakonHash (`0x03`) in Python, C, Go, Rust | Reference surface | **Full** |
+| OstrakonID / OstrakonHash in **C++, TypeScript, Java, CPython ext** | Ports | **Best-effort** |
+| OstrakonSeal in **Java** | Partial — suites `0x01`/`0x02` only; hybrid `0x06` rejects `UNKNOWN_SUITE` | Best-effort until TSEAL-00033 lands |
+| OstrakonSeal in **C++, TypeScript, CPython ext** (suites `0x01`/`0x02`) | Library-level (no ostrakon-seal conformance runner) | Best-effort — in-suite tests; harness runs id + hash only |
 | `tools/` conformance harness, build scripts, CI | Non-normative | Best-effort |
 
 Only the latest release on `main` is supported. There are no maintained back-branches; fixes
@@ -54,7 +54,7 @@ security-report-worthy, not just classic memory-safety or crypto breaks:
 
 - **Wire-format ambiguity** — any input that two conforming implementations decode differently,
   or any encoder output another language's decoder rejects (or worse, mis-accepts).
-- **Oracle splits** — any path in TesseraSeal where distinct authentication-class failures
+- **Oracle splits** — any path in OstrakonSeal where distinct authentication-class failures
   (bad AEAD tag, bad commitment tag, bad KEM ciphertext, AD mismatch) become distinguishable to
   an attacker via error class, error message, or timing. The spec mandates a single
   `DecryptionError` class and a constant-time decrypt path.
@@ -64,7 +64,7 @@ security-report-worthy, not just classic memory-safety or crypto breaks:
 - **KAT / conformance divergence** — any case where a language port produces or accepts bytes
   that diverge from the committed conformance vectors or the Python reference.
 - **Malleability** — accepting non-canonical encodings (e.g. Crockford high-bit overflow,
-  reserved or foreign variant bytes `0x00`/`0x05` (TesseraMark)/`0x06`–`0xFE`/`0xFF`, unknown suite bytes).
+  reserved or foreign variant bytes `0x00`/`0x05` (OstrakonMark)/`0x06`–`0xFE`/`0xFF`, unknown suite bytes).
 - **Commitment bypass** — any way to strip, forge, or bypass the 32-byte UtC commitment tag.
 - **HLC monotonicity break** — accepting peer HLC values beyond the 60 s drift bound, or
   clamping instead of erroring.
@@ -75,7 +75,7 @@ security-report-worthy, not just classic memory-safety or crypto breaks:
 
 Out of scope: vulnerabilities requiring physical access or power/EM/DVFS/prefetcher side
 channels (explicitly disclaimed in
-[tessera-seal/docs/side-channel-disclaimer.md](tessera-seal/docs/side-channel-disclaimer.md)),
+[ostrakon-seal/docs/side-channel-disclaimer.md](ostrakon-seal/docs/side-channel-disclaimer.md)),
 issues in third-party forks, and findings in example/bench code with no production path.
 
 ## Disclosure SLA

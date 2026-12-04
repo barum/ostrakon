@@ -1,0 +1,172 @@
+% ============================================================================
+%  OstrakonID — A Time-Sortable Identifier with a 256-bit Random Tail
+%  Whitepaper, version 1.1 (2026-05-21)
+%
+%  Author: Bahram Samani
+%
+%  Build:  make
+%          (or: pdflatex main && bibtex main && pdflatex main && pdflatex main)
+% ============================================================================
+\documentclass[11pt,letterpaper]{article}
+
+% ---- Geometry / typography ----
+\usepackage[margin=1in,top=1in,bottom=1.1in]{geometry}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}            % crisp Latin Modern fonts
+\usepackage{microtype}          % subtle letter-spacing improvements
+\usepackage{parskip}            % no paragraph indent, vertical space between paras
+\usepackage{setspace}
+\setstretch{1.05}
+
+% ---- Math, code, color, tables, figures, citations ----
+\usepackage{amsmath,amssymb}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{longtable}
+\usepackage{tabularx}
+\usepackage{tcolorbox}
+\tcbuselibrary{breakable,skins}
+\usepackage{tikz}
+\usetikzlibrary{positioning,shapes,arrows.meta,decorations.pathreplacing,calc}
+\usepackage[round,authoryear]{natbib}
+\bibliographystyle{abbrvnat}
+
+% ---- Hyperlinks ----
+\usepackage[colorlinks=true,linkcolor=blue!50!black,citecolor=blue!50!black,urlcolor=blue!50!black,bookmarksopen=true]{hyperref}
+\usepackage[nameinlink]{cleveref}
+
+% ---- Headers / footers ----
+\usepackage{fancyhdr}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\textsl{OstrakonID Whitepaper}}
+\fancyhead[R]{\small\textsl{\leftmark}}
+\fancyfoot[C]{\small \thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+% ---- Listings (code) ----
+\definecolor{codebg}{rgb}{0.97,0.97,0.97}
+\definecolor{codecomment}{rgb}{0.30,0.50,0.30}
+\definecolor{codekw}{rgb}{0.10,0.30,0.70}
+\definecolor{codestr}{rgb}{0.65,0.20,0.20}
+\definecolor{codenum}{rgb}{0.50,0.50,0.50}
+\lstdefinestyle{ostrakonidcode}{
+  backgroundcolor=\color{codebg},
+  basicstyle=\ttfamily\footnotesize,
+  keywordstyle=\color{codekw}\bfseries,
+  commentstyle=\color{codecomment}\itshape,
+  stringstyle=\color{codestr},
+  numberstyle=\tiny\color{codenum},
+  numbers=left,
+  numbersep=8pt,
+  xleftmargin=15pt,
+  framesep=4pt,
+  frame=single,
+  framerule=0.4pt,
+  rulecolor=\color{black!30},
+  showspaces=false,
+  showstringspaces=false,
+  breaklines=true,
+  breakatwhitespace=true,
+  tabsize=2,
+  captionpos=b,
+}
+\lstset{style=ostrakonidcode}
+\lstdefinelanguage{Pseudocode}{
+  morekeywords={if,else,then,return,for,while,procedure,function,end,true,false,when,or,and,not,case,default,is,error},
+  morecomment=[l]{//},
+  morecomment=[l]{\#},
+  sensitive=true,
+}
+
+% ---- Callouts (info / warning) ----
+\newtcolorbox{calloutinfo}[1][]{
+  enhanced, breakable, colback=blue!4, colframe=blue!50!black, fonttitle=\bfseries,
+  left=8pt, right=8pt, top=4pt, bottom=4pt, title=#1
+}
+\newtcolorbox{calloutwarning}[1][]{
+  enhanced, breakable, colback=orange!6, colframe=orange!70!black, fonttitle=\bfseries,
+  left=8pt, right=8pt, top=4pt, bottom=4pt, title=#1
+}
+
+% ---- Section formatting ----
+\usepackage{titlesec}
+\titleformat{\section}{\Large\bfseries}{\thesection}{1em}{}
+\titleformat{\subsection}{\large\bfseries}{\thesubsection}{1em}{}
+\titleformat{\subsubsection}{\normalsize\bfseries}{\thesubsubsection}{1em}{}
+\titlespacing{\section}{0pt}{18pt}{8pt}
+\titlespacing{\subsection}{0pt}{14pt}{6pt}
+
+% ---- Custom commands ----
+\newcommand{\ostrakonid}{\textsf{OstrakonID}}
+\newcommand{\ostrakonhash}{\textsf{OstrakonHash}}
+\newcommand{\ostrakonseal}{\textsf{OstrakonSeal}}
+\newcommand{\ostrakon}{\textsf{ostrakon}}
+\newcommand{\code}[1]{\texttt{#1}}
+
+% ============================================================================
+%  Document
+% ============================================================================
+\usepackage{graphicx}
+\begin{document}
+
+% ---- Title page ----
+\input{_buildinfo.tex}  % generated at build time: \buildDate, \buildTime
+\begin{titlepage}
+  \centering
+  \vspace*{2.0cm}
+  \includegraphics[width=2.6cm]{../../assets/logo/png/ostrakon-id-512.png}\par
+  \vspace{0.55cm}
+  {\Huge\bfseries OstrakonID\par}
+  \vspace{0.6cm}
+  {\Large A Time-Sortable Identifier with a\\256-bit Random Tail\par}
+  \vspace{0.3cm}
+  {\large\itshape Project 1 of 3 in the \ostrakon{} monorepo\par}
+  \vspace{1.6cm}
+  {\large\bfseries Bahram Samani\par}
+  \vspace{0.4em}
+  {\small\itshape \ostrakon{} monorepo maintainer\par}
+  \vspace{1.6cm}
+  {\large\itshape Whitepaper, Version 1.1\par}
+  \vspace{0.3em}
+  {\small Released 2026-05-21\par}
+  \vspace{1.6cm}
+  \begin{tcolorbox}[colback=gray!5,colframe=black!30,width=0.78\textwidth]
+    \centering\small
+    \textbf{Build date:} \buildDate \quad\textbf{Build time:} \buildTime\\[0.4em]
+    \textbf{Source:} \texttt{ostrakon-id/latex/main.tex}\\[0.4em]
+    \textbf{Spec version:} v1.1 \quad\textbf{Wire variants:} \texttt{0x01} (Standard), \texttt{0x02} (HLC)
+  \end{tcolorbox}
+  \vfill
+  {\small This document is the canonical reference for OstrakonID v1. OstrakonID is the identifier project in the \ostrakon{} monorepo, which also contains \ostrakonhash{} (variant \code{0x03}, 73-byte SHAKE-256 content hash) and \ostrakonseal{} (variant \code{0x04}, ML-KEM-1024 encryption envelope). When OstrakonID identifies a record whose content needs integrity, use \ostrakonhash{}; when that content also needs confidentiality, use \ostrakonseal{} with the OstrakonID as AEAD associated data --- the canonical ``\ostrakonid{}-as-AD'' pattern. See Appendix~\ref{sec:appendix-monorepo}.\par}
+  \vspace{0.5cm}
+\end{titlepage}
+
+\setcounter{tocdepth}{2}
+\tableofcontents
+\newpage
+
+% ---- Sections (one file per part) ----
+\input{sec01_tldr_summary.tex}
+\input{sec01b_why.tex}
+\input{sec02_part1_why.tex}
+\input{sec03_part2_spec.tex}
+\input{sec04_part3_rationale.tex}
+\input{sec05_part4_when.tex}
+\input{sec06_part5_implement.tex}
+\input{sec07_part6_security.tex}
+\input{sec08_part7_distributed.tex}
+\input{sec09_part8_compare.tex}
+\input{sec10_part9_implementations.tex}
+\input{sec11_part10_migration.tex}
+\input{sec12_part11_ai.tex}
+\input{sec13_part12_future.tex}
+\input{sec14_appendices.tex}
+
+% ---- References ----
+\bibliography{references}
+
+\end{document}

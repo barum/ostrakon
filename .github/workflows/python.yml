@@ -20,40 +20,40 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
           cache: pip
-          cache-dependency-path: tessera-seal/python/requirements.txt
-      # tools/conformance/python/python_runner.py imports tessera_seal, which
+          cache-dependency-path: ostrakon-seal/python/requirements.txt
+      # tools/conformance/python/python_runner.py imports ostrakon_seal, which
       # needs kyber-py + cryptography (TP-010, yml half). Test-only deps
       # (pytest, pytest-cov, hypothesis) come from requirements-dev.txt
       # (TP-095/TP-102) — they never touch the runtime requirement files.
-      - name: Install TesseraSeal Python deps + test-only deps
+      - name: Install OstrakonSeal Python deps + test-only deps
         run: |
           python3 -m pip install --upgrade pip setuptools
-          pip install -r tessera-seal/python/requirements.txt
-          pip install -r tessera-id/python/requirements-dev.txt \
-                      -r tessera-hash/python/requirements-dev.txt \
-                      -r tessera-seal/python/requirements-dev.txt
+          pip install -r ostrakon-seal/python/requirements.txt
+          pip install -r ostrakon-id/python/requirements-dev.txt \
+                      -r ostrakon-hash/python/requirements-dev.txt \
+                      -r ostrakon-seal/python/requirements-dev.txt
       # Unit + property tests with coverage (TP-095, TP-102). Coverage is
       # informational — printed, not gated. Property tests run the
       # derandomized "ci" Hypothesis profile (fixed example sequence, no
       # flakes); run exploratory locally with HYPOTHESIS_PROFILE=dev.
-      - name: TesseraID Python tests (unit + property, coverage)
+      - name: OstrakonID Python tests (unit + property, coverage)
         run: |
-          cd tessera-id/python
-          python3 -m pytest test_tessera_id.py test_properties.py -v \
-            --cov=tessera_id --cov=tessera_id_fast --cov-report=term-missing
-      - name: TesseraHash Python tests (unit + property, coverage)
+          cd ostrakon-id/python
+          python3 -m pytest test_ostrakon_id.py test_properties.py -v \
+            --cov=ostrakon_id --cov=ostrakon_id_fast --cov-report=term-missing
+      - name: OstrakonHash Python tests (unit + property, coverage)
         run: |
-          cd tessera-hash/python
-          python3 -m pytest test_tessera_hash.py test_properties.py -v \
-            --cov=tessera_hash --cov-report=term-missing
-      - name: TesseraSeal Python tests (unit + property, coverage)
+          cd ostrakon-hash/python
+          python3 -m pytest test_ostrakon_hash.py test_properties.py -v \
+            --cov=ostrakon_hash --cov-report=term-missing
+      - name: OstrakonSeal Python tests (unit + property, coverage)
         run: |
-          cd tessera-seal/python
-          python3 -m pytest test_tessera_seal.py test_properties.py -v \
-            --cov=tessera_seal --cov-report=term-missing
+          cd ostrakon-seal/python
+          python3 -m pytest test_ostrakon_seal.py test_properties.py -v \
+            --cov=ostrakon_seal --cov-report=term-missing
       - name: Run Python conformance runner against all vectors
         run: |
-          for f in tessera-id/conformance/vectors/*.json tessera-hash/conformance/vectors/*.json; do
+          for f in ostrakon-id/conformance/vectors/*.json ostrakon-hash/conformance/vectors/*.json; do
             python3 tools/conformance/python/python_runner.py "$f"
           done
       # GNU `timeout` does not exist on macOS runners (exit 127). The harness
@@ -63,8 +63,8 @@ jobs:
       # Honest naming (TP-101): this harness is a seeded random-input replay
       # loop, not coverage-guided fuzzing (the Go native fuzz tier is). In CI
       # it seeds from time and logs the seed; reproduce any failure with
-      # TESSERA_FUZZ_SEED=<logged seed>.
-      - name: TesseraID randomized regression replay (200k iterations)
+      # OSTRAKON_FUZZ_SEED=<logged seed>.
+      - name: OstrakonID randomized regression replay (200k iterations)
         run: |
-          cd tessera-id/python
+          cd ostrakon-id/python
           python3 fuzz/fuzz_decode.py 200000

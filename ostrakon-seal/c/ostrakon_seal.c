@@ -1,0 +1,1404 @@
+/*
+ * ostrakon_seal.c — Reference C implementation of OstrakonSeal v1.
+ *
+ * Tracks ../python/ostrakon_seal.py byte-for-byte: same wire format, same KDF
+ * schedule, same UtC commit construction, same deterministic AEAD nonce
+ * derivation, same single DecryptionError class for all auth-class
+ * failures, same constant-time decrypt path. The Python reference is
+ * authoritative when sources disagree.
+ *
+ * Dependencies:
+ *   - OpenSSL 3.5+   ML-KEM-1024, AES-256-GCM, ChaCha20-Poly1305
+ *   - common/c/hkdf_sha3.{h,c}   HMAC-SHA3-256, HKDF-SHA3-256
+ *   - common/c/random.{h,c}      OS CSPRNG wrapper (used indirectly via
+ *                                 OpenSSL's RAND_bytes here; included so
+ *                                 future ports can swap)
+ *   - common/c/ostrakon_header.h     Variant-byte allocation table (umbrella)
+ *
+ * The "Kyber" token does not appear anywhere in the public surface; we
+ * call into OpenSSL via the EVP_PKEY ML-KEM-1024 binding which uses the
+ * post-FIPS-203 name uniformly.
+ */
+#if !defined(_POSIX_C_SOURCE)
+#  define _POSIX_C_SOURCE 200809L
+#endif
+
+#include "ostrakon_seal.h"
+#include "hkdf_sha3.h"
+#include "ostrakon_header.h"
+
+#include <openssl/core_names.h>
+#include <openssl/evp.h>
+#include <openssl/params.h>
+#include <openssl/rand.h>
+
+#include <limits.h>
+#include <string.h>
+#include <time.h>
+
+/* TSEAL-00051: the plaintext cap is exactly 2^32 on every target, including
+ * ILP32 where size_t is 32 bits (the old size_t expression wrapped to 0). */
+_Static_assert(OSTRAKON_SEAL_MAX_PLAINTEXT == 4294967296ULL,
+               "OSTRAKON_SEAL_MAX_PLAINTEXT must be 2^32 on every target");
+
+/* Largest single EVP_{Encrypt,Decrypt}Update input. OpenSSL takes an int
+ * length; the AEAD helpers below feed longer inputs in chunks of at most
+ * this size, so no size_t length is ever narrowed to int (TSEAL-00051).
+ * 1 GiB keeps every chunk well below INT_MAX. */
+#define AEAD_UPDATE_CHUNK ((size_t)1 << 30)
+_Static_assert(AEAD_UPDATE_CHUNK <= (size_t)INT_MAX,
+               "AEAD_UPDATE_CHUNK must fit in an int");
+
+/* True iff `n` exceeds the 2^32 plaintext cap. Where size_t is 32 bits no
+ * value can, and the comparison is compiled out (avoids -Wtype-limits). */
+static int exceeds_max_plaintext(size_t n) {
+#if SIZE_MAX > 0xFFFFFFFFu
+    return (uint64_t)n > OSTRAKON_SEAL_MAX_PLAINTEXT;
+#else
+    (void)n;
+    return 0;
+#endif
+}
+
+/* Fixed (non-AD, non-plaintext) envelope overhead for a KEM ciphertext of
+ * `kem_ct_bytes`. */
+static size_t envelope_overhead(size_t kem_ct_bytes) {
+    return (size_t)OSTRAKON_SEAL_HEADER_BYTES
+         + kem_ct_bytes
+         + (size_t)OSTRAKON_SEAL_AEAD_NONCE_BYTES
+         + (size_t)OSTRAKON_SEAL_AEAD_TAG_BYTES
+         + (size_t)OSTRAKON_SEAL_COMMIT_BYTES;
+}
+
+/* Overflow-checked envelope size. Returns 0 (never a valid size: the fixed
+ * overhead alone is > 0) when pt_len or ad_len exceed their caps or the
+ * total does not fit in size_t. Every encrypt length check goes through
+ * here, so a rejected length is rejected before any KEM/AEAD work and
+ * before `out` is touched. */
+static size_t checked_output_size(size_t pt_len, size_t ad_len, size_t kem_ct_bytes) {
+    if (exceeds_max_plaintext(pt_len)) return 0;
+    if ((uint64_t)ad_len > (uint64_t)OSTRAKON_SEAL_MAX_AD_LEN) return 0;
+    size_t fixed = envelope_overhead(kem_ct_bytes) + ad_len;   /* <= ~70 KiB */
+    if (pt_len > SIZE_MAX - fixed) return 0;                   /* ILP32 wrap */
+    return fixed + pt_len;
+}
+
+/* ---------------------------------------------------------------------------
+ * Clock
+ * ------------------------------------------------------------------------- */
+
+static uint64_t s_now_ms_override = UINT64_MAX;
+
+void ostrakon_seal_set_now_ms_for_testing(uint64_t value) {
+    s_now_ms_override = value;
+}
+
+static uint64_t now_ms(void) {
+    if (s_now_ms_override != UINT64_MAX) return s_now_ms_override;
+    struct timespec ts;
+    if (clock_gettime(CLOCK_REALTIME, &ts) != 0) return 0;
+    return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)(ts.tv_nsec / 1000000);
+}
+
+/* ---------------------------------------------------------------------------
+ * KDF domain separators (must match python/ostrakon_seal.py byte-for-byte)
+ * ------------------------------------------------------------------------- */
+
+static const uint8_t SALT_LABEL[]     = "pqcrypt v1 header";       /* 17 B; frozen v1 wire tag — not a rebrandable name */
+static const uint8_t INFO_AEAD_KEY[]  = "pqcrypt v1 aead k";       /* 17 B; frozen v1 wire tag — not a rebrandable name */
+static const uint8_t INFO_AEAD_NONCE[]= "pqcrypt v1 aead n";       /* 17 B; frozen v1 wire tag — not a rebrandable name */
+static const uint8_t INFO_COMMIT_KEY[]= "pqcrypt v1 commit";       /* 17 B; frozen v1 wire tag — not a rebrandable name */
+static const uint8_t INFO_TIMING_PAD[]= "pqcrypt v1 timing pad";   /* 21 B; frozen v1 wire tag — not a rebrandable name */
+
+/* String lengths excluding the NUL terminator. */
+#define LBL_LEN(buf) (sizeof(buf) - 1)
+
+/* ---------------------------------------------------------------------------
+ * SHAKE-256 via OpenSSL EVP (single-shot)
+ * ------------------------------------------------------------------------- */
+
+static int shake256(const uint8_t *in, size_t in_len,
+                    uint8_t *out, size_t out_len) {
+    EVP_MD_CTX *ctx = EVP_MD_CTX_new();
+    if (!ctx) return -1;
+    int ok = 0;
+    EVP_MD *md = EVP_MD_fetch(NULL, "SHAKE-256", NULL);
+    if (!md) goto done;
+    if (EVP_DigestInit_ex2(ctx, md, NULL) != 1) goto done;
+    if (EVP_DigestUpdate(ctx, in, in_len) != 1) goto done;
+    if (EVP_DigestFinalXOF(ctx, out, out_len) != 1) goto done;
+    ok = 1;
+done:
+    if (md) EVP_MD_free(md);
+    EVP_MD_CTX_free(ctx);
+    return ok ? 0 : -1;
+}
+
+/* ---------------------------------------------------------------------------
+ * Header pack/unpack
+ * ------------------------------------------------------------------------- */
+
+static void pack_header(uint8_t out[OSTRAKON_SEAL_HEADER_BYTES],
+                        uint64_t ts_ms, uint8_t variant, uint8_t suite,
+                        uint16_t counter, uint16_t kem_ct_len,
+                        uint32_t ad_len) {
+    /* TS(6) big-endian */
+    out[0] = (uint8_t)(ts_ms >> 40);
+    out[1] = (uint8_t)(ts_ms >> 32);
+    out[2] = (uint8_t)(ts_ms >> 24);
+    out[3] = (uint8_t)(ts_ms >> 16);
+    out[4] = (uint8_t)(ts_ms >> 8);
+    out[5] = (uint8_t)ts_ms;
+    out[6] = variant;
+    out[7] = suite;
+    out[8] = (uint8_t)(counter >> 8);
+    out[9] = (uint8_t)counter;
+    out[10] = (uint8_t)(kem_ct_len >> 8);
+    out[11] = (uint8_t)kem_ct_len;
+    out[12] = (uint8_t)(ad_len >> 24);
+    out[13] = (uint8_t)(ad_len >> 16);
+    out[14] = (uint8_t)(ad_len >> 8);
+    out[15] = (uint8_t)ad_len;
+}
+
+static void unpack_header(const uint8_t in[OSTRAKON_SEAL_HEADER_BYTES],
+                          ostrakon_seal_header_t *h) {
+    h->timestamp_ms = ((uint64_t)in[0] << 40)
+                    | ((uint64_t)in[1] << 32)
+                    | ((uint64_t)in[2] << 24)
+                    | ((uint64_t)in[3] << 16)
+                    | ((uint64_t)in[4] << 8)
+                    |  (uint64_t)in[5];
+    h->variant    = in[6];
+    h->suite      = in[7];
+    h->counter    = (uint16_t)(((uint16_t)in[8] << 8) | (uint16_t)in[9]);
+    h->kem_ct_len = (uint16_t)(((uint16_t)in[10] << 8) | (uint16_t)in[11]);
+    h->ad_len     = ((uint32_t)in[12] << 24)
+                  | ((uint32_t)in[13] << 16)
+                  | ((uint32_t)in[14] << 8)
+                  |  (uint32_t)in[15];
+}
+
+int ostrakon_seal_peek_header(const uint8_t *env, size_t env_len,
+                        ostrakon_seal_header_t *h) {
+    if (!env || !h || env_len < OSTRAKON_SEAL_HEADER_BYTES) {
+        return OSTRAKON_SEAL_E_INVALID_LEN;
+    }
+    unpack_header(env, h);
+    if (h->variant != OSTRAKON_SEAL_VARIANT) return OSTRAKON_SEAL_E_UNKNOWN_VARIANT;
+    if (h->suite != OSTRAKON_SEAL_SUITE_MLKEM1024_AESGCM &&
+        h->suite != OSTRAKON_SEAL_SUITE_MLKEM1024_CHACHA &&
+        h->suite != OSTRAKON_SEAL_SUITE_HYBRID_X25519_MLKEM1024_AESGCM) {
+        return OSTRAKON_SEAL_E_UNKNOWN_SUITE;
+    }
+    /* Pin KEM_CT_LEN to the suite-required KEM-ciphertext size: 1568 for the
+     * pure ML-KEM-1024 suites 0x01/0x02, 1600 for hybrid 0x06 (ml_kem_ct 1568
+     * || x25519_eph_pk 32). Accepting a shorter declared length let
+     * ostrakon_seal_decrypt slice a KEM_CT region smaller than the fixed
+     * decaps read -> heap out-of-bounds read (CWE-125, TSEAL-00049).
+     * validate()/peek_ad()/decrypt() all route through peek_header, so gating
+     * here closes every path. The exact-size check subsumes the old
+     * <= MAX_KEM_CT_LEN bound (1568/1600 <= 4096). */
+    uint16_t expected_ct = (h->suite == OSTRAKON_SEAL_SUITE_HYBRID_X25519_MLKEM1024_AESGCM)
+                         ? (uint16_t)OSTRAKON_SEAL_HYBRID_CT_BYTES
+                         : (uint16_t)OSTRAKON_SEAL_MLKEM1024_CT_BYTES;
+    if (h->kem_ct_len != expected_ct) return OSTRAKON_SEAL_E_INVALID_LEN;
+    if (h->ad_len > OSTRAKON_SEAL_MAX_AD_LEN) return OSTRAKON_SEAL_E_INVALID_LEN;
+    return OSTRAKON_SEAL_OK;
+}
+
+int ostrakon_seal_peek_ad(const uint8_t *env, size_t env_len,
+                    const uint8_t **ad, uint32_t *ad_len) {
+    /* TSEAL-00047: structural AD peek. The returned bytes are
+     * UNAUTHENTICATED until ostrakon_seal_decrypt() succeeds — every byte is
+     * attacker-controlled. Routing/lookup only. */
+    if (!ad || !ad_len) return OSTRAKON_SEAL_E_INTERNAL;
+    ostrakon_seal_header_t h;
+    int rc = ostrakon_seal_peek_header(env, env_len, &h);
+    if (rc != OSTRAKON_SEAL_OK) return rc;
+    size_t start = (size_t)OSTRAKON_SEAL_HEADER_BYTES + (size_t)h.kem_ct_len;
+    size_t end = start + (size_t)h.ad_len;
+    if (env_len < end) return OSTRAKON_SEAL_E_INVALID_LEN;  /* truncated */
+    *ad = env + start;
+    *ad_len = h.ad_len;
+    return OSTRAKON_SEAL_OK;
+}
+
+int ostrakon_seal_sender_ctx_init(ostrakon_seal_sender_ctx_t *ctx, uint8_t suite) {
+    if (!ctx) return OSTRAKON_SEAL_E_INTERNAL;
+    if (suite != OSTRAKON_SEAL_SUITE_MLKEM1024_AESGCM &&
+        suite != OSTRAKON_SEAL_SUITE_MLKEM1024_CHACHA) {
+        return OSTRAKON_SEAL_E_UNKNOWN_SUITE;
+    }
+    ctx->suite = suite;
+    ctx->last_ts_ms = 0;
+    ctx->counter = 0;
+    return OSTRAKON_SEAL_OK;
+}
+
+int ostrakon_seal_sender_ctx_next_counter(ostrakon_seal_sender_ctx_t *ctx,
+                                    uint64_t *ts_ms, uint16_t *counter) {
+    /* Caller-synchronized; see ostrakon_seal.h. Monotonic uint16 counter
+     * within a millisecond, hard OSTRAKON_SEAL_E_CTR_EXHAUSTED on the
+     * 65537th issue in one ms (state unchanged so a later-ms retry
+     * succeeds). CTR is informational — K_session is fresh per envelope —
+     * but monotonicity is the documented sender discipline. */
+    if (!ctx || !ts_ms || !counter) return OSTRAKON_SEAL_E_INTERNAL;
+    uint64_t now = now_ms();
+    if (now > ctx->last_ts_ms) {
+        ctx->last_ts_ms = now;
+        ctx->counter = 0;
+    } else {
+        if (ctx->counter == 0xFFFF) return OSTRAKON_SEAL_E_CTR_EXHAUSTED;
+        ctx->counter++;
+    }
+    *ts_ms = ctx->last_ts_ms;
+    *counter = ctx->counter;
+    return OSTRAKON_SEAL_OK;
+}
+
+int ostrakon_seal_validate(const uint8_t *env, size_t env_len) {
+    ostrakon_seal_header_t h;
+    if (ostrakon_seal_peek_header(env, env_len, &h) != OSTRAKON_SEAL_OK) return 0;
+    size_t needed = (size_t)OSTRAKON_SEAL_HEADER_BYTES
+                  + (size_t)h.kem_ct_len
+                  + (size_t)h.ad_len
+                  + (size_t)OSTRAKON_SEAL_AEAD_NONCE_BYTES
+                  + (size_t)OSTRAKON_SEAL_AEAD_TAG_BYTES
+                  + (size_t)OSTRAKON_SEAL_COMMIT_BYTES;
+    return env_len >= needed ? 1 : 0;
+}
+
+int ostrakon_seal_validate_min_timestamp(const uint8_t *env, size_t env_len,
+                                   uint64_t min_ms) {
+    ostrakon_seal_header_t h;
+    if (ostrakon_seal_peek_header(env, env_len, &h) != OSTRAKON_SEAL_OK) return 0;
+    return h.timestamp_ms >= min_ms ? 1 : 0;
+}
+
+/* ---------------------------------------------------------------------------
+ * Output size predicate
+ * ------------------------------------------------------------------------- */
+
+size_t ostrakon_seal_encrypt_output_size(size_t pt_len, size_t ad_len) {
+    return checked_output_size(pt_len, ad_len, (size_t)OSTRAKON_SEAL_MLKEM1024_CT_BYTES);
+}
+
+/* ---------------------------------------------------------------------------
+ * ML-KEM-1024 via OpenSSL EVP
+ *
+ * OpenSSL exposes ML-KEM via EVP_PKEY. The public/private keys are
+ * serialized via OSSL_PARAM_OCTET_STRING in canonical FIPS 203 byte
+ * encoding ("pub"/"priv" parameter names).
+ * ------------------------------------------------------------------------- */
+
+static int mlkem_keygen(uint8_t pk[OSTRAKON_SEAL_MLKEM1024_PK_BYTES],
+                        uint8_t sk[OSTRAKON_SEAL_MLKEM1024_SK_BYTES]) {
+    EVP_PKEY_CTX *ctx = NULL;
+    EVP_PKEY *pkey = NULL;
+    int rc = -1;
+    size_t pk_len = OSTRAKON_SEAL_MLKEM1024_PK_BYTES;
+    size_t sk_len = OSTRAKON_SEAL_MLKEM1024_SK_BYTES;
+
+    ctx = EVP_PKEY_CTX_new_from_name(NULL, "ML-KEM-1024", NULL);
+    if (!ctx) goto done;
+    if (EVP_PKEY_keygen_init(ctx) <= 0) goto done;
+    if (EVP_PKEY_generate(ctx, &pkey) <= 0) goto done;
+
+    if (EVP_PKEY_get_octet_string_param(pkey, OSSL_PKEY_PARAM_PUB_KEY,
+                                        pk, pk_len, &pk_len) != 1) goto done;
+    if (EVP_PKEY_get_octet_string_param(pkey, OSSL_PKEY_PARAM_PRIV_KEY,
+                                        sk, sk_len, &sk_len) != 1) goto done;
+    if (pk_len != OSTRAKON_SEAL_MLKEM1024_PK_BYTES) goto done;
+    if (sk_len != OSTRAKON_SEAL_MLKEM1024_SK_BYTES) goto done;
+    rc = 0;
+done:
+    EVP_PKEY_free(pkey);
+    EVP_PKEY_CTX_free(ctx);
+    return rc;
+}
+
+static EVP_PKEY *mlkem_load_pub(const uint8_t pk[OSTRAKON_SEAL_MLKEM1024_PK_BYTES]) {
+    EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_from_name(NULL, "ML-KEM-1024", NULL);
+    EVP_PKEY *pkey = NULL;
+    if (!ctx) return NULL;
+    if (EVP_PKEY_fromdata_init(ctx) <= 0) goto done;
+    OSSL_PARAM params[] = {
+        OSSL_PARAM_octet_string(OSSL_PKEY_PARAM_PUB_KEY,
+                                (void *)pk, OSTRAKON_SEAL_MLKEM1024_PK_BYTES),
+        OSSL_PARAM_END
+    };
+    if (EVP_PKEY_fromdata(ctx, &pkey, EVP_PKEY_PUBLIC_KEY, params) <= 0) {
+        EVP_PKEY_free(pkey);
+        pkey = NULL;
+    }
+done:
+    EVP_PKEY_CTX_free(ctx);
+    return pkey;
+}
+
+static EVP_PKEY *mlkem_load_priv(const uint8_t sk[OSTRAKON_SEAL_MLKEM1024_SK_BYTES]) {
+    EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_from_name(NULL, "ML-KEM-1024", NULL);
+    EVP_PKEY *pkey = NULL;
+    if (!ctx) return NULL;
+    if (EVP_PKEY_fromdata_init(ctx) <= 0) goto done;
+    OSSL_PARAM params[] = {
+        OSSL_PARAM_octet_string(OSSL_PKEY_PARAM_PRIV_KEY,
+                                (void *)sk, OSTRAKON_SEAL_MLKEM1024_SK_BYTES),
+        OSSL_PARAM_END
+    };
+    if (EVP_PKEY_fromdata(ctx, &pkey, EVP_PKEY_KEYPAIR, params) <= 0) {
+        EVP_PKEY_free(pkey);
+        pkey = NULL;
+    }
+done:
+    EVP_PKEY_CTX_free(ctx);
+    return pkey;
+}
+
+static int mlkem_encaps(EVP_PKEY *pub,
+                        uint8_t ct[OSTRAKON_SEAL_MLKEM1024_CT_BYTES],
+                        uint8_t ss[OSTRAKON_SEAL_MLKEM1024_SS_BYTES]) {
+    EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new(pub, NULL);
+    int rc = -1;
+    size_t ct_len = OSTRAKON_SEAL_MLKEM1024_CT_BYTES;
+    size_t ss_len = OSTRAKON_SEAL_MLKEM1024_SS_BYTES;
+    if (!ctx) return -1;
+    if (EVP_PKEY_encapsulate_init(ctx, NULL) <= 0) goto done;
+    if (EVP_PKEY_encapsulate(ctx, ct, &ct_len, ss, &ss_len) <= 0) goto done;
+    if (ct_len != OSTRAKON_SEAL_MLKEM1024_CT_BYTES) goto done;
+    if (ss_len != OSTRAKON_SEAL_MLKEM1024_SS_BYTES) goto done;
+    rc = 0;
+done:
+    EVP_PKEY_CTX_free(ctx);
+    return rc;
+}
+
+static int mlkem_decaps(EVP_PKEY *priv,
+                        const uint8_t ct[OSTRAKON_SEAL_MLKEM1024_CT_BYTES],
+                        uint8_t ss[OSTRAKON_SEAL_MLKEM1024_SS_BYTES]) {
+    EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new(priv, NULL);
+    int rc = -1;
+    size_t ss_len = OSTRAKON_SEAL_MLKEM1024_SS_BYTES;
+    if (!ctx) return -1;
+    if (EVP_PKEY_decapsulate_init(ctx, NULL) <= 0) goto done;
+    /* ML-KEM Decaps via FO transform: malformed ct yields pseudorandom ss
+     * but does NOT error here. The AEAD verify catches the failure. */
+    if (EVP_PKEY_decapsulate(ctx, ss, &ss_len,
+                             ct, OSTRAKON_SEAL_MLKEM1024_CT_BYTES) <= 0) goto done;
+    if (ss_len != OSTRAKON_SEAL_MLKEM1024_SS_BYTES) goto done;
+    rc = 0;
+done:
+    EVP_PKEY_CTX_free(ctx);
+    return rc;
+}
+
+/* ---------------------------------------------------------------------------
+ * X25519 via OpenSSL EVP (suite 0x06 hybrid half, TSEAL-00030)
+ *
+ * Same pinned source as ML-KEM (OpenSSL 3.5+ EVP). The token "Curve25519" /
+ * "ECDH" never appears in the public surface — only the wire name X25519
+ * (RFC 7748). Raw-key APIs (no DER) keep the 32-byte scalar/point encoding
+ * byte-identical to the Python/Go/Rust ports.
+ * ------------------------------------------------------------------------- */
+
+/* Derive the X25519 public point for a given 32-byte scalar. */
+static int x25519_scalar_to_pub(const uint8_t scalar[OSTRAKON_SEAL_X25519_SK_BYTES],
+                                uint8_t pub_out[OSTRAKON_SEAL_X25519_PK_BYTES]) {
+    EVP_PKEY *pkey = EVP_PKEY_new_raw_private_key(EVP_PKEY_X25519, NULL,
+                                                  scalar, OSTRAKON_SEAL_X25519_SK_BYTES);
+    if (!pkey) return -1;
+    size_t pub_len = OSTRAKON_SEAL_X25519_PK_BYTES;
+    int rc = EVP_PKEY_get_raw_public_key(pkey, pub_out, &pub_len);
+    EVP_PKEY_free(pkey);
+    return (rc == 1 && pub_len == OSTRAKON_SEAL_X25519_PK_BYTES) ? 0 : -1;
+}
+
+/* X25519 Diffie-Hellman: ss = scalar * peer_point (32 bytes, RFC 7748). */
+static int x25519_dh(const uint8_t scalar[OSTRAKON_SEAL_X25519_SK_BYTES],
+                     const uint8_t peer_pub[OSTRAKON_SEAL_X25519_PK_BYTES],
+                     uint8_t ss_out[OSTRAKON_SEAL_X25519_SS_BYTES]) {
+    EVP_PKEY *priv = NULL, *peer = NULL;
+    EVP_PKEY_CTX *ctx = NULL;
+    int rc = -1;
+    size_t ss_len = OSTRAKON_SEAL_X25519_SS_BYTES;
+
+    priv = EVP_PKEY_new_raw_private_key(EVP_PKEY_X25519, NULL,
+                                        scalar, OSTRAKON_SEAL_X25519_SK_BYTES);
+    if (!priv) goto done;
+    peer = EVP_PKEY_new_raw_public_key(EVP_PKEY_X25519, NULL,
+                                       peer_pub, OSTRAKON_SEAL_X25519_PK_BYTES);
+    if (!peer) goto done;
+    ctx = EVP_PKEY_CTX_new(priv, NULL);
+    if (!ctx) goto done;
+    if (EVP_PKEY_derive_init(ctx) <= 0) goto done;
+    if (EVP_PKEY_derive_set_peer(ctx, peer) <= 0) goto done;
+    if (EVP_PKEY_derive(ctx, ss_out, &ss_len) <= 0) goto done;
+    if (ss_len != OSTRAKON_SEAL_X25519_SS_BYTES) goto done;
+    rc = 0;
+done:
+    EVP_PKEY_CTX_free(ctx);
+    EVP_PKEY_free(peer);
+    EVP_PKEY_free(priv);
+    return rc;
+}
+
+/* ---------------------------------------------------------------------------
+ * Hybrid combiner (suite 0x06) — frozen v1 wire tag, fixed byte order.
+ *
+ *   K_session = SHAKE-256("pqcrypt v1 hybrid combiner"
+ *                         || ss_mlkem || x_ss || ml_kem_ct || x_eph_pk, 32)
+ *
+ * Order and label match python/ostrakon_seal._hybrid_combine byte-for-byte.
+ * Flipping the order or renaming the label is a polyglot KAT break.
+ * ------------------------------------------------------------------------- */
+
+static const uint8_t HYBRID_COMBINER_LABEL[] =
+    "pqcrypt v1 hybrid combiner";  /* 26 B; frozen v1 wire tag — not a rebrandable name */
+
+static int hybrid_combine(const uint8_t ss_mlkem[OSTRAKON_SEAL_MLKEM1024_SS_BYTES],
+                          const uint8_t x_ss[OSTRAKON_SEAL_X25519_SS_BYTES],
+                          const uint8_t ml_kem_ct[OSTRAKON_SEAL_MLKEM1024_CT_BYTES],
+                          const uint8_t x_eph_pk[OSTRAKON_SEAL_X25519_PK_BYTES],
+                          uint8_t k_session[OSTRAKON_SEAL_MLKEM1024_SS_BYTES]) {
+    size_t total = LBL_LEN(HYBRID_COMBINER_LABEL)
+                 + OSTRAKON_SEAL_MLKEM1024_SS_BYTES
+                 + OSTRAKON_SEAL_X25519_SS_BYTES
+                 + OSTRAKON_SEAL_MLKEM1024_CT_BYTES
+                 + OSTRAKON_SEAL_X25519_PK_BYTES;
+    uint8_t *buf = (uint8_t *)malloc(total);
+    if (!buf) return -1;
+    size_t off = 0;
+    memcpy(buf + off, HYBRID_COMBINER_LABEL, LBL_LEN(HYBRID_COMBINER_LABEL));
+    off += LBL_LEN(HYBRID_COMBINER_LABEL);
+    memcpy(buf + off, ss_mlkem, OSTRAKON_SEAL_MLKEM1024_SS_BYTES);
+    off += OSTRAKON_SEAL_MLKEM1024_SS_BYTES;
+    memcpy(buf + off, x_ss, OSTRAKON_SEAL_X25519_SS_BYTES);
+    off += OSTRAKON_SEAL_X25519_SS_BYTES;
+    memcpy(buf + off, ml_kem_ct, OSTRAKON_SEAL_MLKEM1024_CT_BYTES);
+    off += OSTRAKON_SEAL_MLKEM1024_CT_BYTES;
+    memcpy(buf + off, x_eph_pk, OSTRAKON_SEAL_X25519_PK_BYTES);
+    off += OSTRAKON_SEAL_X25519_PK_BYTES;
+    int rc = shake256(buf, off, k_session, OSTRAKON_SEAL_MLKEM1024_SS_BYTES);
+    /* buf carries the ML-KEM shared secret + X25519 shared secret — secrets.
+     * Wipe before freeing. */
+    OPENSSL_cleanse(buf, total);
+    free(buf);
+    return rc;
+}
+
+/* ---------------------------------------------------------------------------
+ * AEAD via OpenSSL EVP
+ * ------------------------------------------------------------------------- */
+
+static const EVP_CIPHER *aead_cipher(uint8_t suite) {
+    switch (suite) {
+        case OSTRAKON_SEAL_SUITE_MLKEM1024_AESGCM:
+        case OSTRAKON_SEAL_SUITE_HYBRID_X25519_MLKEM1024_AESGCM:
+            /* Hybrid 0x06 shares the AES-256-GCM AEAD with 0x01. */
+            return EVP_aes_256_gcm();
+        case OSTRAKON_SEAL_SUITE_MLKEM1024_CHACHA:
+            return EVP_chacha20_poly1305();
+        default:
+            return NULL;
+    }
+}
+
+/* Feed `in_len` bytes to EVP_{Encrypt,Decrypt}Update in chunks of at most
+ * AEAD_UPDATE_CHUNK (TSEAL-00051). `out` may be NULL (AAD pass). Adds the
+ * number of bytes written to `*written` when non-NULL. Returns 0 / -1. */
+static int evp_update_chunked(EVP_CIPHER_CTX *ctx, int enc,
+                              uint8_t *out, const uint8_t *in, size_t in_len,
+                              size_t *written) {
+    size_t off = 0;
+    while (off < in_len) {
+        size_t n = in_len - off;
+        if (n > AEAD_UPDATE_CHUNK) n = AEAD_UPDATE_CHUNK;
+        int outl = 0;
+        uint8_t *dst = out ? out + (written ? *written : 0) : NULL;
+        int ok = enc ? EVP_EncryptUpdate(ctx, dst, &outl, in + off, (int)n)
+                     : EVP_DecryptUpdate(ctx, dst, &outl, in + off, (int)n);
+        if (ok != 1 || outl < 0) return -1;
+        if (written) *written += (size_t)outl;
+        off += n;
+    }
+    return 0;
+}
+
+static int aead_encrypt(uint8_t suite,
+                        const uint8_t key[32],
+                        const uint8_t nonce[OSTRAKON_SEAL_AEAD_NONCE_BYTES],
+                        const uint8_t *aad, size_t aad_len,
+                        const uint8_t *pt, size_t pt_len,
+                        uint8_t *ct,            /* out: pt_len bytes */
+                        uint8_t tag[OSTRAKON_SEAL_AEAD_TAG_BYTES]) {
+    const EVP_CIPHER *cipher = aead_cipher(suite);
+    if (!cipher) return -1;
+    EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
+    int rc = -1, len = 0;
+    size_t written = 0;
+    if (!ctx) return -1;
+
+    if (EVP_EncryptInit_ex(ctx, cipher, NULL, NULL, NULL) != 1) goto done;
+    if (EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_AEAD_SET_IVLEN,
+                            OSTRAKON_SEAL_AEAD_NONCE_BYTES, NULL) != 1) goto done;
+    if (EVP_EncryptInit_ex(ctx, NULL, NULL, key, nonce) != 1) goto done;
+    if (evp_update_chunked(ctx, 1, NULL, aad, aad_len, NULL) != 0) goto done;
+    if (evp_update_chunked(ctx, 1, ct, pt, pt_len, &written) != 0) goto done;
+    if (EVP_EncryptFinal_ex(ctx, ct + written, &len) != 1 || len < 0) goto done;
+    written += (size_t)len;
+    /* Every plaintext byte must have produced exactly one ciphertext byte;
+     * never report success with an unwritten ciphertext region. */
+    if (written != pt_len) goto done;
+    if (EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_AEAD_GET_TAG,
+                            OSTRAKON_SEAL_AEAD_TAG_BYTES, tag) != 1) goto done;
+    rc = 0;
+done:
+    EVP_CIPHER_CTX_free(ctx);
+    return rc;
+}
+
+static int aead_decrypt(uint8_t suite,
+                        const uint8_t key[32],
+                        const uint8_t nonce[OSTRAKON_SEAL_AEAD_NONCE_BYTES],
+                        const uint8_t *aad, size_t aad_len,
+                        const uint8_t *ct, size_t ct_len,
+                        const uint8_t tag[OSTRAKON_SEAL_AEAD_TAG_BYTES],
+                        uint8_t *pt /* may be NULL iff ct_len == 0 */) {
+    const EVP_CIPHER *cipher = aead_cipher(suite);
+    if (!cipher) return -1;
+    EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
+    int rc = -1, len = 0;
+    size_t written = 0;
+    uint8_t final_scratch[OSTRAKON_SEAL_AEAD_TAG_BYTES];
+    if (!ctx) return -1;
+    if (!pt && ct_len > 0) goto done;
+
+    if (EVP_DecryptInit_ex(ctx, cipher, NULL, NULL, NULL) != 1) goto done;
+    if (EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_AEAD_SET_IVLEN,
+                            OSTRAKON_SEAL_AEAD_NONCE_BYTES, NULL) != 1) goto done;
+    if (EVP_DecryptInit_ex(ctx, NULL, NULL, key, nonce) != 1) goto done;
+    if (evp_update_chunked(ctx, 0, NULL, aad, aad_len, NULL) != 0) goto done;
+    if (evp_update_chunked(ctx, 0, pt, ct, ct_len, &written) != 0) goto done;
+    if (EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_AEAD_SET_TAG,
+                            OSTRAKON_SEAL_AEAD_TAG_BYTES, (void *)tag) != 1) goto done;
+    /* Final returns 0 on tag mismatch; this is the constant-time guard.
+     * Both AEADs are stream modes, so Final writes nothing; give it a
+     * scratch buffer when pt is NULL (ct_len == 0). */
+    if (EVP_DecryptFinal_ex(ctx, pt ? pt + written : final_scratch, &len) != 1
+        || len != 0) goto done;
+    /* Never report success with an unwritten plaintext region. */
+    if (written != ct_len) goto done;
+    rc = 0;
+done:
+    EVP_CIPHER_CTX_free(ctx);
+    return rc;
+}
+
+/* ---------------------------------------------------------------------------
+ * Session-key derivation (matches python/ostrakon_seal._derive_session_keys)
+ * ------------------------------------------------------------------------- */
+
+static int derive_session_keys(const uint8_t header_bytes[OSTRAKON_SEAL_HEADER_BYTES],
+                               const uint8_t ss_mlkem[OSTRAKON_SEAL_MLKEM1024_SS_BYTES],
+                               uint8_t k_aead[32],
+                               uint8_t nonce[OSTRAKON_SEAL_AEAD_NONCE_BYTES],
+                               uint8_t k_commit[32]) {
+    /* salt = SHAKE256(SALT_LABEL || header_bytes, 32) */
+    uint8_t salt_input[LBL_LEN(SALT_LABEL) + OSTRAKON_SEAL_HEADER_BYTES];
+    memcpy(salt_input, SALT_LABEL, LBL_LEN(SALT_LABEL));
+    memcpy(salt_input + LBL_LEN(SALT_LABEL), header_bytes, OSTRAKON_SEAL_HEADER_BYTES);
+    uint8_t salt[32];
+    if (shake256(salt_input, sizeof(salt_input), salt, sizeof(salt)) != 0) return -1;
+
+    /* prk = HKDF-Extract(salt, ss_mlkem) */
+    uint8_t prk[OSTRAKON_SHA3_256_DIGEST_BYTES];
+    ostrakon_hkdf_sha3_256_extract(salt, sizeof(salt),
+                               ss_mlkem, OSTRAKON_SEAL_MLKEM1024_SS_BYTES, prk);
+
+    /* K_aead, NONCE, K_commit via HKDF-Expand */
+    if (ostrakon_hkdf_sha3_256_expand(prk,
+            INFO_AEAD_KEY, LBL_LEN(INFO_AEAD_KEY),
+            k_aead, 32) != 0) return -1;
+    if (ostrakon_hkdf_sha3_256_expand(prk,
+            INFO_AEAD_NONCE, LBL_LEN(INFO_AEAD_NONCE),
+            nonce, OSTRAKON_SEAL_AEAD_NONCE_BYTES) != 0) return -1;
+    if (ostrakon_hkdf_sha3_256_expand(prk,
+            INFO_COMMIT_KEY, LBL_LEN(INFO_COMMIT_KEY),
+            k_commit, 32) != 0) return -1;
+    return 0;
+}
+
+/* Same shape but for the structural-failure synthetic-key path. Keeps
+ * decrypt-path timing flat — see whitepaper sec09 and python/_synthetic_decrypt_keys. */
+static int derive_synthetic_keys(const uint8_t header_bytes[OSTRAKON_SEAL_HEADER_BYTES],
+                                 uint8_t k_aead[32],
+                                 uint8_t nonce[OSTRAKON_SEAL_AEAD_NONCE_BYTES],
+                                 uint8_t k_commit[32]) {
+    uint8_t salt_input[LBL_LEN(SALT_LABEL) + OSTRAKON_SEAL_HEADER_BYTES + LBL_LEN(INFO_TIMING_PAD)];
+    size_t off = 0;
+    memcpy(salt_input + off, SALT_LABEL, LBL_LEN(SALT_LABEL)); off += LBL_LEN(SALT_LABEL);
+    memcpy(salt_input + off, header_bytes, OSTRAKON_SEAL_HEADER_BYTES); off += OSTRAKON_SEAL_HEADER_BYTES;
+    memcpy(salt_input + off, INFO_TIMING_PAD, LBL_LEN(INFO_TIMING_PAD)); off += LBL_LEN(INFO_TIMING_PAD);
+    uint8_t salt[32];
+    if (shake256(salt_input, off, salt, sizeof(salt)) != 0) return -1;
+
+    uint8_t prk_zero_ikm[32] = {0};
+    uint8_t prk[OSTRAKON_SHA3_256_DIGEST_BYTES];
+    ostrakon_hkdf_sha3_256_extract(salt, sizeof(salt),
+                               prk_zero_ikm, sizeof(prk_zero_ikm), prk);
+
+    if (ostrakon_hkdf_sha3_256_expand(prk,
+            INFO_AEAD_KEY, LBL_LEN(INFO_AEAD_KEY),
+            k_aead, 32) != 0) return -1;
+    if (ostrakon_hkdf_sha3_256_expand(prk,
+            INFO_AEAD_NONCE, LBL_LEN(INFO_AEAD_NONCE),
+            nonce, OSTRAKON_SEAL_AEAD_NONCE_BYTES) != 0) return -1;
+    if (ostrakon_hkdf_sha3_256_expand(prk,
+            INFO_COMMIT_KEY, LBL_LEN(INFO_COMMIT_KEY),
+            k_commit, 32) != 0) return -1;
+    return 0;
+}
+
+/* ---------------------------------------------------------------------------
+ * UtC commit = HMAC-SHA3-256(K_commit, header || KEM_CT || AD || AEAD_CT)
+ *
+ * The implementation streams the four pieces through a single HMAC by
+ * concatenating into a heap buffer when the total fits in a stack-friendly
+ * size (< 16 KiB ct), else allocates. For OstrakonSeal v1 the typical AEAD_CT
+ * tracks the plaintext size; we cap stack use and fall back to malloc.
+ * ------------------------------------------------------------------------- */
+
+static int utc_commit(const uint8_t k_commit[32],
+                      const uint8_t header_bytes[OSTRAKON_SEAL_HEADER_BYTES],
+                      const uint8_t *kem_ct, size_t kem_ct_len,
+                      const uint8_t *ad,     size_t ad_len,
+                      const uint8_t *aead_ct, size_t aead_ct_len,
+                      uint8_t commit_out[OSTRAKON_SEAL_COMMIT_BYTES]) {
+    size_t total = OSTRAKON_SEAL_HEADER_BYTES + kem_ct_len + ad_len + aead_ct_len;
+    /* Up to ~16 KiB stack-allocated; beyond that, malloc. */
+    enum { STACK_CAP = 16384 };
+    uint8_t stack_buf[STACK_CAP];
+    uint8_t *buf = NULL;
+    int needs_free = 0;
+    if (total <= STACK_CAP) {
+        buf = stack_buf;
+    } else {
+        buf = (uint8_t *)malloc(total);
+        if (!buf) return -1;
+        needs_free = 1;
+    }
+    size_t off = 0;
+    memcpy(buf + off, header_bytes, OSTRAKON_SEAL_HEADER_BYTES); off += OSTRAKON_SEAL_HEADER_BYTES;
+    if (kem_ct_len > 0)  { memcpy(buf + off, kem_ct, kem_ct_len);   off += kem_ct_len; }
+    if (ad_len > 0)      { memcpy(buf + off, ad, ad_len);           off += ad_len; }
+    if (aead_ct_len > 0) { memcpy(buf + off, aead_ct, aead_ct_len); off += aead_ct_len; }
+
+    ostrakon_hmac_sha3_256(k_commit, 32, buf, off, commit_out);
+
+    if (needs_free) {
+        /* Avoid memset_s; the buf contains only public + ad bytes, no secrets. */
+        free(buf);
+    }
+    return 0;
+}
+
+/* ---------------------------------------------------------------------------
+ * Constant-time byte compare
+ *
+ * Returns 1 iff a[0..n-1] == b[0..n-1]. No early exit. The two-buffer
+ * variant requires equal length; the caller compares lengths separately
+ * and feeds zero-padded data on mismatch (we sidestep this by running the
+ * equal-length comparison against a synthetic equal-length buffer when
+ * the lengths differ).
+ * ------------------------------------------------------------------------- */
+
+static int ct_eq(const uint8_t *a, const uint8_t *b, size_t n) {
+    uint8_t diff = 0;
+    for (size_t i = 0; i < n; i++) diff |= (uint8_t)(a[i] ^ b[i]);
+    return diff == 0 ? 1 : 0;
+}
+
+/* ---------------------------------------------------------------------------
+ * Keypair generation
+ * ------------------------------------------------------------------------- */
+
+int ostrakon_seal_generate_keypair(uint8_t suite,
+                             ostrakon_seal_priv_t *priv,
+                             ostrakon_seal_pub_t  *pub) {
+    if (suite != OSTRAKON_SEAL_SUITE_MLKEM1024_AESGCM &&
+        suite != OSTRAKON_SEAL_SUITE_MLKEM1024_CHACHA) {
+        return OSTRAKON_SEAL_E_UNKNOWN_SUITE;
+    }
+    if (!priv || !pub) return OSTRAKON_SEAL_E_INTERNAL;
+    if (mlkem_keygen(pub->pk, priv->sk) != 0) return OSTRAKON_SEAL_E_RNG;
+    priv->suite = suite;
+    pub->suite  = suite;
+    return OSTRAKON_SEAL_OK;
+}
+
+void ostrakon_seal_zeroize_priv(ostrakon_seal_priv_t *priv) {
+    if (!priv) return;
+    /* OPENSSL_cleanse forbids the compiler from eliding the wipe. */
+    OPENSSL_cleanse(priv->sk, sizeof(priv->sk));
+    priv->suite = 0;
+}
+
+/* ---------------------------------------------------------------------------
+ * Encrypt
+ * ------------------------------------------------------------------------- */
+
+int ostrakon_seal_encrypt(const uint8_t *pt, size_t pt_len,
+                    const ostrakon_seal_pub_t *pub, uint8_t suite,
+                    const uint8_t *ad, size_t ad_len,
+                    uint64_t ts_ms, uint16_t counter,
+                    uint8_t *out, size_t out_cap, size_t *out_len) {
+    if (!out_len) return OSTRAKON_SEAL_E_INTERNAL;
+    if (suite != OSTRAKON_SEAL_SUITE_MLKEM1024_AESGCM &&
+        suite != OSTRAKON_SEAL_SUITE_MLKEM1024_CHACHA) {
+        return OSTRAKON_SEAL_E_UNKNOWN_SUITE;
+    }
+    if (!pub) return OSTRAKON_SEAL_E_BAD_KEY;
+    /* Suite/key consistency (whitepaper sec02/sec09): reject a recipient key
+     * whose suite tag does not match the requested suite. Structural BAD_KEY,
+     * before any KEM work. Defends the documented suite-confusion attack. */
+    if (pub->suite != suite) return OSTRAKON_SEAL_E_BAD_KEY;
+    /* Length caps (TSEAL-00051): pt_len > 2^32, ad_len > 64 KiB, or a total
+     * that does not fit in size_t is INVALID_LEN here, before any KEM/AEAD
+     * work and before `out` is touched. */
+    size_t need = ostrakon_seal_encrypt_output_size(pt_len, ad_len);
+    if (need == 0) return OSTRAKON_SEAL_E_INVALID_LEN;
+    if (!pt && pt_len > 0) return OSTRAKON_SEAL_E_INTERNAL;
+    if (!ad && ad_len > 0) return OSTRAKON_SEAL_E_INTERNAL;
+
+    *out_len = need;
+    if (out_cap < need) return OSTRAKON_SEAL_E_BUF_TOO_SMALL;
+    if (!out) return OSTRAKON_SEAL_E_INTERNAL;
+
+    if (ts_ms == UINT64_MAX) ts_ms = now_ms();
+    if (ts_ms >= (1ULL << 48)) return OSTRAKON_SEAL_E_INVALID_LEN;
+
+    /* 1. Pack header. */
+    uint8_t header[OSTRAKON_SEAL_HEADER_BYTES];
+    pack_header(header, ts_ms, OSTRAKON_SEAL_VARIANT, suite, counter,
+                (uint16_t)OSTRAKON_SEAL_MLKEM1024_CT_BYTES, (uint32_t)ad_len);
+
+    /* 2. ML-KEM-1024 Encaps. */
+    EVP_PKEY *pk_pkey = mlkem_load_pub(pub->pk);
+    if (!pk_pkey) return OSTRAKON_SEAL_E_BAD_KEY;
+    uint8_t kem_ct[OSTRAKON_SEAL_MLKEM1024_CT_BYTES];
+    uint8_t ss_mlkem[OSTRAKON_SEAL_MLKEM1024_SS_BYTES];
+    int rc = mlkem_encaps(pk_pkey, kem_ct, ss_mlkem);
+    EVP_PKEY_free(pk_pkey);
+    if (rc != 0) return OSTRAKON_SEAL_E_RNG;
+
+    /* 3. Derive K_aead, NONCE, K_commit. */
+    uint8_t k_aead[32], nonce[OSTRAKON_SEAL_AEAD_NONCE_BYTES], k_commit[32];
+    if (derive_session_keys(header, ss_mlkem, k_aead, nonce, k_commit) != 0) {
+        OPENSSL_cleanse(ss_mlkem, sizeof(ss_mlkem));
+        return OSTRAKON_SEAL_E_INTERNAL;
+    }
+    OPENSSL_cleanse(ss_mlkem, sizeof(ss_mlkem));
+
+    /* 4. Lay out wire bytes for the AEAD stage.
+     *    out = header || kem_ct || ad || nonce || ct || tag || commit
+     */
+    size_t p = 0;
+    memcpy(out + p, header, OSTRAKON_SEAL_HEADER_BYTES); p += OSTRAKON_SEAL_HEADER_BYTES;
+    memcpy(out + p, kem_ct, OSTRAKON_SEAL_MLKEM1024_CT_BYTES); p += OSTRAKON_SEAL_MLKEM1024_CT_BYTES;
+    if (ad_len > 0) { memcpy(out + p, ad, ad_len); }
+    p += ad_len;
+    memcpy(out + p, nonce, OSTRAKON_SEAL_AEAD_NONCE_BYTES); p += OSTRAKON_SEAL_AEAD_NONCE_BYTES;
+
+    /* 5. AAD = header || kem_ct || ad. Build a scratch buffer; this could
+     * be streamed via two EVP_EncryptUpdate calls instead, but keeping
+     * everything in one call mirrors python/ostrakon_seal.py more cleanly. */
+    size_t aad_len = OSTRAKON_SEAL_HEADER_BYTES + OSTRAKON_SEAL_MLKEM1024_CT_BYTES + ad_len;
+    uint8_t aad_stack[16384];
+    uint8_t *aad_buf = aad_stack;
+    uint8_t *aad_heap = NULL;
+    if (aad_len > sizeof(aad_stack)) {
+        aad_heap = (uint8_t *)malloc(aad_len);
+        if (!aad_heap) {
+            OPENSSL_cleanse(k_aead, sizeof(k_aead));
+            return OSTRAKON_SEAL_E_INTERNAL;
+        }
+        aad_buf = aad_heap;
+    }
+    memcpy(aad_buf, header, OSTRAKON_SEAL_HEADER_BYTES);
+    memcpy(aad_buf + OSTRAKON_SEAL_HEADER_BYTES, kem_ct, OSTRAKON_SEAL_MLKEM1024_CT_BYTES);
+    if (ad_len > 0) {
+        memcpy(aad_buf + OSTRAKON_SEAL_HEADER_BYTES + OSTRAKON_SEAL_MLKEM1024_CT_BYTES, ad, ad_len);
+    }
+
+    /* 6. Encrypt with AEAD. ct_out points into the destination buffer. */
+    uint8_t *ct_out  = out + p;
+    uint8_t *tag_out = out + p + pt_len;
+    uint8_t *commit_out = out + p + pt_len + OSTRAKON_SEAL_AEAD_TAG_BYTES;
+    if (aead_encrypt(suite, k_aead, nonce, aad_buf, aad_len,
+                     pt, pt_len, ct_out, tag_out) != 0) {
+        OPENSSL_cleanse(k_aead, sizeof(k_aead));
+        if (aad_heap) free(aad_heap);
+        return OSTRAKON_SEAL_E_INTERNAL;
+    }
+    if (aad_heap) free(aad_heap);
+
+    /* 7. UtC commit. */
+    if (utc_commit(k_commit, header,
+                   kem_ct, OSTRAKON_SEAL_MLKEM1024_CT_BYTES,
+                   ad, ad_len,
+                   ct_out, pt_len,
+                   commit_out) != 0) {
+        OPENSSL_cleanse(k_aead, sizeof(k_aead));
+        OPENSSL_cleanse(k_commit, sizeof(k_commit));
+        return OSTRAKON_SEAL_E_INTERNAL;
+    }
+
+    OPENSSL_cleanse(k_aead, sizeof(k_aead));
+    OPENSSL_cleanse(k_commit, sizeof(k_commit));
+    return OSTRAKON_SEAL_OK;
+}
+
+/* ---------------------------------------------------------------------------
+ * Decrypt
+ * ------------------------------------------------------------------------- */
+
+int ostrakon_seal_decrypt(const uint8_t *env, size_t env_len,
+                    const ostrakon_seal_priv_t *priv,
+                    const uint8_t *expected_ad, size_t expected_ad_len,
+                    uint8_t *out, size_t out_cap, size_t *out_len) {
+    if (!env || !priv || !out_len) return OSTRAKON_SEAL_E_INTERNAL;
+    if (env_len < OSTRAKON_SEAL_HEADER_BYTES) return OSTRAKON_SEAL_E_INVALID_LEN;
+
+    /* 1. Header parse + structural validation. */
+    ostrakon_seal_header_t h;
+    int rc = ostrakon_seal_peek_header(env, env_len, &h);
+    if (rc != OSTRAKON_SEAL_OK) return rc;
+
+    /* Suite/key consistency (whitepaper sec02/sec09): reject a private key
+     * whose suite tag does not match the envelope header's suite. Structural
+     * BAD_KEY, before any KEM/AEAD work — the check is on the public suite
+     * byte, not on secret-correlated bytes, so it is distinguishable-safe. */
+    if (priv->suite != h.suite) return OSTRAKON_SEAL_E_BAD_KEY;
+
+    size_t fixed = (size_t)OSTRAKON_SEAL_HEADER_BYTES
+                 + (size_t)h.kem_ct_len
+                 + (size_t)h.ad_len
+                 + (size_t)OSTRAKON_SEAL_AEAD_NONCE_BYTES
+                 + (size_t)OSTRAKON_SEAL_AEAD_TAG_BYTES
+                 + (size_t)OSTRAKON_SEAL_COMMIT_BYTES;
+    if (env_len < fixed) return OSTRAKON_SEAL_E_INVALID_LEN;
+    size_t aead_ct_len = env_len - fixed;
+    /* TSEAL-00051: an AEAD ciphertext above the plaintext cap is structural
+     * INVALID_LEN (its length is public), rejected before any KEM/AEAD work.
+     * No conforming encoder produces one. */
+    if (exceeds_max_plaintext(aead_ct_len)) return OSTRAKON_SEAL_E_INVALID_LEN;
+
+    *out_len = aead_ct_len;
+    if (out_cap < aead_ct_len) return OSTRAKON_SEAL_E_BUF_TOO_SMALL;
+    if (!out && aead_ct_len > 0) return OSTRAKON_SEAL_E_INTERNAL;
+
+    /* 2. Slice. */
+    const uint8_t *header_bytes = env;
+    const uint8_t *kem_ct       = env + OSTRAKON_SEAL_HEADER_BYTES;
+    const uint8_t *ad           = kem_ct + h.kem_ct_len;
+    const uint8_t *nonce_wire   = ad + h.ad_len;
+    const uint8_t *aead_ct      = nonce_wire + OSTRAKON_SEAL_AEAD_NONCE_BYTES;
+    const uint8_t *aead_tag     = aead_ct + aead_ct_len;
+    const uint8_t *commit_wire  = aead_tag + OSTRAKON_SEAL_AEAD_TAG_BYTES;
+
+    /* 3. ML-KEM Decaps. ML-KEM's FO transform implicit-rejects bad ct by
+     *    producing a pseudorandom ss_mlkem; AEAD verify catches it later. */
+    EVP_PKEY *sk_pkey = mlkem_load_priv(priv->sk);
+    int ss_ok = 1;
+    uint8_t ss_mlkem[OSTRAKON_SEAL_MLKEM1024_SS_BYTES];
+    if (!sk_pkey || mlkem_decaps(sk_pkey, kem_ct, ss_mlkem) != 0) {
+        ss_ok = 0;
+        /* Fill ss_mlkem with deterministic-but-wrong bytes so the
+         * downstream KDF still runs, keeping the timing flat. */
+        memset(ss_mlkem, 0, sizeof(ss_mlkem));
+    }
+    if (sk_pkey) EVP_PKEY_free(sk_pkey);
+
+    /* 4. Derive keys (real path). */
+    uint8_t k_aead[32], derived_nonce[OSTRAKON_SEAL_AEAD_NONCE_BYTES], k_commit[32];
+    int kdf_ok = (derive_session_keys(header_bytes, ss_mlkem,
+                                      k_aead, derived_nonce, k_commit) == 0);
+
+    /* 5. Verify wire nonce matches the deterministic derivation. */
+    int nonce_match = ct_eq(nonce_wire, derived_nonce, OSTRAKON_SEAL_AEAD_NONCE_BYTES);
+
+    /* 6. Verify AD length matches. (Equal-length compare follows.) */
+    int ad_len_match = (h.ad_len == expected_ad_len) ? 1 : 0;
+    int ad_match = ad_len_match
+        ? ct_eq(ad, expected_ad, h.ad_len)
+        : 0;
+    if (!ad_len_match) {
+        /* Run an equal-length compare against itself to keep timing flat. */
+        ct_eq(ad, ad, h.ad_len);
+    }
+
+    /* 7. UtC commit verification: compute expected commit, compare. */
+    uint8_t expected_commit[OSTRAKON_SEAL_COMMIT_BYTES];
+    int commit_compute_ok = (utc_commit(k_commit, header_bytes,
+                                        kem_ct, h.kem_ct_len,
+                                        ad, h.ad_len,
+                                        aead_ct, aead_ct_len,
+                                        expected_commit) == 0);
+    int commit_match = commit_compute_ok
+        ? ct_eq(commit_wire, expected_commit, OSTRAKON_SEAL_COMMIT_BYTES)
+        : 0;
+
+    /* 8. AEAD decrypt with AAD = header || kem_ct || ad. */
+    size_t aad_len = OSTRAKON_SEAL_HEADER_BYTES + h.kem_ct_len + h.ad_len;
+    uint8_t aad_stack[16384];
+    uint8_t *aad_buf = aad_stack;
+    uint8_t *aad_heap = NULL;
+    if (aad_len > sizeof(aad_stack)) {
+        aad_heap = (uint8_t *)malloc(aad_len);
+        if (!aad_heap) {
+            OPENSSL_cleanse(k_aead, sizeof(k_aead));
+            OPENSSL_cleanse(k_commit, sizeof(k_commit));
+            OPENSSL_cleanse(ss_mlkem, sizeof(ss_mlkem));
+            return OSTRAKON_SEAL_E_INTERNAL;
+        }
+        aad_buf = aad_heap;
+    }
+    memcpy(aad_buf, header_bytes, OSTRAKON_SEAL_HEADER_BYTES);
+    memcpy(aad_buf + OSTRAKON_SEAL_HEADER_BYTES, kem_ct, h.kem_ct_len);
+    if (h.ad_len > 0) memcpy(aad_buf + OSTRAKON_SEAL_HEADER_BYTES + h.kem_ct_len, ad, h.ad_len);
+
+    int aead_ok = (aead_decrypt(h.suite, k_aead, nonce_wire,
+                                aad_buf, aad_len,
+                                aead_ct, aead_ct_len, aead_tag,
+                                out) == 0);
+    if (aad_heap) free(aad_heap);
+
+    OPENSSL_cleanse(k_aead, sizeof(k_aead));
+    OPENSSL_cleanse(k_commit, sizeof(k_commit));
+    OPENSSL_cleanse(ss_mlkem, sizeof(ss_mlkem));
+
+    /* 9. Combined success requires every check. */
+    if (ss_ok && kdf_ok && nonce_match && ad_match && commit_match && aead_ok) {
+        return OSTRAKON_SEAL_OK;
+    }
+
+    /* Failure path. Suppress plaintext leak by zeroing the output buffer
+     * before returning the generic error. */
+    OPENSSL_cleanse(out, aead_ct_len);
+    *out_len = 0;
+
+    /* Timing pad on the auth-failure path: run the synthetic-key SCHEDULE
+     * (HKDF derivations, discarded) — the C analogue of
+     * python/_synthetic_decrypt_keys. NOTE: key derivation only; no
+     * synthetic AEAD verify call happens here. Whitepaper §9.2's stronger
+     * wording is reconciled to this implemented behavior (TP-031). */
+    uint8_t syn_k[32], syn_nonce[OSTRAKON_SEAL_AEAD_NONCE_BYTES], syn_commit_key[32];
+    (void)derive_synthetic_keys(header_bytes, syn_k, syn_nonce, syn_commit_key);
+    OPENSSL_cleanse(syn_k, sizeof(syn_k));
+    OPENSSL_cleanse(syn_commit_key, sizeof(syn_commit_key));
+    return OSTRAKON_SEAL_E_DECRYPT_FAILED;
+}
+
+/* ===========================================================================
+ * Hybrid suite 0x06 (X25519 + ML-KEM-1024 + AES-256-GCM + UtC), TSEAL-00030.
+ *
+ * Mirrors the non-hybrid encrypt/decrypt above; the only differences are:
+ *   - KEM_CT on the wire is ml_kem_ct (1568) || x25519_eph_pk (32) = 1600 B.
+ *   - The AEAD/commit/nonce schedule is keyed by the SHAKE-256 hybrid-combiner
+ *     session secret (hybrid_combine), not the raw ML-KEM shared secret.
+ * Everything else (header pack, derive_session_keys, AEAD, UtC, synthetic-key
+ * timing pad, constant-time checks) reuses the exact same helpers as 0x01.
+ * =========================================================================== */
+
+size_t ostrakon_seal_encrypt_hybrid_output_size(size_t pt_len, size_t ad_len) {
+    return checked_output_size(pt_len, ad_len, (size_t)OSTRAKON_SEAL_HYBRID_CT_BYTES);
+}
+
+int ostrakon_seal_generate_keypair_hybrid(ostrakon_seal_priv_hybrid_t *priv,
+                                         ostrakon_seal_pub_hybrid_t  *pub) {
+    if (!priv || !pub) return OSTRAKON_SEAL_E_INTERNAL;
+
+    /* ML-KEM-1024 half (OS CSPRNG inside OpenSSL keygen). */
+    uint8_t ml_pk[OSTRAKON_SEAL_MLKEM1024_PK_BYTES];
+    uint8_t ml_sk[OSTRAKON_SEAL_MLKEM1024_SK_BYTES];
+    if (mlkem_keygen(ml_pk, ml_sk) != 0) return OSTRAKON_SEAL_E_RNG;
+
+    /* X25519 half: fresh 32-byte scalar from the OS CSPRNG (same source as
+     * the rest of the C reference — OpenSSL RAND_bytes / getrandom). */
+    uint8_t x_scalar[OSTRAKON_SEAL_X25519_SK_BYTES];
+    if (RAND_bytes(x_scalar, sizeof(x_scalar)) != 1) {
+        OPENSSL_cleanse(ml_sk, sizeof(ml_sk));
+        return OSTRAKON_SEAL_E_RNG;
+    }
+    uint8_t x_pub[OSTRAKON_SEAL_X25519_PK_BYTES];
+    if (x25519_scalar_to_pub(x_scalar, x_pub) != 0) {
+        OPENSSL_cleanse(ml_sk, sizeof(ml_sk));
+        OPENSSL_cleanse(x_scalar, sizeof(x_scalar));
+        return OSTRAKON_SEAL_E_INTERNAL;
+    }
+
+    pub->suite = OSTRAKON_SEAL_SUITE_HYBRID_X25519_MLKEM1024_AESGCM;
+    memcpy(pub->pk, ml_pk, OSTRAKON_SEAL_MLKEM1024_PK_BYTES);
+    memcpy(pub->pk + OSTRAKON_SEAL_MLKEM1024_PK_BYTES, x_pub, OSTRAKON_SEAL_X25519_PK_BYTES);
+
+    priv->suite = OSTRAKON_SEAL_SUITE_HYBRID_X25519_MLKEM1024_AESGCM;
+    memcpy(priv->sk, ml_sk, OSTRAKON_SEAL_MLKEM1024_SK_BYTES);
+    memcpy(priv->sk + OSTRAKON_SEAL_MLKEM1024_SK_BYTES, x_scalar, OSTRAKON_SEAL_X25519_SK_BYTES);
+
+    OPENSSL_cleanse(ml_sk, sizeof(ml_sk));
+    OPENSSL_cleanse(x_scalar, sizeof(x_scalar));
+    return OSTRAKON_SEAL_OK;
+}
+
+int ostrakon_seal_generate_keypair_hybrid_from_seed(
+        const uint8_t seed[OSTRAKON_SEAL_HYBRID_SEED_BYTES],
+        ostrakon_seal_priv_hybrid_t *priv,
+        ostrakon_seal_pub_hybrid_t  *pub) {
+    if (!seed || !priv || !pub) return OSTRAKON_SEAL_E_INTERNAL;
+
+    /* seed = ML-KEM seed (d || z, 64 B) || X25519 scalar (32 B). Rebuild the
+     * ML-KEM keypair from its 64-byte seed via OpenSSL, then derive the X25519
+     * public point from the scalar. Matches Python/Go/Rust seed ordering. */
+    const uint8_t *ml_seed = seed;
+    const uint8_t *x_scalar = seed + OSTRAKON_SEAL_MLKEM1024_SEED_BYTES;
+
+    EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_from_name(NULL, "ML-KEM-1024", NULL);
+    EVP_PKEY *pkey = NULL;
+    int rc = OSTRAKON_SEAL_E_INTERNAL;
+    if (!ctx) return OSTRAKON_SEAL_E_INTERNAL;
+    if (EVP_PKEY_fromdata_init(ctx) <= 0) goto ml_done;
+    {
+        OSSL_PARAM params[] = {
+            OSSL_PARAM_octet_string(OSSL_PKEY_PARAM_ML_KEM_SEED,
+                                    (void *)ml_seed, OSTRAKON_SEAL_MLKEM1024_SEED_BYTES),
+            OSSL_PARAM_END
+        };
+        if (EVP_PKEY_fromdata(ctx, &pkey, EVP_PKEY_KEYPAIR, params) <= 0) {
+            rc = OSTRAKON_SEAL_E_BAD_KEY;
+            goto ml_done;
+        }
+    }
+    {
+        size_t ml_pk_len = OSTRAKON_SEAL_MLKEM1024_PK_BYTES;
+        size_t ml_sk_len = OSTRAKON_SEAL_MLKEM1024_SK_BYTES;
+        uint8_t ml_pk[OSTRAKON_SEAL_MLKEM1024_PK_BYTES];
+        uint8_t ml_sk[OSTRAKON_SEAL_MLKEM1024_SK_BYTES];
+        if (EVP_PKEY_get_octet_string_param(pkey, OSSL_PKEY_PARAM_PUB_KEY,
+                                            ml_pk, ml_pk_len, &ml_pk_len) != 1
+            || ml_pk_len != OSTRAKON_SEAL_MLKEM1024_PK_BYTES) goto ml_done;
+        if (EVP_PKEY_get_octet_string_param(pkey, OSSL_PKEY_PARAM_PRIV_KEY,
+                                            ml_sk, ml_sk_len, &ml_sk_len) != 1
+            || ml_sk_len != OSTRAKON_SEAL_MLKEM1024_SK_BYTES) {
+            OPENSSL_cleanse(ml_sk, sizeof(ml_sk));
+            goto ml_done;
+        }
+        uint8_t x_pub[OSTRAKON_SEAL_X25519_PK_BYTES];
+        if (x25519_scalar_to_pub(x_scalar, x_pub) != 0) {
+            rc = OSTRAKON_SEAL_E_BAD_KEY;
+            OPENSSL_cleanse(ml_sk, sizeof(ml_sk));
+            goto ml_done;
+        }
+        pub->suite = OSTRAKON_SEAL_SUITE_HYBRID_X25519_MLKEM1024_AESGCM;
+        memcpy(pub->pk, ml_pk, OSTRAKON_SEAL_MLKEM1024_PK_BYTES);
+        memcpy(pub->pk + OSTRAKON_SEAL_MLKEM1024_PK_BYTES, x_pub, OSTRAKON_SEAL_X25519_PK_BYTES);
+        priv->suite = OSTRAKON_SEAL_SUITE_HYBRID_X25519_MLKEM1024_AESGCM;
+        memcpy(priv->sk, ml_sk, OSTRAKON_SEAL_MLKEM1024_SK_BYTES);
+        memcpy(priv->sk + OSTRAKON_SEAL_MLKEM1024_SK_BYTES, x_scalar, OSTRAKON_SEAL_X25519_SK_BYTES);
+        OPENSSL_cleanse(ml_sk, sizeof(ml_sk));
+        rc = OSTRAKON_SEAL_OK;
+    }
+ml_done:
+    EVP_PKEY_free(pkey);
+    EVP_PKEY_CTX_free(ctx);
+    return rc;
+}
+
+void ostrakon_seal_zeroize_priv_hybrid(ostrakon_seal_priv_hybrid_t *priv) {
+    if (!priv) return;
+    OPENSSL_cleanse(priv->sk, sizeof(priv->sk));
+    priv->suite = 0;
+}
+
+int ostrakon_seal_encrypt_hybrid(const uint8_t *pt, size_t pt_len,
+                           const ostrakon_seal_pub_hybrid_t *pub,
+                           const uint8_t *ad, size_t ad_len,
+                           uint64_t ts_ms, uint16_t counter,
+                           uint8_t *out, size_t out_cap, size_t *out_len) {
+    if (!out_len) return OSTRAKON_SEAL_E_INTERNAL;
+    if (!pub) return OSTRAKON_SEAL_E_BAD_KEY;
+    /* Suite/key consistency: the recipient key MUST be tagged 0x06. */
+    if (pub->suite != OSTRAKON_SEAL_SUITE_HYBRID_X25519_MLKEM1024_AESGCM)
+        return OSTRAKON_SEAL_E_BAD_KEY;
+    /* Length caps before any work (TSEAL-00051); see ostrakon_seal_encrypt. */
+    size_t need = ostrakon_seal_encrypt_hybrid_output_size(pt_len, ad_len);
+    if (need == 0) return OSTRAKON_SEAL_E_INVALID_LEN;
+    if (!pt && pt_len > 0) return OSTRAKON_SEAL_E_INTERNAL;
+    if (!ad && ad_len > 0) return OSTRAKON_SEAL_E_INTERNAL;
+
+    *out_len = need;
+    if (out_cap < need) return OSTRAKON_SEAL_E_BUF_TOO_SMALL;
+    if (!out) return OSTRAKON_SEAL_E_INTERNAL;
+
+    if (ts_ms == UINT64_MAX) ts_ms = now_ms();
+    if (ts_ms >= (1ULL << 48)) return OSTRAKON_SEAL_E_INVALID_LEN;
+
+    const uint8_t suite = OSTRAKON_SEAL_SUITE_HYBRID_X25519_MLKEM1024_AESGCM;
+    const uint8_t *ml_recipient_pk = pub->pk;
+    const uint8_t *x_recipient_pk  = pub->pk + OSTRAKON_SEAL_MLKEM1024_PK_BYTES;
+
+    /* 1. Pack header (KEM_CT_LEN = 1600). */
+    uint8_t header[OSTRAKON_SEAL_HEADER_BYTES];
+    pack_header(header, ts_ms, OSTRAKON_SEAL_VARIANT, suite, counter,
+                (uint16_t)OSTRAKON_SEAL_HYBRID_CT_BYTES, (uint32_t)ad_len);
+
+    /* 2. ML-KEM-1024 Encaps -> (ss_mlkem, ml_kem_ct). */
+    EVP_PKEY *pk_pkey = mlkem_load_pub(ml_recipient_pk);
+    if (!pk_pkey) return OSTRAKON_SEAL_E_BAD_KEY;
+    uint8_t ml_kem_ct[OSTRAKON_SEAL_MLKEM1024_CT_BYTES];
+    uint8_t ss_mlkem[OSTRAKON_SEAL_MLKEM1024_SS_BYTES];
+    int rc = mlkem_encaps(pk_pkey, ml_kem_ct, ss_mlkem);
+    EVP_PKEY_free(pk_pkey);
+    if (rc != 0) return OSTRAKON_SEAL_E_RNG;
+
+    /* 3. Fresh X25519 ephemeral (OS CSPRNG) -> eph_pub; DH against recipient. */
+    uint8_t eph_scalar[OSTRAKON_SEAL_X25519_SK_BYTES];
+    if (RAND_bytes(eph_scalar, sizeof(eph_scalar)) != 1) {
+        OPENSSL_cleanse(ss_mlkem, sizeof(ss_mlkem));
+        return OSTRAKON_SEAL_E_RNG;
+    }
+    uint8_t eph_pub[OSTRAKON_SEAL_X25519_PK_BYTES];
+    uint8_t x_ss[OSTRAKON_SEAL_X25519_SS_BYTES];
+    if (x25519_scalar_to_pub(eph_scalar, eph_pub) != 0
+        || x25519_dh(eph_scalar, x_recipient_pk, x_ss) != 0) {
+        OPENSSL_cleanse(eph_scalar, sizeof(eph_scalar));
+        OPENSSL_cleanse(ss_mlkem, sizeof(ss_mlkem));
+        OPENSSL_cleanse(x_ss, sizeof(x_ss));
+        return OSTRAKON_SEAL_E_BAD_KEY;  /* malformed recipient X25519 point */
+    }
+    OPENSSL_cleanse(eph_scalar, sizeof(eph_scalar));
+
+    /* 4. ss_session = combiner(ss_mlkem, x_ss, ml_kem_ct, eph_pub). */
+    uint8_t ss_session[OSTRAKON_SEAL_MLKEM1024_SS_BYTES];
+    if (hybrid_combine(ss_mlkem, x_ss, ml_kem_ct, eph_pub, ss_session) != 0) {
+        OPENSSL_cleanse(ss_mlkem, sizeof(ss_mlkem));
+        OPENSSL_cleanse(x_ss, sizeof(x_ss));
+        return OSTRAKON_SEAL_E_INTERNAL;
+    }
+    OPENSSL_cleanse(ss_mlkem, sizeof(ss_mlkem));
+    OPENSSL_cleanse(x_ss, sizeof(x_ss));
+
+    /* 5. KEM_CT = ml_kem_ct || eph_pub (1600 B). */
+    uint8_t kem_ct[OSTRAKON_SEAL_HYBRID_CT_BYTES];
+    memcpy(kem_ct, ml_kem_ct, OSTRAKON_SEAL_MLKEM1024_CT_BYTES);
+    memcpy(kem_ct + OSTRAKON_SEAL_MLKEM1024_CT_BYTES, eph_pub, OSTRAKON_SEAL_X25519_PK_BYTES);
+
+    /* 6. Derive K_aead, NONCE, K_commit from ss_session. */
+    uint8_t k_aead[32], nonce[OSTRAKON_SEAL_AEAD_NONCE_BYTES], k_commit[32];
+    if (derive_session_keys(header, ss_session, k_aead, nonce, k_commit) != 0) {
+        OPENSSL_cleanse(ss_session, sizeof(ss_session));
+        return OSTRAKON_SEAL_E_INTERNAL;
+    }
+    OPENSSL_cleanse(ss_session, sizeof(ss_session));
+
+    /* 7. Lay out wire bytes: header || kem_ct || ad || nonce || ct || tag || commit. */
+    size_t p = 0;
+    memcpy(out + p, header, OSTRAKON_SEAL_HEADER_BYTES); p += OSTRAKON_SEAL_HEADER_BYTES;
+    memcpy(out + p, kem_ct, OSTRAKON_SEAL_HYBRID_CT_BYTES); p += OSTRAKON_SEAL_HYBRID_CT_BYTES;
+    if (ad_len > 0) { memcpy(out + p, ad, ad_len); }
+    p += ad_len;
+    memcpy(out + p, nonce, OSTRAKON_SEAL_AEAD_NONCE_BYTES); p += OSTRAKON_SEAL_AEAD_NONCE_BYTES;
+
+    /* 8. AAD = header || kem_ct || ad. */
+    size_t aad_len = OSTRAKON_SEAL_HEADER_BYTES + OSTRAKON_SEAL_HYBRID_CT_BYTES + ad_len;
+    uint8_t aad_stack[16384];
+    uint8_t *aad_buf = aad_stack;
+    uint8_t *aad_heap = NULL;
+    if (aad_len > sizeof(aad_stack)) {
+        aad_heap = (uint8_t *)malloc(aad_len);
+        if (!aad_heap) {
+            OPENSSL_cleanse(k_aead, sizeof(k_aead));
+            OPENSSL_cleanse(k_commit, sizeof(k_commit));
+            return OSTRAKON_SEAL_E_INTERNAL;
+        }
+        aad_buf = aad_heap;
+    }
+    memcpy(aad_buf, header, OSTRAKON_SEAL_HEADER_BYTES);
+    memcpy(aad_buf + OSTRAKON_SEAL_HEADER_BYTES, kem_ct, OSTRAKON_SEAL_HYBRID_CT_BYTES);
+    if (ad_len > 0) {
+        memcpy(aad_buf + OSTRAKON_SEAL_HEADER_BYTES + OSTRAKON_SEAL_HYBRID_CT_BYTES, ad, ad_len);
+    }
+
+    /* 9. AEAD (AES-256-GCM for 0x06). */
+    uint8_t *ct_out  = out + p;
+    uint8_t *tag_out = out + p + pt_len;
+    uint8_t *commit_out = out + p + pt_len + OSTRAKON_SEAL_AEAD_TAG_BYTES;
+    if (aead_encrypt(suite, k_aead, nonce, aad_buf, aad_len,
+                     pt, pt_len, ct_out, tag_out) != 0) {
+        OPENSSL_cleanse(k_aead, sizeof(k_aead));
+        OPENSSL_cleanse(k_commit, sizeof(k_commit));
+        if (aad_heap) free(aad_heap);
+        return OSTRAKON_SEAL_E_INTERNAL;
+    }
+    if (aad_heap) free(aad_heap);
+
+    /* 10. UtC commit. */
+    if (utc_commit(k_commit, header,
+                   kem_ct, OSTRAKON_SEAL_HYBRID_CT_BYTES,
+                   ad, ad_len,
+                   ct_out, pt_len,
+                   commit_out) != 0) {
+        OPENSSL_cleanse(k_aead, sizeof(k_aead));
+        OPENSSL_cleanse(k_commit, sizeof(k_commit));
+        return OSTRAKON_SEAL_E_INTERNAL;
+    }
+    OPENSSL_cleanse(k_aead, sizeof(k_aead));
+    OPENSSL_cleanse(k_commit, sizeof(k_commit));
+    return OSTRAKON_SEAL_OK;
+}
+
+int ostrakon_seal_decrypt_hybrid(const uint8_t *env, size_t env_len,
+                           const ostrakon_seal_priv_hybrid_t *priv,
+                           const uint8_t *expected_ad, size_t expected_ad_len,
+                           uint8_t *out, size_t out_cap, size_t *out_len) {
+    if (!env || !priv || !out_len) return OSTRAKON_SEAL_E_INTERNAL;
+    if (env_len < OSTRAKON_SEAL_HEADER_BYTES) return OSTRAKON_SEAL_E_INVALID_LEN;
+
+    /* 1. Header parse + structural validation (peek_header pins 1600 for 0x06). */
+    ostrakon_seal_header_t h;
+    int rc = ostrakon_seal_peek_header(env, env_len, &h);
+    if (rc != OSTRAKON_SEAL_OK) return rc;
+
+    /* Suite/key consistency: hybrid priv decrypts only 0x06 headers. */
+    if (priv->suite != h.suite) return OSTRAKON_SEAL_E_BAD_KEY;
+    if (h.suite != OSTRAKON_SEAL_SUITE_HYBRID_X25519_MLKEM1024_AESGCM)
+        return OSTRAKON_SEAL_E_BAD_KEY;
+
+    size_t fixed = (size_t)OSTRAKON_SEAL_HEADER_BYTES
+                 + (size_t)h.kem_ct_len
+                 + (size_t)h.ad_len
+                 + (size_t)OSTRAKON_SEAL_AEAD_NONCE_BYTES
+                 + (size_t)OSTRAKON_SEAL_AEAD_TAG_BYTES
+                 + (size_t)OSTRAKON_SEAL_COMMIT_BYTES;
+    if (env_len < fixed) return OSTRAKON_SEAL_E_INVALID_LEN;
+    size_t aead_ct_len = env_len - fixed;
+    /* TSEAL-00051: an AEAD ciphertext above the plaintext cap is structural
+     * INVALID_LEN (its length is public), rejected before any KEM/AEAD work.
+     * No conforming encoder produces one. */
+    if (exceeds_max_plaintext(aead_ct_len)) return OSTRAKON_SEAL_E_INVALID_LEN;
+
+    *out_len = aead_ct_len;
+    if (out_cap < aead_ct_len) return OSTRAKON_SEAL_E_BUF_TOO_SMALL;
+    if (!out && aead_ct_len > 0) return OSTRAKON_SEAL_E_INTERNAL;
+
+    /* 2. Slice. h.kem_ct_len == 1600 (peek_header guaranteed). */
+    const uint8_t *header_bytes = env;
+    const uint8_t *kem_ct       = env + OSTRAKON_SEAL_HEADER_BYTES;
+    const uint8_t *ml_kem_ct    = kem_ct;
+    const uint8_t *x_eph_pk     = kem_ct + OSTRAKON_SEAL_MLKEM1024_CT_BYTES;
+    const uint8_t *ad           = kem_ct + h.kem_ct_len;
+    const uint8_t *nonce_wire   = ad + h.ad_len;
+    const uint8_t *aead_ct      = nonce_wire + OSTRAKON_SEAL_AEAD_NONCE_BYTES;
+    const uint8_t *aead_tag     = aead_ct + aead_ct_len;
+    const uint8_t *commit_wire  = aead_tag + OSTRAKON_SEAL_AEAD_TAG_BYTES;
+
+    const uint8_t *ml_recipient_sk = priv->sk;
+    const uint8_t *x_recipient_sk  = priv->sk + OSTRAKON_SEAL_MLKEM1024_SK_BYTES;
+
+    /* 3. ML-KEM Decaps (FO transform implicit-rejects bad ct -> pseudorandom
+     *    ss). Then X25519 DH against the wire ephemeral. Both feed the
+     *    combiner; the AEAD + commit checks catch any mismatch downstream. */
+    EVP_PKEY *sk_pkey = mlkem_load_priv(ml_recipient_sk);
+    int ss_ok = 1;
+    uint8_t ss_mlkem[OSTRAKON_SEAL_MLKEM1024_SS_BYTES];
+    if (!sk_pkey || mlkem_decaps(sk_pkey, ml_kem_ct, ss_mlkem) != 0) {
+        ss_ok = 0;
+        memset(ss_mlkem, 0, sizeof(ss_mlkem));
+    }
+    if (sk_pkey) EVP_PKEY_free(sk_pkey);
+
+    uint8_t x_ss[OSTRAKON_SEAL_X25519_SS_BYTES];
+    if (x25519_dh(x_recipient_sk, x_eph_pk, x_ss) != 0) {
+        /* Malformed X25519 ephemeral on the wire: keep the schedule running
+         * with a deterministic-but-wrong x_ss so timing stays flat; the
+         * combiner output then diverges and AEAD/commit reject. */
+        ss_ok = 0;
+        memset(x_ss, 0, sizeof(x_ss));
+    }
+
+    /* 4. ss_session = combiner(ss_mlkem, x_ss, ml_kem_ct, x_eph_pk). */
+    uint8_t ss_session[OSTRAKON_SEAL_MLKEM1024_SS_BYTES];
+    int combine_ok = (hybrid_combine(ss_mlkem, x_ss, ml_kem_ct, x_eph_pk, ss_session) == 0);
+    OPENSSL_cleanse(ss_mlkem, sizeof(ss_mlkem));
+    OPENSSL_cleanse(x_ss, sizeof(x_ss));
+
+    /* 5. Derive keys from ss_session. */
+    uint8_t k_aead[32], derived_nonce[OSTRAKON_SEAL_AEAD_NONCE_BYTES], k_commit[32];
+    int kdf_ok = combine_ok
+        && (derive_session_keys(header_bytes, ss_session, k_aead, derived_nonce, k_commit) == 0);
+    OPENSSL_cleanse(ss_session, sizeof(ss_session));
+
+    /* 6. Verify wire nonce matches the deterministic derivation. */
+    int nonce_match = ct_eq(nonce_wire, derived_nonce, OSTRAKON_SEAL_AEAD_NONCE_BYTES);
+
+    /* 7. AD length + content. */
+    int ad_len_match = (h.ad_len == expected_ad_len) ? 1 : 0;
+    int ad_match = ad_len_match
+        ? ct_eq(ad, expected_ad, h.ad_len)
+        : 0;
+    if (!ad_len_match) {
+        ct_eq(ad, ad, h.ad_len);
+    }
+
+    /* 8. UtC commit verification. */
+    uint8_t expected_commit[OSTRAKON_SEAL_COMMIT_BYTES];
+    int commit_compute_ok = (utc_commit(k_commit, header_bytes,
+                                        kem_ct, h.kem_ct_len,
+                                        ad, h.ad_len,
+                                        aead_ct, aead_ct_len,
+                                        expected_commit) == 0);
+    int commit_match = commit_compute_ok
+        ? ct_eq(commit_wire, expected_commit, OSTRAKON_SEAL_COMMIT_BYTES)
+        : 0;
+
+    /* 9. AEAD decrypt with AAD = header || kem_ct || ad. */
+    size_t aad_len = OSTRAKON_SEAL_HEADER_BYTES + h.kem_ct_len + h.ad_len;
+    uint8_t aad_stack[16384];
+    uint8_t *aad_buf = aad_stack;
+    uint8_t *aad_heap = NULL;
+    if (aad_len > sizeof(aad_stack)) {
+        aad_heap = (uint8_t *)malloc(aad_len);
+        if (!aad_heap) {
+            OPENSSL_cleanse(k_aead, sizeof(k_aead));
+            OPENSSL_cleanse(k_commit, sizeof(k_commit));
+            return OSTRAKON_SEAL_E_INTERNAL;
+        }
+        aad_buf = aad_heap;
+    }
+    memcpy(aad_buf, header_bytes, OSTRAKON_SEAL_HEADER_BYTES);
+    memcpy(aad_buf + OSTRAKON_SEAL_HEADER_BYTES, kem_ct, h.kem_ct_len);
+    if (h.ad_len > 0) memcpy(aad_buf + OSTRAKON_SEAL_HEADER_BYTES + h.kem_ct_len, ad, h.ad_len);
+
+    int aead_ok = (aead_decrypt(h.suite, k_aead, nonce_wire,
+                                aad_buf, aad_len,
+                                aead_ct, aead_ct_len, aead_tag,
+                                out) == 0);
+    if (aad_heap) free(aad_heap);
+
+    OPENSSL_cleanse(k_aead, sizeof(k_aead));
+    OPENSSL_cleanse(k_commit, sizeof(k_commit));
+
+    /* 10. Combined success requires every check. */
+    if (ss_ok && kdf_ok && nonce_match && ad_match && commit_match && aead_ok) {
+        return OSTRAKON_SEAL_OK;
+    }
+
+    OPENSSL_cleanse(out, aead_ct_len);
+    *out_len = 0;
+
+    uint8_t syn_k[32], syn_nonce[OSTRAKON_SEAL_AEAD_NONCE_BYTES], syn_commit_key[32];
+    (void)derive_synthetic_keys(header_bytes, syn_k, syn_nonce, syn_commit_key);
+    OPENSSL_cleanse(syn_k, sizeof(syn_k));
+    OPENSSL_cleanse(syn_commit_key, sizeof(syn_commit_key));
+    return OSTRAKON_SEAL_E_DECRYPT_FAILED;
+}

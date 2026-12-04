@@ -1,0 +1,14 @@
+OstrakonID TypeScript benchmarks
+Node v25.8.2
+──────────────────────────────────────────────────────────────────────
+Operation                                     ops/sec       rel
+──────────────────────────────────────────────────────────────────────
+crypto.randomUUID()                        25,890,897     1.00x
+OstrakonID Standard (locked default)         1,335,527     0.05x
+OstrakonID Standard (raw generator)          1,370,567     0.05x
+OstrakonID HLC (locked default)              1,465,979     0.06x
+OstrakonID HLC (raw generator)               1,366,649     0.05x
+encode Base64URL                            9,354,778     0.36x
+decode Base64URL                            4,625,835     0.18x
+encode Crockford Base32                     1,661,087     0.06x
+decode Crockford Base32                     9,304,302     0.36x

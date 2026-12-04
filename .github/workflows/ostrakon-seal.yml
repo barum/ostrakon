@@ -1,0 +1,276 @@
+name: OstrakonSeal
+
+on:
+  workflow_dispatch:   # manual only — no auto-build on push/PR (cost control)
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        python: ["3.11", "3.12", "3.13", "3.14", "3.15"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: ostrakon-seal/python/requirements.txt
+      - run: pip install -r ostrakon-seal/python/requirements.txt pytest
+      - name: OstrakonSeal Python tests
+        run: cd ostrakon-seal/python && python3 -m pytest test_ostrakon_seal.py -v
+      - name: OstrakonSeal bench (smoke)
+        run: cd ostrakon-seal/python && python3 bench.py | head -30
+
+  timing-histogram:
+    # TSEAL-00048 (TP-150): automated decrypt-path timing regression against the
+    # Python reference. Dispatch-only like every job in this workflow. Default
+    # profile: warn > 50 ns, hard-fail > 500 ns. The blocking PR gate lives in
+    # conformance.yml (--profile ci: hard-fail > 50 µs for shared runners).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15"
+          cache: pip
+          cache-dependency-path: ostrakon-seal/python/requirements.txt
+      - run: pip install -r ostrakon-seal/python/requirements.txt
+      - name: Timing-histogram regression (N=20000)
+        run: python3 tools/scripts/timing-histogram.py --pairs 20000 --json-out timing-histogram-report.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: timing-histogram-report
+          path: timing-histogram-report.json
+
+  c:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # OpenSSL < 3.5 has no ML-KEM provider, so every positive decrypt would
+      # fail at EVP_PKEY_CTX_new_from_name("ML-KEM-1024"). Builds track the
+      # latest OpenSSL release: build 4.1.1 from source once and cache it
+      # (TP-007). macOS uses Homebrew openssl@4 via OPENSSL_PREFIX.
+      - name: Cache OpenSSL (Ubuntu, TP-007)
+        if: runner.os == 'Linux'
+        id: cache-openssl
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/openssl
+          key: openssl-4.1.1-${{ runner.os }}-${{ runner.arch }}
+      - name: Build OpenSSL 4.1.1 from source (Ubuntu, cache miss only)
+        if: runner.os == 'Linux' && steps.cache-openssl.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          curl -fsSLO https://github.com/openssl/openssl/releases/download/openssl-4.1.1/openssl-4.1.1.tar.gz
+          echo "cb6a1080edd2f71fd0cf785d57df479fe67998aa166151f407cb50e50db8fc62  openssl-4.1.1.tar.gz" | sha256sum -c -
+          tar xzf openssl-4.1.1.tar.gz
+          cd openssl-4.1.1
+          ./Configure --prefix="$HOME/openssl" --libdir=lib no-docs no-tests
+          make -s -j"$(nproc)"
+          make -s install_sw
+      - name: Point C builds at OpenSSL (Ubuntu)
+        if: runner.os == 'Linux'
+        run: |
+          echo "OPENSSL_PREFIX=$HOME/openssl" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$HOME/openssl/lib" >> "$GITHUB_ENV"
+      - name: Assert OpenSSL >= 3.5 (fail fast — ML-KEM requires 3.5+)
+        run: |
+          set -euo pipefail
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            brew list openssl@4 >/dev/null 2>&1 || brew install openssl@4
+            OSSL_PREFIX="$(brew --prefix openssl@4)"
+            OPENSSL_BIN="$OSSL_PREFIX/bin/openssl"
+            # Point every later build step at the newest Homebrew OpenSSL
+            # (the Makefiles' OPENSSL_PREFIX beats their openssl@3 discovery;
+            # setup.py reads OPENSSL_INCLUDE / OPENSSL_LIB).
+            {
+              echo "OPENSSL_PREFIX=$OSSL_PREFIX"
+              echo "OPENSSL_INCLUDE=$OSSL_PREFIX/include"
+              echo "OPENSSL_LIB=$OSSL_PREFIX/lib"
+            } >> "$GITHUB_ENV"
+          else
+            OPENSSL_BIN="$HOME/openssl/bin/openssl"
+          fi
+          "$OPENSSL_BIN" version
+          v="$("$OPENSSL_BIN" version | awk '{print $2}')"
+          case "$v" in
+            3.[5-9]*|3.[1-9][0-9]*|[4-9].*) echo "OpenSSL $v OK (>= 3.5)" ;;
+            *) echo "::error::OpenSSL $v < 3.5 — no ML-KEM provider"; exit 1 ;;
+          esac
+      - name: Build common/c primitives
+        run: cd common/c && make test
+      - name: Build and run ostrakon-seal/c tests
+        run: cd ostrakon-seal/c && make test
+      # TSEAL-00051: the library and its tests must compile where size_t is
+      # 32 bits, and OSTRAKON_SEAL_MAX_PLAINTEXT must be 2^32 there (it was 0).
+      # Compile-only: there is no 32-bit OpenSSL to link against.
+      - name: ILP32 (-m32) compile check for ostrakon-seal/c
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-multilib
+          cd ostrakon-seal/c && make build-ilp32
+      - name: Build and run ostrakon-seal/cpp tests
+        run: cd ostrakon-seal/cpp && make test
+
+  go:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27"
+          cache-dependency-path: ostrakon-seal/go/go.sum
+      - name: OstrakonSeal Go tests
+        run: cd ostrakon-seal/go && go test -count=1 -timeout 120s
+
+  rust:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: OstrakonSeal Rust tests
+        run: cd ostrakon-seal/rust && cargo test --release --test integration
+
+  typescript:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: ostrakon-seal/typescript/package-lock.json
+      - name: Install + test
+        run: |
+          cd ostrakon-seal/typescript
+          npm install
+          npx tsc
+          node --test dist/test_ostrakon_seal.js
+
+  java:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Floor (JDK 24: first SunJCE ML-KEM, expanded-form PKCS#8, no SHAKE256
+        # MessageDigest) and latest GA (JDK 27: seed-form PKCS#8 by default).
+        # No JVM flags: TSEAL-00052 accepts every PKCS#8 form (seed / expanded / both).
+        java: ["24", "27"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+      - name: OstrakonSeal Java build and tests
+        run: cd ostrakon-seal/java && make build && make test
+
+  cpython-ext:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15"
+          cache: pip
+          cache-dependency-path: ostrakon-seal/python/requirements.txt
+      # Same OpenSSL >= 3.5 requirement as the c job: the extension compiles and
+      # links ../c/ostrakon_seal.c (TP-007). setup.py honors OPENSSL_INCLUDE /
+      # OPENSSL_LIB; the C Makefile honors OPENSSL_PREFIX.
+      - name: Cache OpenSSL (Ubuntu, TP-007)
+        if: runner.os == 'Linux'
+        id: cache-openssl
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/openssl
+          key: openssl-4.1.1-${{ runner.os }}-${{ runner.arch }}
+      - name: Build OpenSSL 4.1.1 from source (Ubuntu, cache miss only)
+        if: runner.os == 'Linux' && steps.cache-openssl.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          curl -fsSLO https://github.com/openssl/openssl/releases/download/openssl-4.1.1/openssl-4.1.1.tar.gz
+          echo "cb6a1080edd2f71fd0cf785d57df479fe67998aa166151f407cb50e50db8fc62  openssl-4.1.1.tar.gz" | sha256sum -c -
+          tar xzf openssl-4.1.1.tar.gz
+          cd openssl-4.1.1
+          ./Configure --prefix="$HOME/openssl" --libdir=lib no-docs no-tests
+          make -s -j"$(nproc)"
+          make -s install_sw
+      - name: Point the extension build at OpenSSL (Ubuntu)
+        if: runner.os == 'Linux'
+        run: |
+          {
+            echo "OPENSSL_PREFIX=$HOME/openssl"
+            echo "OPENSSL_INCLUDE=$HOME/openssl/include"
+            echo "OPENSSL_LIB=$HOME/openssl/lib"
+            echo "LD_LIBRARY_PATH=$HOME/openssl/lib"
+          } >> "$GITHUB_ENV"
+      - name: Assert OpenSSL >= 3.5 (fail fast — ML-KEM requires 3.5+)
+        run: |
+          set -euo pipefail
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            brew list openssl@4 >/dev/null 2>&1 || brew install openssl@4
+            OSSL_PREFIX="$(brew --prefix openssl@4)"
+            OPENSSL_BIN="$OSSL_PREFIX/bin/openssl"
+            # Point every later build step at the newest Homebrew OpenSSL
+            # (the Makefiles' OPENSSL_PREFIX beats their openssl@3 discovery;
+            # setup.py reads OPENSSL_INCLUDE / OPENSSL_LIB).
+            {
+              echo "OPENSSL_PREFIX=$OSSL_PREFIX"
+              echo "OPENSSL_INCLUDE=$OSSL_PREFIX/include"
+              echo "OPENSSL_LIB=$OSSL_PREFIX/lib"
+            } >> "$GITHUB_ENV"
+          else
+            OPENSSL_BIN="$HOME/openssl/bin/openssl"
+          fi
+          "$OPENSSL_BIN" version
+          v="$("$OPENSSL_BIN" version | awk '{print $2}')"
+          case "$v" in
+            3.[5-9]*|3.[1-9][0-9]*|[4-9].*) echo "OpenSSL $v OK (>= 3.5)" ;;
+            *) echo "::error::OpenSSL $v < 3.5 — no ML-KEM provider"; exit 1 ;;
+          esac
+      - run: pip install setuptools
+      - name: Build CPython extension
+        run: cd ostrakon-seal/cpython && python3 setup.py build_ext --inplace
+      - name: Run extension tests
+        run: cd ostrakon-seal/cpython && python3 test_ostrakon_seal_ext.py
+
+  latex:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install TeX Live
+        run: sudo apt-get update && sudo apt-get install -y texlive-latex-base texlive-latex-extra texlive-fonts-recommended texlive-bibtex-extra texlive-latex-recommended lmodern
+      - name: Build whitepaper
+        run: cd ostrakon-seal/latex && make
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: OstrakonSeal_Whitepaper
+          path: ostrakon-seal/latex/OstrakonSeal_Whitepaper.pdf

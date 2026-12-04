@@ -118,8 +118,26 @@ def cmd_update(args: argparse.Namespace) -> int:
     return 0
 
 
+# Project-directory moves (TESS-00039, Tessera -> Ostrakon): a base pin keyed by the old directory is the
+# same pin as the head pin keyed by the new one (vector files moved with contents and names unchanged).
+DIR_MOVES = {
+    "tessera-id/": "ostrakon-id/",  # pre-rename name kept on purpose
+    "tessera-hash/": "ostrakon-hash/",  # pre-rename name kept on purpose
+    "tessera-seal/": "ostrakon-seal/",  # pre-rename name kept on purpose
+    "tessera-mark/": "ostrakon-mark/",  # pre-rename name kept on purpose
+}
+
+
+def moved(rel: str) -> str:
+    for old, new in DIR_MOVES.items():
+        if rel.startswith(old):
+            return new + rel[len(old):]
+    return rel
+
+
 def cmd_grow(args: argparse.Namespace) -> int:
-    base = load_expected(Path(args.base))
+    base = {lang: {moved(rel): e for rel, e in files.items()}
+            for lang, files in load_expected(Path(args.base)).items()}
     head = load_expected(Path(args.head))
     errors: list[str] = []
     for lang, files in sorted(base.items()):

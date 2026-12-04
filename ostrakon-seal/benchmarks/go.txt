@@ -1,0 +1,15 @@
+goos: darwin
+goarch: arm64
+pkg: ostrakonseal
+cpu: Apple M4 Max
+BenchmarkKeygen-14               	   26460	     46006 ns/op	   15480 B/op	       5 allocs/op
+BenchmarkEncrypt1KB_AESGCM-14    	   21331	     56741 ns/op	   24448 B/op	      51 allocs/op
+BenchmarkDecrypt1KB_AESGCM-14    	   20881	     56962 ns/op	   10088 B/op	      48 allocs/op
+BenchmarkEncrypt1MB_AESGCM-14    	     822	   1485447 ns/op	 2134160 B/op	      51 allocs/op
+BenchmarkDecrypt1MB_AESGCM-14    	     846	   1336643 ns/op	 2113274 B/op	      48 allocs/op
+BenchmarkPeekHeader-14           	249611108	         4.785 ns/op	       0 B/op	       0 allocs/op
+BenchmarkKeygenHybrid-14         	   17578	     67819 ns/op	   15880 B/op	      11 allocs/op
+BenchmarkEncrypt1KB_Hybrid-14    	   10000	    103608 ns/op	   28800 B/op	      62 allocs/op
+BenchmarkDecrypt1KB_Hybrid-14    	   14946	     80811 ns/op	   12040 B/op	      53 allocs/op
+PASS
+ok  	ostrakonseal	14.727s

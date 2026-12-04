@@ -1,0 +1,14 @@
+OstrakonID Python benchmarks (single thread)
+--------------------------------------
+
+[canonical (ostrakon_id.py)]
+  Standard generation                           467,922 ops/sec   (  2137 ns/op)
+  HLC generation (no observe)                   736,561 ops/sec   (  1358 ns/op)
+  encode Base64URL                            5,083,087 ops/sec   (   197 ns/op)
+  encode Crockford Base32                       150,114 ops/sec   (  6662 ns/op)
+  decode Base64URL                            1,858,677 ops/sec   (   538 ns/op)
+  decode Crockford Base32                       150,006 ops/sec   (  6666 ns/op)
+
+[fast (ostrakon_id_fast.py)]
+  Standard generation                           776,577 ops/sec   (  1288 ns/op)
+  HLC generation (no observe)                   793,757 ops/sec   (  1260 ns/op)

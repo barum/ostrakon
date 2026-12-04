@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# Cross-language Tessera conformance harness.
+# Cross-language Ostrakon conformance harness.
 #
 # Builds every per-language runner and runs every vectors/*.json against
-# each. Vectors come from tessera-id/conformance/vectors/,
-# tessera-hash/conformance/vectors/, and tessera-seal/conformance/vectors/.
+# each. Vectors come from ostrakon-id/conformance/vectors/,
+# ostrakon-hash/conformance/vectors/, and ostrakon-seal/conformance/vectors/.
 #
 # Usage:
 #   bash tools/conformance/run.sh                            # all langs, all projects
 #   bash tools/conformance/run.sh python go                  # subset of languages
-#   TESSERA_CONFORMANCE_SKIP="java cpython" run.sh           # skip languages
-#   TESSERA_CONFORMANCE_SKIP="cpp typescript java cpython" run.sh   # TesseraSeal v1 alpha set
+#   OSTRAKON_CONFORMANCE_SKIP="java cpython" run.sh           # skip languages
+#   OSTRAKON_CONFORMANCE_SKIP="cpp typescript java cpython" run.sh   # OstrakonSeal v1 alpha set
 #
 # Portable bash 3.2 compatible — no associative arrays.
 #
@@ -25,7 +25,7 @@
 # fails the run (TESS-00035). The harness output is the source of truth for
 # totals; documentation does not restate them.
 #
-#   TESSERA_CONFORMANCE_UPDATE_EXPECTED=1 run.sh   # re-pin after adding vectors
+#   OSTRAKON_CONFORMANCE_UPDATE_EXPECTED=1 run.sh   # re-pin after adding vectors
 #
 # All scratch state (build logs, results, Go/C/C++/Rust runner binaries) lives
 # in a private mktemp -d directory per run, so concurrent runs do not collide.
@@ -39,7 +39,7 @@ set -u -o pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"             # tools/conformance/
 TOOLS="$(cd "$HERE/.." && pwd)"                   # tools/
 ROOT="$(cd "$TOOLS/.." && pwd)"                   # repo root
-VECTOR_DIRS="$ROOT/tessera-id/conformance/vectors $ROOT/tessera-hash/conformance/vectors $ROOT/tessera-seal/conformance/vectors"
+VECTOR_DIRS="$ROOT/ostrakon-id/conformance/vectors $ROOT/ostrakon-hash/conformance/vectors $ROOT/ostrakon-seal/conformance/vectors"
 
 ALL_LANGS="python c cpp go rust typescript java cpython"
 
@@ -48,7 +48,7 @@ ALL_LANGS="python c cpp go rust typescript java cpython"
 # Rust runner binaries all live under $WORK, so two concurrent runs (or another
 # user's run) cannot overwrite each other's summary or block each other's build
 # on a fixed /tmp path. Removed on exit.
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/tessera_conformance.XXXXXX")" || {
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/ostrakon_conformance.XXXXXX")" || {
     echo "FATAL: cannot create a private work directory" >&2
     exit 2
 }
@@ -67,23 +67,23 @@ runner_cmd() {
         go)         echo "$BIN/go_conformance_runner" ;;
         rust)       echo "$BIN/rust_conformance_runner" ;;
         typescript) echo "node $HERE/typescript/dist/conformance_runner.js" ;;
-        java)       echo "java -cp $HERE/java/build com.tessera.conformance.ConformanceRunner" ;;
+        java)       echo "java -cp $HERE/java/build com.ostrakon.conformance.ConformanceRunner" ;;
         cpython)    echo "python3 $HERE/cpython/conformance_runner.py" ;;
         *)          return 1 ;;
     esac
 }
 
-# Per-language TesseraSeal-only runner. The tessera-id/tessera-hash vectors are
-# the historical scope of `runner_cmd`; the tessera-seal vector dir is consumed
+# Per-language OstrakonSeal-only runner. The ostrakon-id/ostrakon-hash vectors are
+# the historical scope of `runner_cmd`; the ostrakon-seal vector dir is consumed
 # by these dedicated binaries (TSEAL-00015). Languages that do not have a
-# tessera-seal runner yet (cpp, typescript, java, cpython) skip the seal vector
+# ostrakon-seal runner yet (cpp, typescript, java, cpython) skip the seal vector
 # dir entirely via the empty-case (there is no Python-runner fallback).
-tessera_seal_runner_cmd() {
+ostrakon_seal_runner_cmd() {
     case "$1" in
         python)     echo "python3 $HERE/python/python_runner.py" ;;
-        c)          echo "$BIN/c_tessera_seal_runner" ;;
-        go)         echo "$BIN/go_tessera_seal_runner" ;;
-        rust)       echo "$BIN/rust_tessera_seal_runner" ;;
+        c)          echo "$BIN/c_ostrakon_seal_runner" ;;
+        go)         echo "$BIN/go_ostrakon_seal_runner" ;;
+        rust)       echo "$BIN/rust_ostrakon_seal_runner" ;;
         *)          return 1 ;;  # cpp/typescript/java/cpython: skip seal vectors for now
     esac
 }
@@ -106,28 +106,28 @@ build_lang() {
         python)     return 0 ;;
         c)          ( cd "$HERE/c" && make -s &&
                       cp conformance_runner "$BIN/c_conformance_runner" &&
-                      cp tessera_seal_runner "$BIN/c_tessera_seal_runner" ) ;;
+                      cp ostrakon_seal_runner "$BIN/c_ostrakon_seal_runner" ) ;;
         cpp)        ( cd "$HERE/cpp" && make -s &&
                       cp conformance_runner "$BIN/cpp_conformance_runner" ) ;;
         go)         ( cd "$HERE/go" && go build -o "$BIN/go_conformance_runner" . &&
-                      cd "$HERE/go/tessera_seal_runner" &&
-                      go build -o "$BIN/go_tessera_seal_runner" . ) ;;
+                      cd "$HERE/go/ostrakon_seal_runner" &&
+                      go build -o "$BIN/go_ostrakon_seal_runner" . ) ;;
         rust)       ( tdir="$(cargo_target_dir)" && [ -n "$tdir" ] &&
-                      rm -f "$tdir/release/conformance_runner" "$tdir/release/tessera_seal_runner" &&
+                      rm -f "$tdir/release/conformance_runner" "$tdir/release/ostrakon_seal_runner" &&
                       cd "$HERE/rust" &&
-                      cargo build --release --bin conformance_runner --bin tessera_seal_runner --quiet &&
+                      cargo build --release --bin conformance_runner --bin ostrakon_seal_runner --quiet &&
                       cp "$tdir/release/conformance_runner" "$BIN/rust_conformance_runner" &&
-                      cp "$tdir/release/tessera_seal_runner" "$BIN/rust_tessera_seal_runner" ) ;;
+                      cp "$tdir/release/ostrakon_seal_runner" "$BIN/rust_ostrakon_seal_runner" ) ;;
         typescript) (
-                        cd "$ROOT/tessera-id/typescript" && { [ -d node_modules ] || npm install --silent; } && npx tsc &&
-                        cd "$ROOT/tessera-hash/typescript" && { [ -d node_modules ] || npm install --silent; } && npx tsc &&
+                        cd "$ROOT/ostrakon-id/typescript" && { [ -d node_modules ] || npm install --silent; } && npx tsc &&
+                        cd "$ROOT/ostrakon-hash/typescript" && { [ -d node_modules ] || npm install --silent; } && npx tsc &&
                         cd "$HERE/typescript" && { [ -d node_modules ] || npm install --silent; } && npx tsc
                     ) ;;
         java)       ( cd "$HERE/java" && make -s build ) ;;
-        cpython)    ( cd "$ROOT/tessera-id/cpython" &&
-                      rm -f tessera_id_ext*.so tessera_id_ext*.pyd &&
+        cpython)    ( cd "$ROOT/ostrakon-id/cpython" &&
+                      rm -f ostrakon_id_ext*.so ostrakon_id_ext*.pyd &&
                       python3 setup.py build_ext --inplace &&
-                      ls tessera_id_ext*.so >/dev/null 2>&1 ) ;;
+                      ls ostrakon_id_ext*.so >/dev/null 2>&1 ) ;;
         *)          return 1 ;;
     esac
 }
@@ -138,7 +138,7 @@ else
     LANGS="$ALL_LANGS"
 fi
 
-SKIP="${TESSERA_CONFORMANCE_SKIP:-}"
+SKIP="${OSTRAKON_CONFORMANCE_SKIP:-}"
 
 # Warn loudly on unknown skip tokens (TP-024): a typo'd token would otherwise
 # no-op silently while you believe the language was skipped.
@@ -148,7 +148,7 @@ for s in $SKIP; do
         [ "$s" = "$l" ] && known=1
     done
     if [ "$known" = "0" ]; then
-        echo "WARNING: TESSERA_CONFORMANCE_SKIP token '$s' is not a known language (expected one of: $ALL_LANGS)" >&2
+        echo "WARNING: OSTRAKON_CONFORMANCE_SKIP token '$s' is not a known language (expected one of: $ALL_LANGS)" >&2
     fi
 done
 
@@ -167,7 +167,7 @@ if [ -z "$LANGS" ]; then
     exit 2
 fi
 
-echo "=== tessera conformance harness ==="
+echo "=== ostrakon conformance harness ==="
 echo "vectors: $VECTOR_DIRS"
 echo "languages: $LANGS"
 echo
@@ -185,7 +185,7 @@ done
 echo
 
 overall_fail=0
-TESSERA_SEAL_VEC_DIR="$ROOT/tessera-seal/conformance/vectors"
+OSTRAKON_SEAL_VEC_DIR="$ROOT/ostrakon-seal/conformance/vectors"
 
 # --- Record-count enforcement (TP-020) -------------------------------------
 # Precompute the record count of every vector file once. Runners must emit
@@ -214,10 +214,10 @@ expected_count() {
     awk -v f="$1" '$1 == f { print $2 }' "$COUNTS_FILE"
 }
 
-# Languages whose tessera-seal CONFORMANCE RUNNER consumes the hybrid_*.json
+# Languages whose ostrakon-seal CONFORMANCE RUNNER consumes the hybrid_*.json
 # (suite 0x06) vectors. Vectors matching hybrid_*.json are only fed to these.
 # Runner-hybrid: Python (PQCK-00021), Rust (PQCK-00028), Go (PQCK-00029),
-# and C (TSEAL-00030). C++/TS/Java/CPython ext have no tessera-seal runner, so
+# and C (TSEAL-00030). C++/TS/Java/CPython ext have no ostrakon-seal runner, so
 # the harness skips hybrid_*.json (and all seal vectors) for them. The LIBRARY
 # axis differs: C++ (TSEAL-00031), TS (TSEAL-00032), and the CPython ext
 # (TSEAL-00034) now implement 0x06 at the library level; only Java (TSEAL-00033)
@@ -234,20 +234,20 @@ hybrid_supported() {
 
 for lang in $LANGS; do
     cmd=$(runner_cmd "$lang")
-    seal_cmd=$(tessera_seal_runner_cmd "$lang" 2>/dev/null || echo "")
+    seal_cmd=$(ostrakon_seal_runner_cmd "$lang" 2>/dev/null || echo "")
     pass=0
     fail=0
     skip=0
     for vdir in $VECTOR_DIRS; do
-        if [ "$vdir" = "$TESSERA_SEAL_VEC_DIR" ]; then
+        if [ "$vdir" = "$OSTRAKON_SEAL_VEC_DIR" ]; then
             if [ -n "$seal_cmd" ]; then
                 this_cmd="$seal_cmd"
             else
-                # cpp/typescript/java/cpython have NO tessera-seal runner. Skip the
+                # cpp/typescript/java/cpython have NO ostrakon-seal runner. Skip the
                 # seal vector dir entirely for them — feeding seal vectors to
-                # their tessera-id/tessera-hash runner would FAIL with "unknown op".
+                # their ostrakon-id/ostrakon-hash runner would FAIL with "unknown op".
                 # (There is no Python-runner fallback.) These languages run
-                # tessera-id + tessera-hash only until their v1.4 seal ports land.
+                # ostrakon-id + ostrakon-hash only until their v1.4 seal ports land.
                 continue
             fi
         else
@@ -319,12 +319,12 @@ done
 # language and vector file, the PASS count, the SKIP count and the names that
 # may SKIP. An emptied vector file, records renamed to `doc`, a new SKIP, or a
 # vector file nobody pinned all turn the run red here.
-# TESSERA_CONFORMANCE_UPDATE_EXPECTED=1 rewrites the pins for the languages of
+# OSTRAKON_CONFORMANCE_UPDATE_EXPECTED=1 rewrites the pins for the languages of
 # this run instead (only when nothing FAILed); review the diff before committing.
 echo
 # $LANGS is a deliberately word-split list of language ids.
 # shellcheck disable=SC2086
-if [ "${TESSERA_CONFORMANCE_UPDATE_EXPECTED:-0}" = "1" ]; then
+if [ "${OSTRAKON_CONFORMANCE_UPDATE_EXPECTED:-0}" = "1" ]; then
     if [ "$overall_fail" = "0" ]; then
         python3 "$HERE/expected.py" update "$EXPECTED_JSON" "$RESULTS" $LANGS || overall_fail=1
     else

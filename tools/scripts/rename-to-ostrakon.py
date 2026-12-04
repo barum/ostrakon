@@ -55,6 +55,8 @@ SELF = "tools/scripts/rename-to-ostrakon.py"
 NAME_RE = re.compile(r"tessera", re.IGNORECASE)
 CASES = {"tessera": "ostrakon", "Tessera": "Ostrakon", "TESSERA": "OSTRAKON"}
 
+ARTICLE_RE = re.compile(r"(?<![\w\-.])([Aa]) (?=Ostrakon|ostrakon|OSTRAKON)")
+
 KEEP_MARKER = "pre-rename name kept on purpose"
 FROZEN_COMMENT = "frozen wire label (pre-rename name kept on purpose)"
 
@@ -76,6 +78,9 @@ GLOBAL_PROTECT = [
     re.compile(r"TESSERA-SEAL TSEAL-00048 mlkem cross-check m"),
     # TesseraHash cross-language interop payload hashed by the Python and Go examples.
     re.compile(r"tessera-hash cross-language interop payload"),
+    # Rename narrative written after the rename ("Tessera -> Ostrakon", 'Renamed from "tessera"').
+    re.compile(r"\w*[Tt]essera\w*(?= (?:->|→) \w*[Oo]strakon)"),
+    re.compile(r"(?:[Rr]enamed from|[Ff]ormerly(?: named)?) \"?\w*[Tt]essera\w*\"?"),
     # Vector file names (and globs over them) keep their names.
     re.compile(r"tessera_hash_[A-Za-z0-9_*]*\.json"),
 ]
@@ -99,6 +104,21 @@ FROZEN_LINES = {
     "tessera-hash/examples/go/interop/main.go": ['content   = "tessera-hash cross-language interop payload"'],
 }
 COMMENT_STYLE = {".py": "#", ".rs": "//", ".ts": "//", ".go": "//"}
+
+# Generator source lines whose text is emitted verbatim into frozen vector records ("doc" strings). They
+# keep the old name so a regenerated vector stays byte-identical; they get VECTOR_COMMENT.
+VECTOR_LINES = {
+    "tessera-hash/conformance/scripts/generate_tessera_hash.py": [
+        '"tessera_hash.hash_only(content) returns the 64-byte (512-bit) "',
+        '"every TesseraHash for that content, regardless of timestamp or "',
+        '"Decode 73-byte TesseraHash into {variant, timestamp_ms, counter, "',
+        '"verify(raw, content) returns true iff raw is a valid TesseraHash "',
+    ],
+    "tessera-id/conformance/scripts/generate.py": [
+        '"(HLCDriftError / TESSERA_ID_E_HLC_DRIFT / ErrHLCDrift) and "',
+    ],
+}
+VECTOR_COMMENT = "frozen vector content (pre-rename name kept on purpose)"
 
 # Stale comments that would become false if merely renamed: the real labels are "pqcrypt v1 ...".
 FIXUPS = {
@@ -167,6 +187,8 @@ def protected_rename(text: str, patterns: list[re.Pattern]) -> str:
     for pat in patterns:
         text = pat.sub(stash, text)
     text = rename_token(text)
+    # "a Tessera..." becomes "an Ostrakon...".
+    text = ARTICLE_RE.sub(lambda m: m.group(1) + "n ", text)
     return re.sub(r"\x00(\d+)\x00", lambda m: saved[int(m.group(1))], text)
 
 
@@ -184,6 +206,10 @@ def rewrite_text(path: str, text: str, kept_literals: list[re.Pattern]) -> str:
         if any(n in line for n in needles):
             body = line.rstrip("\r\n")
             out.append(f"{body}  {COMMENT_STYLE[ext]} {FROZEN_COMMENT}{line[len(body):]}")
+            continue
+        if any(n in line for n in VECTOR_LINES.get(path, [])):
+            body = line.rstrip("\r\n")
+            out.append(f"{body}  {COMMENT_STYLE[ext]} {VECTOR_COMMENT}{line[len(body):]}")
             continue
         out.append(protected_rename(line, patterns))
     return "".join(out)

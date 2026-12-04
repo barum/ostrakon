@@ -1,0 +1,12 @@
+# Test-only dependencies for the OstrakonSeal Python reference (TP-095).
+# Runtime dependencies live in requirements.txt and are NOT duplicated here;
+# nothing in this file may be imported by ostrakon_seal.py.
+#
+#   python3 -m pip install -r requirements.txt -r requirements-dev.txt
+#   python3 -m pytest test_ostrakon_seal.py test_properties.py -v
+#
+# Property tests default to the derandomized "ci" Hypothesis profile;
+# run exploratory with: HYPOTHESIS_PROFILE=dev python3 -m pytest test_properties.py
+hypothesis>=6.170.28
+pytest>=9.2.0
+pytest-cov>=7.1.0

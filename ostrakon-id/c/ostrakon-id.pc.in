@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+# pkg-config template for the OstrakonID C reference implementation.
+# @PREFIX@ and @VERSION@ are substituted by `make ostrakon-id.pc` (see Makefile).
+prefix=@PREFIX@
+includedir=${prefix}/include/ostrakon
+libdir=${prefix}/lib
+
+Name: ostrakon-id
+Description: OstrakonID 41-byte sortable identifier (Standard + HLC) - C reference implementation
+URL: https://github.com/barum/ostrakon
+Version: @VERSION@
+Cflags: -I${includedir}
+Libs: -L${libdir} -lostrakon_id

@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+# pkg-config template for the OstrakonSeal C reference implementation.
+# @PREFIX@ and @VERSION@ are substituted by `make ostrakon-seal.pc` (see Makefile).
+# Requires OpenSSL 3.5+ at link time (ML-KEM-1024 EVP provider).
+prefix=@PREFIX@
+includedir=${prefix}/include/ostrakon
+libdir=${prefix}/lib
+
+Name: ostrakon-seal
+Description: OstrakonSeal post-quantum encryption envelope (ML-KEM-1024 + AES-256-GCM + UtC commit) - C reference implementation
+URL: https://github.com/barum/ostrakon
+Version: @VERSION@
+Cflags: -I${includedir}
+Libs: -L${libdir} -lostrakon_seal
+Libs.private: -lcrypto

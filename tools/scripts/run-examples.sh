@@ -2,13 +2,13 @@
 # run-examples.sh — execute every example under */examples/ so the snippets in
 # the READMEs cannot rot.
 #
-# Covers, per project (tessera-id, tessera-hash, tessera-seal):
+# Covers, per project (ostrakon-id, ostrakon-hash, ostrakon-seal):
 #   - examples/python/example.py          library basics (PYTHONPATH form)
 #   - examples/go/example.go              library basics (go run via go.work)
 #   - python interop emitter | go interop consumer   cross-language byte-identity
 #
-# Requirements: python3 (tessera-seal additionally needs its Python deps —
-# `pip install -r tessera-seal/python/requirements.txt`) and a Go toolchain
+# Requirements: python3 (ostrakon-seal additionally needs its Python deps —
+# `pip install -r ostrakon-seal/python/requirements.txt`) and a Go toolchain
 # matching the go.work directive. Run from anywhere; paths resolve from the
 # script location.
 #
@@ -47,31 +47,31 @@ run_pipe() {
   pass=$((pass + 1))
 }
 
-# --- tessera-id -------------------------------------------------------------
-run "tessera-id python example" \
-  env PYTHONPATH=tessera-id/python "$PY" tessera-id/examples/python/example.py
-run "tessera-id go example" \
-  go run ./tessera-id/examples/go
-run_pipe "tessera-id interop (python encode -> go decode)" \
-  env PYTHONPATH=tessera-id/python "$PY" tessera-id/examples/python/interop_encode.py \
-  '|' go run ./tessera-id/examples/go/interop
+# --- ostrakon-id -------------------------------------------------------------
+run "ostrakon-id python example" \
+  env PYTHONPATH=ostrakon-id/python "$PY" ostrakon-id/examples/python/example.py
+run "ostrakon-id go example" \
+  go run ./ostrakon-id/examples/go
+run_pipe "ostrakon-id interop (python encode -> go decode)" \
+  env PYTHONPATH=ostrakon-id/python "$PY" ostrakon-id/examples/python/interop_encode.py \
+  '|' go run ./ostrakon-id/examples/go/interop
 
-# --- tessera-hash -----------------------------------------------------------
-run "tessera-hash python example" \
-  env PYTHONPATH=tessera-hash/python "$PY" tessera-hash/examples/python/example.py
-run "tessera-hash go example" \
-  go run ./tessera-hash/examples/go
-run_pipe "tessera-hash interop (python hash_at -> go verify+recompute)" \
-  env PYTHONPATH=tessera-hash/python "$PY" tessera-hash/examples/python/interop_encode.py \
-  '|' go run ./tessera-hash/examples/go/interop
+# --- ostrakon-hash -----------------------------------------------------------
+run "ostrakon-hash python example" \
+  env PYTHONPATH=ostrakon-hash/python "$PY" ostrakon-hash/examples/python/example.py
+run "ostrakon-hash go example" \
+  go run ./ostrakon-hash/examples/go
+run_pipe "ostrakon-hash interop (python hash_at -> go verify+recompute)" \
+  env PYTHONPATH=ostrakon-hash/python "$PY" ostrakon-hash/examples/python/interop_encode.py \
+  '|' go run ./ostrakon-hash/examples/go/interop
 
-# --- tessera-seal -----------------------------------------------------------
-run "tessera-seal python example" \
-  env PYTHONPATH=tessera-id/python:tessera-seal/python "$PY" tessera-seal/examples/python/example.py
-run "tessera-seal go example" \
-  go run ./tessera-seal/examples/go
-run_pipe "tessera-seal interop (python encrypt -> go decrypt)" \
-  env PYTHONPATH=tessera-id/python:tessera-seal/python "$PY" tessera-seal/examples/python/interop_encrypt.py \
-  '|' go run ./tessera-seal/examples/go/interop
+# --- ostrakon-seal -----------------------------------------------------------
+run "ostrakon-seal python example" \
+  env PYTHONPATH=ostrakon-id/python:ostrakon-seal/python "$PY" ostrakon-seal/examples/python/example.py
+run "ostrakon-seal go example" \
+  go run ./ostrakon-seal/examples/go
+run_pipe "ostrakon-seal interop (python encrypt -> go decrypt)" \
+  env PYTHONPATH=ostrakon-id/python:ostrakon-seal/python "$PY" ostrakon-seal/examples/python/interop_encrypt.py \
+  '|' go run ./ostrakon-seal/examples/go/interop
 
 echo "run-examples: ${pass}/9 examples green"

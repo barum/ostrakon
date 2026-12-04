@@ -1,11 +1,11 @@
-# tessera umbrella whitepaper Makefile.
+# ostrakon umbrella whitepaper Makefile.
 # Builds the cross-project overview document.
-# Mirrors tessera-id/latex/Makefile, tessera-hash/latex/Makefile, tessera-seal/latex/Makefile.
+# Mirrors ostrakon-id/latex/Makefile, ostrakon-hash/latex/Makefile, ostrakon-seal/latex/Makefile.
 
 LATEX  ?= pdflatex
 BIBTEX ?= bibtex
 NAME   ?= main
-PDF    ?= Tessera_Whitepaper.pdf
+PDF    ?= Ostrakon_Whitepaper.pdf
 
 .PHONY: all clean buildinfo
 

@@ -3,8 +3,8 @@ module conformance_runner
 go 1.27.4
 
 require (
-	github.com/barum/tessera/tessera-hash/go v0.0.0
-	github.com/barum/tessera/tessera-id/go v0.0.0
+	github.com/barum/ostrakon/ostrakon-hash/go v0.0.0
+	github.com/barum/ostrakon/ostrakon-id/go v0.0.0
 )
 
 require (
@@ -13,6 +13,6 @@ require (
 )
 
 replace (
-	github.com/barum/tessera/tessera-hash/go => ../../../tessera-hash/go
-	github.com/barum/tessera/tessera-id/go => ../../../tessera-id/go
+	github.com/barum/ostrakon/ostrakon-hash/go => ../../../ostrakon-hash/go
+	github.com/barum/ostrakon/ostrakon-id/go => ../../../ostrakon-id/go
 )

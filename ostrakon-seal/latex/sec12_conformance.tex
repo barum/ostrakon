@@ -1,0 +1,70 @@
+\section{Conformance}
+\label{sec:conformance}
+
+\subsection{KAT vector files}
+
+\texttt{ostrakon-seal/conformance/vectors/}. The listing below matches the shipped directory contents as of 2026-06-17 (post the 2026-06-10 KAT expansion, TESS-00009, the TSEAL-00049 \code{KEM\_CT\_LEN} pin, and the append-only \texttt{kyberslash\_regression.json} record):
+
+\begin{itemize}
+\item \texttt{decrypt.json} (9 records) --- known envelopes $\to$ known plaintexts, exercising the decrypt path for suites \code{0x01} and \code{0x02}, including a 64\,KiB-plaintext record (\texttt{pt\_64kib\_aesgcm}) and a maximum-\code{AD\_LEN} (65\,536-byte) record (\texttt{ad\_max\_65536\_aesgcm}).
+\item \texttt{peek\_header.json} (5 records) --- header parsing without authentication, including counter-boundary records at \code{CTR} = \code{0xFFFE} and \code{0xFFFF}.
+\item \texttt{invalid.json} (32 records) --- bad variant bytes (\code{0x00}--\code{0x03}, \code{0x05}, \code{0x10}, \code{0x7F}, \code{0xFE}, \code{0xFF}); bad suite bytes (\code{0x00}, \code{0x03}--\code{0x05}, \code{0x10}, \code{0x7F}, \code{0xFE}, \code{0xFF}); single-bit flips in \code{KEM\_CT}, AD, nonce, \code{AEAD\_CT}, \code{AEAD\_TAG}, and \code{COMMIT}; the \texttt{bad\_key\_suite\_mismatch} record (BadKey class, \cref{sec:failure-modes}); truncation with a structurally valid header (mid-\code{KEM\_CT}, mid-\code{AEAD\_CT}, one byte short of \code{COMMIT}); and two wrong-\code{KEM\_CT\_LEN}-with-valid-header records (one declaring the wrong length, one declaring a too-small length that would trigger the CWE-125 heap over-read fixed in TSEAL-00049).
+\item \texttt{ad\_binding.json} (6 records) --- \pqid{}-as-AD positive and negative cases.
+\item \texttt{commitment.json} (3 records) --- UtC commit tag KATs independent of the AEAD path.
+\item \texttt{min\_timestamp.json} (4 records) --- \code{MIN\_TIMESTAMP\_MS} helper parity (mirrors \pqid{}'s and \pqhash{}'s analogous files).
+\item \texttt{hybrid\_decrypt.json} (4 records) --- KAT round-trip for hybrid suite \code{0x06}.
+\item \texttt{hybrid\_ad\_binding.json} (4 records) --- hybrid AD-binding positive and negative cases.
+\item \texttt{hybrid\_peek\_header.json} (1 record) --- hybrid header parse.
+\item \texttt{kyberslash\_regression.json} (1 record) --- KyberSlash-class ML-KEM decaps negative KAT (append-only; functional \texttt{DecryptionError} rejection only --- timing flatness is \texttt{timing-histogram.py}'s job, \cref{sec:failure-modes}).
+\end{itemize}
+
+One vector file is \emph{planned} (backlog) and is \emph{not} part of the shipped vector set:
+
+\begin{itemize}
+\item \texttt{encrypt\_roundtrip.json} --- fixed-RNG-seed encrypt determinism. Each record would give a plaintext, a recipient public key, a sender RNG seed, and an expected envelope hex. The generator pathway exists (the seeded DRBG described under ``Vector generation'' below) but the file has not shipped.
+\end{itemize}
+
+\subsection{Cross-language runner}
+
+Vectors are consumed by the same harness used by \pqid{} and \pqhash{}: \texttt{tools/conformance/run.sh}. Dedicated per-language \pqcrypt{} runners exist \emph{only} for Python, C, Go, and Rust (\texttt{tools/conformance/python/}, \texttt{.../c/}, \texttt{.../go/}, \texttt{.../rust/}); the harness executes each against each vector file, and exit code 0 means every runner passed every vector. C++, TypeScript, Java, and the CPython extension have no \texttt{ostrakon\_seal\_runner}: the harness \textbf{skips} the \pqcrypt{} vector directory for those four languages entirely (they consume \pqid{}/\pqhash{} vectors only) until their v1.4 runners land. There is \emph{no} Python-runner fallback --- an earlier revision of this document described one (PQCK-00015), but \texttt{run.sh} never implemented it and explicitly documents its absence.
+
+\subsection{Hybrid suite \code{0x06} skip discipline}
+
+\texttt{tools/conformance/run.sh} filters \texttt{hybrid\_*.json} vector files per language via \texttt{hybrid\_supported()}:
+
+\begin{lstlisting}[language=bash]
+# Hybrid (suite 0x06) consumed by the four languages with an ostrakon-seal
+# runner: Python (PQCK-00021), Rust (PQCK-00028), Go (PQCK-00029),
+# and C (TSEAL-00030). C++/TypeScript/Java/CPython ext have no ostrakon-seal
+# runner, so the harness skips hybrid_*.json (and all seal vectors) for them.
+hybrid_supported() {
+    case "$1" in
+        python) return 0 ;;
+        rust)   return 0 ;;
+        go)     return 0 ;;
+        c)      return 0 ;;
+        *)      return 1 ;;
+    esac
+}
+\end{lstlisting}
+
+\texttt{hybrid\_supported()} is a property of the \emph{conformance runner}, not of library support. The four languages it returns false for (C++, TypeScript, Java, CPython ext) have no \pqcrypt{} runner and therefore skip the \texttt{hybrid\_*.json} files in the harness. At the \emph{library} level, however, C++ (TSEAL-00031), TypeScript (TSEAL-00032), and the CPython extension (TSEAL-00034) implement suite \code{0x06} --- each pinned by an in-suite test that decodes the frozen \texttt{hybrid\_*.json} vectors byte-identically --- and only Java (TSEAL-00033, backlog) still rejects \code{0x06} as \texttt{UNKNOWN\_SUITE} (pinned by its per-language reject test, TSEAL-00044; see \cref{sec:failure-modes}). When porting hybrid into the harness for a new language: (1) implement hybrid in the language, (2) update the language's conformance runner to accept 96-byte seeds (\cref{sec:hybrid}), (3) flip the language's \texttt{hybrid\_supported()} entry, (4) verify the language's PASS count rises by 9 (one per record across the three \texttt{hybrid\_*.json} files).
+
+\subsection{Local invocation}
+
+\begin{lstlisting}[language=bash]
+bash tools/conformance/run.sh
+OSTRAKON_CONFORMANCE_SKIP="cpython java cpp typescript" bash tools/conformance/run.sh
+\end{lstlisting}
+
+Totals: the harness pins its own totals in \texttt{tools/conformance/expected.json} --- exact PASS and SKIP counts per language and vector file plus an allow-list of record names that may SKIP --- and a run that deviates from them, or in which a runner SKIPs a record whose op it does not know, fails (TESS-00035). Current totals are read from the harness output, not restated here. Python, C, Go and Rust consume all three projects' vectors, including the \texttt{hybrid\_*.json} files and \texttt{kyberslash\_regression.json}. C++, TypeScript, Java, and the CPython extension have no \pqcrypt{} runner and skip the \pqcrypt{} vector directory entirely (including \texttt{hybrid\_*.json}); they consume \pqid{} + \pqhash{} vectors only.
+
+\subsection{CI gate}
+
+The GitHub Actions workflow \texttt{.github/workflows/conformance.yml} runs on every pull request and push (it is the only automatically-triggered workflow in the repository; the per-language matrices are manual-dispatch), and branch protection on \texttt{main} requires its cross-language job. Within that workflow, the 4-language alpha step (Python + C + Go + Rust --- the four languages with their own \pqcrypt{} runners) and an OstrakonSeal decrypt-path timing-histogram step (\texttt{tools/scripts/timing-histogram.py --profile ci}, \cref{sec:failure-modes}) are blocking checks; the full 8-language step is informational (\texttt{continue-on-error}) until the remaining four ports gain \pqcrypt{} runners.
+
+\subsection{Vector generation and the append-only freeze}
+
+All vectors are generated against the Python reference (\texttt{ostrakon-seal/python/ostrakon\_seal.py}); the generator script lives at \texttt{ostrakon-seal/conformance/scripts/generate.py}. Shipped vectors are \textbf{frozen append-only}: regeneration may append records or add files, but the bytes of an existing committed record never change. The freeze is enforced mechanically by \texttt{tools/scripts/check-vector-freeze.sh}.
+
+Full byte-reproducibility of a generator run holds only for the deterministic (seeded-DRBG) vector files. The \texttt{hybrid\_*.json} emitters draw fresh X25519 ephemerals from the OS CSPRNG at generation time, so re-running the generator does \emph{not} reproduce the committed hybrid files byte-identically. The committed records --- whose embedded seeds make \emph{consumption} fully deterministic in every language --- are the contract, not the generator run. If a code change makes an existing record fail, that is a spec change: it requires a release-notes entry, appended (never mutated) records, and alignment of every language implementation.

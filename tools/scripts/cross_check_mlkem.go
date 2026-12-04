@@ -1,4 +1,4 @@
-// cross_check_mlkem.go — Go side of the TesseraSeal ML-KEM-1024 vector cross-check (TSEAL-00048 / TP-146).
+// cross_check_mlkem.go — Go side of the OstrakonSeal ML-KEM-1024 vector cross-check (TSEAL-00048 / TP-146).
 //
 // Companion helper for tools/scripts/cross-check-mlkem-vectors.py. Do NOT run directly;
 // the Python driver invokes it as:

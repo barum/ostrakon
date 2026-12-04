@@ -20,23 +20,23 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
           cache: pip
-          cache-dependency-path: tessera-seal/python/requirements.txt
+          cache-dependency-path: ostrakon-seal/python/requirements.txt
       - name: Install build deps
         run: python3 -m pip install --upgrade pip setuptools
       - name: Build extension
-        working-directory: tessera-id/cpython
+        working-directory: ostrakon-id/cpython
         run: python3 setup.py build_ext --inplace
       - name: Run extension tests
-        working-directory: tessera-id/cpython
-        run: python3 test_tessera_id_ext.py
+        working-directory: ostrakon-id/cpython
+        run: python3 test_ostrakon_id_ext.py
       - name: Run conformance runner against all vectors
         run: |
-          for f in tessera-id/conformance/vectors/*.json tessera-hash/conformance/vectors/*.json; do
+          for f in ostrakon-id/conformance/vectors/*.json ostrakon-hash/conformance/vectors/*.json; do
             python3 tools/conformance/cpython/conformance_runner.py "$f"
           done
       # GNU `timeout` does not exist on macOS runners (exit 127). The harness
       # takes an iteration budget as argv[1], which bounds the runtime portably
       # (TP-009). 200k is the harness default smoke budget.
       - name: Fuzz smoke (200k iterations)
-        working-directory: tessera-id/cpython
+        working-directory: ostrakon-id/cpython
         run: python3 fuzz/fuzz_decode.py 200000

@@ -1,22 +1,22 @@
 \section*{TL;DR}
 \addcontentsline{toc}{section}{TL;DR}
 
-\tessera{} is a specification-first, polyglot monorepo housing three post-quantum-era data formats:
+\ostrakon{} is a specification-first, polyglot monorepo housing three post-quantum-era data formats:
 
 \begin{itemize}
-\item \tesseraid{} (variant bytes \code{0x01}/\code{0x02}, 41 B): a sortable, post-quantum-era \textbf{identifier}. Pairs a 48-bit ms timestamp with 256 bits of CSPRNG-supplied randomness; the smallest random field that retains 128-bit second-preimage security against Grover's algorithm \citep{grover1996}. Two variants: Standard (wall-clock) and HLC (Hybrid Logical Clock) \citep{kulkarni2014hlc}.
-\item \tesserahash{} (variant byte \code{0x03}, 73 B): a SHAKE-256-based \textbf{content identifier}. Pairs the same 9-byte provenance header with a 64-byte (512-bit) SHAKE-256 \citep{fips202} tail. $2^{256}$ classical collision, $\sim 2^{170}$ BHT \citep{bht1998} quantum collision. Not a hash function; a wire format built on one.
-\item \tesseraseal{} (variant byte \code{0x04}, 16-byte header + variable body): an \textbf{encryption envelope}. v1 mandatory suite is ML-KEM-1024 \citep{fips203} + AES-256-GCM + 32-byte UtC commitment tag + HKDF-SHA3-256. v1.2 added the opt-in hybrid suite \code{0x06} (X25519 + ML-KEM-1024) for callers who want a classical safety net.
+\item \ostrakonid{} (variant bytes \code{0x01}/\code{0x02}, 41 B): a sortable, post-quantum-era \textbf{identifier}. Pairs a 48-bit ms timestamp with 256 bits of CSPRNG-supplied randomness; the smallest random field that retains 128-bit second-preimage security against Grover's algorithm \citep{grover1996}. Two variants: Standard (wall-clock) and HLC (Hybrid Logical Clock) \citep{kulkarni2014hlc}.
+\item \ostrakonhash{} (variant byte \code{0x03}, 73 B): a SHAKE-256-based \textbf{content identifier}. Pairs the same 9-byte provenance header with a 64-byte (512-bit) SHAKE-256 \citep{fips202} tail. $2^{256}$ classical collision, $\sim 2^{170}$ BHT \citep{bht1998} quantum collision. Not a hash function; a wire format built on one.
+\item \ostrakonseal{} (variant byte \code{0x04}, 16-byte header + variable body): an \textbf{encryption envelope}. v1 mandatory suite is ML-KEM-1024 \citep{fips203} + AES-256-GCM + 32-byte UtC commitment tag + HKDF-SHA3-256. v1.2 added the opt-in hybrid suite \code{0x06} (X25519 + ML-KEM-1024) for callers who want a classical safety net.
 \end{itemize}
 
 The three projects share one variant-byte namespace, one 9-byte header layout (\code{TS(6) || VARIANT(1) || CTR(2)}), one cross-language conformance harness at \texttt{tools/conformance/run.sh}, one Keccak/SHAKE-256 implementation under \texttt{common/}, and one author. Per-project normative content lives in the per-project whitepapers; this document is the cross-project overview.
 
 \begin{calloutinfo}[The integration story]
-When a record needs a stable identifier, use \tesseraid{}. When a record's content needs an integrity commitment, use \tesserahash{}. When a record's content needs confidentiality, wrap it in \tesseraseal{} with the \tesseraid{} as AEAD associated data, which stops an envelope from being re-pointed at another record (not from being minted by anyone holding the recipient's public key). Never use a hash of the plaintext as AD: the AD travels in cleartext. To bind specific content, compare the \tesserahash{} tail after decryption against a pin obtained under a signature or over an authenticated channel. The three formats compose without coupling: a \tesseraid{} can identify a record whose serialized form a \tesserahash{} commits to and a \tesseraseal{} envelope encrypts. The three projects exist as siblings, not as a layered cake.
+When a record needs a stable identifier, use \ostrakonid{}. When a record's content needs an integrity commitment, use \ostrakonhash{}. When a record's content needs confidentiality, wrap it in \ostrakonseal{} with the \ostrakonid{} as AEAD associated data, which stops an envelope from being re-pointed at another record (not from being minted by anyone holding the recipient's public key). Never use a hash of the plaintext as AD: the AD travels in cleartext. To bind specific content, compare the \ostrakonhash{} tail after decryption against a pin obtained under a signature or over an authenticated channel. The three formats compose without coupling: a \ostrakonid{} can identify a record whose serialized form a \ostrakonhash{} commits to and a \ostrakonseal{} envelope encrypts. The three projects exist as siblings, not as a layered cake.
 \end{calloutinfo}
 
 \begin{calloutwarning}[Scope of this umbrella document]
-This whitepaper does \emph{not} restate the normative content of any per-project whitepaper. It documents only the relationships, shared infrastructure, and canonical cross-project patterns. For \tesseraid{}'s 14-section spec, \tesserahash{}'s 10-section spec, or \tesseraseal{}'s 14-section spec, refer to the project-specific PDFs.
+This whitepaper does \emph{not} restate the normative content of any per-project whitepaper. It documents only the relationships, shared infrastructure, and canonical cross-project patterns. For \ostrakonid{}'s 14-section spec, \ostrakonhash{}'s 10-section spec, or \ostrakonseal{}'s 14-section spec, refer to the project-specific PDFs.
 \end{calloutwarning}
 
 \textbf{Conventions.} The key words ``MUST'', ``MUST NOT'', ``REQUIRED'', ``SHALL'', ``SHALL NOT'', ``SHOULD'', ``SHOULD NOT'', ``RECOMMENDED'', ``NOT RECOMMENDED'', ``MAY'', and ``OPTIONAL'' in this document are to be interpreted as described in BCP~14 \citep{rfc2119,rfc8174} when, and only when, they appear in all capitals, as shown here.

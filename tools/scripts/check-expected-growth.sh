@@ -19,7 +19,7 @@ if ! git cat-file -e "$REF:$PIN" 2>/dev/null; then
   exit 0
 fi
 
-tmp="$(mktemp "${TMPDIR:-/tmp}/tessera_expected_base.XXXXXX")"
+tmp="$(mktemp "${TMPDIR:-/tmp}/ostrakon_expected_base.XXXXXX")"
 trap 'rm -f "$tmp"' EXIT
 git show "$REF:$PIN" >"$tmp"
 python3 tools/conformance/expected.py grow "$tmp" "$PIN"

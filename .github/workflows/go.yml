@@ -25,13 +25,13 @@ jobs:
           cache-dependency-path: "**/go.sum"
       # -race is the CI test command (TP-098); coverage is informational, no
       # gate (TP-102). -covermode=atomic is required when combined with -race.
-      - name: TesseraID Go tests (race detector + coverage)
-        working-directory: tessera-id/go
+      - name: OstrakonID Go tests (race detector + coverage)
+        working-directory: ostrakon-id/go
         run: |
           go test -race -covermode=atomic -coverprofile=cover.out ./...
           go tool cover -func=cover.out
-      - name: TesseraHash Go tests (race detector + coverage)
-        working-directory: tessera-hash/go
+      - name: OstrakonHash Go tests (race detector + coverage)
+        working-directory: ostrakon-hash/go
         run: |
           go test -race -covermode=atomic -coverprofile=cover.out ./...
           go tool cover -func=cover.out
@@ -40,11 +40,11 @@ jobs:
           cd tools/conformance/go
           go build -o conformance_runner .
           cd ../../..
-          for f in tessera-id/conformance/vectors/*.json tessera-hash/conformance/vectors/*.json; do
+          for f in ostrakon-id/conformance/vectors/*.json ostrakon-hash/conformance/vectors/*.json; do
             tools/conformance/go/conformance_runner "$f"
           done
-      - name: TesseraID fuzz smoke (20s each)
-        working-directory: tessera-id/go
+      - name: OstrakonID fuzz smoke (20s each)
+        working-directory: ostrakon-id/go
         run: |
           go test -run='^$' -fuzz='^FuzzDecode$' -fuzztime=20s .
           go test -run='^$' -fuzz='^FuzzDecodeBase64URL$' -fuzztime=20s .

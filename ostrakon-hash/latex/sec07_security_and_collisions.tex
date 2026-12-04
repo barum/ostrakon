@@ -1,0 +1,54 @@
+\section{Security and Collision Math}
+\label{sec:security}
+
+\ostrakonhash{}'s security claim reduces to ``SHAKE-256 is collision-resistant.'' This section quantifies the margin and lays out the threat boundaries explicitly.
+
+\subsection{Collision and second-preimage bounds}
+
+For an \emph{ideal} $n$-bit hash output, the generic bounds are $2^n$ classical second-preimage, $2^{n/2}$ classical collision, $2^{n/2}$ under Grover \citep{grover1996}, and $2^{n/3}$ under BHT \citep{bht1998}. SHAKE-256 is not an ideal $d$-bit hash for large $d$: FIPS 202 \citep{fips202} caps its generic preimage-class security at $\min(d, 256)$ bits (the sponge capacity bound) and collision at $\min(d/2, 256)$ bits. For \ostrakonhash{}'s $d = 512$ output, both caps bind at 256 bits:
+
+\begin{center}
+\small
+\begin{tabular}{@{}lcccl@{}}
+\toprule
+\textbf{Property} & \textbf{Ideal} & \textbf{Grover} & \textbf{BHT} & \textbf{OstrakonHash ($d=512$)} \\
+\midrule
+Second preimage  & $2^n$       & $2^{n/2}$ & ---       & $\min(2^{d}, 2^{256}) = 2^{256}$; Grover $2^{256}$ \\
+Collision        & $2^{n/2}$   & ---       & $2^{n/3}$ & $2^{256}$; BHT $\sim 2^{170}$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The dominant quantum bound is Brassard--H{\o}yer--Tapp collision at $\sim 2^{170}$. To put $2^{170}$ in perspective: at a generation rate of $10^{12}$ \ostrakonhash{}es per second --- vastly beyond any realistic system --- finding a collision would take $\sim 10^{31}$ years, or roughly $10^{21}$ times the current age of the universe.
+
+The relevant point for content-identifier use cases is that \emph{second-preimage} is usually the threat that matters (``can an attacker produce content that hashes to this specific identifier?'') and second-preimage is bounded by $2^{256}$ even under Grover. This is the same security margin NIST targets for ML-KEM-1024 \citep{fips203} and AES-256-GCM-equivalent symmetric strength.
+
+\subsection{Why 512 bits, not 256 bits}
+
+A 256-bit tail (SHAKE-256 truncated, or SHA3-256) would provide $2^{128}$ classical collision and $\sim 2^{85}$ BHT collision. The $2^{85}$ figure --- ``one trillion years at one trillion generations per second'' --- is comfortable but not 30--50 year-comfortable. OstrakonHash is intended to outlive any individual deployment; budgeting collision resistance for two centuries beyond the most aggressive realistic generation rate motivates the 512-bit choice. The 9 extra bytes of header relative to a hypothetical 32-byte (256-bit-tail) variant cost essentially nothing in practice.
+
+This contrasts with OstrakonID: OstrakonID's 256-bit tail is sized for \emph{unguessability} (a random field where Grover second-preimage at $2^{128}$ is the binding bound), not collision. The two projects use different bit budgets because the threats differ.
+
+\subsection{What an attacker controls}
+
+\begin{itemize}
+  \item \textbf{Content.} Yes --- the attacker can submit any content they want. The collision/second-preimage cost is what it is.
+  \item \textbf{Timestamp.} The attacker controls the timestamp on their own generator. The timestamp is provenance metadata; it cannot be forged ``against'' a third party because the third party never signed it.
+  \item \textbf{Counter.} Similarly attacker-controlled on their own generator.
+  \item \textbf{Variant byte.} Setting variant to anything other than \code{0x03} causes decode rejection. Setting variant to \code{0x01}, \code{0x02}, or \code{0x04} additionally triggers cross-project rejection in OstrakonID's and OstrakonSeal's decoders --- attackers cannot smuggle a \ostrakonhash{} past an OstrakonID parser by flipping the variant byte (and vice versa).
+  \item \textbf{Tail.} The attacker chooses the content; the tail is then forced. The attacker cannot independently set the tail.
+\end{itemize}
+
+\subsection{Where the timestamp leaks}
+
+The 48-bit timestamp is plaintext. An attacker who sees a \ostrakonhash{} learns approximately when the identifier was generated --- not when the content was created (different generators can hash the same content at different times). If the timestamp is sensitive, encrypt the entire \ostrakonhash{} (use \ostrakonseal{}; \cref{sec:monorepo}), or do not generate the \ostrakonhash{} until you are ready to publish.
+
+\subsection{Side channels}
+
+\ostrakonhash{} has no secret-dependent control flow: the SHAKE-256 sponge processes content with input-independent permutations \citep{fips202}, the counter advances deterministically, the timestamp is read from the OS clock. An attacker who can time a \ostrakonhash{} computation recovers, at most, the length of the input content (which they may control or already know).
+
+Because OstrakonHash is keyless, the side-channel disclaimer language that OstrakonSeal requires (constant-time vs constant-power, KyberSlash regression, etc.) does not apply. The security guarantees rest on the cryptographic strength of SHAKE-256 \citep{fips202}, not on the implementation's timing behavior.
+
+\subsection{Random source quality}
+
+\ostrakonhash{} has no random field. The CSPRNG discipline that binds \ostrakonid{} and \ostrakonseal{} (OS \texttt{getrandom}/\texttt{getentropy}/\texttt{BCryptGenRandom} only, no userspace PRNG) is not relevant for \ostrakonhash{}: the tail is deterministic in content, the counter advances by 1, the timestamp is wall-clock.

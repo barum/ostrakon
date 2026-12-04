@@ -16,18 +16,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - paper: tessera-umbrella
+          - paper: ostrakon-umbrella
             dir: latex
-            pdf: latex/Tessera_Whitepaper.pdf
-          - paper: tessera-id
-            dir: tessera-id/latex
-            pdf: tessera-id/latex/TesseraID_Whitepaper.pdf
-          - paper: tessera-hash
-            dir: tessera-hash/latex
-            pdf: tessera-hash/latex/TesseraHash_Whitepaper.pdf
-          - paper: tessera-seal
-            dir: tessera-seal/latex
-            pdf: tessera-seal/latex/TesseraSeal_Whitepaper.pdf
+            pdf: latex/Ostrakon_Whitepaper.pdf
+          - paper: ostrakon-id
+            dir: ostrakon-id/latex
+            pdf: ostrakon-id/latex/OstrakonID_Whitepaper.pdf
+          - paper: ostrakon-hash
+            dir: ostrakon-hash/latex
+            pdf: ostrakon-hash/latex/OstrakonHash_Whitepaper.pdf
+          - paper: ostrakon-seal
+            dir: ostrakon-seal/latex
+            pdf: ostrakon-seal/latex/OstrakonSeal_Whitepaper.pdf
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install TeX Live
