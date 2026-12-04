@@ -24,13 +24,13 @@ INCLUDEDIR  = $(PREFIX)/include/ostrakon
 LIBDIR      = $(PREFIX)/lib
 PCDIR       = $(LIBDIR)/pkgconfig
 
-HEADERS := keccak.h hkdf_sha3.h random.h ostrakon_header.h
+HEADERS := keccak.h hkdf_sha3.h random.h
 
 .PHONY: all test clean install
 
 all: test
 
-test_common: test_common.c hkdf_sha3.c random.c hkdf_sha3.h random.h ostrakon_header.h
+test_common: test_common.c hkdf_sha3.c random.c hkdf_sha3.h random.h
 	$(CC) $(CFLAGS) test_common.c hkdf_sha3.c random.c -o test_common
 
 test: test_common

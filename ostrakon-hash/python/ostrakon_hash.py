@@ -13,8 +13,8 @@ Layout (73 bytes total):
     | 48 b  |  8 b | 16 b  |                       512 b                |
     +-------+------+-------+--------------------------------------------+
 
-  VAR = 0x03 (OstrakonHash). Variant byte allocated from OstrakonID's reserved-future
-        range (OstrakonID-00005). OstrakonID decoders MUST continue to reject 0x03.
+  VAR = 0x03 (OstrakonHash). Allocation recorded in REGISTRY.md at the repository
+        root. OstrakonID decoders MUST continue to reject 0x03.
 
 Security (generic-attack estimates, not bounds; see whitepaper sec07):
   - 512-bit SHAKE-256 tail: FIPS 202 claims min(d/2, 256) = 256 bits of

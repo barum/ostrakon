@@ -15,7 +15,7 @@ authority order in [`../CLAUDE.md`](../CLAUDE.md).
 
 - **OpenSSL 3.5+** — provides ML-KEM-1024 (`EVP_PKEY_*` with `"ML-KEM-1024"`), AES-256-GCM (`EVP_aes_256_gcm`), ChaCha20-Poly1305 (`EVP_chacha20_poly1305`), and SHAKE-256 (`EVP_MD_fetch("SHAKE-256")`).
 - `../../common/c/hkdf_sha3.{h,c}` — HMAC-SHA3-256 and HKDF-SHA3-256 (validated against published NIST/FIPS 202 KATs in PQCK-00002).
-- `../../common/c/ostrakon_header.h` — shared variant-byte allocation table.
+- Variant- and suite-byte allocations are recorded in [../../REGISTRY.md](../../REGISTRY.md) (not in a C header).
 
 OpenSSL is discovered by the Makefile in this order: `OPENSSL_PREFIX` env var → `pkg-config openssl` → Homebrew `/opt/homebrew/opt/openssl@3` → Homebrew `/usr/local/opt/openssl@3` (Intel Mac) → system default. Linux distros with `libssl-dev` / `openssl-devel` installed need no flags.
 

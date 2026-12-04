@@ -136,6 +136,12 @@ AES-256-GCM + UtC) for callers who want a defense-in-depth layer; non-hybrid sui
 
 ## Shared infrastructure
 
+### [REGISTRY.md](REGISTRY.md) — Variant and suite byte registry
+
+The single list of every one-byte identifier on the wire: the variant byte at offset 6 (the only
+field all formats share), OstrakonSeal suite bytes, and the profile sub-namespaces, each with a
+status (assigned, draft, reserved, reserved-future, permanently reserved, withdrawn).
+
 ### [common/](common/) — Shared library code
 
 Code lives here only when more than one project depends on it. Today: Keccak/SHAKE-256

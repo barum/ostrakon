@@ -32,23 +32,13 @@ and reference implementations as the source of truth:
 - Wire formats are fixed: OstrakonID 41 bytes, OstrakonHash 73 bytes, OstrakonSeal 16-byte header + variable body.
   The OstrakonMark 16-byte record is the exception: it is pre-1.0 and may still change until its
   vectors freeze (remediation T4.7).
-- **Shared variant-byte namespace** (offset 6 in OstrakonID/OstrakonHash; `VAR` byte in the OstrakonSeal header).
-  Every project's decoder rejects every byte it does not own:
-
-  | Byte | Owner | Meaning |
-  |------|-------|---------|
-  | `0x00` | — | **Permanently reserved**, never assign |
-  | `0x01` | OstrakonID | Standard generator |
-  | `0x02` | OstrakonID | HLC generator |
-  | `0x03` | OstrakonHash | SHAKE-256 content hash |
-  | `0x04` | OstrakonSeal | Encryption envelope v1 |
-  | `0x05` | OstrakonMark | Keyed forensic mark, 16-byte storage record only (never embedded) |
-  | `0x06`–`0xFE` | — | Reserved-future (current decoders MUST reject) |
-  | `0xFF` | — | **Permanently reserved**, never assign |
-
-  Hybrid suite byte `0x06` is a **OstrakonSeal suite byte** (offset 7 in the OstrakonSeal header), NOT a
-  top-level variant byte. The OstrakonSeal variant byte is always `0x04`. A new variant byte is an
-  ABI break and requires a whitepaper update.
+- **Shared variant-byte namespace** at offset 6 of every wire form (the only field all formats share).
+  Allocations and statuses live in [REGISTRY.md](REGISTRY.md) — link to it, do not copy its tables.
+  Assigned: `0x01`/`0x02` OstrakonID, `0x03` OstrakonHash, `0x04` OstrakonSeal v1, `0x05` OstrakonMark;
+  `0x06` is a draft held for OstrakonSeal v2 (rejected by every released decoder); `0x00`/`0xFF`
+  permanently reserved. Every project's decoder rejects every byte it does not own. The v1 hybrid
+  suite byte `0x06` (offset 7 of an OstrakonSeal v1 header) is a different namespace. A new variant
+  byte is an ABI break and requires a spec update and a `REGISTRY.md` edit.
 
 - Canonical encodings: OstrakonID uses Base64URL (55 chars) and Crockford Base32 (66 chars); OstrakonHash
   uses analogous fixed-length encodings; OstrakonSeal v1 ships binary-only.

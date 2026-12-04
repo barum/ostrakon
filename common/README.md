@@ -13,9 +13,13 @@ Current shared code:
 | File | Purpose | Consumers |
 |------|---------|-----------|
 | `keccak.{h,c}` | Vendored Keccak-f[1600] + SHAKE-256 (FIPS 202) | ostrakon-hash, ostrakon-seal |
-| `ostrakon_header.h` | Shared 9-byte `TS‖VAR‖CTR` header offsets and variant-byte allocation table | ostrakon-id, ostrakon-hash, ostrakon-seal |
 | `random.{h,c}` | OS-CSPRNG wrapper (`ostrakon_csprng`) — `getrandom`/`getentropy`/`/dev/urandom` fallback chain | ostrakon-id, ostrakon-seal |
 | `hkdf_sha3.{h,c}` | SHA3-256, HMAC-SHA3-256, HKDF-Extract/Expand over SHA3-256 (RFC 5869) | ostrakon-seal |
+
+There is no shared wire-header file. The only field common to every Ostrakon wire form is the variant
+byte at offset 6; its allocations live in [../REGISTRY.md](../REGISTRY.md). The former
+`ostrakon_header.h`, which claimed a 9-byte header shared by all projects and had no users of its
+macros, was deleted in TESS-00044.
 
 ### `common/cpp/`
 

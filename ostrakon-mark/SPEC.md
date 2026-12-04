@@ -179,7 +179,9 @@ VARIANT = 0x05
 ```
 Matches the ostrakon convention: variant byte at offset 6. Bits of CODE above `n` MUST be zero
 (`NONCANONICAL`). Length ≠ 16 → `INVALID_LEN`; VARIANT ≠ `0x05` → `UNKNOWN_VARIANT` (and every other
-ostrakon decoder MUST reject `0x05`). ATAG is public routing data, not a secret.
+ostrakon decoder MUST reject `0x05`). ATAG is public routing data, not a secret. The allocation is
+recorded in [../REGISTRY.md](../REGISTRY.md); bytes 0–5 and 7 are Mark-specific and share no layout
+with the other formats beyond the variant byte at offset 6.
 
 Encodings: record → Base64URL (22 chars) or Crockford Base32 (26 chars; low 2 pad bits MUST be 0).
 

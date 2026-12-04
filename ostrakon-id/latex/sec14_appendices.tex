@@ -136,7 +136,7 @@ The first 12 characters (\code{06FB6VBCF80G}) are identical across all 12: those
 
 \textbf{UUIDv7.} Time-sortable UUID variant (RFC 9562, 2024). 48-bit ms timestamp + 74 random bits + version + variant marker. Sortable between milliseconds; intra-millisecond ordering is implementation-defined.
 
-\textbf{Variant byte.} Byte at offset 6 of an OstrakonID. \code{0x01} = Standard; \code{0x02} = HLC; other values reserved. The reserved-future range is shared across the \ostrakon{} monorepo: \code{0x03} is assigned to \ostrakonhash{}, \code{0x04} to \ostrakonseal{}; \code{0x00} and \code{0xFF} are permanently reserved. OstrakonID decoders MUST reject every byte they do not own.
+\textbf{Variant byte.} Byte at offset 6 of an OstrakonID. \code{0x01} = Standard; \code{0x02} = HLC; other values reserved. The namespace is shared across the \ostrakon{} monorepo; its allocations are listed in \texttt{REGISTRY.md} at the repository root. OstrakonID decoders MUST reject every byte they do not own.
 
 \section{The \texorpdfstring{\ostrakon{}}{ostrakon} Monorepo Context}
 \label{sec:appendix-monorepo}
@@ -158,7 +158,7 @@ OstrakonID v1 is the first of three projects under the \ostrakon{} monorepo. Eac
 \end{tabular}
 \end{center}
 
-The first nine bytes of every project's wire format are layout-compatible: \code{TS(6) || VARIANT(1) || CTR(2)}. A single shared header \code{common/c/ostrakon\_header.h} pins those offsets across all three. Decoders in each project reject every variant byte they do not own; the rejection contracts are covered by \texttt{invalid.json} KAT files in every project's \texttt{conformance/vectors/}.
+\ostrakonid{} and \ostrakonhash{} share the 9-byte prefix \code{TS(6) || VARIANT(1) || CTR(2)}; \ostrakonseal{} shares only the variant byte at offset 6 (its counter is at offset 8). Allocations are listed in \texttt{REGISTRY.md}. Decoders in each project reject every variant byte they do not own; the rejection contracts are covered by \texttt{invalid.json} KAT files in every project's \texttt{conformance/vectors/}.
 
 \subsection*{The ``\ostrakonid{}-as-AD'' canonical pattern}
 
@@ -184,7 +184,7 @@ All three projects share:
 \begin{itemize}
 \item One specification-first methodology: whitepaper LaTeX is normative, Python is the readable reference, C pins the canonical ABI, every other language ports byte-identical.
 \item One cross-language KAT harness at \texttt{tools/conformance/run.sh}; CI's branch-protection gate.
-\item One shared library directory at \texttt{common/} for primitives used by more than one project (Keccak/SHAKE-256 for C/C++/Java; HKDF-SHA3 and shared header offsets for \ostrakonseal{}-adjacent code).
+\item One shared library directory at \texttt{common/} for primitives used by more than one project (Keccak/SHAKE-256 for C/C++/Java; HKDF-SHA3 for \ostrakonseal{}).
 \item One author and one set of memory invariants: see Appendix~\ref{sec:appendix-provenance}.
 \end{itemize}
 

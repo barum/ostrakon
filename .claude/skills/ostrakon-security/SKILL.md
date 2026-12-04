@@ -3,7 +3,7 @@ name: ostrakon-security
 description: This skill should be used when the user wants to "do a security review", "audit ostrakon for vulnerabilities", "check CSPRNG usage", "review variant byte handling", "audit HLC drift handling", "check for timing side-channels", "review supply-chain dependencies", "review FFI boundaries", "audit Crockford decode for malleability", "assess post-quantum claims", "audit OstrakonSeal", "review the UtC commitment construction", "audit the hybrid suite 0x06", "review ML-KEM-1024 library choices", or any security-focused review, threat-model question, or hardening request that spans OstrakonID, OstrakonHash, and/or OstrakonSeal in the ostrakon monorepo.
 version: 1.4.0
 created: 2026-05-20T00:00:00Z
-updated: 2026-12-04T23:30:00Z
+updated: 2026-12-05T00:00:00Z
 ---
 
 # ostrakon-security — Security review and hardening playbook
@@ -39,7 +39,7 @@ OstrakonID's 32-byte random tail must come from:
 
 ### 2. Variant byte discipline
 
-OstrakonID and OstrakonHash share a variant byte namespace (offset 6). Verify:
+Every Ostrakon format shares the variant byte namespace (offset 6); the allocations are in [REGISTRY.md](../../../REGISTRY.md) and `python3 -B tools/registry/test_variant_registry.py` sweeps all 256 values through every Python decode entry point against it. Verify:
 
 - `0x00` rejected by every decoder. `0xFF` rejected by every decoder.
 - OstrakonID accepts only `0x01` (Standard) and `0x02` (HLC).

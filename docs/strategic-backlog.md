@@ -67,8 +67,8 @@ entries below. The entries themselves are kept as the historical record.
 - **Readiness:** verified market gap as of 2026-06: age v1.3 shipped native PQ recipients but its
   multi-recipient mode still uses a non-committing AEAD — its documented open weakness. Nobody
   ships a multi-recipient PQ envelope *with* key commitment. v1 wire carries exactly one KEM_CT.
-- **First step:** spec draft — new VARIANT byte from 0x05–0xFE (a v2 envelope is a new variant, not
-  a suite tweak), N recipient stanzas, per-recipient KEM_CT + committing wrap of `K_session`,
+- **First step:** spec draft — new VARIANT byte (a v2 envelope is a new variant, not a suite tweak;
+  `0x06` is held as a draft in [REGISTRY.md](../REGISTRY.md), owner decision D13), N recipient stanzas, per-recipient KEM_CT + committing wrap of `K_session`,
   preserving single-`DecryptionError` discipline and per-recipient UtC commitment.
 - **Blocked by:** TP-119 submission (freeze v1 publicly before designing v2 against it).
 

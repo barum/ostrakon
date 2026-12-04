@@ -3,7 +3,6 @@
 # Depends on:
 #   - OpenSSL 3.5+ (ML-KEM-1024, AES-256-GCM, ChaCha20-Poly1305, SHAKE-256)
 #   - ../../common/c/hkdf_sha3.{h,c}   HMAC-SHA3-256, HKDF-SHA3-256
-#   - ../../common/c/ostrakon_header.h    shared header offsets
 #
 # OpenSSL discovery: Homebrew on macOS uses openssl@4 (newest), then openssl@3. Linux
 # distros usually have system OpenSSL with libssl/libcrypto on the default
@@ -65,7 +64,7 @@ all: test_ostrakon_seal
 hkdf_sha3.o: $(COMMON)/hkdf_sha3.c $(COMMON)/hkdf_sha3.h
 	$(CC) $(CFLAGS) -c $(COMMON)/hkdf_sha3.c -o hkdf_sha3.o
 
-ostrakon_seal.o: ostrakon_seal.c ostrakon_seal.h $(COMMON)/hkdf_sha3.h $(COMMON)/ostrakon_header.h
+ostrakon_seal.o: ostrakon_seal.c ostrakon_seal.h $(COMMON)/hkdf_sha3.h
 	$(CC) $(CFLAGS) -c ostrakon_seal.c -o ostrakon_seal.o
 
 test_ostrakon_seal: test_ostrakon_seal.c ostrakon_seal.o hkdf_sha3.o

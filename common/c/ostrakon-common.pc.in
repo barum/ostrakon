@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # pkg-config template for the shared ostrakon C primitives (Keccak/SHAKE-256,
-# HKDF-SHA3-256, CSPRNG, shared header offsets).
+# HKDF-SHA3-256, CSPRNG).
 # @PREFIX@ and @VERSION@ are substituted by `make ostrakon-common.pc` (see Makefile).
 prefix=@PREFIX@
 includedir=${prefix}/include/ostrakon

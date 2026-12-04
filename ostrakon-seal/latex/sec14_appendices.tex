@@ -15,24 +15,7 @@ We do \emph{not} mitigate by hedging suites \code{0x01}/\code{0x02} themselves. 
 
 \subsection*{B. Variant byte allocation across ostrakon}
 
-\begin{center}
-\small
-\begin{tabular}{@{}llll@{}}
-\toprule
-\textbf{Byte} & \textbf{Owner} & \textbf{Meaning} & \textbf{Status} \\
-\midrule
-\code{0x00} & --- & Permanently reserved & MUST reject \\
-\code{0x01} & \pqid{} & Standard generator & assigned \\
-\code{0x02} & \pqid{} & HLC generator & assigned \\
-\code{0x03} & \pqhash{} & SHAKE-256 / 64 B tail & assigned \\
-\code{0x04} & \pqcrypt{} & Encryption envelope v1 & assigned (this document) \\
-\code{0x05}--\code{0xFE} & --- & Reserved-future & MUST reject \\
-\code{0xFF} & --- & Permanently reserved & MUST reject \\
-\bottomrule
-\end{tabular}
-\end{center}
-
-Cross-rejection is normative: \pqid{} and \pqhash{} decoders MUST reject \code{0x04}; \pqcrypt{} decoders MUST reject \code{0x01}, \code{0x02}, \code{0x03}, and every byte in \code{0x05}--\code{0xFF} in v1. Each project's \texttt{invalid.json} conformance file pins the cross-rejection.
+\pqcrypt{} v1 owns variant byte \code{0x04}. The allocation table for all 256 values, with statuses, is maintained in one file, \texttt{REGISTRY.md} at the repository root (TESS-00044), and is not restated here. Cross-rejection is normative: every other \ostrakon{} decoder MUST reject \code{0x04}, and \pqcrypt{} v1 decoders MUST reject every byte except \code{0x04} --- including \code{0x05} (OstrakonMark) and \code{0x06}, which \texttt{REGISTRY.md} holds as a \emph{draft} for \pqcrypt{} v2 (a different format; unrelated to the v1 hybrid \emph{suite} byte \code{0x06}). Each project's \texttt{invalid.json} conformance file pins the cross-rejection.
 
 \subsection*{C. Suite byte allocation}
 
