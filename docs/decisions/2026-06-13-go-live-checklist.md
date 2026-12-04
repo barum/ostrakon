@@ -58,8 +58,11 @@ git -C <repo> tag v1.3.1 && git -C <repo> push origin v1.3.1
 ## D. After publish
 
 - Add the published-package badges to each README; flip `tessera/scorecard.yml` `publish_results: true`.
-- Execute the C2SP submission plan ([c2sp-submission-plan.md](2026-06-10-c2sp-submission-plan.md)) and
-  publish `tessera-vectors` to CCTV (TP-141).
+- ~~Execute the C2SP submission plan~~ — **amended 2026-12-04 (TESS-00034):** TesseraSeal v1 is not
+  submitted to C2SP; only v2, after its freeze gates (V2.12), is a candidate — see
+  [c2sp-submission-plan.md §0](2026-06-10-c2sp-submission-plan.md). Publishing `tessera-vectors` to CCTV
+  (TP-141) is unaffected by that amendment but, like every publication, waits for the gate in
+  [distribution-posture.md](2026-06-10-distribution-posture.md).
 - Recruit an independent implementer against the now-public `tessera-vectors` (TP-142).
 
 Until A.1 (IP) and each repo's B.1 (export determination, and the email if required) are done, **nothing goes public** — that is the line

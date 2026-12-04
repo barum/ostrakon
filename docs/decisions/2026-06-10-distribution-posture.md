@@ -2,16 +2,16 @@
 
 - **Date:** 2026-06-10
 - **Ticket:** TESS-00014 (resolves TP-085 `distribution-posture-decision`; depends on TP-006)
-- **Status:** Decided
+- **Status:** Decided 2026-06-10; **publication gate replaced 2026-12-04** (TESS-00034, remediation task T0.6 —
+  see "Gating decision" below). The "what exists" table is stale in two places (see "Known stale facts").
 - **Owner:** Bahram Samani
 
 ## Decision
 
 Tessera ships **publish-ready artifacts in every language at version 1.3.1, but publishes nothing to any
-registry**. Registry publication (crates.io, npm, PyPI, Maven Central) and public `go get` consumption are
-**gated on the name-clearance decision** ([2026-06-10-name-clearance.md](2026-06-10-name-clearance.md)):
-"Tessera" collides with ConsenSys Tessera in the same crypto/security category, and bare `tessera` names are
-taken on every major registry. Until clearance (or a rename) is recorded, the only distribution channels are:
+registry**. Registry publication (crates.io, npm, PyPI, Maven Central), public `go get` consumption and any version tag
+are **gated on the three conditions in "Gating decision" below** (amended 2026-12-04; the original gate was
+name clearance alone). Until all three hold, the only distribution channels are:
 
 1. **Source checkout** of this repository (vendoring, path/git dependencies, `make install`).
 2. **DRAFT GitHub releases** produced by [.github/workflows/release.yml](../../.github/workflows/release.yml)
@@ -33,15 +33,47 @@ taken on every major registry. Until clearance (or a rename) is recorded, the on
 
 ## Gating decision
 
-**The gate is name clearance** (TP-006, [2026-06-10-name-clearance.md](2026-06-10-name-clearance.md)):
-trademark search + registry-name reservation + keep-or-rename decision. Nothing else blocks publication —
-every manifest above is publish-ready. When that memo records clearance (or the post-rename names), the
-commands below publish 1.3.1 as-is.
+**Amended 2026-12-04 (TESS-00034, remediation task T0.6).** Publication — any registry upload, any
+version tag, public `go get` consumption, un-drafting a GitHub release, or submitting a spec to an
+outside venue — requires **all three** of the following, each checked and recorded with a date in this
+section before the first publish:
 
-A second, softer prerequisite stays open in parallel: version tags (TP-086) — the release workflow drafts a
-GitHub release for an operator-supplied tag but tags are not yet pushed.
+| # | Condition | How it is checked | State 2026-12-04 |
+|---|-----------|-------------------|------------------|
+| 1 | **All audit highs closed.** Every high-severity finding of the 2026-12-03/04 audit (13 highs; register in [docs/remediation-plan-2026-12-04.md](../remediation-plan-2026-12-04.md) Appendix A) is closed by a merged PR. | Appendix A shows no open `high` row. | **Not met** |
+| 2 | **IP record closed.** [2026-06-10-ip-provenance.md](2026-06-10-ip-provenance.md) carries status `CLOSED` with date and outcome (owner decision D1, task T0.1). | Read the record's status line. | **Not met** (status `OPEN`) |
+| 3 | **One outside reviewer or adopter.** At least one person outside the maintainer has reviewed a format's specification or code, or uses a port, and that is recorded here with name/handle (or a link), date and scope. | Entry in the table below. | **Not met** |
 
-## Exact publish commands (for when the gate opens)
+Outside reviewers / adopters (append rows):
+
+| Date | Who | Scope (format, port, spec section) | Link |
+|------|-----|------------------------------------|------|
+| — | — | — | — |
+
+Further prerequisites that are not part of the gate but must also be settled before the first publish:
+the final name (owner decision D2, [name-clearance §6](2026-06-10-name-clearance.md)), the publisher
+(D3: hub or mirrors, task T10.1), counsel's export-control determination (task T0.2), and the release
+pipeline conditions of task T10.7. Name clearance is therefore still required, but it is no longer
+*sufficient*: the 2026-06-10 version of this section said "nothing else blocks publication", which the
+2026-12-04 audit showed to be wrong.
+
+**Superseded text (2026-06-10), kept for the record:** "The gate is name clearance (TP-006): trademark
+search + registry-name reservation + keep-or-rename decision. Nothing else blocks publication — every
+manifest above is publish-ready. When that memo records clearance (or the post-rename names), the commands
+below publish 1.3.1 as-is." A second, softer prerequisite was version tags (TP-086).
+
+### Known stale facts (audit finding `packaging-api-5`, fixed by task T10.6)
+
+- **Java groupId.** The table above says `com.tessera`; the name-clearance decision (§5) and the
+  hub-and-mirrors record chose `io.github.barum` for Maven coordinates. The hub `pom.xml` files still say
+  `com.tessera`. Alignment waits for T10.6.
+- **Go import paths.** The table above gives `github.com/barum/tessera/<project>/go`; the hub-and-mirrors
+  record re-roots them to `github.com/barum/tessera-go/<project>` in the mirror. Which path is canonical
+  depends on D3. Alignment waits for T10.6.
+- The version in the table (1.3.1) and the publish commands below predate the 2026-12-04 plan, whose
+  first tag is `0.9.0` for Tier 1 packages (T10.7). Do not run the commands below until T10.7 revises them.
+
+## Exact publish commands (2026-06-10; revise under T10.7 before use)
 
 Run from the repo root on a clean checkout of the release tag, after `bash tools/conformance/run.sh` is green.
 
@@ -101,8 +133,9 @@ attached to draft releases in the meantime.
 
 ## Linked records
 
-- [2026-06-10-name-clearance.md](2026-06-10-name-clearance.md) — the gate.
-- [2026-06-10-ip-provenance.md](2026-06-10-ip-provenance.md) — copyright/IP carve-out (TP-115), a launch
-  blocker independent of this posture.
+- [2026-06-10-name-clearance.md](2026-06-10-name-clearance.md) — the original gate; now a prerequisite (D2).
+- [docs/remediation-plan-2026-12-04.md](../remediation-plan-2026-12-04.md) — tasks T0.1, T0.6, T10.1, T10.6, T10.7.
+- [2026-06-10-ip-provenance.md](2026-06-10-ip-provenance.md) — copyright/IP carve-out (TP-115); gate
+  condition 2 since 2026-12-04.
 - Release notes: [2026-06-10-tess-00013-go-module-paths.md](../release-notes/2026-06-10-tess-00013-go-module-paths.md),
   [2026-06-10-tess-00014-packaging.md](../release-notes/2026-06-10-tess-00014-packaging.md).

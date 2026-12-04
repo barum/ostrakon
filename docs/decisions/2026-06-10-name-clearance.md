@@ -5,6 +5,10 @@
   [docs/remediation-plan-2026-06-10.md](../remediation-plan-2026-06-10.md)
 - **Ticket:** TESS (assign number on hand-off)
 - **Status:** DECIDED 2026-06-13 — **Option A** (keep Tessera; publish only `tessera-id`/`tessera-hash`/`tessera-seal`; Java groupId `io.github.barum`). See §5. Registry-name reservations + IP (TP-115) + export (TP-116) still gate the actual publish. Original research below.
+- **Status (2026-12-04 addendum, TESS-00034):** **REOPENED for the final call (D2).** The 2026-06-10 search
+  missed an active same-category namesake, `transparency-dev/tessera` (see §6). Option A stands *provisionally*;
+  the keep-or-rename call is owner decision **D2** of
+  [docs/remediation-plan-2026-12-04.md](../remediation-plan-2026-12-04.md) and must be made before the first tag (T10.7).
 - **Status (original):** RESEARCHED — awaiting maintainer decision. Nothing has been renamed and nothing has been
   published; this memo records the live-web findings and the options.
 - **Context:** The PQToolkit → Tessera rename (TESS-00001, commit `c97338d`) landed with no recorded name
@@ -205,6 +209,64 @@ placeholders (needs maintainer registry credentials), the IP carve-out (TP-115),
 export notification (TP-116). A future *commercial/trademark* use of the mark would still need a
 counsel-led USPTO + EUIPO clearance in Classes 9/42; that is out of scope for this open-source release.
 
+## 6. Addendum — 2026-12-04 (TESS-00034, remediation task T0.5)
+
+### 6.1 The namesake the original search missed
+
+| Field | Value (checked via the GitHub API, 2026-12-04) |
+|-------|-------------------------------------------------|
+| Repository | [transparency-dev/tessera](https://github.com/transparency-dev/tessera) |
+| What it is | "Go library for building tile-based transparency logs (tlogs)" |
+| Created | 2024-06-11 |
+| v1.0.0 | 2025-09-22; latest release at check time v1.0.4 (2026-07-16) |
+| Activity | **active** — last push 2026-12-04, not archived, ~270 stars |
+| Go module path | `github.com/transparency-dev/tessera` |
+
+**Role in the ecosystem.** Its README describes it as the library for logs that serve the
+[C2SP tlog-tiles API](https://c2sp.org/tlog-tiles), with witness support per the C2SP
+`tlog-witness` and `tlog-policy` specifications and the C2SP Static CT API. The 2026-12-04 design review
+also identifies it as the log implementation behind Sigstore's Rekor v2 (not re-verified in this
+addendum; the C2SP role is confirmed from the project's own README).
+
+### 6.2 Why it matters more than the namesakes in §1
+
+- **Same category.** Unlike `tessera-ui`, the map tile server or the dashboard, this is cryptographic
+  infrastructure (transparency logs, signed checkpoints) maintained by people active in the same
+  standards venue this project planned to use. It is the strongest live collision found to date; the
+  ConsenSys collision that prompted this memo is archived, this one is not.
+- **Same venue.** The C2SP submission plan
+  ([2026-06-10-c2sp-submission-plan.md](2026-06-10-c2sp-submission-plan.md)) proposed a
+  `c2sp.org/tessera-seal` handle. In C2SP, "Tessera" already means the tlog-tiles implementation; a
+  spec of that name would be read as related to it. (The plan is separately amended so that v1 is not
+  submitted at all — see that record's 2026-12-04 amendment.)
+- **Same language ecosystem.** Go users find modules by path and by pkg.go.dev search. Our module paths
+  (`github.com/barum/tessera/<project>/go`) do not collide with `github.com/transparency-dev/tessera`, but
+  a search for "tessera" on pkg.go.dev surfaces the transparency-log library first.
+- **Registry names are unaffected.** `transparency-dev/tessera` ships as a Go module only; §1.3's
+  npm/PyPI/crates.io findings for `tessera-id` / `tessera-hash` / `tessera-seal` are unchanged by it
+  (not re-checked in this addendum).
+
+### 6.3 Actions taken now
+
+1. **Disambiguation line** added to the root `README.md`, naming `transparency-dev/tessera` first, then
+   ConsenSys/Quorum Tessera, the Tessera UI library for Rust, and Tessera Technologies (now Xperi). The
+   2026-06-13 decision text in §5 said every published README already carried the line; the root README
+   did not. Per-language and mirror READMEs are not changed in this PR (mirror generation is T10.1,
+   pending D3).
+2. **D2 recorded, still open.** Owner decision D2 of the 2026-12-04 plan: keep "Tessera" or rename before
+   the first tag. Recommended default (plan): keep the name for now with the disambiguation line, decide
+   finally before the first tag. Cost note: a rename after a tag also rewrites the 139 frozen vector
+   records that carry the name, so the decision must precede T10.7. Until the owner records D2 here,
+   §5's Option A is **provisional**, not final.
+
+### 6.4 Owner decision D2 (to be completed by the maintainer)
+
+- [ ] Keep "Tessera" (Option A confirmed with §6 in view)
+- [ ] Rename before the first tag (new name requires the same clearance work as §1–§2, including
+      C2SP and pkg.go.dev)
+
+Decided by: ______  Date: ______
+
 ## Sources
 
 - [Consensys/tessera (GitHub, archived)](https://github.com/Consensys/tessera)
@@ -224,5 +286,7 @@ counsel-led USPTO + EUIPO clearance in Classes 9/42; that is out of scope for th
 - [IP CloseUp: Tessera renamed Xperi (2017)](https://ipcloseup.com/2017/03/06/ip-licensing-leader-tessera-renamed-xperi-corp-in-rebranding-push/)
 - [Wikipedia: Xperi](https://en.wikipedia.org/wiki/Xperi)
 - [OSTI: Tessera accelerated data science](https://osti.gov/biblio/1324917-tessera-open-source-software-accelerated-data-science)
+- [transparency-dev/tessera (GitHub)](https://github.com/transparency-dev/tessera) — checked 2026-12-04 via `gh api repos/transparency-dev/tessera` and its releases
+- [C2SP tlog-tiles](https://c2sp.org/tlog-tiles)
 - Registry API checks (2026-06-10): `registry.npmjs.org/{tessera,tessera-id,tessera-seal,tessera-hash}`,
   `pypi.org/pypi/<name>/json`, `crates.io/api/v1/crates/<name>` — statuses recorded in §1.3.
