@@ -31,6 +31,9 @@ type HmacSha3_256 = Hmac<Sha3_256>;
 
 // Key identifier helper (TSEAL-00058).
 mod key_id;
+// Byte-exact encrypt KATs through the private `encrypt_with` seam (TSEAL-00063).
+#[cfg(test)]
+mod encrypt_kat_tests;
 pub use key_id::{KEY_ID_BYTES, KEY_ID_HINT_BYTES, key_id};
 
 // ---------------------------------------------------------------------------
@@ -275,13 +278,45 @@ fn hybrid_combine(ss_mlkem: &[u8], x_ss: &[u8], ml_kem_ct: &[u8], x_eph_pk: &[u8
     shake256(&msg, 32)
 }
 
+/// The KEM randomness of one envelope: the ML-KEM-1024 encapsulation
+/// randomness `m` (FIPS 203 ML-KEM.Encaps_internal) and the X25519 ephemeral
+/// scalar of suite 0x06. Production code only builds it with
+/// [`EncapsRandomness::from_os`]. The type and [`encrypt_with`] are private on
+/// purpose (TSEAL-00063): the only other source is the `#[cfg(test)]` module
+/// that replays the byte-exact KATs in
+/// `../conformance/vectors/unit/encrypt_kat.json`. With fixed KEM randomness,
+/// timestamp and counter, two plaintexts would share key and nonce, so no
+/// public symbol may accept it.
+struct EncapsRandomness {
+    m: [u8; 32],
+    x25519_eph: [u8; X25519_SK_BYTES],
+}
+
+impl EncapsRandomness {
+    /// Fresh randomness from the OS CSPRNG (umbrella security invariant #1).
+    fn from_os(suite: u8) -> Result<Self, Error> {
+        let mut r = Self { m: [0u8; 32], x25519_eph: [0u8; X25519_SK_BYTES] };
+        fill_random(&mut r.m)?;
+        if is_hybrid(suite) {
+            fill_random(&mut r.x25519_eph)?;
+        }
+        Ok(r)
+    }
+}
+
+impl Drop for EncapsRandomness {
+    fn drop(&mut self) {
+        use zeroize::Zeroize;
+        self.m.zeroize();
+        self.x25519_eph.zeroize();
+    }
+}
+
 /// Suite-aware KEM Encaps. Returns `(ss_session_32, kem_ct)`. For hybrid,
 /// `kem_ct = ml_kem_ct || x25519_ephemeral_pk` (1600 bytes).
-fn suite_encaps(suite: u8, recipient_pub: &PublicKey) -> Result<(Vec<u8>, Vec<u8>), Error> {
-    // ML-KEM Encaps with fresh 32 bytes from the OS CSPRNG.
-    let mut m = [0u8; 32];
-    fill_random(&mut m)?;
-    let m_arr = Array::<u8, _>::try_from(&m[..])
+fn suite_encaps(suite: u8, recipient_pub: &PublicKey, rnd: &EncapsRandomness) -> Result<(Vec<u8>, Vec<u8>), Error> {
+    // ML-KEM Encaps with the envelope's 32 bytes of encapsulation randomness.
+    let m_arr = Array::<u8, _>::try_from(&rnd.m[..])
         .map_err(|_| Error::Internal("encaps randomness size"))?;
     let (ct, ss) = recipient_pub.inner.encapsulate_deterministic(&m_arr);
     let ml_kem_ct: Vec<u8> = ct.to_vec();
@@ -294,14 +329,19 @@ fn suite_encaps(suite: u8, recipient_pub: &PublicKey) -> Result<(Vec<u8>, Vec<u8
     }
     let x_recipient = recipient_pub.x_pub
         .ok_or(Error::BadKey("hybrid pub missing X25519 half"))?;
-    // Fresh ephemeral X25519 keypair via OS CSPRNG.
-    let mut eph_scalar = [0u8; X25519_SK_BYTES];
-    fill_random(&mut eph_scalar)?;
-    let eph_priv = x25519_dalek::StaticSecret::from(eph_scalar);
+    // Fresh ephemeral X25519 keypair (OS CSPRNG via EncapsRandomness::from_os).
+    let eph_priv = x25519_dalek::StaticSecret::from(rnd.x25519_eph);
     let eph_pub = x25519_dalek::PublicKey::from(&eph_priv);
     let eph_pub_bytes = eph_pub.to_bytes();
     let x_recipient_pt = x25519_dalek::PublicKey::from(x_recipient);
     let x_ss = eph_priv.diffie_hellman(&x_recipient_pt);
+    // A low-order recipient point (all-zero, u=1, ...) yields an all-zero
+    // shared secret whatever the ephemeral is: the X25519 half would
+    // contribute nothing. BadKey, like an ML-KEM key failing the FIPS 203
+    // input check (TSEAL-00063, matches the Python reference).
+    if !x_ss.was_contributory() {
+        return Err(Error::BadKey("x25519 recipient is a low-order point"));
+    }
     let ss_session = hybrid_combine(&ss_mlkem, x_ss.as_bytes(), &ml_kem_ct, &eph_pub_bytes);
 
     let mut kem_ct = Vec::with_capacity(HYBRID_CT_BYTES);
@@ -582,6 +622,15 @@ fn ct_eq(a: &[u8], b: &[u8]) -> bool {
 pub fn encrypt(pt: &[u8], recipient_pub: &PublicKey, suite: u8, ad: &[u8],
                ts_ms: Option<u64>, counter: u16) -> Result<Vec<u8>, Error> {
     check_suite(suite)?;
+    let rnd = EncapsRandomness::from_os(suite)?;
+    encrypt_with(pt, recipient_pub, suite, ad, ts_ms, counter, &rnd)
+}
+
+/// [`encrypt`] with the KEM randomness made explicit. Private: see
+/// [`EncapsRandomness`].
+fn encrypt_with(pt: &[u8], recipient_pub: &PublicKey, suite: u8, ad: &[u8],
+                ts_ms: Option<u64>, counter: u16, rnd: &EncapsRandomness) -> Result<Vec<u8>, Error> {
+    check_suite(suite)?;
     if recipient_pub.suite != suite {
         return Err(Error::BadKey("recipient key suite mismatch"));
     }
@@ -590,7 +639,7 @@ pub fn encrypt(pt: &[u8], recipient_pub: &PublicKey, suite: u8, ad: &[u8],
     let ts_ms = ts_ms.unwrap_or_else(now_ms);
     if ts_ms >= (1u64 << 48) { return Err(Error::InvalidLength("ts overflow")); }
 
-    let (ss_session, kem_ct) = suite_encaps(suite, recipient_pub)?;
+    let (ss_session, kem_ct) = suite_encaps(suite, recipient_pub, rnd)?;
 
     let mut header = [0u8; HEADER_BYTES];
     pack_header(&mut header, ts_ms, VARIANT_OSTRAKON_SEAL, suite, counter,

@@ -6,7 +6,7 @@ use std::fs;
 use std::process::ExitCode;
 
 use ostrakon_seal::{
-    decrypt, generate_keypair_from_seed, peek_header, validate_min_timestamp,
+    decrypt, encrypt, generate_keypair_from_seed, peek_header, validate_min_timestamp,
     Error, SUITE_MLKEM1024_AESGCM,
 };
 use ostrakon_seal::{key_id, peek_ad, PublicKey, KEY_ID_HINT_BYTES};
@@ -18,6 +18,9 @@ enum Outcome {
     Pass,
     Fail(String),
     Skip(&'static str),
+    /// Report only (TSEAL-00063): `ENC <name> <env1> <env2>`; the harness
+    /// judge (tools/conformance/seal_encrypt_judge.py) decides.
+    Enc(String),
 }
 
 /// Map the Rust error taxonomy to the vector schema's error_kind enum
@@ -94,6 +97,14 @@ struct Record {
     aead_ct_hex: Option<String>,
     #[serde(default)]
     min_ms: Option<u64>,
+    #[serde(default)]
+    plaintext_hex: Option<String>,
+    #[serde(default)]
+    timestamp_ms: Option<u64>,
+    #[serde(default)]
+    counter: Option<u16>,
+    #[serde(default)]
+    public_key_suite: Option<u8>,
     #[serde(default)]
     error_kind: Option<String>,
     #[serde(default)]
@@ -310,6 +321,45 @@ fn run_key_id_route(r: &Record) -> Outcome {
     }
 }
 
+// --- Encrypt direction (TSEAL-00063) ---------------------------------------
+//
+// For an `encrypt` record the runner encrypts the inputs twice through the
+// public `encrypt` (fresh OS randomness each time) and only reports both
+// envelopes; seal_encrypt_judge.py decides with the Python reference.
+
+fn seal_once(r: &Record, pk: &PublicKey) -> Result<Vec<u8>, Error> {
+    encrypt(
+        &unhex(&r.plaintext_hex), pk, suite_of(r), &unhex(&r.ad_hex),
+        Some(r.timestamp_ms.unwrap_or(0)), r.counter.unwrap_or(0),
+    )
+}
+
+fn run_encrypt(r: &Record) -> Outcome {
+    let pk = match PublicKey::from_bytes(&unhex(&r.public_key_hex), suite_of(r)) {
+        Ok(pk) => pk,
+        Err(e) => return Outcome::Fail(format!("public key: {}", e)),
+    };
+    let mut envs = Vec::with_capacity(2);
+    for _ in 0..2 {
+        match seal_once(r, &pk) {
+            Ok(env) => envs.push(hex::encode(env)),
+            Err(e) => return Outcome::Fail(format!("encrypt: {}", e)),
+        }
+    }
+    Outcome::Enc(envs.join(" "))
+}
+
+/// The public key is imported under public_key_suite, then sealed under suite.
+fn run_encrypt_should_fail(r: &Record) -> Outcome {
+    let key_suite = r.public_key_suite.unwrap_or(suite_of(r));
+    let res = PublicKey::from_bytes(&unhex(&r.public_key_hex), key_suite)
+        .and_then(|pk| seal_once(r, &pk));
+    match res {
+        Ok(_) => Outcome::Fail("expected failure, got an envelope".to_string()),
+        Err(e) => check_error_kind(r, &e),
+    }
+}
+
 fn dispatch(r: &Record) -> Outcome {
     match r.op.as_str() {
         "decrypt" => run_decrypt(r, false),
@@ -342,6 +392,8 @@ fn dispatch(r: &Record) -> Outcome {
         "key_id" => run_key_id(r),
         "key_id_should_fail" => run_key_id_should_fail(r),
         "key_id_route" => run_key_id_route(r),
+        "encrypt" => run_encrypt(r),
+        "encrypt_should_fail" => run_encrypt_should_fail(r),
         _ => Outcome::Skip("unsupported op"),
     }
 }
@@ -381,6 +433,7 @@ fn main() -> ExitCode {
                 fails += 1;
             }
             Outcome::Skip(reason) => println!("SKIP {} ({})", r.name, reason),
+            Outcome::Enc(envs) => println!("ENC {} {}", r.name, envs),
         }
     }
     if fails > 0 { ExitCode::from(1) } else { ExitCode::SUCCESS }

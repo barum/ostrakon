@@ -67,8 +67,16 @@ hkdf_sha3.o: $(COMMON)/hkdf_sha3.c $(COMMON)/hkdf_sha3.h
 ostrakon_seal.o: ostrakon_seal.c ostrakon_seal.h $(COMMON)/hkdf_sha3.h
 	$(CC) $(CFLAGS) -c ostrakon_seal.c -o ostrakon_seal.o
 
-test_ostrakon_seal: test_ostrakon_seal.c ostrakon_seal.o hkdf_sha3.o
-	$(CC) $(CFLAGS) test_ostrakon_seal.c ostrakon_seal.o hkdf_sha3.o -o test_ostrakon_seal $(LDFLAGS)
+# The unit-test binary links a separate build of the library with
+# OSTRAKON_SEAL_TEST_SEAMS defined: it adds the derandomised encrypt entry
+# points the byte-exact encrypt KATs need (TSEAL-00063). The library
+# (ostrakon_seal.o, libostrakon_seal.a), the bindings and the conformance
+# runner are always built without it, so nothing shipped can reach them.
+ostrakon_seal_testseams.o: ostrakon_seal.c ostrakon_seal.h $(COMMON)/hkdf_sha3.h
+	$(CC) $(CFLAGS) -DOSTRAKON_SEAL_TEST_SEAMS -c ostrakon_seal.c -o ostrakon_seal_testseams.o
+
+test_ostrakon_seal: test_ostrakon_seal.c ostrakon_seal_testseams.o hkdf_sha3.o
+	$(CC) $(CFLAGS) -DOSTRAKON_SEAL_TEST_SEAMS test_ostrakon_seal.c ostrakon_seal_testseams.o hkdf_sha3.o -o test_ostrakon_seal $(LDFLAGS)
 
 bench_ostrakon_seal: bench_ostrakon_seal.c ostrakon_seal.o hkdf_sha3.o
 	$(CC) $(CFLAGS) bench_ostrakon_seal.c ostrakon_seal.o hkdf_sha3.o -o bench_ostrakon_seal $(LDFLAGS)

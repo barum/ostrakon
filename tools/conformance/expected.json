@@ -119,6 +119,11 @@
       "skip": 0,
       "skip_ids": []
     },
+    "ostrakon-seal/conformance/vectors/encrypt.json": {
+      "pass": 16,
+      "skip": 0,
+      "skip_ids": []
+    },
     "ostrakon-seal/conformance/vectors/hybrid_ad_binding.json": {
       "pass": 4,
       "skip": 0,
@@ -126,6 +131,11 @@
     },
     "ostrakon-seal/conformance/vectors/hybrid_decrypt.json": {
       "pass": 4,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "ostrakon-seal/conformance/vectors/hybrid_encrypt.json": {
+      "pass": 10,
       "skip": 0,
       "skip_ids": []
     },
@@ -548,6 +558,11 @@
       "skip": 0,
       "skip_ids": []
     },
+    "ostrakon-seal/conformance/vectors/encrypt.json": {
+      "pass": 16,
+      "skip": 0,
+      "skip_ids": []
+    },
     "ostrakon-seal/conformance/vectors/hybrid_ad_binding.json": {
       "pass": 4,
       "skip": 0,
@@ -555,6 +570,11 @@
     },
     "ostrakon-seal/conformance/vectors/hybrid_decrypt.json": {
       "pass": 4,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "ostrakon-seal/conformance/vectors/hybrid_encrypt.json": {
+      "pass": 10,
       "skip": 0,
       "skip_ids": []
     },
@@ -820,6 +840,11 @@
       "skip": 0,
       "skip_ids": []
     },
+    "ostrakon-seal/conformance/vectors/encrypt.json": {
+      "pass": 16,
+      "skip": 0,
+      "skip_ids": []
+    },
     "ostrakon-seal/conformance/vectors/hybrid_ad_binding.json": {
       "pass": 4,
       "skip": 0,
@@ -827,6 +852,11 @@
     },
     "ostrakon-seal/conformance/vectors/hybrid_decrypt.json": {
       "pass": 4,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "ostrakon-seal/conformance/vectors/hybrid_encrypt.json": {
+      "pass": 10,
       "skip": 0,
       "skip_ids": []
     },
@@ -986,6 +1016,11 @@
       "skip": 0,
       "skip_ids": []
     },
+    "ostrakon-seal/conformance/vectors/encrypt.json": {
+      "pass": 16,
+      "skip": 0,
+      "skip_ids": []
+    },
     "ostrakon-seal/conformance/vectors/hybrid_ad_binding.json": {
       "pass": 4,
       "skip": 0,
@@ -993,6 +1028,11 @@
     },
     "ostrakon-seal/conformance/vectors/hybrid_decrypt.json": {
       "pass": 4,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "ostrakon-seal/conformance/vectors/hybrid_encrypt.json": {
+      "pass": 10,
       "skip": 0,
       "skip_ids": []
     },

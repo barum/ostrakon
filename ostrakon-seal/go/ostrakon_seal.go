@@ -326,14 +326,44 @@ func hybridCombine(ssMLKEM, xSS, mlKemCT, xEphPK []byte) []byte {
 	return shake256(msg, 32)
 }
 
+// encapsRandomness is where one envelope's KEM randomness comes from.
+// Production code only ever uses osRandomness(). The type and the encrypt()
+// function that takes it are unexported on purpose (TSEAL-00063): the only
+// other source is this package's own _test.go files, which derandomise
+// encapsulation with crypto/mlkem/mlkemtest to replay the byte-exact KATs in
+// ../conformance/vectors/unit/encrypt_kat.json. With fixed KEM randomness,
+// timestamp and counter, two plaintexts would share key and nonce, so no
+// exported symbol may accept it.
+type encapsRandomness struct {
+	mlkemEncaps     func(ek *mlkem.EncapsulationKey1024) (ss, ct []byte, err error)
+	x25519Ephemeral func() (*ecdh.PrivateKey, error)
+}
+
+// osRandomness draws ML-KEM-1024 encapsulation randomness and the X25519
+// ephemeral from the OS CSPRNG (crypto/rand).
+func osRandomness() encapsRandomness {
+	return encapsRandomness{
+		mlkemEncaps: func(ek *mlkem.EncapsulationKey1024) ([]byte, []byte, error) {
+			ss, ct := ek.Encapsulate()
+			return ss, ct, nil
+		},
+		x25519Ephemeral: func() (*ecdh.PrivateKey, error) {
+			return ecdh.X25519().GenerateKey(rand.Reader)
+		},
+	}
+}
+
 // suiteEncaps runs the suite-aware KEM Encaps. Returns (ssSession, kemCT).
 // For hybrid 0x06 the kemCT is mlKemCT || x25519EphemeralPK (1600 bytes).
-func suiteEncaps(suite uint8, pub *PublicKey) ([]byte, []byte, error) {
+func suiteEncaps(suite uint8, pub *PublicKey, rnd encapsRandomness) ([]byte, []byte, error) {
 	ek, err := mlkem.NewEncapsulationKey1024(pub.pk[:])
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: %v", ErrBadKey, err)
 	}
-	ssMLKEM, mlKemCT := ek.Encapsulate()
+	ssMLKEM, mlKemCT, err := rnd.mlkemEncaps(ek)
+	if err != nil {
+		return nil, nil, fmt.Errorf("ostrakon_seal: ML-KEM encapsulation: %w", err)
+	}
 	if len(mlKemCT) != MLKem1024CTBytes || len(ssMLKEM) != MLKem1024SSBytes {
 		return nil, nil, errors.New("ostrakon_seal: ML-KEM produced unexpected sizes")
 	}
@@ -347,13 +377,18 @@ func suiteEncaps(suite uint8, pub *PublicKey) ([]byte, []byte, error) {
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: x25519 recipient: %v", ErrBadKey, err)
 	}
-	ephPriv, err := ecdh.X25519().GenerateKey(rand.Reader)
+	ephPriv, err := rnd.x25519Ephemeral()
 	if err != nil {
 		return nil, nil, fmt.Errorf("ostrakon_seal: x25519 ephemeral: %w", err)
 	}
+	// crypto/ecdh refuses an all-zero X25519 result, which is what a
+	// low-order recipient point (all-zero, u=1, ...) yields whatever the
+	// ephemeral: the X25519 half would contribute nothing. That is a bad
+	// recipient key, BadKey like an ML-KEM key failing the FIPS 203 input
+	// check (TSEAL-00063, matches the Python reference).
 	xSS, err := ephPriv.ECDH(xRecipient)
 	if err != nil {
-		return nil, nil, fmt.Errorf("ostrakon_seal: x25519 key agreement: %w", err)
+		return nil, nil, fmt.Errorf("%w: x25519 recipient is a low-order point: %v", ErrBadKey, err)
 	}
 	ephPub := ephPriv.PublicKey().Bytes()
 	ssSession := hybridCombine(ssMLKEM, xSS, mlKemCT, ephPub)
@@ -663,6 +698,12 @@ func utcCommit(kCommit, header, kemCT, ad, aeadCT []byte) []byte {
 //   - tsMs: timestamp; pass 0 to use wall clock
 //   - counter: sender counter (0..0xFFFF)
 func Encrypt(pt []byte, pub *PublicKey, suite uint8, ad []byte, tsMs uint64, counter uint16) ([]byte, error) {
+	return encrypt(pt, pub, suite, ad, tsMs, counter, osRandomness())
+}
+
+// encrypt is Encrypt with the KEM randomness source made explicit. Unexported:
+// see encapsRandomness.
+func encrypt(pt []byte, pub *PublicKey, suite uint8, ad []byte, tsMs uint64, counter uint16, rnd encapsRandomness) ([]byte, error) {
 	if !suiteAllowed(suite) {
 		return nil, fmt.Errorf("%w: 0x%02x", ErrUnknownSuite, suite)
 	}
@@ -686,7 +727,7 @@ func Encrypt(pt []byte, pub *PublicKey, suite uint8, ad []byte, tsMs uint64, cou
 	}
 
 	// 1. Suite-aware KEM Encaps.
-	ssSession, kemCT, err := suiteEncaps(suite, pub)
+	ssSession, kemCT, err := suiteEncaps(suite, pub, rnd)
 	if err != nil {
 		return nil, err
 	}

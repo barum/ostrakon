@@ -42,6 +42,10 @@ type Record struct {
 	ADHex                string `json:"ad_hex,omitempty"`
 	AeadCtHex            string `json:"aead_ct_hex,omitempty"`
 	MinMs                uint64 `json:"min_ms,omitempty"`
+	PlaintextHex         string `json:"plaintext_hex,omitempty"`
+	TimestampMs          uint64 `json:"timestamp_ms,omitempty"`
+	Counter              uint16 `json:"counter,omitempty"`
+	PublicKeySuite       *byte  `json:"public_key_suite,omitempty"`
 	ErrorKind            string `json:"error_kind,omitempty"`
 	Expected             any    `json:"expected,omitempty"`
 }
@@ -337,6 +341,48 @@ func runKeyIDRoute(r Record) (string, string) {
 	return runDecrypt(r, false)
 }
 
+// --- Encrypt direction (TSEAL-00063) ---------------------------------------
+//
+// For an `encrypt` record the runner encrypts the inputs twice through the
+// public Encrypt (fresh OS randomness each time) and only REPORTS both
+// envelopes; tools/conformance/seal_encrypt_judge.py decides with the Python
+// reference. statusEnc prints `ENC <name> <env1> <env2>`.
+
+const statusEnc = "ENC"
+
+func runEncrypt(r Record) (string, string) {
+	suite := suiteOf(r)
+	pub, err := ostrakonseal.PublicKeyFromBytes(unhex(r.PublicKeyHex), suite)
+	if err != nil {
+		return statusFail, "public key: " + err.Error()
+	}
+	var envs [2]string
+	for i := range envs {
+		env, err := ostrakonseal.Encrypt(unhex(r.PlaintextHex), pub, suite, unhex(r.ADHex), r.TimestampMs, r.Counter)
+		if err != nil {
+			return statusFail, "encrypt: " + err.Error()
+		}
+		envs[i] = hex.EncodeToString(env)
+	}
+	return statusEnc, envs[0] + " " + envs[1]
+}
+
+// The public key is imported under public_key_suite, then sealed under suite.
+func runEncryptShouldFail(r Record) (string, string) {
+	keySuite := suiteOf(r)
+	if r.PublicKeySuite != nil {
+		keySuite = *r.PublicKeySuite
+	}
+	pub, err := ostrakonseal.PublicKeyFromBytes(unhex(r.PublicKeyHex), keySuite)
+	if err == nil {
+		_, err = ostrakonseal.Encrypt(unhex(r.PlaintextHex), pub, suiteOf(r), unhex(r.ADHex), r.TimestampMs, r.Counter)
+	}
+	if err == nil {
+		return statusFail, "expected failure, got an envelope"
+	}
+	return checkErrorKind(r, err)
+}
+
 func dispatch(r Record) (string, string) {
 	switch r.Op {
 	case "decrypt":
@@ -379,6 +425,10 @@ func dispatch(r Record) (string, string) {
 		return runKeyIDShouldFail(r)
 	case "key_id_route":
 		return runKeyIDRoute(r)
+	case "encrypt":
+		return runEncrypt(r)
+	case "encrypt_should_fail":
+		return runEncryptShouldFail(r)
 	default:
 		return statusSkip, "unsupported op " + r.Op
 	}
@@ -413,6 +463,8 @@ func main() {
 			fmt.Printf("PASS %s\n", r.Name)
 		case statusSkip:
 			fmt.Printf("SKIP %s (%s)\n", r.Name, detail)
+		case statusEnc:
+			fmt.Printf("ENC %s %s\n", r.Name, detail)
 		default:
 			if detail != "" {
 				fmt.Printf("FAIL %s %s\n", r.Name, detail)

@@ -742,6 +742,30 @@ class TestMlKemBackend:
         with pytest.raises(BadKey):
             ostrakon_seal.encrypt(b"x", pub)
 
+    @pytest.mark.parametrize("x25519_pk", [bytes(32), (1).to_bytes(32, "little")])
+    def test_hybrid_low_order_x25519_recipient_is_badkey(self, x25519_pk):
+        # TSEAL-00063: a low-order X25519 half (all-zero shared secret) is a
+        # bad recipient key, not an internal error and not a valid envelope.
+        hyb = ostrakon_seal.SUITE_HYBRID_X25519_MLKEM1024_AESGCM
+        _, pub = ostrakon_seal.generate_keypair(suite=hyb)
+        bad = ostrakon_seal.PublicKey(
+            pub.to_bytes()[:MLKEM1024_PK_BYTES] + x25519_pk, suite=hyb
+        )
+        with pytest.raises(BadKey):
+            ostrakon_seal.encrypt(b"x", bad, suite=hyb)
+
+    def test_encrypt_draws_fresh_kem_randomness(self):
+        # TSEAL-00063: no public way to fix the KEM randomness; two envelopes
+        # of the same inputs never share a KEM ciphertext.
+        for suite in (SUITE_MLKEM1024_AESGCM, ostrakon_seal.SUITE_HYBRID_X25519_MLKEM1024_AESGCM):
+            _, pub = ostrakon_seal.generate_keypair(suite=suite)
+            a = ostrakon_seal.encrypt(b"same", pub, suite=suite, sender_counter=0)
+            b = ostrakon_seal.encrypt(b"same", pub, suite=suite, sender_counter=0)
+            h = ostrakon_seal.HEADER_BYTES
+            assert a[h:h + MLKEM1024_CT_BYTES] != b[h:h + MLKEM1024_CT_BYTES]
+        public = [n for n in dir(ostrakon_seal) if not n.startswith("_")]
+        assert not [n for n in public if "ephemeral" in n.lower() or "encaps" in n.lower()]
+
     def test_frozen_vectors_without_kyber_py(self):
         """Every keyed frozen seal record decrypts (or fails as recorded) in a
         fresh interpreter where importing kyber_py is impossible."""
@@ -755,7 +779,7 @@ sys.modules["kyber_py.ml_kem"] = None
 import ostrakon_seal
 vec = sys.argv[1]
 n = 0
-for name in sorted(os.listdir(vec)):
+for name in sorted(n for n in os.listdir(vec) if n.endswith(".json")):  # unit/ is a subdir
     for rec in json.load(open(os.path.join(vec, name))):
         if "private_key_seed_hex" not in rec or "envelope_hex" not in rec:
             continue  # key_interchange.json key-only records carry no envelope
@@ -890,7 +914,7 @@ def _never_called(kem_ct: bytes) -> bytes:
 
 
 def _frozen_decrypt_records():
-    for name in sorted(os.listdir(_VECTORS)):
+    for name in sorted(n for n in os.listdir(_VECTORS) if n.endswith(".json")):
         with open(os.path.join(_VECTORS, name)) as f:
             records = json.load(f)
         for rec in records:
