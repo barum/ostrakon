@@ -14,7 +14,7 @@ Date: 2026-12-04 · Type: `docs` · Remediation plan tasks T5.1, T5.2, T5.3 (own
   order limits the C header's ABI authority to OstrakonID and OstrakonHash. The root README's "8
   languages, all byte-identical" promise is replaced by the tier statement and a link to the table.
   `CONTRIBUTING.md`, the project `CLAUDE.md` files, the project and port READMEs, the three
-  `*-impl` skills and the umbrella whitepaper source (`latex/sec05_polyglot_discipline.tex`) now say the
+  `*-impl` skills now say the
   same thing and link to the table. The OstrakonSeal README's own status table, which was out of date,
   is replaced by a summary and the link.
 - **T5.2 — C++ classification.** `ostrakon-id/cpp` and `ostrakon-hash/cpp` are recorded as independent
@@ -36,15 +36,14 @@ Date: 2026-12-04 · Type: `docs` · Remediation plan tasks T5.1, T5.2, T5.3 (own
 - **Review follow-ups (same PR).** The C-header authority correction now reaches every place that gave
   `ostrakon_seal.h` (or "the C header" generically) authority over other ports: `CONTRIBUTING.md`,
   `ostrakon-seal/c/README.md`, the header comment in `ostrakon_seal.h`, the Go/Rust/Python/TypeScript
-  seal READMEs, the seal skill, `latex/sec05_polyglot_discipline.tex`, `latex/sec09_appendices.tex`, and
+  seal READMEs, the seal skill, and
   `ostrakon-seal/latex/sec01_tldr.tex`, `sec05_mlkem_binding.tex`, `sec14_appendices.tex`. TSEAL-00033
   is "not planned" everywhere it was still "open"/"backlog" (`ostrakon-seal/java/README.md`, Java
-  comments, `ostrakon-seal/docs/policy-profiles.md`, `latex/sec06_conformance_and_ci.tex`,
-  `latex/sec08_roadmap.tex`, and seal LaTeX `sec01`, `sec05b`, `sec09`, `sec12`). The support table's
-  *Platforms* column now says which ports the blocking merge-gate step actually checks: C++,
-  TypeScript, Java and the CPython ext are only in the informational (`continue-on-error`) harness run
-  for OstrakonID/OstrakonHash, and their OstrakonSeal ports are checked only by in-suite tests in
-  manual-dispatch workflows. Every per-language port README now links to the support table; the
+  comments, `ostrakon-seal/docs/policy-profiles.md`, and seal LaTeX `sec01`, `sec05b`, `sec09`, `sec12`). The support table's
+  *Platforms* column says where each port is actually checked: every port runs in the required
+  `verdict` gate (unit suites plus the blocking eight-language harness, TESS-00040); ports without a
+  seal runner are checked against the OstrakonSeal vectors only by their in-suite KAT tests.
+  Every per-language port README now links to the support table; the
   OstrakonHash CPython README no longer calls the standalone extension a pending follow-up, and the
   seal C++/TypeScript READMEs no longer describe hybrid `0x06` as unported.
 
@@ -60,6 +59,10 @@ condition is met. Java OstrakonSeal users: hybrid suite `0x06` will not be added
 closed as not planned).
 
 ## Test plan
+
+Rebased after TESS-00045 retired the umbrella paper (repo-root `latex/`): this PR's edits to
+`latex/sec05_polyglot_discipline.tex`, `sec06_conformance_and_ci.tex`, `sec08_roadmap.tex` and
+`sec09_appendices.tex` were dropped with those files.
 
 Documentation only. `tools/scripts/check-md-links.sh` on the changed Markdown;
 `tools/scripts/check-vector-freeze.sh origin/main` (no vector touched). LaTeX sources edited without a

@@ -50,13 +50,11 @@ Rust (v2 is being built in exactly these three, Phase 3A). **OstrakonMark** — 
 Go (port not yet written, T4.10). Every other port is conformance-only.
 
 **Column key.** *Platforms*: where the port is actually checked, and whether that check gates merges.
-"Linux gate" means the port runs in the **blocking** step of the merge gate (`conformance.yml`, Linux
-x86-64 `ubuntu-latest`), which today skips C++, TypeScript, Java and the CPython ext
-(`OSTRAKON_CONFORMANCE_SKIP="cpp typescript java cpython"`). "Linux, informational harness run (not
-gating)" means the port runs only in the all-ports harness step, which is `continue-on-error` and so
-never blocks a merge. "In-suite tests, manual dispatch only" means no harness check at all (no seal
-runner): only the port's own tests, in a workflow nobody triggers automatically. "macOS" means the
-manual-dispatch per-language workflows also run there. No port is tested on
+"Linux gate" means the port runs in the required `verdict` check of the merge gate (`conformance.yml`,
+Linux x86-64 `ubuntu-latest`, TESS-00040): every port's unit suite, plus the full eight-language
+conformance harness with no skips and no `continue-on-error`. A port with no seal runner is checked
+against the OstrakonSeal vectors only by its own in-suite KAT tests, which run in its `unit` job.
+"macOS" means the manual-dispatch per-language workflows also run there. No port is tested on
 Windows, Linux arm64, 32-bit or big-endian targets yet (T5.4). *Minimum toolchain*: the floor the build
 files declare, not a tested floor unless stated (minimum-toolchain CI legs are T5.4). *Seal runner*:
 whether the port has an `ostrakon_seal_runner` in [tools/conformance/](tools/conformance/) (only these
@@ -75,10 +73,10 @@ Rust seal ports is task T9.8.
 | Go | **Tier 1** | Linux gate; macOS | Go 1.27.4 (`go.mod`) | n/a | n/a | none |
 | Rust | **Tier 1** | Linux gate; macOS | Rust 1.85 (edition 2024 floor; no `rust-version` declared) | n/a | n/a | none |
 | C | **Tier 1** (C ABI) | Linux gate; macOS | C11 compiler; shared `common/c/random.c` (`getrandom`/`getentropy`; no Windows CSPRNG path) | n/a | n/a | none |
-| C++ | Conformance-only — **independent implementation** (header-only, includes no C source) | Linux, informational harness run (not gating); macOS (manual dispatch) | C++20 compiler (no Windows CSPRNG path) | n/a | n/a | none |
-| TypeScript | Conformance-only | Linux, informational harness run (not gating); macOS (manual dispatch) | Node.js 22 (CI matrix 22/24/26) | n/a | n/a | none |
-| Java | Conformance-only | Linux, informational harness run (not gating); macOS (manual dispatch) | JDK 17 (`maven.compiler.release`; CI matrix 17/21/25/27) | n/a | n/a | none |
-| CPython ext | Conformance-only (binds the C ABI) | Linux, informational harness run (not gating); macOS (manual dispatch) | CPython 3.11 + C11 compiler | n/a | n/a | none |
+| C++ | Conformance-only — **independent implementation** (header-only, includes no C source) | Linux gate; macOS | C++20 compiler (no Windows CSPRNG path) | n/a | n/a | none |
+| TypeScript | Conformance-only | Linux gate; macOS | Node.js 22 (CI matrix 22/24/26) | n/a | n/a | none |
+| Java | Conformance-only | Linux gate; macOS | JDK 17 (`maven.compiler.release`; CI matrix 17/21/25/27) | n/a | n/a | none |
+| CPython ext | Conformance-only (binds the C ABI) | Linux gate; macOS | CPython 3.11 + C11 compiler | n/a | n/a | none |
 
 ### OstrakonHash (variant byte `0x03`)
 
@@ -88,9 +86,9 @@ Rust seal ports is task T9.8.
 | Go | **Tier 1** | Linux gate; macOS | Go 1.27.4 (`go.mod`) | n/a | n/a | none |
 | Rust | **Tier 1** | Linux gate; macOS | Rust 1.85 (edition 2024 floor) | n/a | n/a | none |
 | C | **Tier 1** (C ABI) | Linux gate; macOS | C11 compiler; shared `common/c/keccak.c` | n/a | n/a | none |
-| C++ | Conformance-only — **independent implementation** of the format (header-only; links only the shared `common/c` Keccak, not the OstrakonHash C library) | Linux, informational harness run (not gating); macOS (manual dispatch) | C++20 compiler | n/a | n/a | none |
-| TypeScript | Conformance-only | Linux, informational harness run (not gating); macOS (manual dispatch) | Node.js 22 (Node-only: `node:crypto` SHAKE-256) | n/a | n/a | none |
-| Java | Conformance-only | Linux, informational harness run (not gating); macOS (manual dispatch) | JDK 17 (shared `common/java` Keccak) | n/a | n/a | none |
+| C++ | Conformance-only — **independent implementation** of the format (header-only; links only the shared `common/c` Keccak, not the OstrakonHash C library) | Linux gate; macOS | C++20 compiler | n/a | n/a | none |
+| TypeScript | Conformance-only | Linux gate; macOS | Node.js 22 (Node-only: `node:crypto` SHAKE-256) | n/a | n/a | none |
+| Java | Conformance-only | Linux gate; macOS | JDK 17 (shared `common/java` Keccak) | n/a | n/a | none |
 | CPython ext | — not implemented; under the tier rule it would be conformance-only and is not scheduled | — | — | n/a | n/a | — |
 
 ### OstrakonSeal (variant byte `0x04`, v1; draft v2 = variant byte `0x06`)
@@ -101,10 +99,10 @@ Rust seal ports is task T9.8.
 | Go | **Tier 1** | Linux gate; macOS | Go 1.27.4 (stdlib `crypto/mlkem`, `crypto/ecdh`) | yes | yes (harness) | none (T9.8) |
 | Rust | **Tier 1** | Linux gate; macOS | Rust 1.85 (edition 2024 floor); pinned RustCrypto crates | yes | yes (harness) | none (T9.8) |
 | C | Conformance-only (has a seal runner, so the harness checks it) | Linux gate; macOS | C11 compiler + OpenSSL 3.5 (ML-KEM and X25519 via `EVP_PKEY`) | yes | yes (harness) | none |
-| C++ | Conformance-only — **wraps the C library** (`#include "ostrakon_seal.h"`) | In-suite tests, manual dispatch only (Linux; macOS — run inside the C job of `ostrakon-seal.yml`) | C++20 compiler + the C library + OpenSSL 3.5 | no | yes (in-suite KAT only) | none |
-| TypeScript | Conformance-only | In-suite tests, manual dispatch only (Linux) | Node.js 22; `@noble/post-quantum` 0.7.1 (exact pin) | no | yes (in-suite KAT only) | none |
-| Java | Conformance-only | In-suite tests, manual dispatch only (Linux) | JDK 24 (SunJCE JEP 452; CI on 24 and 27) | no | **no** — rejects `0x06` as `UNKNOWN_SUITE`; port not planned ([docs/NOT-DOING.md](docs/NOT-DOING.md)) | none |
-| CPython ext | Conformance-only — **wraps the C library** (compiles `../c/ostrakon_seal.c`) | In-suite tests, manual dispatch only (Linux; macOS) | CPython 3.11 + C11 compiler + OpenSSL 3.5 | no | yes (in-suite KAT only) | none |
+| C++ | Conformance-only — **wraps the C library** (`#include "ostrakon_seal.h"`) | Linux gate (in-suite tests only); macOS | C++20 compiler + the C library + OpenSSL 3.5 | no | yes (in-suite KAT only) | none |
+| TypeScript | Conformance-only | Linux gate (in-suite tests only) | Node.js 22; `@noble/post-quantum` 0.7.1 (exact pin) | no | yes (in-suite KAT only) | none |
+| Java | Conformance-only | Linux gate (in-suite tests only) | JDK 24 (SunJCE JEP 452; CI on 24 and 27) | no | **no** — rejects `0x06` as `UNKNOWN_SUITE`; port not planned ([docs/NOT-DOING.md](docs/NOT-DOING.md)) | none |
+| CPython ext | Conformance-only — **wraps the C library** (compiles `../c/ostrakon_seal.c`) | Linux gate (in-suite tests only); macOS | CPython 3.11 + C11 compiler + OpenSSL 3.5 | no | yes (in-suite KAT only) | none |
 
 OstrakonSeal v2 (draft, Phase 3A) is built only in the three Tier 1 ports; conformance-only ports keep
 rejecting variant byte `0x06` until a decision record says otherwise.
@@ -114,7 +112,7 @@ rejecting variant byte `0x06` until a decision record says otherwise.
 | Language | Tier | Platforms | Minimum toolchain | Seal runner | Hybrid | Last line-by-line review |
 |----------|------|-----------|-------------------|-------------|--------|--------------------------|
 | Python | **Tier 1** (reference) | Linux gate (unit suite only; not in the harness yet, T4.8) | CPython 3.11 (repo floor; no `pyproject.toml`) | n/a | n/a | none |
-| Rust | **Tier 1** | Linux (local only; not in CI or the harness yet, T4.8) | Rust 1.85 (edition 2024 floor); `sha3` 0.10 | n/a | n/a | none |
+| Rust | **Tier 1** | Linux gate (unit suite only; not in the harness yet, T4.8) | Rust 1.85 (edition 2024 floor); `sha3` 0.10 | n/a | n/a | none |
 | Go | **Tier 1** — port not yet written (T4.10) | — | — | n/a | n/a | — |
 | TypeScript | Conformance-only | Linux gate (unit suite only; not in the harness yet, T4.8) | Node.js 22 | n/a | n/a | none |
 
