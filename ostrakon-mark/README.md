@@ -57,6 +57,7 @@ numeral arithmetic (every port) are not constant-time. Keys never leave the serv
 The Rust port compares the check and binding tags in constant time (`split_word`, `verify_check`,
 `verify_binding`) and wipes its key material on drop (TMARK-00006). The TypeScript port compares
 the check tag and the binding tag (`Mark.verifyBinding`) in constant time with `node:crypto`
-`timingSafeEqual` (TMARK-00007). The Python fix is a separate T4.5 change. The TypeScript port
-makes no zeroisation claim: JavaScript cannot reliably wipe key material, which stays in
-garbage-collected memory.
+`timingSafeEqual` (TMARK-00007). The Python reference compares both tags with
+`hmac.compare_digest` (`split_word`, `verify_check`, `Mark.verify_binding`; TMARK-00008). The
+TypeScript and Python ports make no zeroisation claim: neither language can reliably wipe key
+material, which stays in garbage-collected memory.
