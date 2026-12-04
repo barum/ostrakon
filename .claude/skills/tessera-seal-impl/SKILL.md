@@ -49,7 +49,7 @@ Never resolve a cross-language disagreement by changing the spec to match an out
 9. **Suite/key consistency.** `encrypt()` MUST reject when `pub.suite != suite`; `decrypt()` MUST reject when `priv.suite != header.suite`. Mismatch is `BadKey`-class, not auth-class.
 10. **OS CSPRNG only** for ML-KEM internal randomness AND for the X25519 ephemeral in hybrid. No userspace PRNG.
 11. **No "Kyber" naming** in public APIs. Use `ML-KEM-1024`. Hybrid surface uses `X25519` and `ML-KEM-1024` only; never "Curve25519" or "ECDH" in user-facing names.
-12. **Length limits**: `KEM_CT_LEN ≤ 4096` (1568 for non-hybrid, 1600 for hybrid), `AD_LEN ≤ 65536`, plaintext ≤ 4 GiB.
+12. **Length limits**: `KEM_CT_LEN ≤ 4096` (1568 for non-hybrid, 1600 for hybrid), `AD_LEN ≤ 65536`, plaintext ≤ 2^32 bytes (4 GiB) inclusive. In C, compare lengths against the `uint64_t` `TESSERA_SEAL_MAX_PLAINTEXT` and never narrow a `size_t` length to `int` for an OpenSSL call — chunk it (TSEAL-00051).
 13. **Polyglot hybrid coverage gate.** Hybrid `0x06` is a polyglot KAT contract: as of v1.3 the contract covers Python ↔ Rust ↔ Go. Languages without hybrid MUST reject `0x06` as `UNKNOWN_SUITE` and skip `hybrid_*.json` KAT files per [tools/conformance/run.sh:hybrid_supported()](../../../tools/conformance/run.sh).
 
 A change that affects any of these is a **spec change**. See "Spec change workflow" below.

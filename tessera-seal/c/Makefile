@@ -80,6 +80,24 @@ test: test_tessera_seal
 bench: bench_tessera_seal
 	./bench_tessera_seal
 
+# --- Length handling (TSEAL-00051) -----------------------------------------
+# Full encrypt/decrypt round trips at INT_MAX +/- 1, UINT32_MAX +/- 1 and the
+# 2^32 maximum on sparse mappings. ~9 GiB peak RSS, ~9 minutes;
+# opt-in, not part of `make test`.
+test-large: test_tessera_seal
+	TESSERA_SEAL_LARGE_TESTS=1 ./test_tessera_seal
+
+# ILP32 checks. check-ilp32 needs only a multilib-capable compiler driver
+# (freestanding headers): it asserts TESSERA_SEAL_MAX_PLAINTEXT is 2^32 where
+# size_t is 32 bits (it was 0 before TSEAL-00051). build-ilp32 compiles the
+# library itself with -m32 and needs 32-bit libc headers (gcc-multilib).
+check-ilp32:
+	$(CC) -m32 -ffreestanding -std=c11 -Wall -Wextra -Wpedantic -Werror -I. -fsyntax-only check_ilp32.c
+
+build-ilp32: check-ilp32
+	$(CC) -m32 -std=c11 -Wall -Wextra -Wpedantic -Werror -I$(COMMON) -I. $(OPENSSL_CFLAGS) -fsyntax-only tessera_seal.c
+	$(CC) -m32 -std=c11 -Wall -Wextra -Wpedantic -Werror -I$(COMMON) -I. $(OPENSSL_CFLAGS) -fsyntax-only test_tessera_seal.c
+
 # --- Fuzzing (TESS-00016 / TP-096) ------------------------------------------
 # libFuzzer + AddressSanitizer harness over peek_header/peek_ad/decrypt.
 # Apple's Xcode clang does NOT ship the libFuzzer runtime; Homebrew LLVM
@@ -125,4 +143,4 @@ clean:
 	rm -f *.o *.a tessera-seal.pc test_tessera_seal bench_tessera_seal fuzz_decrypt
 	rm -rf fuzz_corpus fuzz_decrypt.dSYM crash-* leak-* timeout-* oom-*
 
-.PHONY: all test bench clean install fuzz_decrypt fuzz
+.PHONY: all test test-large check-ilp32 build-ilp32 bench clean install fuzz_decrypt fuzz

@@ -174,6 +174,18 @@ static PyObject *py_encrypt(PyObject *self, PyObject *args, PyObject *kwds) {
     size_t out_cap = is_hybrid
         ? tessera_seal_encrypt_hybrid_output_size((size_t) pt_buf.len, (size_t) (ad_given ? ad_buf.len : 0))
         : tessera_seal_encrypt_output_size((size_t) pt_buf.len, (size_t) (ad_given ? ad_buf.len : 0));
+    /* TSEAL-00051: the size predicate returns 0 for a plaintext above 2^32,
+     * an AD above 64 KiB, or a size that does not fit in size_t. Refuse
+     * those (and anything a bytes object cannot hold) before allocating the
+     * output or doing any KEM/AEAD work. */
+    if (out_cap == 0 || out_cap > (size_t) PY_SSIZE_T_MAX) {
+        PyBuffer_Release(&pt_buf);
+        PyBuffer_Release(&pk_buf);
+        if (ad_given) PyBuffer_Release(&ad_buf);
+        PyErr_SetString(InvalidLengthError,
+                        "invalid length (plaintext > 2^32 bytes or AD > 65536 bytes)");
+        return NULL;
+    }
     PyObject *out_obj = PyBytes_FromStringAndSize(NULL, (Py_ssize_t) out_cap);
     if (!out_obj) {
         PyBuffer_Release(&pt_buf);
@@ -263,6 +275,18 @@ static PyObject *py_decrypt(PyObject *self, PyObject *args, PyObject *kwds) {
         PyBuffer_Release(&sk_buf);
         if (ad_given) PyBuffer_Release(&ad_buf);
         PyErr_Format(TesseraSealError, "sk must be %zu bytes", want_sk);
+        return NULL;
+    }
+
+    /* TSEAL-00051: an envelope longer than any well-formed one (2^32-byte
+     * plaintext plus maximum header/KEM_CT/AD/nonce/tag/commit) is refused
+     * before the output buffer is allocated. The C library additionally
+     * rejects any AEAD ciphertext above 2^32 bytes as INVALID_LEN. */
+    if ((uint64_t) env_buf.len > TESSERA_SEAL_MAX_ENVELOPE_LEN) {
+        PyBuffer_Release(&env_buf);
+        PyBuffer_Release(&sk_buf);
+        if (ad_given) PyBuffer_Release(&ad_buf);
+        PyErr_SetString(InvalidLengthError, "invalid length (envelope exceeds the v1 maximum)");
         return NULL;
     }
 
@@ -471,5 +495,10 @@ PyMODINIT_FUNC PyInit_tessera_seal_ext(void) {
     PyModule_AddIntConstant(m, "AEAD_NONCE_BYTES", TESSERA_SEAL_AEAD_NONCE_BYTES);
     PyModule_AddIntConstant(m, "AEAD_TAG_BYTES", TESSERA_SEAL_AEAD_TAG_BYTES);
     PyModule_AddIntConstant(m, "COMMIT_BYTES", TESSERA_SEAL_COMMIT_BYTES);
+    /* TSEAL-00051: 2^32 does not fit a C long on every platform. */
+    PyModule_AddObject(m, "MAX_PLAINTEXT",
+                       PyLong_FromUnsignedLongLong(TESSERA_SEAL_MAX_PLAINTEXT));
+    PyModule_AddObject(m, "MAX_ENVELOPE_LEN",
+                       PyLong_FromUnsignedLongLong(TESSERA_SEAL_MAX_ENVELOPE_LEN));
     return m;
 }

@@ -7,6 +7,7 @@
 
 #include <cassert>
 #include <cstdio>
+#include <cstdint>
 #include <cstring>
 #include <fstream>
 #include <sstream>
@@ -611,6 +612,40 @@ int main() {
             EXPECT(all_ok && records == 4 && positives == 2 && negatives == 2,
                    "kat_hybrid_ad_binding_json_byte_identical (2 pos + 2 neg)");
         }
+    }
+
+    // Length handling (TSEAL-00051): the plaintext cap is exactly 2^32 and
+    // 64-bit typed; oversized inputs size to 0 and are refused before any
+    // allocation or KEM/AEAD work.
+    {
+        static_assert(kMaxPlaintext == 4294967296ULL, "cap must be 2^32");
+        static_assert(kMaxEnvelopeLen > kMaxPlaintext, "envelope bound above cap");
+        bool ok = envelope_size(SIZE_MAX, 0) == 0
+               && envelope_size_hybrid(SIZE_MAX, 0) == 0
+               && envelope_size(0, kMaxADLen + 1) == 0
+               && envelope_size(0, 0) != 0;
+#if SIZE_MAX > 0xFFFFFFFFu
+        ok = ok && envelope_size(static_cast<std::size_t>(kMaxPlaintext) + 1, 0) == 0
+                && envelope_size(static_cast<std::size_t>(kMaxPlaintext), 0) != 0;
+#endif
+        EXPECT(ok, "len:envelope_size_caps");
+
+        auto throws_invalid_len = [](auto&& fn) {
+            try { fn(); } catch (const InvalidLength&) { return true; } catch (...) {}
+            return false;
+        };
+        bool rejected =
+            throws_invalid_len([] { detail::check_encrypt_lengths(SIZE_MAX, 0, 0, "t"); })
+            && throws_invalid_len([] { detail::check_encrypt_lengths(0, kMaxADLen + 1, 0, "t"); })
+#if SIZE_MAX > 0xFFFFFFFFu
+            && throws_invalid_len([] {
+                   detail::check_encrypt_lengths(static_cast<std::size_t>(kMaxPlaintext) + 1, 0, 1, "t"); })
+            && throws_invalid_len([] {
+                   detail::check_envelope_length(static_cast<std::size_t>(kMaxEnvelopeLen) + 1, "t"); })
+#endif
+            && !throws_invalid_len([] { detail::check_encrypt_lengths(0, 0, 1, "t"); })
+            && !throws_invalid_len([] { detail::check_envelope_length(4096, "t"); });
+        EXPECT(rejected, "len:oversized_inputs_throw_invalid_length");
     }
 
     std::printf("\nTotal: %d pass, %d fail\n", g_pass, g_fail);

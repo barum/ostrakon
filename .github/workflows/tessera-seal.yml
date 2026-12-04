@@ -112,6 +112,16 @@ jobs:
         run: cd common/c && make test
       - name: Build and run tessera-seal/c tests
         run: cd tessera-seal/c && make test
+      # TSEAL-00051: the library and its tests must compile where size_t is
+      # 32 bits, and TESSERA_SEAL_MAX_PLAINTEXT must be 2^32 there (it was 0).
+      # Compile-only: there is no 32-bit OpenSSL to link against.
+      - name: ILP32 (-m32) compile check for tessera-seal/c
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-multilib
+          cd tessera-seal/c && make build-ilp32
       - name: Build and run tessera-seal/cpp tests
         run: cd tessera-seal/cpp && make test
 

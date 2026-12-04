@@ -35,6 +35,17 @@ make OPENSSL_PREFIX=/path/to/openssl-3.5
 make test
 ```
 
+Length-handling checks (TSEAL-00051):
+
+```bash
+make test-large    # opt-in: round trips at INT_MAX±1, UINT32_MAX±1 and the 2^32 maximum (~9 GiB peak RSS, ~9 min)
+make check-ilp32   # asserts TESSERA_SEAL_MAX_PLAINTEXT is 2^32 where size_t is 32 bits (needs only gcc/clang -m32)
+make build-ilp32   # compiles the library and tests with -m32 (needs 32-bit libc headers, e.g. gcc-multilib)
+```
+
+`TESSERA_SEAL_MAX_PLAINTEXT` is `uint64_t`-typed (2^32 inclusive). `tessera_seal_encrypt_output_size()` and
+`tessera_seal_encrypt_hybrid_output_size()` return 0 for a length that encrypt rejects with `INVALID_LEN`.
+
 Run from `tessera_seal/c/`. The test binary reads `../conformance/vectors/decrypt.json` and `../conformance/vectors/ad_binding.json` at runtime, so the working directory matters.
 
 ## Install / consumption
