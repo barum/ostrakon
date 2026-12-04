@@ -74,6 +74,8 @@ personal repo; one as `<barumsumni@gmail.com>`. Resolution, applied 2026-06-10:
 - **`.githooks/commit-msg`** rejects any commit subject not matching
   `^(feat|fix|docs|refactor|chore|sec)\((TID|THASH|TSEAL|TESS)-[0-9]{5}\) - .+`
   (git-generated `Merge ...` subjects exempt; PRs are squash-merged anyway).
+  *Amended 2026-12-04 (TMARK-00002):* the ticket group is now `(TID|THASH|TSEAL|TMARK|TESS)`; see
+  [2026-12-04-tesseramark-admission.md](2026-12-04-tesseramark-admission.md).
   Enabled per clone with `git config core.hooksPath .githooks` (bootstrap line added to
   CONTRIBUTING.md; already set repo-locally in this clone).
 - Merge commits remain against policy (squash-merge only); the hook's merge exemption exists solely

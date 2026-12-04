@@ -49,6 +49,7 @@ Optimization PRs that only touch one language are fine and don't require porting
   | `TID-NNNNN` | tessera-id | `PQID-NNNNN` | continued (PQID-00016 → TID-00017) |
   | `THASH-NNNNN` | tessera-hash | `PQHASH-NNNNN` / "PQHash" | continued |
   | `TSEAL-NNNNN` | tessera-seal | `PQCK-NNNNN` | continued (PQCK-00035 → TSEAL-00036) |
+  | `TMARK-NNNNN` | tessera-mark | — (post-rename project) | started at TMARK-00001 (`298f8dd`); registered by TMARK-00002 — see [docs/decisions/2026-12-04-tesseramark-admission.md](docs/decisions/2026-12-04-tesseramark-admission.md) |
   | `TESS-NNNNN` | umbrella / repo / CI / docs | `PQTK-NNNNN` | restarted at TESS-00001 with the rename |
 
   Historical IDs in old release notes and whitepaper changelogs are left as-is; forward-looking references use the
