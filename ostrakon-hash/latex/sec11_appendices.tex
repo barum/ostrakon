@@ -41,10 +41,13 @@ Variant byte              & \code{0x03} at offset 6 \\
 Counter field             & 16-bit big-endian, offset 7 \\
 Encoding length: Base64URL & 98 chars, no padding \\
 Encoding length: Crockford & 117 chars, case-insensitive on decode \\
-Classical collision bound & $2^{256}$ \\
-Quantum collision bound (BHT) & $\sim 2^{170}$ \\
-Classical second-preimage & $\min(2^{d}, 2^{256}) = 2^{256}$ (FIPS 202 cap) \\
-Quantum second-preimage (Grover) & $2^{256}$ \\
+SHAKE-256 capacity / rate & 512 / 1088 bits (not SHA3-512's 1024 / 576) \\
+FIPS 202 collision claim & 256 bits ($\min(d/2, 256)$, $d = 512$) \\
+FIPS 202 (second-)preimage claim & 256 bits ($\min(d, 256)$, capacity-bound) \\
+Quantum estimates (not bounds) & collision $\approx 2^{171}$, 2nd preimage $\approx 2^{256}$ (\cref{sec:security-estimates}) \\
+Content identity & the 64-byte tail only (\cref{sec:wire-identity}) \\
+Header & unauthenticated creation receipt \\
+Multihash form of the tail & \code{0x19 0x40 || TAIL} (66 bytes) \\
 Timestamp field range     & $[0, 2^{48}-1]$ ms (1970 -- $\approx$10889) \\
 Min sanity timestamp (non-normative) & 1{,}700{,}000{,}000{,}000 ms $\approx$ 2023-11-14 (OstrakonID-parity) \\
 \bottomrule
@@ -54,7 +57,7 @@ Min sanity timestamp (non-normative) & 1{,}700{,}000{,}000{,}000 ms $\approx$ 20
 \section{Glossary}
 \label{sec:appendix-glossary}
 
-\textbf{BHT (Brassard--H{\o}yer--Tapp).} Quantum collision-finding algorithm \citep{bht1998}. Costs $\sim 2^{n/3}$ operations for an $n$-bit space.
+\textbf{BHT (Brassard--H{\o}yer--Tapp).} Quantum collision-finding algorithm \citep{bht1998}. Makes about $2^{n/3}$ queries for an $n$-bit output, but needs about $2^{n/3}$ bits of quantum-accessible memory; in models that charge for memory it is no faster than classical parallel collision search \citep{bernstein2009}.
 
 \textbf{Birthday bound.} Classically $\sqrt{\pi/2} \cdot 2^{n/2}$ generations before an expected collision in an $n$-bit random space.
 
@@ -62,7 +65,7 @@ Min sanity timestamp (non-normative) & 1{,}700{,}000{,}000{,}000 ms $\approx$ 20
 
 \textbf{Crockford Base32.} Douglas Crockford's Base32 alphabet (\code{0--9} then \code{A--Z} minus \code{I/L/O/U}) \citep{crockford}. Case-insensitive on decode; ASCII-sort-preserving.
 
-\textbf{Grover's algorithm.} Quantum search reducing $O(N)$ to $O(\sqrt{N})$ \citep{grover1996}.
+\textbf{Grover's algorithm.} Quantum search making $O(\sqrt{N})$ sequential oracle queries where classical search makes $O(N)$ \citep{grover1996}; it parallelises poorly (with $P$ machines the depth falls only by $\sqrt{P}$).
 
 \textbf{HMAC.} Keyed hash construction \citep{rfc2104}. \ostrakonhash{} is not an HMAC; see Section~\ref{sec:security}.
 

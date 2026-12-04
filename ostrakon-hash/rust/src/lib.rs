@@ -1,4 +1,4 @@
-//! OstrakonHash — Post-Quantum Content Identifier (Rust implementation).
+//! OstrakonHash — SHAKE-256 Content Identifier (Rust implementation).
 //!
 //! 73-byte sortable content identifier with a 512-bit SHAKE-256 tail.
 //! Variant byte 0x03. Sibling to OstrakonID, NOT a hash function. See spec
@@ -52,6 +52,10 @@ impl std::fmt::Display for OstrakonHashError {
 impl std::error::Error for OstrakonHashError {}
 
 /// A 73-byte OstrakonHash.
+///
+/// The derived `PartialEq`/`Ord`/`Hash` cover all 73 bytes: they are *wire*
+/// equality and ordering, not content identity. To deduplicate, use
+/// [`OstrakonHash::same_content`] or key on [`OstrakonHash::tail`].
 #[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct OstrakonHash(pub [u8; OSTRAKON_HASH_SIZE_BYTES]);
 
@@ -283,6 +287,39 @@ impl OstrakonHash {
         }
         Ok(OstrakonHash(out))
     }
+
+    /// True iff `self` and `other` name the same content.
+    ///
+    /// This is the deduplication comparison: only the 64-byte tails are
+    /// compared (constant-time). The 9-byte header is an unauthenticated
+    /// creation receipt that differs between two hashes of the same content
+    /// made at different times, so the derived `==` (wire equality over all 73
+    /// bytes) MUST NOT be used to deduplicate. Returns `false` if either value
+    /// does not carry variant `0x03` (the tuple field is public, so a value
+    /// may not have come through `from_bytes`), mirroring [`OstrakonHash::verify`].
+    pub fn same_content(&self, other: &OstrakonHash) -> bool {
+        if self.0[6] != VARIANT_OSTRAKON_HASH || other.0[6] != VARIANT_OSTRAKON_HASH {
+            return false;
+        }
+        let mut diff: u8 = 0;
+        for i in OSTRAKON_HASH_TAIL_OFFSET..OSTRAKON_HASH_SIZE_BYTES {
+            diff |= self.0[i] ^ other.0[i];
+        }
+        diff == 0
+    }
+}
+
+/// True iff two 73-byte OstrakonHash buffers name the same content.
+///
+/// Byte-slice form of [`OstrakonHash::same_content`]: both inputs are
+/// validated with [`OstrakonHash::from_bytes`] (wrong length →
+/// `InvalidLength`, variant other than `0x03` → `UnknownVariant`), then only
+/// the 64-byte tails are compared. Whole-value equality MUST NOT be used to
+/// deduplicate.
+pub fn same_content(a: &[u8], b: &[u8]) -> Result<bool, OstrakonHashError> {
+    let a = OstrakonHash::from_bytes(a)?;
+    let b = OstrakonHash::from_bytes(b)?;
+    Ok(a.same_content(&b))
 }
 
 #[inline]
@@ -341,5 +378,49 @@ mod tests {
         let p = g.new_id(b"roundtrip");
         assert_eq!(OstrakonHash::from_base64url(&p.to_base64url()).unwrap(), p);
         assert_eq!(OstrakonHash::from_crockford(&p.to_crockford()).unwrap(), p);
+    }
+
+    // THASH-00010: identity is the tail; the header is a receipt.
+    #[test]
+    fn same_content_compares_tails_only() {
+        let a = hash_at(b"payload", 1_700_000_000_000, 0).unwrap();
+        let b = hash_at(b"payload", 1_800_000_000_000, 7).unwrap();
+        let c = hash_at(b"payload!", 1_700_000_000_000, 0).unwrap();
+        assert_ne!(a, b, "same content at different times must differ on the wire");
+        assert!(a.same_content(&b));
+        assert!(b.same_content(&a));
+        assert!(a.same_content(&a));
+        assert!(!a.same_content(&c));
+        assert_eq!(same_content(a.as_bytes(), b.as_bytes()), Ok(true));
+        assert_eq!(same_content(a.as_bytes(), c.as_bytes()), Ok(false));
+
+        let mut flipped = a;
+        flipped.0[72] ^= 0x01;
+        assert!(!a.same_content(&flipped));
+
+        let mut wrong_variant = a;
+        wrong_variant.0[6] = 0x01;
+        assert!(!a.same_content(&wrong_variant));
+        assert!(!wrong_variant.same_content(&a));
+        assert_eq!(
+            same_content(wrong_variant.as_bytes(), a.as_bytes()),
+            Err(OstrakonHashError::UnknownVariant(0x01))
+        );
+        assert_eq!(
+            same_content(a.as_bytes(), &a.as_bytes()[..72]),
+            Err(OstrakonHashError::InvalidLength { got: 72, want: 73 })
+        );
+        let mut long = a.as_bytes().to_vec();
+        long.push(0);
+        assert_eq!(
+            same_content(&long, a.as_bytes()),
+            Err(OstrakonHashError::InvalidLength { got: 74, want: 73 })
+        );
+
+        // Multihash form of the tail (documented, sec03): 0x19 0x40 || tail.
+        let mut mh = vec![0x19u8, 0x40];
+        mh.extend_from_slice(a.tail());
+        assert_eq!(mh.len(), 66);
+        assert_eq!(&mh[2..], &hash_only(b"payload")[..]);
     }
 }

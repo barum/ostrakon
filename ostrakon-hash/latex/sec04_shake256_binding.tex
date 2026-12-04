@@ -6,8 +6,23 @@
 \subsection{Why SHAKE-256 over SHA3-512, SHA-512, BLAKE3, or Blake2b}
 
 \begin{itemize}
-  \item \textbf{Vs SHA3-512.} Both are Keccak-f[1600] sponge constructions with a 1024-bit output and 256-bit collision resistance. SHA3-512 \citep{fips202} pads with the SHA-3 domain separator \code{01}; SHAKE-256 pads with \code{1111}. We chose SHAKE-256 because (a) the SHAKE family's variable-output API is the one we want for any future OstrakonHash variant that adjusts tail size, and (b) the rest of the \ostrakon{} monorepo uses SHAKE-256 (in \ostrakonseal{}'s HKDF salt construction and hybrid combiner) and we already vendor and audit it once.
-  \item \textbf{Vs SHA-512.} SHA-512 is a Merkle--Damg{\aa}rd construction susceptible to length-extension attacks. \ostrakonhash{} is not used as a MAC, so length extension is not directly exploitable, but Keccak-based primitives are the consensus PQ-era choice and we have no reason to swim against the standardization current \citep{fips202}.
+  \item \textbf{Vs SHA3-512.} Both are Keccak-f[1600] sponges (1600-bit state) and both give 512 bits of output here, but the parameters differ \citep{fips202}:
+  \begin{center}
+  \small
+  \begin{tabular}{@{}lll@{}}
+  \toprule
+  & \textbf{SHA3-512} & \textbf{SHAKE-256, $d = 512$} \\
+  \midrule
+  Capacity $c$ / rate $r$            & 1024 / 576 bits & 512 / 1088 bits \\
+  Domain-separation suffix           & \code{01}       & \code{1111} \\
+  Collision claim                    & 256 bits        & 256 bits \\
+  Preimage, second-preimage claim    & 512 bits        & 256 bits \\
+  Permutation calls per byte of input & $1/72$          & $1/136$ \\
+  \bottomrule
+  \end{tabular}
+  \end{center}
+  The collision claims are equal; SHA3-512 claims twice the preimage-class strength because of its larger capacity, and SHAKE-256 absorbs about 1.9 times as many bytes per permutation call. The two produce different digests for the same input. We chose SHAKE-256 because (a) its variable-output interface is the one any future \ostrakonhash{} variant with a different tail size would use; (b) it is the faster of the two for large content; and (c) 256-bit preimage-class strength is already far beyond any generic attack (\cref{sec:security-estimates}), so SHA3-512's 512-bit claim would buy nothing usable. The \ostrakon{} monorepo also uses SHAKE-256 elsewhere (\ostrakonseal{}'s hybrid combiner), so the Java port shares one Keccak source with \ostrakonseal{}.
+  \item \textbf{Vs SHA-512.} SHA-512 is a Merkle--Damg{\aa}rd construction susceptible to length-extension attacks. \ostrakonhash{} is not used as a MAC, so length extension is not directly exploitable, and SHA-512 is no weaker than SHAKE-256 against quantum attackers (neither has a quantum-specific weakness). We prefer Keccak for the reasons in the other bullets: one primitive shared across the monorepo and a variable-length output \citep{fips202}.
   \item \textbf{Vs BLAKE3 or Blake2b.} BLAKE3 and Blake2b are faster on x86 and ARM than SHAKE-256. We accept the speed cost (\cref{sec:conformance:bench}) in exchange for: (i) NIST-standardized primitive, (ii) zero new vendored crypto code (Keccak is already shared with \ostrakonseal{}), (iii) FIPS 202 alignment for FIPS-relevant deployments. OstrakonHash is not on the latency-critical path of most use cases; throughput numbers in \cref{sec:conformance:bench} are sufficient.
 \end{itemize}
 
@@ -40,3 +55,23 @@ Salts would defeat content-equivalence. A salted OstrakonHash would no longer be
 \subsection{Variable-length input}
 
 SHAKE-256 takes arbitrary-length input and \ostrakonhash{} passes it through unchanged. The shipped reference implementations are \textbf{one-shot today}: every public API accepts a complete in-memory buffer. The Python reference \texttt{hash\_only(content)} accepts \texttt{bytes}, \texttt{bytearray}, or \texttt{memoryview}; the C reference takes a \texttt{const uint8\_t *} content pointer and a \texttt{size\_t} length and zero-copies into the sponge. A streaming/incremental mode for content larger than memory (absorbing chunks into the sponge so the cumulative output equals a single-shot hash of the concatenation) is a tracked backlog item on the project roadmap; it is not part of v1, and the vendored \texttt{common/} Keccak deliberately exposes no incremental absorb/squeeze API yet.
+
+\textbf{Per-port size limits.} Because every API is one-shot, the largest content one call can hash is set by each language's buffer type and SHAKE-256 source:
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{@{}lX@{}}
+\toprule
+\textbf{Port} & \textbf{Largest content per call} \\
+\midrule
+Python      & available memory (\texttt{bytes}, \texttt{bytearray}, \texttt{memoryview}) \\
+C, C++      & \code{SIZE\_MAX} bytes (\texttt{size\_t} length); the address space in practice \\
+Go          & \code{math.MaxInt} bytes (\texttt{[]byte}) \\
+Rust        & \code{isize::MAX} bytes (\texttt{\&[u8]}) \\
+TypeScript  & $2^{31} - 1$ bytes. Node's \texttt{Hash.update} rejects larger input with \code{ERR\_OUT\_OF\_RANGE} (measured on Node 26), although a \texttt{Uint8Array} may be larger. \\
+Java        & the JVM's maximum \texttt{byte[]} length, just below $2^{31}$ (\code{Integer.MAX\_VALUE - 2} on HotSpot) \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Content of 2\,GiB or more cannot be hashed by the TypeScript or Java ports today; use Python, C, C++, Go or Rust. All ports that accept a given input produce the same tail.

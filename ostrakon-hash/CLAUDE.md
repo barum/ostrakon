@@ -22,6 +22,9 @@ These are checked by tests in every language. Breaking them in one implementatio
 - **Vendored Keccak**: every C/C++/Java implementation uses the shared Keccak code under [../common/](../common/) — do not re-vendor a second copy inside the project.
 - **Canonical encodings**: Base64URL (no padding) and Crockford Base32 (ASCII only — non-ASCII input is rejected *before* any case folding, THASH-00009; case-insensitive, `I/L→1`, `O→0` confusables accepted on decode). Encoded lengths are fixed per variant and must match conformance vectors exactly.
 - **Variant discipline**: any unknown variant byte is a decode error (the equivalent of `OSTRAKON_HASH_E_UNKNOWN_VARIANT`).
+- **Identity is the tail** (THASH-00010, whitepaper `sec:wire-identity`): the 64-byte tail is the content identity and the only deduplication key; never compare whole 73-byte values to dedupe. The 9-byte header is an unauthenticated creation receipt. Tier 1 ports expose `same_content(a, b)` (Python, Rust; Rust also `OstrakonHash::same_content`) and `SameContent(a, b)` (Go), which validate both inputs and compare tails only. Multihash form of the tail: `0x19 0x40 ‖ tail`.
+- **Strength statement**: SHAKE-256 at d = 512 (capacity 512) — FIPS 202 claims 256-bit collision and 256-bit preimage-class strength. Quantum figures are query-model estimates, not bounds; the 512-bit width is classical margin. OstrakonHash makes no post-quantum claim.
+- **One-shot size limits**: TypeScript ≤ 2³¹ − 1 bytes per call (Node `Hash.update`), Java ≤ max `byte[]` length; other ports are memory/address-space bound. Documented in whitepaper sec04 and the project README.
 
 If a change is meant to alter any of the above, it is a spec change: update [latex/](latex/) and rebuild the whitepaper, the [docs/](docs/) sources, AND every language implementation in lockstep.
 

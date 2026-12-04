@@ -17,7 +17,7 @@ description = "OstrakonHash — 73-byte SHAKE-256 content identifier with proven
 license = "Apache-2.0"
 requires-python = ">=3.11"
 authors = [{ name = "Bahram Samani", email = "bsamani@samani.com" }]
-keywords = ["content-hash", "shake-256", "content-addressing", "post-quantum", "sortable"]
+keywords = ["content-hash", "shake-256", "content-addressing", "sortable"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",

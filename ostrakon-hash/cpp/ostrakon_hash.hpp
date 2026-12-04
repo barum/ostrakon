@@ -1,4 +1,4 @@
-// ostrakon_hash.hpp — Post-Quantum Content Identifier C++ reference.
+// ostrakon_hash.hpp — SHAKE-256 Content Identifier C++ reference.
 //
 // 73-byte sortable content identifier. Variant byte 0x03. Tail is the
 // 512-bit SHAKE-256 digest of the content. Sibling to OstrakonID, NOT a hash

@@ -208,3 +208,62 @@ func TestOstrakonHashValidate(t *testing.T) {
 		t.Fatalf("Validate(variant 0x05) = %v, want ErrUnknownVariant", err)
 	}
 }
+
+// THASH-00010: identity is the tail; the header is a receipt.
+func TestOstrakonHashSameContent(t *testing.T) {
+	a, err := HashAt([]byte("payload"), 1_700_000_000_000, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := HashAt([]byte("payload"), 1_800_000_000_000, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := HashAt([]byte("payload!"), 1_700_000_000_000, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(a[:], b[:]) {
+		t.Fatal("same content at different times must differ on the wire")
+	}
+	for _, pair := range [][2][]byte{{a[:], b[:]}, {b[:], a[:]}, {a[:], a[:]}} {
+		same, err := SameContent(pair[0], pair[1])
+		if err != nil || !same {
+			t.Fatalf("SameContent = %v, %v; want true, nil", same, err)
+		}
+	}
+	if same, err := SameContent(a[:], c[:]); err != nil || same {
+		t.Fatalf("different content: SameContent = %v, %v; want false, nil", same, err)
+	}
+	flipped := a
+	flipped[72] ^= 0x01
+	if same, err := SameContent(a[:], flipped[:]); err != nil || same {
+		t.Fatalf("tail bit flip: SameContent = %v, %v; want false, nil", same, err)
+	}
+
+	wrongVariant := a
+	wrongVariant[6] = 0x01
+	cases := []struct {
+		bad  []byte
+		want error
+	}{
+		{a[:72], ErrInvalidLength},
+		{append(append([]byte{}, a[:]...), 0), ErrInvalidLength},
+		{wrongVariant[:], ErrUnknownVariant},
+	}
+	for _, tc := range cases {
+		if _, err := SameContent(tc.bad, a[:]); !errors.Is(err, tc.want) {
+			t.Fatalf("SameContent(bad, a) err = %v; want %v", err, tc.want)
+		}
+		if _, err := SameContent(a[:], tc.bad); !errors.Is(err, tc.want) {
+			t.Fatalf("SameContent(a, bad) err = %v; want %v", err, tc.want)
+		}
+	}
+
+	// Multihash form of the tail (documented, sec03): 0x19 0x40 || tail.
+	tail := HashOnly([]byte("payload"))
+	mh := append([]byte{0x19, 0x40}, a[TailOffset:]...)
+	if len(mh) != 66 || !bytes.Equal(mh[2:], tail[:]) {
+		t.Fatal("multihash form must be 0x19 0x40 || tail")
+	}
+}
