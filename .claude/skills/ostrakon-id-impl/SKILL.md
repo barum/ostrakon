@@ -14,7 +14,7 @@ OstrakonID is a **spec-first, polyglot** repository: one wire format, many imple
 
 When sources disagree, resolve in this order:
 
-1. `OstrakonID_Whitepaper.pdf` and `ostrakon-id/latex/` LaTeX source — normative spec.
+1. `ostrakon-id/latex/OstrakonID_Whitepaper.pdf` and its `ostrakon-id/latex/` LaTeX source — normative spec.
 2. `ostrakon-id/python/ostrakon_id.py` — readable reference. Defines API shape and semantics.
 3. `ostrakon-id/c/ostrakon_id.h` — defines the canonical C ABI and the per-field offsets.
 4. Other languages (Go, Rust, TS, C++, Java, CPython ext) follow.
@@ -118,9 +118,9 @@ If any language disagrees, that language is wrong — Python (matching the spec)
 - `ostrakon-id/python/ostrakon_id_fast.py` — optimized; the CPython C extension mirrors **this** file's API.
 - `ostrakon-id/c/ostrakon_id.h` — canonical C ABI, the source of truth for offsets and error codes.
 - `ostrakon-id/benchmarks/<lang>.txt` — checked-in bench output, one per language.
-- `ostrakon-id/docs/` — DOCX-generation JS pipeline for the whitepaper.
+- `ostrakon-id/docs/` — non-normative notes (`positioning.md`, `hlc-interop.md`) and the release notes (`release-notes/`). The DOCX pipeline that used to live here was retired in TESS-00045.
 - `ostrakon-id/latex/` — LaTeX source for the typeset whitepaper.
-- `OstrakonID_Whitepaper.pdf` (root) — the published artifact.
+- `ostrakon-id/latex/OstrakonID_Whitepaper.pdf` — the published artifact (root single-project copies are gitignored).
 
 ## Anti-patterns specific to this repo
 
