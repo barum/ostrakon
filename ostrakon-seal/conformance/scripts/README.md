@@ -8,6 +8,10 @@ Vector-generation scripts for OstrakonSeal v1.
   (77 records). Every shipped record reproduces byte for byte (TSEAL-00053). `key_interchange.json`
   (TSEAL-00056) takes its expanded keys from kyber-py's `key_derive` directly, so it does not depend
   on which private-key form the reference's `PrivateKey` exposes.
+- `fuzz_seed_corpus.py OUT_DIR` (TSEAL-00060) — stdlib-only; writes the known-key fuzz seed corpus
+  (`ctrl || seed || envelope`, one entry per frozen decrypt / AD-binding record that is 8 KiB or smaller,
+  suites `0x01`, `0x02`, `0x06`) for `../../c/fuzz_decrypt.c` (`make fuzz`) and the Rust
+  `fuzz_decrypt_known_key` target. It only reads `../vectors/`.
 
 ## Run
 
