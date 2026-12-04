@@ -112,9 +112,43 @@ python3 ostrakon-seal/conformance/scripts/generate.py [--write]
 ```
 
 After any `--write`, run `bash tools/scripts/check-vector-freeze.sh` — committed records are
-frozen append-only. The OstrakonSeal generator also takes `--check`, which regenerates in memory
+frozen append-only (see [Vector freeze](#vector-freeze)). The OstrakonSeal generator also takes `--check`, which regenerates in memory
 and fails unless every shipped record reproduces byte for byte (69/69 since TSEAL-00053; run by
 `conformance.yml`).
+
+## Vector freeze
+
+`tools/scripts/check-vector-freeze.sh` (TESS-00041) enforces the append-only contract on every
+`<project>/conformance/vectors/**/*.json` file. It compares a **base ref** with a **target** (the
+working tree, or a commit given with `--target`):
+
+```bash
+bash tools/scripts/check-vector-freeze.sh                    # base = merge-base(HEAD, origin/main)
+bash tools/scripts/check-vector-freeze.sh origin/main        # base = that ref, as given
+bash tools/scripts/check-vector-freeze.sh --merge-base main  # base = merge-base(HEAD, main)
+bash tools/scripts/check-vector-freeze.sh --last-tag         # base = last tag reachable from HEAD (release check)
+bash tools/scripts/check-vector-freeze.sh --merge-base origin/main --target HEAD   # committed state only
+bash tools/scripts/tests/test-check-vector-freeze.sh         # self-test (throwaway repo, 37 cases)
+```
+
+Exit status: `0` OK, `1` freeze violation, `2` usage or configuration error (for example
+`--last-tag` with no tag yet). Needs Python 3.11+.
+
+- **Keys, not paths.** A record is keyed by project, file stem and record `name` (`name~2` for a
+  repeated name, `#<index>` for a record without a name). Top-level object members are records too
+  (`$.<member>`), so dict-shaped files such as `ostrakon-mark/conformance/vectors/context.json` are
+  covered. A file may move anywhere inside its project's `conformance/vectors/` tree; two files with
+  the same stem in one project are ambiguous and fail.
+- **Byte-identical.** Records compare as canonical JSON: members sorted and whitespace ignored, but
+  numbers keep their exact source text (`1` is not `1.0`) and duplicate keys fail. Changing a file's
+  shape (list to `{"records": [...]}` or back) fails.
+- **Exceptions.** [`freeze-exceptions.toml`](freeze-exceptions.toml) is the only way to relax the
+  freeze. `[[exception]]` lets a listed record (or a whole file, `record = "*"`) be absent; every
+  entry needs a decision-record link. Mutations are never exempt: correct an erratum by withdrawing
+  the old record there and appending a corrected one under a new name. `[[project_move]]` maps
+  pre-rename directories (`tessera-*` to `ostrakon-*`, TESS-00039) so history from before the rename
+  still compares. `[[unfrozen]]` marks projects whose vectors are not frozen yet: OstrakonMark is
+  **pre-1.0, unfrozen until T4.7**; its differences are printed as `unfrozen-change` and never fail.
 
 See also: [.claude/skills/ostrakon-conformance/SKILL.md](../../.claude/skills/ostrakon-conformance/SKILL.md),
 [ostrakon-id/conformance/README.md](../../ostrakon-id/conformance/README.md),
