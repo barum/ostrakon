@@ -32,8 +32,8 @@ hybrid_decrypt.json, ad_binding.json, hybrid_ad_binding.json, invalid.json), fou
 Records whose envelope cannot yield a full 1568-byte ML-KEM ciphertext (truncation KATs,
 non-KEM structural KATs) skip check 4 only and are reported as SKIP with a reason.
 
-Requirements: Go >= 1.26 on PATH; ``kyber-py >= 1.0`` importable (same dependency as the
-Python reference, see ostrakon-seal/python/requirements.txt). Read-only over the vectors —
+Requirements: Go >= 1.26 on PATH; ``kyber-py >= 1.0`` importable (the vector generator's
+dependency, see ostrakon-seal/python/requirements-generator.txt). Read-only over the vectors —
 this script never writes to */conformance/vectors/.
 
 Usage:

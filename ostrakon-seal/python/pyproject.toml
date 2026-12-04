@@ -27,19 +27,16 @@ classifiers = [
     "Topic :: Security :: Cryptography",
 ]
 # Pinned dependency floors mirror requirements.txt verbatim (raising them
-# requires a security-review note in the PR). kyber-py is an educational ML-KEM
-# that is not constant-time (see requirements.txt); it is not a hardened
-# production dependency.
-# pycryptodome is only exercised by the conformance-vector generator's
-# deterministic DRBG mode, but ships with requirements.txt and so is kept here.
+# requires a security-review note in the PR). ML-KEM-1024 comes from
+# `cryptography` >= 51 (TSEAL-00055). kyber-py and pycryptodome are
+# generator-only (requirements-generator.txt) and are not installed with the
+# package.
 # argon2-cffi is required by the `ostrakon-seal keygen`/`decrypt` key-custody
 # path: the reference file plugin (../plugin/ostrakon_seal_plugin_file.py)
 # fails closed on key wrap without it (TSEAL-00040). The ostrakon_seal library
 # module itself does not import it.
 dependencies = [
     "cryptography>=51.0.1",
-    "kyber-py>=1.2.0",
-    "pycryptodome>=4.7.0",
     "argon2-cffi>=25.1.0",
 ]
 

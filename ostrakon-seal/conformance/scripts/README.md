@@ -18,8 +18,11 @@ python3 conformance/scripts/generate.py --check   # compare every shipped record
 python3 conformance/scripts/generate.py --write   # rewrite ../vectors/*.json
 ```
 
-Requires the packages in `../../python/requirements.txt`, including `pycryptodome` (kyber-py's
-seeded AES-256-CTR DRBG). After any `--write`, run `bash tools/scripts/check-vector-freeze.sh`
+Requires the packages in `../../python/requirements-generator.txt`: the reference's runtime
+`cryptography` plus the generator-only `kyber-py` and `pycryptodome` (kyber-py's seeded
+AES-256-CTR DRBG). Since TSEAL-00055 the reference itself has no seeding hook; the generator
+swaps the module-private `_mlkem_encaps` for a seeded kyber-py encapsulation, and derives the
+expanded `private_key_hex` form from each seed with kyber-py. After any `--write`, run `bash tools/scripts/check-vector-freeze.sh`
 from the repo root: shipped records are frozen append-only. `.github/workflows/conformance.yml`
 runs `--check` on every pull request.
 

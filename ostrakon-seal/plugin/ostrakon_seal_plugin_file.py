@@ -10,10 +10,14 @@ Key file format (v1.1 + KDF block; backward-compatible reads of older
 layouts still supported):
 
     tseal-key-v1.1
-    <base64url(salt[16] || nonce[12] || pk[1568] || wrapped_sk[3168] ||
+    <base64url(salt[16] || nonce[12] || pk[1568] || wrapped_sk[64] ||
                aead_tag[16] || kdf_id[1] || kdf_p0[4] || kdf_p1[4] || kdf_p2[4])>
 
 Where:
+    wrapped_sk is the 64-byte FIPS 203 seed (TSEAL-00055). Files written
+    before TSEAL-00055 wrap the 3168-byte expanded key in the same layout;
+    they still parse and unwrap, but `serve` refuses them because the
+    `cryptography` ML-KEM backend cannot load an expanded key (re-issue).
     kdf_id 0x01 = Argon2id            (p0=memory_kib, p1=time_cost, p2=parallelism)
     kdf_id 0x02 = PBKDF2-HMAC-SHA-512 (p0=iterations, p1=0, p2=0; explicit opt-in only)
     K_wrap     = KDF(passphrase, salt, params-from-kdf-block, 32 bytes)
@@ -247,7 +251,7 @@ def _derive_kwrap_legacy(passphrase: bytes, salt: bytes) -> bytes:
 class KeyFile:
     salt: bytes        # 16 bytes
     nonce: bytes       # 12 bytes
-    wrapped_sk: bytes  # ciphertext only (3168 bytes)
+    wrapped_sk: bytes  # ciphertext only (64-byte seed; 3168 in pre-TSEAL-00055 files)
     tag: bytes         # 16-byte AEAD tag
     pk: bytes = b""    # 1568 bytes (v1.1+); empty for legacy v1 files
     kdf: Optional[KdfParams] = None  # None for legacy (pre-TSEAL-00040) files
@@ -285,14 +289,25 @@ class KeyFile:
         pk_len = ostrakon_seal.MLKEM1024_PK_BYTES
         if header == KEYFILE_HEADER_V11:
             base_total = SALT_BYTES + NONCE_BYTES + pk_len + sk_len + TAG_BYTES
+            # TSEAL-00055: keys written since the `cryptography` ML-KEM backend
+            # wrap the 64-byte seed instead of the 3168-byte expanded key.
+            # Same layout and KDF block; the wrapped field is shorter, so the
+            # body length tells the two apart unambiguously.
+            seed_total = (SALT_BYTES + NONCE_BYTES + pk_len
+                          + ostrakon_seal.KEYPAIR_SEED_BYTES + TAG_BYTES
+                          + KDF_BLOCK_BYTES)
             if len(blob) == base_total:
                 kdf = None  # legacy v1.1 file, written before the KDF block
             elif len(blob) == base_total + KDF_BLOCK_BYTES:
                 kdf = KdfParams.decode(blob[base_total:])
+            elif len(blob) == seed_total:
+                sk_len = ostrakon_seal.KEYPAIR_SEED_BYTES
+                kdf = KdfParams.decode(blob[seed_total - KDF_BLOCK_BYTES:])
             else:
                 raise ValueError(
                     f"v1.1 key file body length {len(blob)} != expected "
-                    f"{base_total} (legacy) or {base_total + KDF_BLOCK_BYTES} (KDF block)"
+                    f"{seed_total} (seed), {base_total} (legacy) or "
+                    f"{base_total + KDF_BLOCK_BYTES} (KDF block)"
                 )
             off = 0
             salt = blob[off:off + SALT_BYTES]; off += SALT_BYTES
@@ -505,6 +520,15 @@ def cmd_serve(args: argparse.Namespace) -> int:
     passphrase = _read_passphrase()
     kf = KeyFile.parse(Path(args.input).read_bytes())
     sk = _unwrap_sk(kf, passphrase)
+    if len(sk) != ostrakon_seal.KEYPAIR_SEED_BYTES:
+        # TSEAL-00055: the reference's ML-KEM backend (`cryptography`) loads
+        # only the 64-byte seed; keyfiles that wrap the 3168-byte expanded
+        # key (written before TSEAL-00055) cannot be converted.
+        raise SystemExit(
+            "ostrakon-seal-plugin-file: this keyfile holds an expanded ML-KEM-1024 "
+            "private key, which the current backend cannot load. Re-issue the key "
+            "with `keygen` (old keyfiles hold no seed and cannot be converted)."
+        )
     priv = ostrakon_seal.PrivateKey(sk)
 
     r = sys.stdin.buffer
@@ -523,7 +547,7 @@ def cmd_serve(args: argparse.Namespace) -> int:
                         f"KEM ct, got {len(frame.body)}",
                     )
                     continue
-                ss = ostrakon_seal.MLKem1024.decaps(sk, frame.body)
+                ss = ostrakon_seal._decaps(priv.suite, priv, frame.body)
                 protocol.write_ok(w, ss)
             elif frame.type == protocol.FRAME_WRAP_KEY:
                 protocol.write_error(

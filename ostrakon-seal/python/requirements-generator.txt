@@ -1,0 +1,16 @@
+# Generator-only dependencies for ../conformance/scripts/generate.py
+# (TSEAL-00055). Nothing in ostrakon_seal.py imports these.
+#
+#   python3 -m pip install -r requirements-generator.txt
+#   python3 ../conformance/scripts/generate.py --check
+#
+# kyber-py is an educational, pure-Python ML-KEM. Its own README says it is
+# NOT constant-time, not designed to resist side-channel attacks, and must not
+# be used for cryptographic applications; it has no audit this project can
+# cite. The generator uses it only to derandomise ML-KEM-1024 encapsulation
+# (seeded AES-256-CTR DRBG via set_drbg_seed) so the frozen vectors reproduce
+# byte for byte, and to emit the expanded private-key form beside each seed.
+# pycryptodome supplies that DRBG.
+-r requirements.txt
+kyber-py>=1.2.0
+pycryptodome>=4.7.0

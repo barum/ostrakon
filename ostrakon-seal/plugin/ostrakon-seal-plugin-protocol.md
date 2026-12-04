@@ -60,14 +60,17 @@ Passphrase-wrapped private key on disk.
 
 ### Key generation
 
-1. Generate an ML-KEM-1024 keypair (`pk`, `sk`).
+1. Generate an ML-KEM-1024 keypair (`pk`, `sk`), where `sk` is the 64-byte FIPS 203 seed
+   (TSEAL-00055). Keyfiles written before TSEAL-00055 wrap the 3168-byte expanded key instead
+   (`wrapped[3168]`); they still parse and unwrap, but the reference plugin's `serve` refuses them
+   because the Python reference's ML-KEM backend (`cryptography`) loads only seeds. Re-issue such keys.
 2. Read a passphrase from the terminal (no echo) or from `$OSTRAKON_SEAL_PASSPHRASE`.
 3. Derive a 32-byte symmetric key: `K_wrap = Argon2id(passphrase, salt=CSPRNG(16), m=64MiB, t=3, p=1, 32 bytes)`.
 4. Wrap: `wrapped = AES-256-GCM-Encrypt(K_wrap, nonce=CSPRNG(12), plaintext=sk, aad=header || kdf_block)`.
 5. Serialize (current write format, v1.1 + KDF block):
    ```
    tseal-key-v1.1
-   <base64url(salt[16] || nonce[12] || pk[1568] || wrapped[3168] || tag[16] || kdf_block[13])>
+   <base64url(salt[16] || nonce[12] || pk[1568] || wrapped[64] || tag[16] || kdf_block[13])>
    ```
    Two lines, trailing newline. File extension `.tseal-key`.
 

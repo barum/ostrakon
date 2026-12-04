@@ -28,13 +28,94 @@ from dataclasses import dataclass
 from typing import Optional, Tuple
 
 # ---------------------------------------------------------------------------
-# ML-KEM-1024. We import kyber-py and rename at the binding boundary, per
-# the umbrella CLAUDE.md prohibition on the "Kyber" token in public APIs.
+# ML-KEM-1024 backend (TSEAL-00055). ML-KEM-1024 comes from `cryptography`
+# >= 51 (`MLKEM1024PrivateKey.from_seed_bytes` / `decapsulate`,
+# `MLKEM1024PublicKey.encapsulate`; the PyPI wheels back it with their
+# bundled OpenSSL). The educational kyber-py package is NOT a runtime
+# dependency: only the conformance-vector generator
+# (../conformance/scripts/generate.py) uses it, and that script owns the only
+# derandomised-encapsulation path. Nothing public in this module lets a caller
+# seed or replace ML-KEM randomness.
 # ---------------------------------------------------------------------------
-from kyber_py.ml_kem import ML_KEM_1024 as _MLKem1024_lib  # noqa: N811  (vendor name)
+try:
+    from cryptography.exceptions import UnsupportedAlgorithm as _UnsupportedAlgorithm
+    from cryptography.hazmat.primitives.asymmetric.mlkem import (
+        MLKEM1024PrivateKey as _MLKEM1024PrivateKey,
+        MLKEM1024PublicKey as _MLKEM1024PublicKey,
+    )
+    from cryptography.hazmat.primitives.asymmetric.x25519 import (
+        X25519PrivateKey as _X25519PrivateKey,
+        X25519PublicKey as _X25519PublicKey,
+    )
+    from cryptography.hazmat.primitives.serialization import (
+        Encoding as _Encoding,
+        PublicFormat as _PublicFormat,
+    )
+except ImportError as _e:  # pragma: no cover - depends on the environment
+    raise ImportError(
+        "ostrakon_seal requires cryptography >= 51 with ML-KEM-1024 support "
+        "(pip install 'cryptography>=51.0.1')"
+    ) from _e
 
-# Re-export under the canonical name. Public callers see "ML-KEM-1024" only.
-MLKem1024 = _MLKem1024_lib
+# SHA3-256 of the ML-KEM-1024 encapsulation key derived from the all-zero
+# 64-byte FIPS 203 seed (d || z). Pinned from an independent implementation
+# (kyber-py 1.2.0 `key_derive(bytes(64))`); `cryptography` 51.0.1 agrees, and
+# every frozen seed record in ../conformance/vectors/ derives the same key
+# under both. A backend that derives a different key is not FIPS 203 final
+# ML-KEM-1024.
+_MLKEM1024_ZERO_SEED_EK_SHA3_256 = bytes.fromhex(
+    "9f62e8c88195d7ad50b14514fbe94a887554204da7a40dafbe72c5e15d39e969"
+)
+
+
+def _check_mlkem_backend() -> None:
+    """Import-time backend check (TSEAL-00055).
+
+    Fails the import (fail closed) unless the installed `cryptography`
+    backend provides ML-KEM-1024, derives the FIPS 203 key for a fixed seed,
+    and round-trips one encapsulation.
+    """
+    try:
+        k = _MLKEM1024PrivateKey.from_seed_bytes(bytes(64))
+        ek = k.public_key().public_bytes_raw()
+        ss, ct = k.public_key().encapsulate()
+        ok = (
+            hashlib.sha3_256(ek).digest() == _MLKEM1024_ZERO_SEED_EK_SHA3_256
+            and len(ct) == 1568
+            and len(ss) == 32
+            and hmac.compare_digest(k.decapsulate(ct), ss)
+        )
+    except _UnsupportedAlgorithm as e:
+        raise ImportError(
+            "ostrakon_seal: the installed cryptography backend does not support "
+            "ML-KEM-1024 (needs cryptography >= 51 on a backend with ML-KEM, "
+            "e.g. the PyPI wheels)"
+        ) from e
+    if not ok:
+        raise ImportError(
+            "ostrakon_seal: the cryptography ML-KEM-1024 backend failed its "
+            "import-time known-answer check"
+        )
+
+
+_check_mlkem_backend()
+
+
+def _mlkem_encaps(ek: bytes) -> Tuple[bytes, bytes]:
+    """ML-KEM-1024 Encaps with OS randomness. Returns (ss_32, ct_1568).
+
+    Raises BadKey when `ek` is not a valid ML-KEM-1024 encapsulation key
+    (FIPS 203 §7.2 input check). Module-private: the only code that
+    substitutes it is the vector generator under conformance/scripts/, which
+    swaps in a seeded encapsulation for reproducible KAT records.
+    """
+    try:
+        pk = _MLKEM1024PublicKey.from_public_bytes(bytes(ek))
+    except ValueError:
+        raise BadKey(
+            "recipient public key is not a valid ML-KEM-1024 encapsulation key"
+        ) from None
+    return pk.encapsulate()
 
 # Implementation version (TSEAL-00046). This is the *implementation* version of
 # the Python reference, kept in lockstep with pyproject.toml and the release
@@ -77,7 +158,8 @@ X25519_SK_BYTES = 32
 X25519_SS_BYTES = 32
 
 # Hybrid sizes (suite 0x06): public key = ML-KEM-1024 pk || X25519 pk;
-# private key = ML-KEM-1024 sk || X25519 sk; KEM ciphertext = ML-KEM-1024 ct
+# expanded private key = ML-KEM-1024 sk || X25519 sk (spec size only: this
+# module holds the 96-byte seed and rejects the expanded form); KEM ciphertext = ML-KEM-1024 ct
 # || X25519 ephemeral pk.
 HYBRID_PK_BYTES = MLKEM1024_PK_BYTES + X25519_PK_BYTES   # 1568 + 32 = 1600
 HYBRID_SK_BYTES = MLKEM1024_SK_BYTES + X25519_SK_BYTES   # 3168 + 32 = 3200
@@ -191,6 +273,20 @@ def _pk_size_for(suite: int) -> int:
     return HYBRID_PK_BYTES if _is_hybrid(suite) else MLKEM1024_PK_BYTES
 
 
+# FIPS 203 keypair seed length (d || z, 32 + 32 bytes). The seed is the
+# private-key interchange form (TSEAL-00055 / remediation T6.2): every port can
+# load it (Go `crypto/mlkem.NewDecapsulationKey1024`, Rust `ml-kem`, C via
+# OpenSSL, Python via `cryptography`), while the 3168-byte expanded form is not
+# loadable everywhere. The KAT generator still emits the expanded form beside
+# the seed for the ports that consume it.
+KEYPAIR_SEED_BYTES = 64
+HYBRID_SEED_BYTES = KEYPAIR_SEED_BYTES + 32  # ML-KEM seed || X25519 scalar
+
+
+def _seed_size_for(suite: int) -> int:
+    return HYBRID_SEED_BYTES if _is_hybrid(suite) else KEYPAIR_SEED_BYTES
+
+
 def _sk_size_for(suite: int) -> int:
     return HYBRID_SK_BYTES if _is_hybrid(suite) else MLKEM1024_SK_BYTES
 
@@ -236,32 +332,63 @@ class PublicKey:
 
 class PrivateKey:
     """
-    Opaque private (decapsulation) key.
+    Opaque private (decapsulation) key, held as its seed (TSEAL-00055).
 
-    - Suites 0x01, 0x02:  3168 bytes (ML-KEM-1024 sk).
-    - Suite 0x06:         3200 bytes (ML-KEM-1024 sk || X25519 sk).
+    - Suites 0x01, 0x02:  64-byte FIPS 203 seed (d || z).
+    - Suite 0x06:         96-byte seed (FIPS 203 d || z || X25519 scalar).
 
-    The Python reference does not zeroize the underlying byte buffer on
-    deletion — Python's memory model makes that promise hollow. Production
-    deployments should use a plugin that keeps the long-term key in
-    HSM/SecureEnclave/SoftHSM and only exposes a Decaps oracle.
+    ``to_bytes()`` returns the seed; ``from_bytes()`` / the constructor accept
+    only the seed. The expanded FIPS 203 decapsulation key (3168 bytes, 3200
+    for 0x06) is rejected with BadKey: the `cryptography` backend cannot load
+    it, and a seed cannot be recovered from it, so keys created by older
+    releases of this module (which stored only the expanded form) must be
+    re-issued.
+
+    The Python reference does not zeroize key material on deletion — Python's
+    memory model makes that promise hollow. Production deployments should keep
+    the long-term key in a KMS/HSM and expose only a decapsulation oracle.
     """
 
-    __slots__ = ("_dk", "suite")
+    __slots__ = ("_seed", "_mlkem", "_x25519", "suite")
 
-    def __init__(self, dk: bytes, suite: int = SUITE_MLKEM1024_AESGCM) -> None:
+    def __init__(self, seed: bytes, suite: int = SUITE_MLKEM1024_AESGCM) -> None:
         if suite not in _ALLOWED_SUITES:
             raise UnknownSuite(f"suite 0x{suite:02x} is not allocated")
-        expected = _sk_size_for(suite)
-        if not isinstance(dk, (bytes, bytearray)) or len(dk) != expected:
-            raise OstrakonSealError(
-                f"private key for suite 0x{suite:02x} must be {expected} bytes (got {len(dk)})"
+        if not isinstance(seed, (bytes, bytearray)):
+            raise BadKey("private key must be bytes-like")
+        expected = _seed_size_for(suite)
+        if len(seed) == _sk_size_for(suite):
+            raise BadKey(
+                f"expanded {len(seed)}-byte private keys are not accepted "
+                f"(suite 0x{suite:02x}); load the {expected}-byte seed, or "
+                f"re-issue keys that exist only in expanded form"
             )
-        self._dk = bytes(dk)
+        if len(seed) != expected:
+            raise BadKey(
+                f"private key seed for suite 0x{suite:02x} must be {expected} bytes "
+                f"(got {len(seed)})"
+            )
+        seed = bytes(seed)
+        self._seed = seed
+        self._mlkem = _MLKEM1024PrivateKey.from_seed_bytes(seed[:KEYPAIR_SEED_BYTES])
+        self._x25519 = (
+            _X25519PrivateKey.from_private_bytes(seed[KEYPAIR_SEED_BYTES:])
+            if _is_hybrid(suite)
+            else None
+        )
         self.suite = suite
 
     def to_bytes(self) -> bytes:
-        return self._dk
+        """The seed (64 bytes; 96 for suite 0x06)."""
+        return self._seed
+
+    def public_key(self) -> "PublicKey":
+        ek = self._mlkem.public_key().public_bytes_raw()
+        if self._x25519 is not None:
+            ek += self._x25519.public_key().public_bytes(
+                encoding=_Encoding.Raw, format=_PublicFormat.Raw
+            )
+        return PublicKey(ek, suite=self.suite)
 
     @classmethod
     def from_bytes(cls, b: bytes, suite: int = SUITE_MLKEM1024_AESGCM) -> "PrivateKey":
@@ -272,42 +399,16 @@ def generate_keypair(
     suite: int = SUITE_MLKEM1024_AESGCM,
 ) -> Tuple[PrivateKey, PublicKey]:
     """
-    Generate a fresh keypair.
+    Generate a fresh keypair from an OS-CSPRNG seed (``os.urandom``).
 
-    For suites 0x01/0x02, returns an ML-KEM-1024 keypair (1568 / 3168 bytes).
-    For suite 0x06 (hybrid), returns ML-KEM-1024 || X25519 keypair (1600 /
-    3200 bytes) — the same keypair handles both halves of the hybrid KEM.
+    For suites 0x01/0x02 the private key is a 64-byte FIPS 203 seed and the
+    public key the 1568-byte ML-KEM-1024 encapsulation key. For suite 0x06
+    (hybrid) the private key is a 96-byte seed (ML-KEM seed || X25519 scalar)
+    and the public key 1600 bytes (ML-KEM-1024 pk || X25519 pk).
     """
     if suite not in _ALLOWED_SUITES:
         raise UnknownSuite(f"suite 0x{suite:02x} is not allocated")
-    ek_pq, dk_pq = MLKem1024.keygen()
-    if not _is_hybrid(suite):
-        return PrivateKey(dk_pq, suite=suite), PublicKey(ek_pq, suite=suite)
-    # Hybrid path: derive an X25519 keypair too.
-    from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
-    from cryptography.hazmat.primitives.serialization import (
-        Encoding, PrivateFormat, PublicFormat, NoEncryption,
-    )
-    x_priv = X25519PrivateKey.generate()
-    x_sk = x_priv.private_bytes(
-        encoding=Encoding.Raw, format=PrivateFormat.Raw, encryption_algorithm=NoEncryption()
-    )
-    x_pk = x_priv.public_key().public_bytes(
-        encoding=Encoding.Raw, format=PublicFormat.Raw
-    )
-    return (
-        PrivateKey(dk_pq + x_sk, suite=suite),
-        PublicKey(ek_pq + x_pk, suite=suite),
-    )
-
-
-# FIPS 203 keypair seed length (d || z, 32 + 32 bytes). The same seed yields
-# a deterministic (ek, dk). Language ports that expose ML-KEM via the seed
-# form (Go's stdlib `crypto/mlkem.NewDecapsulationKey1024(seed)`) consume KAT
-# vectors via the seed; ports that expose the expanded sk (Python, C, Rust)
-# consume the full 3168-byte form. Both forms are emitted by the KAT generator.
-KEYPAIR_SEED_BYTES = 64
-HYBRID_SEED_BYTES = KEYPAIR_SEED_BYTES + 32  # ML-KEM seed || X25519 scalar
+    return generate_keypair_from_seed(os.urandom(_seed_size_for(suite)), suite=suite)
 
 
 def generate_keypair_from_seed(
@@ -323,37 +424,16 @@ def generate_keypair_from_seed(
     """
     if suite not in _ALLOWED_SUITES:
         raise UnknownSuite(f"suite 0x{suite:02x} is not allocated")
-    if _is_hybrid(suite):
-        if not isinstance(seed, (bytes, bytearray)) or len(seed) != HYBRID_SEED_BYTES:
-            raise OstrakonSealError(
+    expected = _seed_size_for(suite)
+    if not isinstance(seed, (bytes, bytearray)) or len(seed) != expected:
+        if _is_hybrid(suite):
+            raise BadKey(
                 f"hybrid seed must be {HYBRID_SEED_BYTES} bytes "
                 f"(64 ML-KEM seed || 32 X25519 scalar)"
             )
-        pq_seed = bytes(seed[:KEYPAIR_SEED_BYTES])
-        x_scalar = bytes(seed[KEYPAIR_SEED_BYTES:])
-        ek_pq, dk_pq = MLKem1024.key_derive(pq_seed)
-        from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
-        from cryptography.hazmat.primitives.serialization import (
-            Encoding, PrivateFormat, PublicFormat, NoEncryption,
-        )
-        x_priv = X25519PrivateKey.from_private_bytes(x_scalar)
-        x_sk = x_priv.private_bytes(
-            encoding=Encoding.Raw, format=PrivateFormat.Raw, encryption_algorithm=NoEncryption()
-        )
-        x_pk = x_priv.public_key().public_bytes(
-            encoding=Encoding.Raw, format=PublicFormat.Raw
-        )
-        return (
-            PrivateKey(dk_pq + x_sk, suite=suite),
-            PublicKey(ek_pq + x_pk, suite=suite),
-        )
-    # Non-hybrid path.
-    if not isinstance(seed, (bytes, bytearray)) or len(seed) != KEYPAIR_SEED_BYTES:
-        raise OstrakonSealError(
-            f"seed must be {KEYPAIR_SEED_BYTES} bytes (32 d || 32 z)"
-        )
-    ek, dk = MLKem1024.key_derive(bytes(seed))
-    return PrivateKey(dk, suite=suite), PublicKey(ek, suite=suite)
+        raise BadKey(f"seed must be {KEYPAIR_SEED_BYTES} bytes (32 d || 32 z)")
+    priv = PrivateKey(seed, suite=suite)
+    return priv, priv.public_key()
 
 
 # ---------------------------------------------------------------------------
@@ -671,26 +751,22 @@ def _encaps(suite: int, recipient_pub: PublicKey) -> Tuple[bytes, bytes]:
     For suite 0x06 the kem_ct is `ml_kem_ct || x25519_ephemeral_pk` (1600 B).
     """
     if not _is_hybrid(suite):
-        ss_mlkem, kem_ct = MLKem1024.encaps(recipient_pub.to_bytes())
+        ss_mlkem, kem_ct = _mlkem_encaps(recipient_pub.to_bytes())
         if len(kem_ct) != MLKEM1024_CT_BYTES or len(ss_mlkem) != MLKEM1024_SS_BYTES:
             raise OstrakonSealError("ML-KEM-1024 produced unexpected sizes")
         return ss_mlkem, kem_ct
     # Hybrid: split pk, run both KEMs, combine.
-    from cryptography.hazmat.primitives.asymmetric.x25519 import (
-        X25519PrivateKey, X25519PublicKey,
-    )
-    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
     pk_bytes = recipient_pub.to_bytes()
     ml_kem_pk = pk_bytes[:MLKEM1024_PK_BYTES]
     x_recipient_pk = pk_bytes[MLKEM1024_PK_BYTES:]
-    ss_mlkem, ml_kem_ct = MLKem1024.encaps(ml_kem_pk)
+    ss_mlkem, ml_kem_ct = _mlkem_encaps(ml_kem_pk)
     if len(ml_kem_ct) != MLKEM1024_CT_BYTES or len(ss_mlkem) != MLKEM1024_SS_BYTES:
         raise OstrakonSealError("ML-KEM-1024 produced unexpected sizes")
-    eph_priv = X25519PrivateKey.generate()
+    eph_priv = _X25519PrivateKey.generate()
     eph_pk = eph_priv.public_key().public_bytes(
-        encoding=Encoding.Raw, format=PublicFormat.Raw
+        encoding=_Encoding.Raw, format=_PublicFormat.Raw
     )
-    x_recipient = X25519PublicKey.from_public_bytes(x_recipient_pk)
+    x_recipient = _X25519PublicKey.from_public_bytes(x_recipient_pk)
     x_ss = eph_priv.exchange(x_recipient)
     if len(x_ss) != X25519_SS_BYTES:
         raise OstrakonSealError("X25519 produced unexpected shared-secret size")
@@ -699,23 +775,22 @@ def _encaps(suite: int, recipient_pub: PublicKey) -> Tuple[bytes, bytes]:
 
 
 def _decaps(suite: int, recipient_priv: PrivateKey, kem_ct: bytes) -> bytes:
-    """Suite-aware KEM Decaps. Returns 32-byte session shared secret."""
+    """Suite-aware KEM Decaps. Returns 32-byte session shared secret.
+
+    ML-KEM-1024 decapsulation is `cryptography`'s FIPS 203 Decaps (implicit
+    rejection: a malformed ciphertext of the right length yields a
+    pseudorandom secret; a wrong-length one raises, which decrypt() maps to
+    DecryptionError on its synthetic-key path).
+    """
     if not _is_hybrid(suite):
-        return MLKem1024.decaps(recipient_priv.to_bytes(), bytes(kem_ct))
+        return recipient_priv._mlkem.decapsulate(bytes(kem_ct))
     if len(kem_ct) != HYBRID_CT_BYTES:
         raise OstrakonSealError(f"hybrid kem_ct must be {HYBRID_CT_BYTES} bytes")
-    ml_kem_ct = kem_ct[:MLKEM1024_CT_BYTES]
-    x_ephemeral_pk = kem_ct[MLKEM1024_CT_BYTES:]
-    sk_bytes = recipient_priv.to_bytes()
-    ml_kem_sk = sk_bytes[:MLKEM1024_SK_BYTES]
-    x_sk = sk_bytes[MLKEM1024_SK_BYTES:]
-    ss_mlkem = MLKem1024.decaps(ml_kem_sk, ml_kem_ct)
-    from cryptography.hazmat.primitives.asymmetric.x25519 import (
-        X25519PrivateKey, X25519PublicKey,
-    )
-    x_priv = X25519PrivateKey.from_private_bytes(x_sk)
-    x_remote = X25519PublicKey.from_public_bytes(x_ephemeral_pk)
-    x_ss = x_priv.exchange(x_remote)
+    ml_kem_ct = bytes(kem_ct[:MLKEM1024_CT_BYTES])
+    x_ephemeral_pk = bytes(kem_ct[MLKEM1024_CT_BYTES:])
+    ss_mlkem = recipient_priv._mlkem.decapsulate(ml_kem_ct)
+    x_remote = _X25519PublicKey.from_public_bytes(x_ephemeral_pk)
+    x_ss = recipient_priv._x25519.exchange(x_remote)
     return _hybrid_combine(ss_mlkem, x_ss, ml_kem_ct, x_ephemeral_pk)
 
 

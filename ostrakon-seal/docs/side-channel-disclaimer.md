@@ -6,14 +6,15 @@ deploying.
 ## What v1 mitigates
 
 **Software-timing side channels.** OstrakonSeal pins one third-party ML-KEM-1024 implementation per language that
-documents constant-time behaviour, **with one exception: Python's `kyber-py`** (see its row below — not constant-time,
-no timing claim, not a production path) ([whitepaper §5](../latex/sec05_mlkem_binding.tex)); nothing cryptographic is vendored
+documents constant-time behaviour ([whitepaper §5](../latex/sec05_mlkem_binding.tex)). The Python reference's ML-KEM-1024
+comes from `cryptography` ≥ 51 since TSEAL-00055; the educational, non-constant-time `kyber-py` is used only by the
+conformance-vector generator; nothing cryptographic is vendored
 into this repository except the Keccak/SHAKE-256 primitive (under `common/`). The pinned sources, matching the
 authoritative table in [ostrakon-seal/CLAUDE.md](../CLAUDE.md):
 
 | Language | ML-KEM-1024 source (pinned) | Notes |
 |----------|------------------------------|-------|
-| Python | `kyber-py ≥ 1.2.0` (educational; no audit this project can cite) | Renamed to ML-KEM at the binding layer. Chosen for spec readability and KAT generation. Its own README says it is **not constant-time** and not for cryptographic use, so the Python reference makes **no timing claim** and is **not a production path**: do not decapsulate long-term keys with it. |
+| Python | `cryptography ≥ 51` (`MLKEM1024PrivateKey`; OpenSSL in the PyPI wheels) — TSEAL-00055 | The KEM inherits the backend library's posture; an import-time known-answer check fails closed if the backend lacks ML-KEM-1024. The surrounding Python code (header parsing, KDF, compare) makes **no timing claim** beyond `hmac.compare_digest`. `kyber-py` (educational, **not constant-time** per its own README) is a generator-only dependency and is never called at runtime. |
 | C | **OpenSSL 3.5+ `EVP_PKEY` ML-KEM** (encapsulate/decapsulate) | *Not* `mlkem-native` (named in an earlier revision of this document; never shipped). |
 | Go | **stdlib `crypto/mlkem`** (Go 1.26+) | *Not* `filippo.io/mlkem` (named in an earlier revision; never shipped). |
 | Rust | RustCrypto [`ml-kem` 0.3](https://github.com/RustCrypto/KEMs/tree/master/ml-kem) | `#![forbid(unsafe_code)]`. |

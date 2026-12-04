@@ -19,7 +19,7 @@ Python, C, Go, Rust.
 | Cores | 14 (`sysctl -n hw.ncpu`) |
 | OS | macOS 26.5.1 (build 25F80, `sw_vers`) |
 | CPU governor | n/a (macOS performs its own frequency management; no isolation/pinning applied) |
-| Toolchains | Python 3.14.3 (kyber-py), OpenSSL 3.6.2 (Homebrew, C leg), Go 1.26.1, Rust/cargo 1.96.0 |
+| Toolchains | Python 3.14.3 (kyber-py; `python.txt` re-run 2026-12-04 on cryptography 51.0.1, see below), OpenSSL 3.6.2 (Homebrew, C leg), Go 1.26.1, Rust/cargo 1.96.0 |
 | Captured | 2026-06-10 |
 
 Earlier captures in this directory (May–June 2026) were produced in a virtualized AI-agent sandbox
@@ -40,9 +40,11 @@ Earlier captures in this directory (May–June 2026) were produced in a virtuali
 | `encrypt_with_ostrakon_id_ad` | Same as `encrypt_1KB` but with a 41-byte OstrakonID as AD (Python harness only today) |
 
 The 1 MiB rows are dominated by AEAD throughput; the 1 KiB rows by ML-KEM-1024
-encapsulation/decapsulation. Python's absolute numbers are orders of magnitude below the compiled
-languages because `kyber-py` is a pure-Python readability-first ML-KEM — that is expected and
-documented (the Python reference optimizes for spec readability, not speed).
+encapsulation/decapsulation. Python remains below the compiled
+languages. Since TSEAL-00055 the Python reference's ML-KEM-1024 runs in `cryptography` (OpenSSL), so
+`python.txt` was refreshed (2026-12-04, Linux x86_64, Python 3.15.2, cryptography 51.0.1 — a different,
+noisier host than the rest of the table); the remaining overhead is the Python envelope code. The
+Python reference still optimizes for spec readability, not speed.
 
 ## How to reproduce
 

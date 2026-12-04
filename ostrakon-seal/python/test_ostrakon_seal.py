@@ -561,7 +561,8 @@ class TestHybridSuite:
 
     def test_keypair_sizes(self):
         priv, pub = ostrakon_seal.generate_keypair(suite=self.SUITE)
-        assert len(priv.to_bytes()) == ostrakon_seal.HYBRID_SK_BYTES == 3200
+        # TSEAL-00055: the private key is held and exported as its 96-byte seed.
+        assert len(priv.to_bytes()) == ostrakon_seal.HYBRID_SEED_BYTES == 96
         assert len(pub.to_bytes()) == ostrakon_seal.HYBRID_PK_BYTES == 1600
 
     def test_seed_form_roundtrip(self):
@@ -617,3 +618,102 @@ class TestKeyWrappers:
     def test_unknown_suite_in_keypair(self):
         with pytest.raises(UnknownSuite):
             ostrakon_seal.generate_keypair(suite=0xFF)
+
+
+# ---------------------------------------------------------------------------
+# TSEAL-00055: ML-KEM-1024 from `cryptography`, seed-only private keys, no
+# public derandomisation hook, no runtime kyber-py.
+# ---------------------------------------------------------------------------
+
+_VECTORS = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "..", "conformance", "vectors"
+)
+
+
+class TestMlKemBackend:
+    def test_private_key_is_seed(self):
+        priv, pub = ostrakon_seal.generate_keypair()
+        assert len(priv.to_bytes()) == ostrakon_seal.KEYPAIR_SEED_BYTES == 64
+        priv2, pub2 = ostrakon_seal.generate_keypair_from_seed(priv.to_bytes())
+        assert pub2.to_bytes() == pub.to_bytes()
+        assert priv.public_key().to_bytes() == pub.to_bytes()
+
+    @pytest.mark.parametrize("suite", [
+        SUITE_MLKEM1024_AESGCM,
+        ostrakon_seal.SUITE_HYBRID_X25519_MLKEM1024_AESGCM,
+    ])
+    def test_expanded_private_key_rejected_as_badkey(self, suite):
+        n = (ostrakon_seal.HYBRID_SK_BYTES
+             if suite == ostrakon_seal.SUITE_HYBRID_X25519_MLKEM1024_AESGCM
+             else MLKEM1024_SK_BYTES)
+        with pytest.raises(BadKey, match="expanded"):
+            ostrakon_seal.PrivateKey(b"\x00" * n, suite=suite)
+
+    def test_wrong_length_seed_is_badkey(self):
+        with pytest.raises(BadKey):
+            ostrakon_seal.generate_keypair_from_seed(b"\x00" * 63)
+        with pytest.raises(BadKey):
+            ostrakon_seal.PrivateKey(
+                b"\x00" * 64, suite=ostrakon_seal.SUITE_HYBRID_X25519_MLKEM1024_AESGCM
+            )
+
+    def test_no_public_derandomisation_hook(self):
+        # seed_seal-10: the process-global set_drbg_seed hook was reachable as
+        # ostrakon_seal.MLKem1024.set_drbg_seed. Nothing public may expose an
+        # ML-KEM object or a seeding entry point.
+        assert not hasattr(ostrakon_seal, "MLKem1024")
+        public = [n for n in dir(ostrakon_seal) if not n.startswith("_")]
+        assert not [n for n in public if "drbg" in n.lower()]
+        assert not [n for n in public if "kyber" in n.lower()]
+
+    def test_invalid_public_key_is_badkey(self):
+        # All-0xFF coefficients fail the FIPS 203 encapsulation-key check.
+        pub = ostrakon_seal.PublicKey(b"\xff" * MLKEM1024_PK_BYTES)
+        with pytest.raises(BadKey):
+            ostrakon_seal.encrypt(b"x", pub)
+
+    def test_frozen_vectors_without_kyber_py(self):
+        """Every keyed frozen seal record decrypts (or fails as recorded) in a
+        fresh interpreter where importing kyber_py is impossible."""
+        import subprocess
+        import sys
+
+        script = r'''
+import json, os, sys
+sys.modules["kyber_py"] = None
+sys.modules["kyber_py.ml_kem"] = None
+import ostrakon_seal
+vec = sys.argv[1]
+n = 0
+for name in sorted(os.listdir(vec)):
+    for rec in json.load(open(os.path.join(vec, name))):
+        if "private_key_seed_hex" not in rec:
+            continue
+        suite = rec.get("suite", ostrakon_seal.SUITE_MLKEM1024_AESGCM)
+        priv, _ = ostrakon_seal.generate_keypair_from_seed(
+            bytes.fromhex(rec["private_key_seed_hex"]), suite=suite)
+        env = bytes.fromhex(rec["envelope_hex"])
+        ad = bytes.fromhex(rec.get("expected_ad_hex", ""))
+        if rec["op"] == "decrypt":
+            pt = ostrakon_seal.decrypt(env, priv, expected_ad=ad)
+            assert pt == bytes.fromhex(rec["expected_plaintext_hex"]), rec["name"]
+        else:
+            try:
+                ostrakon_seal.decrypt(env, priv, expected_ad=ad)
+            except ostrakon_seal.OstrakonSealError:
+                pass
+            else:
+                raise AssertionError("expected failure: " + rec["name"])
+        n += 1
+assert not any(m.startswith("kyber_py") and sys.modules[m] is not None
+               for m in sys.modules)
+print(n)
+'''
+        here = os.path.dirname(os.path.abspath(__file__))
+        out = subprocess.run(
+            [sys.executable, "-B", "-c", script, _VECTORS],
+            cwd=here, capture_output=True, text=True, check=True,
+            env={**os.environ, "PYTHONPATH": here},
+        )
+        # 9 decrypt + 6 ad_binding + 11 invalid + 1 kyberslash + 4 + 4 hybrid.
+        assert int(out.stdout.strip()) == 35

@@ -36,11 +36,11 @@ jobs:
         with:
           python-version: "3.15"
           cache: pip
-          cache-dependency-path: ostrakon-seal/python/requirements.txt
-      - name: Install Python deps (OstrakonSeal requires kyber-py + cryptography)
+          cache-dependency-path: ostrakon-seal/python/requirements-lock.txt
+      - name: Install Python deps (hash-pinned lock, TSEAL-00055)
         run: |
           python3 -m pip install --upgrade pip setuptools
-          pip install -r ostrakon-seal/python/requirements.txt
+          pip install --require-hashes -r ostrakon-seal/python/requirements-lock.txt
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:

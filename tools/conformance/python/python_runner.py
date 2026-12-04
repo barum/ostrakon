@@ -25,7 +25,7 @@ import ostrakon_id  # noqa: E402
 import ostrakon_hash  # noqa: E402
 
 # ostrakon_seal is imported LAZILY (TESS-00007 / TP-010): it pulls crypto
-# dependencies (kyber-py, cryptography, pycryptodome) that id/hash-only
+# dependencies (cryptography >= 51; TSEAL-00055) that id/hash-only
 # environments — e.g. python.yml CI legs — do not need. The import happens on
 # first dispatch of an OstrakonSeal op; ostrakon-id/ostrakon-hash vector files
 # never trigger it.

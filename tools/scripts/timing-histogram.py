@@ -173,11 +173,18 @@ def measure_c_runner(ts, runner: str, suite: int, batch: int, reps: int) -> Opti
     """Coarse process-granularity C comparison; informational only, never gates."""
     if not (os.path.isfile(runner) and os.access(runner, os.X_OK)):
         return None
-    priv, pub = ts.generate_keypair(suite)
+    # The C runner loads only the expanded private key, which the Python
+    # reference no longer produces (it holds the seed, TSEAL-00055). Borrow a
+    # frozen decrypt record of the same suite: its seed rebuilds the public key
+    # here and its private_key_hex is the matching expanded form.
+    vec = "hybrid_decrypt.json" if suite == 0x06 else "decrypt.json"
+    with open(os.path.join(REPO_ROOT, "ostrakon-seal", "conformance", "vectors", vec)) as fh:
+        rec = next(r for r in json.load(fh) if r.get("suite") == suite)
+    _, pub = ts.generate_keypair_from_seed(bytes.fromhex(rec["private_key_seed_hex"]), suite)
     env = ts.encrypt(b"c-runner timing plaintext", pub, suite=suite, associated_data=AD)
     bad = bytearray(env)
     bad[-1] ^= 0x01
-    sk_hex = priv.to_bytes().hex()
+    sk_hex = rec["private_key_hex"]
     good_recs = [{
         "name": f"timing_good_{i:04d}", "op": "decrypt", "suite": suite,
         "private_key_hex": sk_hex, "envelope_hex": env.hex(),
