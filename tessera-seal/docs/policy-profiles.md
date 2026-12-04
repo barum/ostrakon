@@ -1,4 +1,4 @@
-# TesseraSeal policy profiles — CNSA 2.0 vs EU hybrid
+# TesseraSeal policy profiles — pure ML-KEM vs EU hybrid
 
 **Date:** 2026-06-10 · **Status:** decision record, **non-normative** (the wire spec is the
 [whitepaper](../latex/TesseraSeal_Whitepaper.pdf); this document only names suite selections for regulator regimes).
@@ -8,7 +8,10 @@ Post-quantum regulators split on one question: pure ML-KEM, or hybrid with a cla
 *separate, frozen suite bytes* — so the split becomes a selectable profile instead of a fork. This page names the two
 profiles, states exactly which suites and languages satisfy each today, and records the honest caveats.
 
-## Profile: `cnsa-2.0` — pure ML-KEM-1024 (suites `0x01` / `0x02`)
+## Profile: `pq-only` — pure ML-KEM-1024 (suites `0x01` / `0x02`)
+
+This profile was called `cnsa-2.0` until TSEAL-00054. It was renamed because **no TesseraSeal v1 suite is
+CNSA 2.0-compliant** (see below); the name claimed a compliance the format does not have.
 
 The NSA's Commercial National Security Algorithm Suite 2.0 specifies **ML-KEM-1024** (FIPS 203,
 <https://csrc.nist.gov/pubs/fips/203/final>) as its quantum-resistant KEM and **AES-256** for symmetric encryption
@@ -16,16 +19,20 @@ The NSA's Commercial National Security Algorithm Suite 2.0 specifies **ML-KEM-10
 2.0 FAQ explicitly does **not** require hybridization and discourages it as added complexity for NSS use
 (<https://media.defense.gov/2022/Sep/07/2003071836/-1/-1/0/CSI_CNSA_2.0_FAQ_.PDF>).
 
-- **Suite `0x01`** (ML-KEM-1024 + AES-256-GCM + UtC commit) is an exact CNSA 2.0 algorithm match: ML-KEM at the
-  CNSA-mandated 1024 parameter set, AES-256 symmetric, SHA-3 family for KDF/commit.
-- **Suite `0x02`** (ML-KEM-1024 + ChaCha20-Poly1305 + UtC commit) matches the CNSA 2.0 KEM but **not** the symmetric
-  requirement — ChaCha20-Poly1305 is not a CNSA algorithm. Strict CNSA 2.0 deployments use `0x01` only; `0x02` stays
-  pure post-quantum but is for software-only callers outside the NSS perimeter.
+- **Suite `0x01`** (ML-KEM-1024 + AES-256-GCM + UtC commit) uses CNSA 2.0's KEM at its mandated parameter set and
+  AES-256, but it is **not** a CNSA 2.0 algorithm match: its HKDF and its UtC commitment (HMAC) are built on
+  **SHA3-256**, and CNSA 2.0's hash is SHA-384/SHA-512. The suite is CNSA-*aligned* on the KEM only.
+- **Suite `0x02`** (ML-KEM-1024 + ChaCha20-Poly1305 + UtC commit) additionally fails the symmetric requirement —
+  ChaCha20-Poly1305 is not a CNSA algorithm. It is pure post-quantum for software-only callers.
+- **Where CNSA 2.0 is required, do not use TesseraSeal v1.** Use CMS with ML-KEM-1024
+  ([RFC 9936](https://www.rfc-editor.org/rfc/rfc9936)) under the CNSA 2.0 profile your program mandates, from a
+  FIPS 140-3 validated module. A CNSA 2.0 profile for TesseraSeal is a v2 work item (remediation plan Phase 3A), not a
+  v1 property.
 
 Timeline context (per the CNSA 2.0 advisory and FAQ): NSA directed transition planning from 2022, expects new NSS
 acquisitions to support and prefer CNSA 2.0 algorithms in the **2025–2027** window (varies by technology class, with
 software/firmware signing first), and requires **all National Security Systems fully transitioned by 2033**. Adopters
-selling into or adjacent to that pipeline should default to this profile. FIPS-validation posture for the underlying
+selling into or adjacent to that pipeline need a CNSA 2.0-compliant format (see above), not this profile. FIPS-validation posture for the underlying
 modules is a separate axis — see [fips-deployment.md](fips-deployment.md).
 
 ## Profile: `eu-hybrid` — X25519 + ML-KEM-1024 (suite `0x06`)
@@ -52,12 +59,12 @@ TSEAL-00034 CPython ext — see [../CLAUDE.md](../CLAUDE.md) status table).
 
 | Your regulator / regime                  | Profile    | Suite  | Languages available today (2026-06-10)        |
 |------------------------------------------|------------|--------|-----------------------------------------------|
-| NSA CNSA 2.0 / NSS pipeline (strict)     | `cnsa-2.0` | `0x01` | All 8 (Python, C, C++, Go, Rust, TS, Java, CPython ext) |
-| CNSA-aligned, non-NSS, software-only AEAD| `cnsa-2.0` | `0x02` | All 8 — note: ChaCha20-Poly1305 is not CNSA/FIPS |
+| NSA CNSA 2.0 / NSS pipeline (strict)     | —          | none   | No v1 suite qualifies — use CMS with ML-KEM-1024 (RFC 9936) |
+| Pure PQ, software-only AEAD, no mandate  | `pq-only`  | `0x02` | All 8 — note: ChaCha20-Poly1305 is not CNSA/FIPS |
 | BSI TR-02102-1 (Germany)                 | `eu-hybrid`| `0x06` | Python, Go, Rust (C/C++/TS/Java/ext: v1.4, TSEAL-00030..34) |
 | ANSSI (France)                           | `eu-hybrid`| `0x06` | Python, Go, Rust (C/C++/TS/Java/ext: v1.4, TSEAL-00030..34) |
 | No mandate; defense-in-depth preference  | `eu-hybrid`| `0x06` | Python, Go, Rust                               |
-| No mandate; smallest envelope / simplest | `cnsa-2.0` | `0x01` | All 8                                          |
+| No mandate; smallest envelope / simplest | `pq-only`  | `0x01` | All 8                                          |
 
 The profile names are documentation-level tags today. A machine-readable conformance gate per profile (filtering KAT
 runs by profile the way `hybrid_supported()` already filters by language) is future work and is not claimed here.
@@ -68,7 +75,7 @@ Suite `0x06` uses ML-KEM-**1024** in its hybrid, deliberately diverging from whe
 TLS (`X25519MLKEM768`, <https://datatracker.ietf.org/doc/draft-ietf-tls-ecdhe-mlkem/>), X-Wing
 (X25519 + ML-KEM-768, <https://datatracker.ietf.org/doc/draft-connolly-cfrg-xwing-kem/>), Signal's post-quantum
 ratchet, and age's native post-quantum recipients all sit at the 768 parameter set. TesseraSeal chose 1024 so that
-every suite in the family shares one KEM parameter set — the CNSA 2.0 parameter — at the cost of larger artifacts and
+every suite in the family shares one KEM parameter set — the parameter CNSA 2.0 specifies for its KEM — at the cost of larger artifacts and
 zero wire interop with X-Wing-based stacks. The full rationale, costs, and the revisit trigger are recorded in
 [xwing-divergence.md](xwing-divergence.md); the comparison against HPKE's PQ direction is in
 [hpke-pq-comparison.md](hpke-pq-comparison.md).
@@ -77,5 +84,5 @@ zero wire interop with X-Wing-based stacks. The full rationale, costs, and the r
 
 - [fips-deployment.md](fips-deployment.md) — FIPS 140-3 validation posture per language.
 - [xwing-divergence.md](xwing-divergence.md) — why suite `0x06` is not X-Wing.
-- [hpke-pq-comparison.md](hpke-pq-comparison.md) — TesseraSeal vs draft-ietf-hpke-pq.
+- [hpke-pq-comparison.md](hpke-pq-comparison.md) — TesseraSeal vs HPKE-PQ, age, CMS and MLS.
 - [side-channel-disclaimer.md](side-channel-disclaimer.md) — what v1 mitigates, what it does not.

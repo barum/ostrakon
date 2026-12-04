@@ -12,10 +12,26 @@ Wraps a plaintext into an envelope that **only the intended recipient's ML-KEM-1
 
 - **Core promise — pure post-quantum, no negotiation**: ML-KEM-1024 + AES-256-GCM + 32-byte UtC commitment tag + HKDF-SHA3-256. v1 suite `0x01` is mandatory; suite `0x02` swaps the AEAD for ChaCha20-Poly1305 (software-only callers).
 - **Optional hybrid**: v1.2 added suite `0x06` (X25519 + ML-KEM-1024 + AES-256-GCM + UtC) for defense-in-depth callers. Hybrid is a *separate* suite byte allocation, never a modification of `0x01`/`0x02`. The Module-LWE residual-risk acknowledgment in the [whitepaper appendix](latex/sec14_appendices.tex) still stands for the core suites.
-- **Key-committing**: multi-recipient confusion attacks (the class age still has open) are closed by the UtC tag.
+- **Key-committing**: invisible-salamanders-style key-confusion attacks (one ciphertext, two keys, two plaintexts) are closed by the UtC tag.
 - **TesseraID-as-AD pattern**: bind a 41-byte TesseraID as the AEAD's associated data; envelopes fail closed if rebound to a different TesseraID. This stops re-pointing an existing envelope, not minting: v1 has no sender authentication, so anyone with the recipient's public key can seal any content under any TesseraID. The AD travels in cleartext — never use a hash of the plaintext as AD; to bind content, compare its SHAKE-256 tail after decryption against a pin obtained under a signature (SSHSIG, CMS, OpenPGP) or over an authenticated channel. These compositions are prose only; no conformance vector exercises them yet.
 - **Plugin protocol**: key-on-disk format lives in plugins (à la age), not in the core spec. Reference plugin `tessera-seal-plugin-file` (Argon2id + AES-256-GCM key wrap, `.tseal-key-v1.1` format) ships with TesseraSeal.
 - **CLI**: `tessera-seal {keygen,pubkey,encrypt,decrypt,info}` (installed via `pip install -e tessera-seal/python`, or `python3 tessera-seal/python/cli.py` from a checkout) — uses the plugin protocol via subprocess for key custody (PQCK-00022, v1.2; packaging TSEAL-00046).
+
+## What it does not do
+
+- **No sender authentication.** Sealing needs only the recipient's public key, so anyone who has it can produce an
+  envelope that decrypts cleanly, with any AD they choose. An envelope says nothing about who made it. If you need
+  origin authentication, sign the envelope or plaintext separately (e.g. ML-DSA) and verify before acting.
+- **No forward secrecy.** Recipient keys are static: one compromised private key opens every envelope ever sealed to
+  it. *Harvest-now, decrypt-later* resistance therefore holds only while ML-KEM-1024 (Module-LWE) stays unbroken —
+  for hybrid `0x06`, while at least one of ML-KEM-1024 and X25519 does — **and** the recipient key stays secret for
+  the life of the data. See [docs/forward-secrecy.md](docs/forward-secrecy.md).
+- **No compliance claim.** No suite is CNSA 2.0-compliant (the KDF and commitment use SHA3-256), and no TesseraSeal
+  code is a FIPS 140-3 validated module; see [docs/fips-deployment.md](docs/fips-deployment.md).
+- **One recipient per envelope, no streaming, no replay protection.** See
+  [docs/chunking-recipe.md](docs/chunking-recipe.md) for large payloads.
+- **Not a general-purpose replacement for age, HPKE or CMS.** See
+  [docs/hpke-pq-comparison.md](docs/hpke-pq-comparison.md) for when to use which.
 
 ## Status (v1.3, 2026-05-21)
 
@@ -64,9 +80,10 @@ Full normative spec: [latex/sec03_wire_format.tex](latex/sec03_wire_format.tex).
 
 - [latex/TesseraSeal_Whitepaper.pdf](latex/TesseraSeal_Whitepaper.pdf) — normative spec (built from LaTeX).
 - [CLAUDE.md](CLAUDE.md) — project invariants for contributors.
-- [docs/policy-profiles.md](docs/policy-profiles.md) — CNSA 2.0 vs EU-hybrid suite selection by regulator (non-normative).
+- [docs/policy-profiles.md](docs/policy-profiles.md) — pure-PQ vs EU-hybrid suite selection by regulator; no v1 suite is CNSA 2.0-compliant (non-normative).
 - [docs/fips-deployment.md](docs/fips-deployment.md) — FIPS 140-3 validation posture per language (non-normative).
-- [docs/hpke-pq-comparison.md](docs/hpke-pq-comparison.md) — TesseraSeal vs draft-ietf-hpke-pq, one page (non-normative).
+- [docs/hpke-pq-comparison.md](docs/hpke-pq-comparison.md) — TesseraSeal vs age, HPKE-PQ, CMS (RFC 9936) and MLS, and when to use which (non-normative).
+- [docs/forward-secrecy.md](docs/forward-secrecy.md) — no forward secrecy, no sender authentication: consequences and mitigations (non-normative).
 - [docs/xwing-divergence.md](docs/xwing-divergence.md) — why suite `0x06` is not X-Wing (non-normative).
 - [docs/side-channel-disclaimer.md](docs/side-channel-disclaimer.md) — what v1 mitigates, what it does not.
 - [docs/chunking-recipe.md](docs/chunking-recipe.md) — safe envelope-per-chunk pattern for large files (v1 is single-shot; the CLI buffers whole files).

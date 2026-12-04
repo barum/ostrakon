@@ -37,9 +37,9 @@ enforced in code, what test exercises it, and any known gaps.
 
 | Attack family                          | Concrete instance                              | Mitigation                                                       | Status |
 |---                                     |---                                             |---                                                               |---|
-| Multi-recipient AEAD-key confusion     | age v1.x: same envelope decrypts under multiple keys to different plaintexts | 32-byte UtC commitment tag binds K_aead to ciphertext (Bellare-Hoang 2022) | **Mitigated** in every suite, including 0x06 |
+| Multi-recipient AEAD-key confusion     | Non-committing AEAD (e.g. plain AES-GCM or ChaCha20-Poly1305 as in HPKE or CMS): one ciphertext decrypts under two keys to different plaintexts | 32-byte UtC commitment tag binds K_aead to ciphertext (Bellare-Hoang 2022) | **Mitigated** in every suite, including 0x06 |
 | Nonce reuse                            | Bad RNG / counter reuse → catastrophic GCM break | Deterministic nonce from per-envelope-fresh K_session via HKDF-Expand | **Structurally impossible** |
-| KyberSlash 1/2 (timing)                | pq-crystals reference leaked secret via timing of division in NTT inverse | Vendored libs are post-patch (kyber-py 1.0, OpenSSL 3.5, Go 1.26, ml-kem 0.3, @noble); automated timing-histogram CI gate; first record in `kyberslash_regression.json` (append-only negative KAT, functional rejection only — timing checked by the histogram script) | **Mitigated** in software via post-patch libraries + CI timing gate; physical channels disclaimed |
+| KyberSlash 1/2 (timing)                | pq-crystals reference leaked secret via timing of division in NTT inverse | Pinned libs are post-patch and document constant-time behaviour (OpenSSL 3.5, Go 1.26, ml-kem 0.3, @noble) — **except Python's kyber-py**, which its README says is not constant-time; the Python reference makes no timing claim and is not a production path; automated timing-histogram CI gate; first record in `kyberslash_regression.json` (append-only negative KAT, functional rejection only — timing checked by the histogram script) | **Mitigated** in software via post-patch libraries + CI timing gate for C / Go / Rust / TS / Java / C++ / CPython ext; **not mitigated** for the Python reference (kyber-py; non-production); physical channels disclaimed |
 | Power / EM side-channels (PQShield 2024) | Cortex-M4 single-trace key recovery <1000 traces | None in software. Disclaimer in `side-channel-disclaimer.md` + whitepaper §sec10 | **Out-of-scope**; embedded HW deployers must add countermeasures |
 | Hertzbleed / DVFS                      | Frequency-side leak                            | Out-of-scope (see disclaimer) | **Out-of-scope** |
 | GoFetch (Apple M-series)               | Prefetcher leak on M1-M3                       | Out-of-scope; documented                                          | **Out-of-scope** |
@@ -50,12 +50,14 @@ enforced in code, what test exercises it, and any known gaps.
 | Replay                                 | Re-send a valid envelope                       | Out of v1 wire-format scope; consumer must track CTR + TS at app layer; canonical pattern documented in whitepaper §sec08 | **Application responsibility** |
 | Plugin protocol injection              | Malicious plugin returns crafted file-key bytes that overflow buffer | Frame parser enforces declared lengths; AEAD over file-key prevents tampering of wrapped material | **Mitigated**; reference plugin reviewed |
 | Keyfile theft (`.tseal-key-v1`)        | Steal encrypted private key file              | Argon2id m=64MB, t=3, p=1; AES-256-GCM wrap; failure → indistinguishable error                | **Mitigated** at parameters chosen; rotate keys on compromise |
+| Sender impersonation                   | Anyone holding the recipient's public key seals an envelope with chosen plaintext and AD | None in v1: no sender authentication. Sign the envelope or plaintext separately (e.g. ML-DSA) | **Not provided** (TSEAL-00054; v2 work item V2.7) |
+| Harvest, then later key compromise     | Record envelopes now; steal or compel the static recipient key later | None in v1: no forward secrecy. Rotate keys, destroy retired keys, re-encrypt; see [forward-secrecy.md](forward-secrecy.md) | **Not provided** (TSEAL-00054; v2 work item V2.8) |
 
 ## 3. Implementation-language posture
 
 | Lang         | Memory safety            | Crypto-lib audit          | Constant-time ML-KEM | Notes |
 |---           |---                       |---                        |---                   |---|
-| Python       | safe; CPython runtime    | `cryptography` (audited), `kyber-py` (NCC Q2/24) | yes                  | Slowest by ~10–40× — readable reference, not perf path |
+| Python       | safe; CPython runtime    | `cryptography` (audited); `kyber-py` educational, no citable audit | **no** — kyber-py is not constant-time (its own README) | Slowest by ~10–40× — readable reference and KAT generator, not a production path; must not decapsulate long-term keys (runtime move to `cryptography`: remediation T6.1) |
 | C            | manual (boundscheck-by-eye) | OpenSSL 3.5 (FIPS path)  | yes                  | Highest-risk language. All buffers caller-sized via `out_cap`; size predicate exposed |
 | Go           | safe (GC, bounds-checked) | stdlib `crypto/mlkem` 1.26 | yes                  | Lowest-risk in the polyglot set |
 | Rust         | `#![forbid(unsafe_code)]`  | RustCrypto reviewed       | yes                  | Strongest constant-time story; verified zeroize |
@@ -90,7 +92,7 @@ enforced in code, what test exercises it, and any known gaps.
   Encryption*, eprint 2022/1260.
 - KyberSlash 1/2 disclosure, https://kyberslash.cr.yp.to/, Jan 2024.
 - PQShield, *Power Side-Channel Recovery of ML-KEM on Cortex-M4*, Mar 2024.
-- NCC Group, *kyber-py audit report*, Q2 2024.
+- kyber-py README (educational implementation, not constant-time): <https://github.com/GiacomoPope/kyber-py>. An "NCC Group kyber-py audit, Q2 2024" cited in earlier revisions of this document could not be substantiated and is withdrawn (TSEAL-00054).
 - age C2SP plugin spec, https://github.com/C2SP/C2SP/blob/main/age-plugin.md.
 
 ## 6. Audit log

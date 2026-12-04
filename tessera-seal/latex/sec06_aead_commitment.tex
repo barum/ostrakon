@@ -3,7 +3,7 @@
 
 \subsection{Why a separate commitment tag}
 
-AES-256-GCM and ChaCha20-Poly1305 are confidentiality-and-integrity AEADs but \emph{not} key-committing \citep{grubbs2017aead}: an attacker with two different keys can produce a single ciphertext that decrypts correctly under both. Weaponized variants \citep{albertini2020aead,len2021aead} matter most in multi-recipient settings where the same envelope reaches recipients holding different keys --- e.g., the exact class of bug \texttt{age} still has open in 2026. \pqcrypt{} closes this with an explicit 32-byte commitment tag.
+AES-256-GCM and ChaCha20-Poly1305 are confidentiality-and-integrity AEADs but \emph{not} key-committing \citep{grubbs2017aead}: an attacker with two different keys can produce a single ciphertext that decrypts correctly under both. Weaponized variants \citep{albertini2020aead,len2021aead} matter most in multi-recipient settings where the same envelope reaches recipients holding different keys. Formats that bind the content key some other way (for example, \texttt{age} binds the file key with its header HMAC, \cref{sec:comparison}) are not exposed in the same way; \pqcrypt{} closes the gap for its own envelope with an explicit 32-byte commitment tag on every suite.
 
 \subsection{The UtC construction (Bellare \& Hoang 2022)}
 
