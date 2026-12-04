@@ -39,11 +39,20 @@ Also corrected:
   unauthenticated metadata; content pins compare the 64-byte tail.
 - Pattern 3 and Pattern 4 gained one sentence each: a stored tail or storage key is not integrity
   against an attacker who can write the store unless it is authenticated.
+- The TesseraID whitepaper's non-goals list (§ security) no longer says TesseraSeal "authenticates"
+  a TesseraID used as AD or that TesseraHash gives a tamper-evident ID-to-content binding on its own;
+  it now says the ID as AD stops re-pointing, not minting, and that integrity needs an authenticated
+  pin or signature. The same list no longer says an ID passed as AD is "not cleartext": the AD travels
+  in cleartext, so confidentiality of the ID means putting it inside the plaintext.
+- The TesseraHash comparison section no longer says the ID-as-AD pattern binds a TesseraHash content
+  commitment through the envelope; content is bound by comparing the tail after decryption against an
+  authenticated pin.
 
 Files: `latex/sec01_tldr.tex`, `latex/sec01b_why.tex`, `latex/sec04_canonical_patterns.tex`,
 `latex/sec07_threat_model_overview.tex`, `latex/references.bib` (SSHSIG, RFC 5652, RFC 9580);
 `tessera-hash/latex/sec01b_why.tex`, `sec02_threat_model.tex`, `sec06_generator_and_provenance.tex`,
-`sec10_monorepo.tex`, `sec11_appendices.tex`; `tessera-id/latex/sec14_appendices.tex`;
+`sec09_comparison.tex`, `sec10_monorepo.tex`, `sec11_appendices.tex`;
+`tessera-id/latex/sec07_part6_security.tex`, `sec14_appendices.tex`;
 `tessera-seal/latex/sec01b_why.tex`, `sec06_aead_commitment.tex`, `sec08_ad_binding.tex`;
 `tessera-seal/README.md`, `tessera-seal/CLAUDE.md`, `tessera-seal/conformance/README.md`.
 
