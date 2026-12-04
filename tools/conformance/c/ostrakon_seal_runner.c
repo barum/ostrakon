@@ -19,6 +19,10 @@
  *   - peek_header_should_fail       (envelope_hex)
  *   - utc_commit                    (k_commit_hex, header_hex, kem_ct_hex, ad_hex, aead_ct_hex, expected_commit_hex)
  *   - validate_min_timestamp        (envelope_hex, min_ms, expected) — OstrakonSeal-shape only
+ *   - key_id, key_id_should_fail, key_id_route (key_id.json, TSEAL-00058) —
+ *     SKIPped: the key identifier helper is Tier 1 only (Python, Go, Rust);
+ *     C is a conformance-only port and gains no new API (D4). The SKIPs are
+ *     allow-listed by name in tools/conformance/expected.json.
  *
  * Private keys are loaded from the SEED (the only interchange form,
  * TSEAL-00056) through ostrakon_seal_keypair_from_seed() /
@@ -648,6 +652,12 @@ static int dispatch_record(const char *obj_start, const char *obj_end) {
     if (strcmp(op, "private_key_import_should_fail") == 0) return handle_private_key_import_should_fail(obj_start, obj_end);
     if (strcmp(op, "keypair_import_should_fail") == 0) return handle_keypair_import_should_fail(obj_start, obj_end);
     if (strcmp(op, "pkcs8_seed_only") == 0)            return handle_pkcs8_seed_only(obj_start, obj_end);
+    /* Key identifier helper (TSEAL-00058): Tier 1 only, no C API (D4). */
+    if (strcmp(op, "key_id") == 0 || strcmp(op, "key_id_should_fail") == 0 ||
+        strcmp(op, "key_id_route") == 0) {
+        printf("SKIP %s (key_id is a Tier 1 helper; C is conformance-only)\n", name);
+        return 0;
+    }
     /* Other ops (OstrakonID, OstrakonHash) — not our job. */
     printf("SKIP %s (unsupported op %s)\n", name, op);
     return 0;

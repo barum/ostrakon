@@ -21,6 +21,8 @@ Vector files:
   - min_timestamp.json     - validate_min_timestamp helper
   - key_interchange.json   - seed -> public key, seed-only envelope, must-reject
                              expanded-only / mismatched keys, seed-only PKCS#8
+  - key_id.json            - key identifier (SHA-384 over label || suite ||
+                             public key) and the AD routing-hint recipe
 
 Schema (each file is a JSON array of records):
   {
@@ -47,7 +49,7 @@ the module-level SenderContext state left by earlier calls. The X25519
 ephemeral of the hybrid suite is the one input the reference cannot draw
 from a seeded source; the ephemeral public keys of the shipped hybrid
 records are pinned in _PINNED_HYBRID_EPH_PK and every other envelope byte
-is re-derived. All 77 shipped records reproduce byte for byte.
+is re-derived. All 82 shipped records reproduce byte for byte.
 
 Every runner is checked against these envelopes by decryption: the Python
 reference is the source of truth, and vectors are accepted iff every other
@@ -1117,6 +1119,82 @@ def make_key_interchange_vectors():
     _write(VECTORS_DIR / "key_interchange.json", records)
 
 
+def make_key_id_vectors():
+    """Key identifier helper and routing recipe (TSEAL-00058, remediation
+    T6.4). key_id = SHA-384("ostrakon key id v1" || suite || public_key),
+    48 bytes. No wire change.
+
+    Records:
+      - key_id: public key + suite -> expected 48-byte key id. The same
+        ML-KEM-1024 public key is listed under 0x01 and 0x02 to pin that the
+        suite byte is part of the hash.
+      - key_id_should_fail: a public key under an unallocated suite byte is
+        refused (UNKNOWN_SUITE); no key id exists for it.
+      - key_id_route: the routing recipe end to end. The envelope's AD starts
+        with the 8-byte hint (key_id[:8]); the runner checks key_id(pub), reads
+        the hint back with peek_ad() and decrypts with the seed.
+    """
+    _reset_kat_drbg()
+    records = []
+    s_aes = _kp_seed(1100)
+    s_hyb = _hybrid_seed(1100)
+    aes = ostrakon_seal.SUITE_MLKEM1024_AESGCM
+    chacha = ostrakon_seal.SUITE_MLKEM1024_CHACHA
+    hyb = ostrakon_seal.SUITE_HYBRID_X25519_MLKEM1024_AESGCM
+
+    priv_aes, pub_aes = ostrakon_seal.generate_keypair_from_seed(s_aes, suite=aes)
+    pub_chacha = ostrakon_seal.PublicKey(pub_aes.to_bytes(), suite=chacha)
+    _, pub_hyb = ostrakon_seal.generate_keypair_from_seed(s_hyb, suite=hyb)
+    cases = [
+        ("key_id_aesgcm", pub_aes),
+        ("key_id_chacha_same_public_key", pub_chacha),
+        ("key_id_hybrid", pub_hyb),
+    ]
+    ids = {}
+    for name, pub in cases:
+        kid = ostrakon_seal.key_id(pub)
+        assert len(kid) == ostrakon_seal.KEY_ID_BYTES == 48
+        ids[name] = kid
+        records.append({
+            "name": name,
+            "op": "key_id",
+            "suite": pub.suite,
+            "public_key_hex": _hex(pub.to_bytes()),
+            "expected_key_id_hex": _hex(kid),
+        })
+    assert ids["key_id_aesgcm"] != ids["key_id_chacha_same_public_key"]
+
+    records.append({
+        "name": "key_id_unallocated_suite_rejected",
+        "op": "key_id_should_fail",
+        "suite": 0x03,
+        "public_key_hex": _hex(pub_aes.to_bytes()),
+        "error_kind": "UNKNOWN_SUITE",
+    })
+
+    # Routing recipe: AD = key_id[:8] || application AD.
+    kid = ids["key_id_aesgcm"]
+    hint = kid[:ostrakon_seal.KEY_ID_HINT_BYTES]
+    ad = hint + b"ostrakon-seal key_id routing"
+    pt = b"routed by the first 8 bytes of the key id"
+    env = ostrakon_seal.encrypt(pt, pub_aes, suite=aes, associated_data=ad, sender_counter=0)
+    assert ostrakon_seal.peek_ad(env)[:8] == hint
+    assert ostrakon_seal.decrypt(env, priv_aes, expected_ad=ad) == pt
+    records.append({
+        "name": "routing_hint_envelope_aesgcm",
+        "op": "key_id_route",
+        "suite": aes,
+        "private_key_seed_hex": _hex(s_aes),
+        "public_key_hex": _hex(pub_aes.to_bytes()),
+        "expected_key_id_hex": _hex(kid),
+        "key_id_hint_hex": _hex(hint),
+        "envelope_hex": _hex(env),
+        "expected_ad_hex": _hex(ad),
+        "expected_plaintext_hex": _hex(pt),
+    })
+    _write(VECTORS_DIR / "key_id.json", records)
+
+
 def main(argv=None):
     global _WRITE, _CHECK
     parser = argparse.ArgumentParser(
@@ -1169,6 +1247,8 @@ def main(argv=None):
         make_hybrid_peek_header_vectors()
         # Seed-only key interchange (TSEAL-00056)
         make_key_interchange_vectors()
+        # Key identifier + routing recipe (TSEAL-00058)
+        make_key_id_vectors()
     finally:
         ostrakon_seal.set_now_ms_for_testing(None)
     if _CHECK:

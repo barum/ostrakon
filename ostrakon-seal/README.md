@@ -86,6 +86,7 @@ Full normative spec: [latex/sec03_wire_format.tex](latex/sec03_wire_format.tex).
 - [docs/forward-secrecy.md](docs/forward-secrecy.md) — no forward secrecy, no sender authentication: consequences and mitigations (non-normative).
 - [docs/xwing-divergence.md](docs/xwing-divergence.md) — why suite `0x06` is not X-Wing (non-normative).
 - [docs/side-channel-disclaimer.md](docs/side-channel-disclaimer.md) — what v1 mitigates, what it does not.
+- [docs/key-id-routing.md](docs/key-id-routing.md) — key identifier (`key_id`, Python/Go/Rust) and routing by an 8-byte AD hint instead of trial decryption; the hint links envelopes to a recipient (TSEAL-00058).
 - [docs/chunking-recipe.md](docs/chunking-recipe.md) — safe envelope-per-chunk pattern for large files (v1 is single-shot; the CLI buffers whole files).
 - [docs/security-audit-v1.2.md](docs/security-audit-v1.2.md) — internal pre-external-audit threat-model walk-through.
 - [docs/release-notes/CHANGELOG.md](docs/release-notes/CHANGELOG.md) — reverse-chronological release index.

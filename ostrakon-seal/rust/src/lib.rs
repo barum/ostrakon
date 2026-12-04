@@ -29,6 +29,10 @@ type EncapsulationKey1024 = ml_kem::kem::EncapsulationKey<MlKem1024>;
 type DecapsulationKey1024 = ml_kem::kem::DecapsulationKey<MlKem1024>;
 type HmacSha3_256 = Hmac<Sha3_256>;
 
+// Key identifier helper (TSEAL-00058).
+mod key_id;
+pub use key_id::{KEY_ID_BYTES, KEY_ID_HINT_BYTES, key_id};
+
 // ---------------------------------------------------------------------------
 // Constants (must match python/ostrakon_seal.py and c/ostrakon_seal.h byte-for-byte).
 // ---------------------------------------------------------------------------

@@ -34,6 +34,10 @@ Go's `crypto/mlkem` exposes `DecapsulationKey1024.Bytes()` as the **64-byte FIPS
 
 Either form yields the same envelope decryptions; the seed form is the canonical FIPS 203 representation.
 
+## Key identifier (TSEAL-00058)
+
+`KeyID(pub)` returns the 48-byte key identifier `SHA-384("ostrakon key id v1" ‖ suite ‖ public key)` (stdlib `crypto/sha512`). Put `KeyID(pub)[:KeyIDHintBytes]` at the start of the AD and read it back with `PeekAD` to select the private key without trial decryption. The hint is unauthenticated until `Decrypt` succeeds and links every envelope to its recipient; see [../docs/key-id-routing.md](../docs/key-id-routing.md).
+
 ## API quirk: `tsMs == 0` is the wall-clock sentinel
 
 `Encrypt(pt, pub, suite, ad, tsMs, counter)` treats `tsMs == 0` as "use the

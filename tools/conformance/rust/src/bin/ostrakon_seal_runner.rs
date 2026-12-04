@@ -9,6 +9,7 @@ use ostrakon_seal::{
     decrypt, generate_keypair_from_seed, peek_header, validate_min_timestamp,
     Error, SUITE_MLKEM1024_AESGCM,
 };
+use ostrakon_seal::{key_id, peek_ad, PublicKey, KEY_ID_HINT_BYTES};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -63,6 +64,10 @@ struct Record {
     public_key_hex: Option<String>,
     #[serde(default)]
     expected_public_key_hex: Option<String>,
+    #[serde(default)]
+    expected_key_id_hex: Option<String>,
+    #[serde(default)]
+    key_id_hint_hex: Option<String>,
     #[serde(default)]
     pkcs8_prefix_hex: Option<String>,
     #[serde(default)]
@@ -260,6 +265,49 @@ fn run_pkcs8_seed_only(r: &Record) -> Outcome {
     }
 }
 
+// --- Key identifier ops (TSEAL-00058) ---------------------------------------
+
+fn key_id_of(r: &Record) -> Result<Vec<u8>, Error> {
+    let pk = PublicKey::from_bytes(&unhex(&r.public_key_hex), suite_of(r))?;
+    Ok(key_id(&pk)?.to_vec())
+}
+
+fn run_key_id(r: &Record) -> Outcome {
+    match key_id_of(r) {
+        Ok(kid) if kid == unhex(&r.expected_key_id_hex) => Outcome::Pass,
+        Ok(_) => Outcome::Fail("key id mismatch".to_string()),
+        Err(e) => Outcome::Fail(format!("key id: {}", e)),
+    }
+}
+
+fn run_key_id_should_fail(r: &Record) -> Outcome {
+    match key_id_of(r) {
+        Ok(_) => Outcome::Fail("expected failure, got a key id".to_string()),
+        Err(e) => check_error_kind(r, &e),
+    }
+}
+
+/// The routing recipe end to end: key id, hint = key id[..8], peek_ad starts
+/// with the hint, then decrypt with the seed.
+fn run_key_id_route(r: &Record) -> Outcome {
+    let kid = match key_id_of(r) {
+        Ok(k) => k,
+        Err(e) => return Outcome::Fail(format!("key id: {}", e)),
+    };
+    if kid != unhex(&r.expected_key_id_hex) {
+        return Outcome::Fail("key id mismatch".to_string());
+    }
+    let hint = unhex(&r.key_id_hint_hex);
+    if hint.len() != KEY_ID_HINT_BYTES || kid[..KEY_ID_HINT_BYTES] != hint[..] {
+        return Outcome::Fail("hint != key_id[..8]".to_string());
+    }
+    match peek_ad(&unhex(&r.envelope_hex)) {
+        Ok(ad) if ad == unhex(&r.expected_ad_hex) && ad.starts_with(&hint) => run_decrypt(r, false),
+        Ok(_) => Outcome::Fail("peek_ad does not start with the hint".to_string()),
+        Err(e) => Outcome::Fail(format!("peek ad: {}", e)),
+    }
+}
+
 fn dispatch(r: &Record) -> Outcome {
     match r.op.as_str() {
         "decrypt" => run_decrypt(r, false),
@@ -289,6 +337,9 @@ fn dispatch(r: &Record) -> Outcome {
         "private_key_import_should_fail" => run_private_key_import_should_fail(r),
         "keypair_import_should_fail" => run_keypair_import_should_fail(r),
         "pkcs8_seed_only" => run_pkcs8_seed_only(r),
+        "key_id" => run_key_id(r),
+        "key_id_should_fail" => run_key_id_should_fail(r),
+        "key_id_route" => run_key_id_route(r),
         _ => Outcome::Skip("unsupported op"),
     }
 }
