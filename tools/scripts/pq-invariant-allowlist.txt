@@ -42,6 +42,7 @@ pk  ostrakon-seal/python/test_properties.py             x25519\w*
 pk  ostrakon-seal/rust/benches/bench_bin.rs             x25519\w*
 pk  ostrakon-seal/rust/fuzz/src/lib.rs                  x25519\w*
 pk  ostrakon-seal/rust/tests/integration.rs             x25519\w*
+pk  ostrakon-seal/rust/tests/decapsulator.rs            x25519\w*   # TSEAL-00059: decapsulator custody test, hybrid 0x06 beside ML-KEM-1024
 pk  ostrakon-seal/typescript/test_ostrakon_seal.ts      x25519\w*
 pk  ostrakon-seal/conformance/scripts/generate.py       x25519\w*
 pk  tools/conformance/c/ostrakon_seal_runner.c          x25519\w*
