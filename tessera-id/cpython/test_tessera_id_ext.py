@@ -4,6 +4,7 @@ Mirrors the test suite of the pure-Python, Go, Rust, TypeScript, C, and C++
 reference implementations: size, variant, uniqueness, monotonic, encoding
 round-trips, HLC observation, HLC drift, unknown-variant rejection.
 """
+import hashlib
 import struct
 import time
 
@@ -165,6 +166,57 @@ def main():
     except tessera_id_ext.InvalidEncodingError:
         threw = True
     check(threw, "validate() rejects 40-byte input with InvalidEncodingError")
+
+    # tessera_hash_hash_at (TID-00023: seed_hash-0, c-family-id-hash-5)
+    def expected_hash_at(content, ts, ctr):
+        return (ts.to_bytes(6, "big") + b"\x03" + ctr.to_bytes(2, "big")
+                + hashlib.shake_256(content).digest(64))
+
+    max_ts = (1 << 48) - 1
+    for ts, ctr in [(0, 0), (1700000000000, 1), (max_ts, 0xFFFF)]:
+        got = tessera_id_ext.tessera_hash_hash_at(b"hello", ts, ctr)
+        check(got == expected_hash_at(b"hello", ts, ctr),
+              f"hash_at(ts={ts}, counter={ctr}) matches the reference layout")
+
+    def raises(exc, *args):
+        try:
+            tessera_id_ext.tessera_hash_hash_at(*args)
+        except exc:
+            return True
+        except Exception:
+            return False
+        return False
+
+    bad_ts = [1 << 48, -1, 1 << 64, (1 << 64) + 5, -(1 << 64)]
+    for ts in bad_ts:
+        check(raises(ValueError, b"hello", ts, 0),
+              f"hash_at rejects timestamp_ms={ts} with ValueError")
+    bad_ctr = [0x10000, -1, 1 << 32, (1 << 32) + 1, 1 << 64]
+    for ctr in bad_ctr:
+        check(raises(ValueError, b"hello", 1700000000000, ctr),
+              f"hash_at rejects counter={ctr} with ValueError")
+    check(raises(TypeError, b"hello", 1.5, 0), "hash_at rejects float timestamp with TypeError")
+    check(raises(TypeError, b"hello", 0, "1"), "hash_at rejects str counter with TypeError")
+
+    # A rejected call must never return bytes from a previous call
+    # (seed_hash-0: the unchecked status used to hand back stale stack memory).
+    prev = tessera_id_ext.tessera_hash_hash_at(b"previous", 1234, 7)
+    leaked = False
+    for _ in range(100):
+        for ts in bad_ts:
+            try:
+                r = tessera_id_ext.tessera_hash_hash_at(b"previous", ts, 7)
+            except (ValueError, TypeError):
+                continue
+            leaked = True
+            if r == prev:
+                break
+    check(not leaked, "rejected hash_at calls never return a result (no stale buffer)")
+    # Repeated valid calls are deterministic and reflect their own arguments.
+    a = tessera_id_ext.tessera_hash_hash_at(b"x", 5, 1)
+    b = tessera_id_ext.tessera_hash_hash_at(b"x", 6, 1)
+    check(a != b and a == expected_hash_at(b"x", 5, 1) and b == expected_hash_at(b"x", 6, 1),
+          "consecutive hash_at calls return their own results")
 
     print(f"\n{passes} passed, {failures} failed.")
     return 0 if failures == 0 else 1

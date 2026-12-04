@@ -253,22 +253,69 @@ static PyObject *py_tessera_hash_hash_only(PyObject *self, PyObject *arg) {
     return PyBytes_FromStringAndSize((const char *)tail, TESSERA_HASH_TAIL_BYTES);
 }
 
-/* tessera_hash_hash_at(content, timestamp_ms, counter) -> bytes (73 bytes) */
+/* Range-checked integer argument parsing (TID-00023).
+ *
+ * Parses `obj` as a Python int in [0, max] without any silent wrap. The
+ * previous "K"/"I" PyArg_ParseTuple formats reduce their argument modulo
+ * 2^64 / 2^32, so e.g. counter = 2^32 + 1 was accepted as 1 and a negative
+ * timestamp became a huge unsigned value. Mirrors the Python reference
+ * (tessera_hash.hash_at): non-int -> TypeError, out of range -> ValueError.
+ * Returns 0 on success, -1 with an exception set on failure. */
+static int parse_ranged_u64(PyObject *obj, unsigned long long max,
+                            const char *name, unsigned long long *out) {
+    if (!PyLong_Check(obj)) {
+        PyErr_Format(PyExc_TypeError, "%s must be an int", name);
+        return -1;
+    }
+    unsigned long long v = PyLong_AsUnsignedLongLong(obj);
+    if (v == (unsigned long long)-1 && PyErr_Occurred()) {
+        /* Negative or >= 2^64: report as a range error, not OverflowError,
+         * so callers see the same class as the Python reference. */
+        if (!PyErr_ExceptionMatches(PyExc_OverflowError)) return -1;
+        PyErr_Clear();
+        PyErr_Format(PyExc_ValueError, "%s out of range [0, %llu]", name, max);
+        return -1;
+    }
+    if (v > max) {
+        PyErr_Format(PyExc_ValueError, "%s out of range [0, %llu]", name, max);
+        return -1;
+    }
+    *out = v;
+    return 0;
+}
+
+/* tessera_hash_hash_at(content, timestamp_ms, counter) -> bytes (73 bytes)
+ *
+ * TID-00023: timestamp_ms and counter are range-checked before the call
+ * (no mod-2^64 / mod-2^32 wrap), and the C status is checked so an error
+ * can never return the uninitialised `out` buffer (seed_hash-0). */
 static PyObject *py_tessera_hash_hash_at(PyObject *self, PyObject *args) {
     (void)self;
     Py_buffer buf;
+    PyObject *ts_obj;
+    PyObject *counter_obj;
     unsigned long long ts;
-    unsigned int counter;
-    if (!PyArg_ParseTuple(args, "y*KI", &buf, &ts, &counter)) return NULL;
-    if (counter > 0xFFFF) {
+    unsigned long long counter;
+    if (!PyArg_ParseTuple(args, "y*OO", &buf, &ts_obj, &counter_obj)) return NULL;
+    if (parse_ranged_u64(ts_obj, TESSERA_HASH_MAX_TIMESTAMP_MS, "timestamp_ms", &ts) < 0 ||
+        parse_ranged_u64(counter_obj, 0xFFFFULL, "counter", &counter) < 0) {
         PyBuffer_Release(&buf);
-        PyErr_SetString(PyExc_ValueError, "counter out of range");
         return NULL;
     }
     uint8_t out[TESSERA_HASH_SIZE_BYTES];
-    tessera_hash_hash_at((const uint8_t *)buf.buf, (size_t)buf.len,
-                         (uint64_t)ts, (uint16_t)counter, out);
+    tessera_hash_status_t st = tessera_hash_hash_at((const uint8_t *)buf.buf, (size_t)buf.len,
+                                                    (uint64_t)ts, (uint16_t)counter, out);
     PyBuffer_Release(&buf);
+    if (st != TESSERA_HASH_OK) {
+        /* Unreachable after the range checks above; kept so a future status
+         * can never hand back uninitialised stack bytes. */
+        if (st == TESSERA_HASH_E_RANGE) {
+            PyErr_SetString(PyExc_ValueError, "timestamp_ms out of range");
+        } else {
+            PyErr_SetString(TesseraIdError, "tessera_hash_hash_at failed");
+        }
+        return NULL;
+    }
     return PyBytes_FromStringAndSize((const char *)out, TESSERA_HASH_SIZE_BYTES);
 }
 
