@@ -24,7 +24,7 @@ UUIDv4          & 122 & ${\sim}\,9\%$ \\
 
 \textbf{Data that outlives its cryptography.} Training corpora, checkpoints, ledgers, and provenance are retained for years --- across the expected arrival of cryptographically-relevant quantum computers. \tessera{} sizes every field for that horizon: \tesseraid{}'s 256-bit tail retains ${\sim}128$-bit second-preimage strength against Grover search (an attacker cannot feasibly target or forge a specific record's identifier); \tesserahash{} carries a 512-bit SHAKE-256 (FIPS 202) content tail for deduplication and integrity across exabyte datasets; and \tesseraseal{} encrypts artifacts under ML-KEM-1024 (FIPS 203) with a key-committing AEAD, so \emph{harvest-now, decrypt-later} fails against anything sealed today.
 
-The three formats share one variant-byte namespace and one wire discipline, so a single artifact can be \emph{identified} (\tesseraid{}), \emph{content-addressed} (\tesserahash{}), and \emph{sealed} (\tesseraseal{}) with primitives that interlock --- for example, binding a \tesseraid{} as the AEAD associated data pins an envelope to the record it belongs to.
+The three formats share one variant-byte namespace and one wire discipline, so a single artifact can be \emph{identified} (\tesseraid{}), \emph{content-addressed} (\tesserahash{}), and \emph{sealed} (\tesseraseal{}) with primitives that interlock --- for example, binding a \tesseraid{} as the AEAD associated data stops an envelope from being re-pointed at another record (it does not stop anyone holding the recipient's public key from minting a new envelope; \cref{sec:patterns}).
 
 \subsection{Why three formats, not one}
 

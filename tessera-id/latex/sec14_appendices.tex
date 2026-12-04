@@ -173,9 +173,9 @@ plaintext  = tessera_seal.decrypt(envelope, recipient_priv,
                              expected_ad=record_id)      # MUST match
 \end{lstlisting}
 
-Substituting the envelope under a different \tesseraid{} fails decryption (AEAD AD mismatch). This pattern costs zero additional cryptography --- the AEAD's AD path is free --- and binds the identifier and ciphertext into a single cryptographic guarantee. See the \tesseraseal{} whitepaper for the normative description.
+Presenting an existing envelope under a different \tesseraid{} fails decryption (AEAD AD mismatch), provided the receiver takes \code{expected\_ad} from its own record rather than from the envelope. The pattern stops \emph{re-pointing}, not \emph{minting}: \tesseraseal{} v1 has no sender authentication, so anyone who holds the recipient's public key can seal arbitrary content under any \tesseraid{}, including this one. The AD also travels in cleartext, so the \tesseraid{} and its timestamp are visible to every observer. See the \tesseraseal{} whitepaper for the normative description. This composition is prose only: no conformance vector composes a real \tesseraid{} with an envelope yet.
 
-When a TesseraID identifies a record whose \emph{content bytes} need an integrity check independent of any encryption, use \tesserahash{}: the \tesserahash{} of the plaintext can be carried alongside the TesseraID (or used as the AEAD AD in a \tesseraseal{} envelope) to bind the envelope to ``this specific content,'' not just ``some content this recipient can decrypt.''
+When a TesseraID identifies a record whose \emph{content bytes} need an integrity check, use \tesserahash{}: carry the 64-byte SHAKE-256 tail alongside the TesseraID in a signed statement (SSHSIG, CMS or OpenPGP) or over an authenticated channel, and compare it after decryption. Never use the hash of the plaintext as the AEAD AD: it would publish a fingerprint of the plaintext in cleartext and stops no substitution that the post-decryption comparison does not already stop.
 
 \subsection*{Shared discipline}
 

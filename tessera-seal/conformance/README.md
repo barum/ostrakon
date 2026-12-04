@@ -9,7 +9,7 @@ Cross-language Known-Answer-Test (KAT) vectors for TesseraSeal v1. Generated aga
 | `decrypt.json` | 9 | Known envelopes → known plaintexts (suites 0x01/0x02; incl. TESS-00009 boundary KATs: 64 KiB plaintext, `MAX_AD_LEN` = 65536 AD) |
 | `peek_header.json` | 5 | Header parsing without authentication (incl. `ctr=0xFFFF`) |
 | `invalid.json` | 32 | Bad variant bytes (0x00–0x03, 0x05, 0x10, 0x7F, 0xFE, 0xFF), bad suites, bit-flip auth failures, suite/key mismatch (`BAD_KEY`), TESS-00009 truncation classes (mid-KEM_CT, mid-AEAD_CT, one byte short of the commit tag) and wrong-`KEM_CT_LEN` records — all `INVALID_LEN` |
-| `ad_binding.json` | 6 | TesseraID-as-AD positive + negative cases |
+| `ad_binding.json` | 6 | Generic AD binding positive + negative cases, using 41-byte placeholder ADs (not valid TesseraIDs) |
 | `commitment.json` | 3 | UtC commit tag KATs independent of the AEAD path |
 | `min_timestamp.json` | 4 | `MIN_TIMESTAMP_MS` helper parity with TesseraID and TesseraHash |
 | `hybrid_decrypt.json` | 4 | Hybrid suite 0x06 KAT round-trips (hybrid-capable languages only) |

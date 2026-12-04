@@ -45,7 +45,7 @@ These apply to all three projects:
 \subsection{What \tessera{} as a whole does not provide}
 
 \begin{itemize}
-\item \textbf{No signature primitive.} Producer authentication is out of v1.x scope. Use ML-DSA \citep{fips204}, Ed25519 \citep{rfc8032}, or PASETO \citep{paseto-v4}. A future \texttt{pqsign}-style sibling project is outside v1.x scope.
+\item \textbf{No signature primitive.} Producer authentication is out of v1.x scope, and \tesseraseal{} v1 has no sender authentication: anyone with a recipient's public key can seal any plaintext under any AD. Sign with an established signer --- SSHSIG \citep{sshsig}, CMS \citep{rfc5652} or OpenPGP \citep{rfc9580} --- using ML-DSA \citep{fips204} where the signer supports it and a post-quantum signature is required, Ed25519 \citep{rfc8032} otherwise (\cref{sec:patterns}, Pattern~5). A future \texttt{pqsign}-style sibling project is outside v1.x scope.
 \item \textbf{No transport layer.} \tessera{} ships wire formats, not protocols. Use TLS 1.3, QUIC, or Noise underneath.
 \item \textbf{No FIPS 140-3 module validation.} The algorithms used in \tesseraseal{} are FIPS-approved (FIPS 203 ML-KEM, FIPS 197 AES, FIPS 202 SHA-3 family); the implementation is not a validated module. Callers who need module validation should source ML-KEM from a validated module (e.g., a future BoringCrypto release) and integrate at the API boundary.
 \item \textbf{No key rotation primitive.} Each \tesseraseal{} envelope is self-contained; rotation is a higher-level concern that the plugin protocol and the outer application own.

@@ -22,20 +22,26 @@ The first 9 bytes of every project's wire format are layout-compatible: \code{TS
 
 \subsection{Canonical patterns}
 
-\subsubsection{\tesserahash{}-as-AD: bind a \tesseraseal{} envelope to content}
+These patterns are prose only: no library in the monorepo composes the formats and no conformance vector exercises a composition until the composition vectors and the signer that covers the plaintext digest exist (remediation plan items V2.3 and V2.7). The umbrella whitepaper's canonical-patterns section is the single place they are described in full.
 
-When encrypting a payload, pass the \tesserahash{} of the cleartext as the AEAD AD. The \tesseraseal{} envelope is then cryptographically bound to ``this specific content,'' not just ``some content this recipient can decrypt.''
+\subsubsection{Binding a \tesseraseal{} envelope to content: compare after decryption}
+
+\textbf{Do not pass the \tesserahash{} of the plaintext as the AEAD AD.} Earlier versions of this section recommended it; the recommendation is withdrawn. A \tesseraseal{} envelope carries its AD in cleartext, so the envelope would publish an unkeyed fingerprint of its own plaintext (anyone can confirm a guess of low-entropy content, and envelopes carrying the same content become linkable). It also stops no substitution: \tesseraseal{} v1 has no sender authentication, so an attacker with the recipient's public key seals its own content with the hash of that content as AD, and a receiver that learns the expected AD from the envelope or its delivery channel accepts it.
+
+Instead, use one of two forms, both of which rely on an \emph{authenticated} pin --- a value the receiver obtained under a signature it trusts or over an authenticated channel, never from the object being checked:
 
 \begin{lstlisting}[language=Pseudocode]
-content_hash = tessera_hash.hash_only(plaintext)          # 64 bytes (or pass full 73B raw)
-envelope     = tessera_seal.encrypt(plaintext, recipient_pub,
-                               associated_data=content_hash)
-# ... after delivery ...
-plaintext    = tessera_seal.decrypt(envelope, recipient_priv,
-                               expected_ad=content_hash)
+# (a) Compare after decryption against an authenticated pin of the content.
+plaintext = tessera_seal.decrypt(envelope, recipient_priv, expected_ad=record_id)
+ok = constant_time_equal(tessera_hash.hash_only(plaintext), pinned_tail)   # 64 B
+
+# (b) Pin the envelope itself: pinned_env_digest = SHAKE-256(envelope, 64).
+ok = constant_time_equal(tessera_hash.hash_only(envelope), pinned_env_digest)
 \end{lstlisting}
 
-If an attacker substitutes the envelope with one carrying different content, the AEAD AD mismatch causes decryption to fail. The same pattern works with a \tesseraid{} as AD (the canonical pattern documented in the \tesseraseal{} whitepaper); the choice between \tesseraid{}-as-AD and \tesserahash{}-as-AD depends on whether the binding is to ``a specific record'' (\tesseraid{}) or ``specific content bytes'' (\tesserahash{}). Both choices cost zero additional cryptography.
+Pin the 64-byte SHAKE-256 tail, not the 73-byte \tesserahash{}: the 9-byte prefix (timestamp, variant, counter) is producer-local metadata that is neither derived from the content nor authenticated, so two honest hashes of the same content differ there. \code{verify()} already compares only the tail. Any binding stops substitution only when the receiver holds an authenticated pin.
+
+A \tesseraid{} as AD (the pattern documented in the \tesseraseal{} whitepaper) stops an existing envelope from being re-pointed at a different record; it does not stop anyone holding the recipient's public key from minting a fresh envelope under the same identifier.
 
 \subsubsection{\tesseraid{} + \tesserahash{} together: identifier-plus-content-commitment}
 
