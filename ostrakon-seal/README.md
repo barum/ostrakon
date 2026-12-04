@@ -15,8 +15,7 @@ Wraps a plaintext into an envelope that **only the intended recipient's ML-KEM-1
 - **Key-committing**: invisible-salamanders-style key-confusion attacks (one ciphertext, two keys, two plaintexts) are closed by the UtC tag.
 - **OstrakonID-as-AD pattern**: bind a 41-byte OstrakonID as the AEAD's associated data; envelopes fail closed if rebound to a different OstrakonID. This stops re-pointing an existing envelope, not minting: v1 has no sender authentication, so anyone with the recipient's public key can seal any content under any OstrakonID. The AD travels in cleartext — never use a hash of the plaintext as AD; to bind content, compare its SHAKE-256 tail after decryption against a pin obtained under a signature (SSHSIG, CMS, OpenPGP) or over an authenticated channel. These compositions are prose only; no conformance vector exercises them yet.
 - **Decapsulator interface** (TSEAL-00059, Python/Go/Rust, suites `0x01`/`0x02`): open an envelope with a KMS, HSM or other custodian that only decapsulates (KEM ciphertext in, 32-byte secret out), with a distinct custody-failure error. A remote custodian caps harvest resistance at its channel; see [docs/kms-decapsulator.md](docs/kms-decapsulator.md) for an example that fails closed without a post-quantum TLS group.
-- **Plugin protocol (non-normative, scheduled for removal)**: the reference plugin `ostrakon-seal-plugin-file` (Argon2id + AES-256-GCM key wrap, `.tseal-key-v1.1` format) still ships, but its frames were withdrawn from the specification by TSEAL-00059 in favour of the decapsulator contract.
-- **CLI**: `ostrakon-seal {keygen,pubkey,encrypt,decrypt,info}` (installed via `pip install -e ostrakon-seal/python`, or `python3 ostrakon-seal/python/cli.py` from a checkout) — uses the plugin protocol via subprocess for key custody (PQCK-00022, v1.2; packaging TSEAL-00046).
+- **Key storage**: keep the private seed in a KMS, an HSM or a secret manager and open envelopes through a decapsulator ([docs/kms-decapsulator.md](docs/kms-decapsulator.md)). OstrakonSeal defines no key-on-disk format and ships no CLI: the plugin protocol, the `.tseal-key-v1.1` keyfile and the `ostrakon-seal` CLI were deleted by TSEAL-00062 (owner decision D5).
 
 ## What it does not do
 
@@ -91,11 +90,10 @@ Full normative spec: [latex/sec03_wire_format.tex](latex/sec03_wire_format.tex).
 - [docs/xwing-divergence.md](docs/xwing-divergence.md) — why suite `0x06` is not X-Wing (non-normative).
 - [docs/side-channel-disclaimer.md](docs/side-channel-disclaimer.md) — what v1 mitigates, what it does not.
 - [docs/key-id-routing.md](docs/key-id-routing.md) — key identifier (`key_id`, Python/Go/Rust) and routing by an 8-byte AD hint instead of trial decryption; the hint links envelopes to a recipient (TSEAL-00058).
-- [docs/chunking-recipe.md](docs/chunking-recipe.md) — safe envelope-per-chunk pattern for large files (v1 is single-shot; the CLI buffers whole files).
+- [docs/chunking-recipe.md](docs/chunking-recipe.md) — safe envelope-per-chunk pattern for large files (v1 is single-shot).
 - [docs/security-audit-v1.2.md](docs/security-audit-v1.2.md) — internal pre-external-audit threat-model walk-through.
 - [docs/release-notes/CHANGELOG.md](docs/release-notes/CHANGELOG.md) — reverse-chronological release index.
 - [docs/kms-decapsulator.md](docs/kms-decapsulator.md) — the decapsulator custody contract and a KMS example.
-- [plugin/ostrakon-seal-plugin-protocol.md](plugin/ostrakon-seal-plugin-protocol.md) — plugin wire protocol (non-normative since TSEAL-00059).
 
 ## Quick start
 
@@ -119,27 +117,8 @@ Runnable library examples live under [examples/](examples/) (Python + Go, plus a
 "seal in Python, open in Go" interop pipe) and are executed by
 `bash tools/scripts/run-examples.sh` from the repo root.
 
-CLI (every command below verified against a fresh
-`pip install -e ostrakon-seal/python`; from a checkout, substitute
-`python3 ostrakon-seal/python/cli.py` for `ostrakon-seal`):
-
-```bash
-pip install -e ostrakon-seal/python
-
-ostrakon-seal keygen  --out alice.tseal-key-v1.1            # prompts for a passphrase;
-                                                           # set OSTRAKON_SEAL_PASSPHRASE for non-interactive use
-ostrakon-seal pubkey  --in alice.tseal-key-v1.1 > alice.uri # prints the tseal1file1... recipient URI
-ostrakon-seal encrypt --recipient "$(cat alice.uri)" --in secret.bin --out secret.tseal
-ostrakon-seal decrypt --keyfile alice.tseal-key-v1.1 --in secret.tseal --out secret.out
-ostrakon-seal info    --in secret.tseal                     # header fields, no key needed
-```
-
-`encrypt`/`decrypt` also stream stdin→stdout when `--in`/`--out` are omitted, and
-take `--ad` to bind associated data (the canonical pattern is an OstrakonID).
-**Note**: the CLI buffers whole files in memory — for large files use the
-envelope-per-chunk pattern in [docs/chunking-recipe.md](docs/chunking-recipe.md).
-`keygen --suite` accepts only `0x01` today; unsupported suites exit nonzero
-(TSEAL-00039 — no silently-ignored security flags).
+There is no command-line tool (deleted by TSEAL-00062). Store the seed in a KMS,
+an HSM or a secret manager; see [docs/kms-decapsulator.md](docs/kms-decapsulator.md).
 
 ## License
 

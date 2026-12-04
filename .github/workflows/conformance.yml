@@ -98,7 +98,7 @@ jobs:
           cache: pip
           cache-dependency-path: ostrakon-seal/python/requirements-lock.txt
       - if: matrix.lang == 'python'
-        name: Install Python deps (runtime + test-only; argon2-cffi for the seal plugin)
+        name: Install Python deps (runtime + test-only)
         run: |
           python3 -m pip install --upgrade pip setuptools
           # TSEAL-00055: hash-pinned lock first (a --require-hashes install cannot
@@ -106,8 +106,7 @@ jobs:
           pip install --require-hashes -r ostrakon-seal/python/requirements-lock.txt
           pip install -r ostrakon-id/python/requirements-dev.txt \
                       -r ostrakon-hash/python/requirements-dev.txt \
-                      -r ostrakon-seal/python/requirements-dev.txt \
-                      "argon2-cffi>=25.1.0"
+                      -r ostrakon-seal/python/requirements-dev.txt
       - if: matrix.lang == 'cpython'
         run: python3 -m pip install --upgrade pip setuptools
       - if: matrix.lang == 'c' || matrix.lang == 'cpp' || matrix.lang == 'cpython'

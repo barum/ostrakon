@@ -109,13 +109,13 @@ outside CI with the leak surface documented.
 
 ### Plugin env-passphrase hardening (TP-106, `sec`)
 
-- [tessera-seal/plugin/tessera_seal_plugin_file.py](../../ostrakon-seal/plugin/ostrakon_seal_plugin_file.py):
+- `tessera-seal/plugin/tessera_seal_plugin_file.py` (deleted by TSEAL-00062):
   `TESSERA_SEAL_PASSPHRASE` keeps working, but outside CI a one-line stderr warning names the leak
   surface; suppress with `TESSERA_SEAL_ALLOW_ENV_PASSPHRASE=1` (exactly `"1"`) or any truthy `CI`
   env (GitHub Actions sets it). The module docstring now documents the env-var leak surface:
   `/proc/<pid>/environ`, inherited child environments, crash dumps/core files, shell history and
   CI logs — and recommends the interactive prompt or a future fd/agent channel for production.
-- [tessera-seal/plugin/test_plugin_keyfile.py](../../ostrakon-seal/plugin/test_plugin_keyfile.py):
+- `tessera-seal/plugin/test_plugin_keyfile.py` (deleted by TSEAL-00062):
   5 new tests (warning emitted, ack suppression, CI suppression, non-`"1"` ack still warns,
   prompt fallback).
 
