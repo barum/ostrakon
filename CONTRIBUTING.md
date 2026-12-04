@@ -54,17 +54,23 @@ Any change to **observable behavior** must ripple through the whole stack, in th
 Single-language optimization PRs are welcome and don't require porting, **as long as observable
 behavior is identical and the KAT vectors still pass**.
 
-## The conformance gate must be green
+## The verdict must be green
 
 ```bash
-bash tools/conformance/run.sh                                # all languages x all projects
-OSTRAKON_CONFORMANCE_SKIP="cpython java cpp typescript" \
-  bash tools/conformance/run.sh                              # OstrakonSeal alpha quick loop
+bash tools/check/all.sh                                      # the full verdict: lint, validators,
+                                                             # every port's unit suite, 8-language harness
+bash tools/check/all.sh --list                               # list the checks
+bash tools/check/all.sh --langs "python go" unit harness     # a narrower local loop
 ```
 
-Run this locally before pushing any wire/encoding/generator change. CI runs the same harness;
-the branch-protection gate for OstrakonSeal is the four-language alpha run (Python + C + Go +
-Rust). A red harness blocks merge — no exceptions.
+Run the full verdict locally before pushing any wire/encoding/generator change (the `lint` stage
+needs actionlint and shellcheck). CI runs the same script in `.github/workflows/conformance.yml`,
+and its `verdict` job is the one required check: it is red unless lint and validators (including
+the vector-freeze check against the merge base), every port's unit suite, the full eight-language
+conformance harness (no skips, no `continue-on-error`) and, on PRs touching `tools/**` or
+`.github/**`, the seeded-fault self-test (`tools/check/selftest.sh`) all pass. A check that cannot be
+green yet is listed in `tools/check/known_red.txt` with a ticket and an expiry; nothing else is
+excused. A red verdict blocks merge — no exceptions.
 
 ## Documentation moves with the code
 

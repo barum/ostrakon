@@ -27,8 +27,11 @@ public keys of the 8 hybrid envelope records are pinned inputs (`_PINNED_HYBRID_
 the reference draws that ephemeral from the OS CSPRNG; every other byte is re-derived.
 
 KyberSlash-class functional rejection is pinned by `kyberslash_regression.json` (append-only).
-Decrypt-path timing flatness is enforced by `tools/scripts/timing-histogram.py` (CI gate in
-`.github/workflows/conformance.yml`, `--profile ci`).
+Decrypt-path timing flatness is measured by `tools/scripts/timing-histogram.py`. CI runs it in the
+`timing-histogram` job of `.github/workflows/conformance.yml` (`--profile ci`) as an
+**informational** job: its report is uploaded, but it does not block merges and `verdict` does not
+count it (TESS-00040 — shared runners are too noisy for a blocking timing gate; T7.8 owns a real
+one).
 
 Record schema: each file is a JSON array of records with `name`, `op`
 (`decrypt`, `decrypt_should_fail`, `peek_header`, `peek_header_should_fail`,
@@ -40,9 +43,9 @@ that every runner asserts.
 ## Running
 
 ```bash
-# All projects (ostrakon-id, ostrakon-hash, ostrakon-seal) × all v1 alpha languages
+# All projects (ostrakon-id, ostrakon-hash, ostrakon-seal) × all eight languages
 bash tools/conformance/run.sh
 
-# v1 alpha quick loop
+# Local quick loop: the four languages with an ostrakon-seal runner
 OSTRAKON_CONFORMANCE_SKIP="cpython java cpp typescript" bash tools/conformance/run.sh
 ```

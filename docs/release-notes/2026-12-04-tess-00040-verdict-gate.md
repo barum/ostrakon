@@ -3,7 +3,10 @@
 Remediation tasks T1.3, T1.5 and T1.8 from `docs/remediation-plan-2026-12-04.md`. Closes audit findings
 `ci-release-supply-2` (CI half), `harness-core-1`, `ci-release-supply-3` (CI half) and
 `ci-release-supply-13`, and design proposal P01 (gate self-test half). Scope: `.github/workflows/`,
-`tools/check/`, `CLAUDE.md`, two skills. No library, vector or wire change.
+`tools/check/`, `CLAUDE.md`, two skills, and the contributor/security docs that described the old gate
+(`CONTRIBUTING.md`, `SECURITY.md`, `ostrakon-seal/conformance/README.md`,
+`ostrakon-seal/docs/side-channel-disclaimer.md`, `ostrakon-seal/docs/security-audit-v1.2.md`). No library,
+vector or wire change.
 
 ## Summary
 
@@ -57,6 +60,14 @@ What changed:
   `known_red`, every non-gating workflow including `release.yml` and `mirror.yml`, no totals in prose. The
   `ostrakon-conformance` and `ostrakon-security` skills and `ostrakon-seal/CLAUDE.md` no longer describe an
   alpha step or a blocking timing gate.
+- **Contributor and security docs** updated to the same facts: `CONTRIBUTING.md` now names
+  `bash tools/check/all.sh` as the pre-push command and `verdict` as the merge gate (it described the
+  four-language alpha run); `SECURITY.md` no longer says the branch-protection gate runs four ports only (it
+  runs the harness for all eight; the four with an OstrakonSeal runner remain the full seal KAT surface);
+  `ostrakon-seal/conformance/README.md`, `ostrakon-seal/docs/side-channel-disclaimer.md` and
+  `ostrakon-seal/docs/security-audit-v1.2.md` describe the timing histogram as an informational,
+  non-blocking CI job instead of a merge gate. The disclaimer's threat-model statements are unchanged; only
+  the description of how CI runs the measurement moved.
 
 ## Wire/API changes
 
