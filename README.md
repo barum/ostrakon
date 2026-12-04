@@ -188,19 +188,14 @@ TESSERA_CONFORMANCE_SKIP="cpython java" bash tools/conformance/run.sh
 TESSERA_CONFORMANCE_SKIP="cpp typescript java cpython" bash tools/conformance/run.sh
 ```
 
-Latest local run (2026-06-15, alpha quick loop):
-**Python 297 / C 297 / Go 297 / Rust 297 PASS, 0 FAIL** (each with 6 explicit SKIPs for
-doc pseudo-records; 288 standard + 9 hybrid records). The full 8-language run is also green
-locally: C++ / TypeScript / Java each report **229 PASS, 0 FAIL, 6 SKIP** (tessera-id +
-tessera-hash; they have no tessera-seal conformance runner and skip the TesseraSeal vector
-directory) and the CPython extension reports **224 PASS, 0 FAIL, 11 SKIP** (its 3 hlc_overflow
-records are SKIPped explicitly rather than fake-passed). Hybrid suite `0x06` vectors (9 records)
-are consumed by the four languages with a tessera-seal runner — Python, C (TSEAL-00030), Go, and
-Rust; C++, TypeScript, Java, and the CPython extension have no tessera-seal runner, so the harness
-skips them (wired in `tools/conformance/run.sh:hybrid_supported()`) — though C++, TypeScript, and
-the CPython ext now implement suite `0x06` at the library level (Java alone still rejects it).
-CI numbers come from `conformance.yml` runs; treat local numbers as local until CI
-confirms them.
+The harness pins its own totals: [tools/conformance/expected.json](tools/conformance/expected.json)
+holds the exact PASS and SKIP counts per language and vector file plus the allow-list of records that
+may SKIP, and a run that deviates from it fails (TESS-00035). Read current totals from the harness
+summary or that file; this README does not restate them. Hybrid suite `0x06` vectors are consumed by
+the four languages with a tessera-seal runner — Python, C (TSEAL-00030), Go, and Rust; C++,
+TypeScript, Java, and the CPython extension have no tessera-seal runner, so the harness skips them
+(wired in `tools/conformance/run.sh:hybrid_supported()`) — though C++, TypeScript, and the CPython ext
+now implement suite `0x06` at the library level (Java alone still rejects it).
 
 ## Library usage examples
 

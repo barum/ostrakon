@@ -19,6 +19,17 @@
 # file's record count, so a crashed, missing, or silently-undercounting
 # runner turns the run red instead of contributing 0/0 (TESS-00007 / TP-020).
 #
+# On top of that, tools/conformance/expected.json pins the exact PASS and SKIP
+# count per language and vector file plus the allow-list of record names that
+# may SKIP, and a runner that SKIPs a record because it does not know its op
+# fails the run (TESS-00035). The harness output is the source of truth for
+# totals; documentation does not restate them.
+#
+#   TESSERA_CONFORMANCE_UPDATE_EXPECTED=1 run.sh   # re-pin after adding vectors
+#
+# All scratch state (build logs, results, Go/C/C++/Rust runner binaries) lives
+# in a private mktemp -d directory per run, so concurrent runs do not collide.
+#
 # set -u: undefined variables are bugs. `set -e` is DELIBERATELY omitted
 # (TP-024): runners exit nonzero whenever a vector record fails, and the
 # harness must keep aggregating per-language results rather than abort at the
@@ -32,13 +43,29 @@ VECTOR_DIRS="$ROOT/tessera-id/conformance/vectors $ROOT/tessera-hash/conformance
 
 ALL_LANGS="python c cpp go rust typescript java cpython"
 
+# Every run works in its own private scratch directory (TESS-00035 / T1.1):
+# build logs, per-language results, the record-count table and the Go/C/C++/
+# Rust runner binaries all live under $WORK, so two concurrent runs (or another
+# user's run) cannot overwrite each other's summary or block each other's build
+# on a fixed /tmp path. Removed on exit.
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/tessera_conformance.XXXXXX")" || {
+    echo "FATAL: cannot create a private work directory" >&2
+    exit 2
+}
+trap 'rm -rf "$WORK"' EXIT
+BIN="$WORK/bin"
+mkdir -p "$BIN"
+RESULTS="$WORK/results.tsv"
+: >"$RESULTS"
+EXPECTED_JSON="$HERE/expected.json"
+
 runner_cmd() {
     case "$1" in
         python)     echo "python3 $HERE/python/python_runner.py" ;;
-        c)          echo "$HERE/c/conformance_runner" ;;
-        cpp)        echo "$HERE/cpp/conformance_runner" ;;
-        go)         echo "$HERE/go/conformance_runner" ;;
-        rust)       echo "$ROOT/target/release/conformance_runner" ;;
+        c)          echo "$BIN/c_conformance_runner" ;;
+        cpp)        echo "$BIN/cpp_conformance_runner" ;;
+        go)         echo "$BIN/go_conformance_runner" ;;
+        rust)       echo "$BIN/rust_conformance_runner" ;;
         typescript) echo "node $HERE/typescript/dist/conformance_runner.js" ;;
         java)       echo "java -cp $HERE/java/build com.tessera.conformance.ConformanceRunner" ;;
         cpython)    echo "python3 $HERE/cpython/conformance_runner.py" ;;
@@ -54,35 +81,56 @@ runner_cmd() {
 tessera_seal_runner_cmd() {
     case "$1" in
         python)     echo "python3 $HERE/python/python_runner.py" ;;
-        c)          echo "$HERE/c/tessera_seal_runner" ;;
-        go)         echo "$ROOT/target-go/tessera_seal_runner" ;;
-        rust)       echo "$ROOT/target/release/tessera_seal_runner" ;;
+        c)          echo "$BIN/c_tessera_seal_runner" ;;
+        go)         echo "$BIN/go_tessera_seal_runner" ;;
+        rust)       echo "$BIN/rust_tessera_seal_runner" ;;
         *)          return 1 ;;  # cpp/typescript/java/cpython: skip seal vectors for now
     esac
 }
 
+# Cargo's target directory honours CARGO_TARGET_DIR, CARGO_BUILD_TARGET_DIR and
+# .cargo/config; ask cargo rather than assume $ROOT/target, so the harness never
+# runs a stale binary from a directory this build did not write.
+cargo_target_dir() {
+    ( cd "$ROOT" && cargo metadata --format-version 1 --no-deps ) |
+        python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])'
+}
+
+# Every step is chained with && inside one subshell, so the first failing step
+# fails the language (TESS-00035: a failed first `go build` used to be masked by
+# the second one succeeding). Artefacts a failed build could leave behind (Rust
+# release binaries, the CPython extension .so) are deleted before building, and
+# freshly built native runners are copied into this run's private $BIN.
 build_lang() {
     case "$1" in
         python)     return 0 ;;
-        c)          ( cd "$HERE/c"   && make -s ) ;;
-        cpp)        ( cd "$HERE/cpp" && make -s ) ;;
-        go)         ( cd "$HERE/go"  && go build -o conformance_runner .
-                      cd "$HERE/go/tessera_seal_runner" && go build -o "$ROOT/target-go/tessera_seal_runner" .
-                    ) ;;
-        rust)       ( cd "$HERE/rust" && cargo build --release --bin conformance_runner --bin tessera_seal_runner --quiet ) ;;
+        c)          ( cd "$HERE/c" && make -s &&
+                      cp conformance_runner "$BIN/c_conformance_runner" &&
+                      cp tessera_seal_runner "$BIN/c_tessera_seal_runner" ) ;;
+        cpp)        ( cd "$HERE/cpp" && make -s &&
+                      cp conformance_runner "$BIN/cpp_conformance_runner" ) ;;
+        go)         ( cd "$HERE/go" && go build -o "$BIN/go_conformance_runner" . &&
+                      cd "$HERE/go/tessera_seal_runner" &&
+                      go build -o "$BIN/go_tessera_seal_runner" . ) ;;
+        rust)       ( tdir="$(cargo_target_dir)" && [ -n "$tdir" ] &&
+                      rm -f "$tdir/release/conformance_runner" "$tdir/release/tessera_seal_runner" &&
+                      cd "$HERE/rust" &&
+                      cargo build --release --bin conformance_runner --bin tessera_seal_runner --quiet &&
+                      cp "$tdir/release/conformance_runner" "$BIN/rust_conformance_runner" &&
+                      cp "$tdir/release/tessera_seal_runner" "$BIN/rust_tessera_seal_runner" ) ;;
         typescript) (
                         cd "$ROOT/tessera-id/typescript" && { [ -d node_modules ] || npm install --silent; } && npx tsc &&
                         cd "$ROOT/tessera-hash/typescript" && { [ -d node_modules ] || npm install --silent; } && npx tsc &&
                         cd "$HERE/typescript" && { [ -d node_modules ] || npm install --silent; } && npx tsc
                     ) ;;
         java)       ( cd "$HERE/java" && make -s build ) ;;
-        cpython)    ( cd "$ROOT/tessera-id/cpython" && python3 setup.py build_ext --inplace >/dev/null 2>&1 ) ;;
+        cpython)    ( cd "$ROOT/tessera-id/cpython" &&
+                      rm -f tessera_id_ext*.so tessera_id_ext*.pyd &&
+                      python3 setup.py build_ext --inplace &&
+                      ls tessera_id_ext*.so >/dev/null 2>&1 ) ;;
         *)          return 1 ;;
     esac
 }
-
-# Ensure target-go/ exists for the Go tessera_seal_runner output.
-mkdir -p "$ROOT/target-go"
 
 if [ $# -gt 0 ]; then
     LANGS="$*"
@@ -126,11 +174,11 @@ echo
 
 for lang in $LANGS; do
     printf "build %s ... " "$lang"
-    if build_lang "$lang" >"/tmp/tessera_build_${lang}.log" 2>&1; then
+    if build_lang "$lang" >"$WORK/build_${lang}.log" 2>&1; then
         echo "ok"
     else
-        echo "FAILED (see /tmp/tessera_build_${lang}.log)"
-        cat "/tmp/tessera_build_${lang}.log" >&2
+        echo "FAILED (build log follows on stderr)"
+        cat "$WORK/build_${lang}.log" >&2
         exit 2
     fi
 done
@@ -145,8 +193,7 @@ TESSERA_SEAL_VEC_DIR="$ROOT/tessera-seal/conformance/vectors"
 # crash mid-file, a silently-dropped record, or double counting — all hard
 # failures. python3 is a hard prerequisite of the harness (the python runner
 # needs it anyway).
-COUNTS_FILE="$(mktemp /tmp/tessera_vector_counts.XXXXXX)"
-trap 'rm -f "$COUNTS_FILE"' EXIT
+COUNTS_FILE="$WORK/vector_counts"
 if ! python3 - $VECTOR_DIRS >"$COUNTS_FILE" <<'PYEOF'
 import glob
 import json
@@ -247,17 +294,54 @@ for lang in $LANGS; do
                     fail=$((fail + 1))
                 fi
             fi
+            # TESS-00035: a record whose op the runner does not understand is a
+            # harness failure, never a SKIP — otherwise a new op (or a typo'd
+            # op) silently drops out of the cross-language contract.
+            unknown=$(echo "$out" | grep -E '^SKIP [^ ]+ \((unsupported op|unknown op|no op field)' || true)
+            if [ -n "$unknown" ]; then
+                echo "[$lang] $base: UNKNOWN OP — runner skipped records it cannot execute:"
+                echo "$unknown" | sed 's/^/  /'
+                fail=$((fail + 1))
+                f=$((f + 1))
+            fi
+            # Per-file line for the pinned-totals check (expected.py).
+            skip_ids=$(echo "$out" | awk '/^SKIP /{ printf "%s ", $2 }')
+            printf "%s\t%s\t%d\t%d\t%d\t%s\n" "$lang" "${v#"$ROOT"/}" "$p" "$f" "$s" "$skip_ids" >>"$RESULTS"
         done
     done
-    printf "%s %d %d %d\n" "$lang" "$pass" "$fail" "$skip" > "/tmp/tessera_result_${lang}"
+    printf "%s %d %d %d\n" "$lang" "$pass" "$fail" "$skip" > "$WORK/result_${lang}"
     [ "$fail" -gt 0 ] && overall_fail=1
 done
+
+# --- Pinned totals and SKIP allow-list (TESS-00035 / T1.2) -----------------
+# Reconciling against the record count proves every record produced a line;
+# it does not prove the records were executed. expected.json pins, per
+# language and vector file, the PASS count, the SKIP count and the names that
+# may SKIP. An emptied vector file, records renamed to `doc`, a new SKIP, or a
+# vector file nobody pinned all turn the run red here.
+# TESSERA_CONFORMANCE_UPDATE_EXPECTED=1 rewrites the pins for the languages of
+# this run instead (only when nothing FAILed); review the diff before committing.
+echo
+# $LANGS is a deliberately word-split list of language ids.
+# shellcheck disable=SC2086
+if [ "${TESSERA_CONFORMANCE_UPDATE_EXPECTED:-0}" = "1" ]; then
+    if [ "$overall_fail" = "0" ]; then
+        python3 "$HERE/expected.py" update "$EXPECTED_JSON" "$RESULTS" $LANGS || overall_fail=1
+    else
+        echo "not updating expected.json: the run has failures"
+    fi
+elif python3 "$HERE/expected.py" verify "$EXPECTED_JSON" "$RESULTS" $LANGS; then
+    echo "pinned totals: match tools/conformance/expected.json"
+else
+    echo "pinned totals: MISMATCH against tools/conformance/expected.json (see above)"
+    overall_fail=1
+fi
 
 echo
 echo "=== Summary ==="
 printf "%-12s %8s %8s %8s\n" "language" "PASS" "FAIL" "SKIP"
 for lang in $LANGS; do
-    line=$(cat "/tmp/tessera_result_${lang}")
+    line=$(cat "$WORK/result_${lang}")
     printf "%-12s %8s %8s %8s\n" "$(echo "$line" | awk '{print $1}')" \
         "$(echo "$line" | awk '{print $2}')" \
         "$(echo "$line" | awk '{print $3}')" \

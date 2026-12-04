@@ -64,7 +64,7 @@ When changing wire format / encoding / generator semantics:
 
 **Cross-language byte-identity** confirmed for suites `0x01`/`0x02` across all 8 implementations. Hybrid `0x06` is a **4-way harness-enforced KAT contract** (Python ↔ Rust ↔ Go ↔ C, TSEAL-00030 — the four languages with tessera-seal conformance runners) **plus library-level hybrid in C++ (TSEAL-00031), TypeScript (TSEAL-00032), and the CPython ext (TSEAL-00034)**, each verified by an in-suite test that decodes the frozen `hybrid_*.json` vectors byte-identically (those three have no tessera-seal conformance runner yet, so `hybrid_supported()` does not list them — the in-suite KAT is the byte-identity proof). **Java is the lone remaining hybrid gap** (TSEAL-00033), pending a JDK environment.
 
-Latest conformance (alpha quick loop, 2026-06-13, post TSEAL-00049 KEM_CT_LEN pin + TSEAL-00030 C hybrid): **Python 297 / Rust 297 / Go 297 / C 297 PASS, 0 FAIL** across tessera-id + tessera-hash + tessera-seal. The full 8-language run is green (cpp/ts/java report 229 each, cpython 224 + 11 SKIP — tessera-id + tessera-hash only).
+Conformance totals are pinned per language and vector file in [tools/conformance/expected.json](../tools/conformance/expected.json) and enforced by `tools/conformance/run.sh` (TESS-00035); read them from the harness summary, not from prose.
 
 ## Plugin protocol (PQCK-00008, keyfile v1.1)
 
@@ -82,7 +82,7 @@ Keyfile format **`.tseal-key-v1.1`** (v1.1 of PQCK-00018; the v1.0 `.tseal-key-v
 
 Hybrid suite `0x06` vectors (`hybrid_*.json`) are filtered by language via `hybrid_supported()` in `run.sh`. Hybrid-capable languages are: Python (PQCK-00021), Rust (PQCK-00028), Go (PQCK-00029), C (TSEAL-00030, 2026-06-13). C++/TS/Java/CPython ext skip hybrid (and all seal vectors) until they gain tessera-seal runners.
 
-Latest pass: **Python 297 / Rust 297 / Go 297 / C 297 PASS, 0 FAIL** across all 3 projects (288 standard + 9 hybrid for the four hybrid-capable languages).
+Totals: pinned in [tools/conformance/expected.json](../tools/conformance/expected.json); a SKIP that is not allow-listed there, or a runner SKIP for an unknown op, fails the harness (TESS-00035).
 
 > Note: the wire-tag literals `"pqcrypt v1 header"`, `"pqcrypt v1 aead k"`, `"pqcrypt v1 aead n"`, `"pqcrypt v1 commit"`, `"pqcrypt v1 timing pad"`, and `"pqcrypt v1 hybrid combiner"` are **frozen v1 wire tags — not rebrandable names**. They are byte strings hashed into every envelope and into every conformance vector; they remain verbatim across the rename and are the only legitimate place the token `pqcrypt` survives in code.
 

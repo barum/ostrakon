@@ -142,27 +142,15 @@ bash tools/conformance/run.sh                           # all languages × all p
 TESSERA_CONFORMANCE_SKIP="cpython java cpp typescript" bash tools/conformance/run.sh   # TesseraSeal v1.x alpha quick loop
 ```
 
-As of 2026-06-13 (TESS-00007 harness enforcement — per-runner exit-code checks, PASS+FAIL+SKIP record-count
-reconciliation, explicit SKIP column — plus TESS-00009 KAT expansion, the TSEAL-00049 `KEM_CT_LEN` pin
-adding one invalid record per seal language, and the TSEAL-00030 C hybrid port bringing C up to the same
-288 standard + 9 hybrid = 297 as the other three seal languages) the alpha quick loop reports,
-**verified by local run**:
-
-```
-language         PASS     FAIL     SKIP
-python            297        0        6
-c                 297        0        6       (hybrid 0x06 landed — TSEAL-00030)
-go                297        0        6
-rust              297        0        6
-```
-
-The full 8-language run is also green locally: `cpp / typescript / java` each report `229 0 6`
-(tessera-id + tessera-hash; they skip the TesseraSeal vector directory until their v1.4 tessera-seal ports
-land) and `cpython` reports `224 0 11` (its 3 hlc_overflow records are SKIPped explicitly instead of
-fake-passed, plus the doc pseudo-records every language skips). TID-00024 (2026-12-04) appended 7 non-ASCII Crockford records to
-`tessera-id/conformance/vectors/invalid.json`, so each figure above rises by +7 PASS (python/c/go/rust 304,
-cpp/typescript/java 236, cpython 231) — arithmetic from per-runner checks, not yet a full `run.sh` run. CI numbers come from `conformance.yml`
-runs; treat local numbers as local until CI confirms them.
+The harness pins its own totals (TESS-00035): [tools/conformance/expected.json](tools/conformance/expected.json)
+holds, per language and vector file, the exact PASS and SKIP counts and the allow-list of record names that
+may SKIP. A run fails when any count differs, when a SKIP is not allow-listed, when a runner SKIPs a record
+because it does not know its op, or when a vector file is unpinned or missing. FAIL is pinned at zero. On a
+PR, `tools/scripts/check-expected-growth.sh <base>` (wired into `conformance.yml`) additionally rejects any
+pin that shrinks. After appending vectors, re-pin with `TESSERA_CONFORMANCE_UPDATE_EXPECTED=1 bash
+tools/conformance/run.sh` and review the diff. **Do not restate totals in prose** — the harness summary and
+`expected.json` are the only source of truth. Each run uses a private `mktemp -d` work directory (logs,
+results, native runner binaries), so concurrent runs do not collide.
 
 ## Per-project quick reference
 

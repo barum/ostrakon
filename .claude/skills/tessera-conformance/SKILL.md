@@ -1,7 +1,7 @@
 ---
 name: tessera-conformance
 description: This skill should be used when the user wants to "run the conformance harness", "regenerate KAT vectors", "add a new conformance test", "debug a cross-language mismatch", "fix a failing conformance runner", "skip a language in conformance", "update conformance for a new variant", "add a hybrid_*.json vector", "flip a language to hybrid-supported", or any task that touches tools/conformance/, the per-language runners, or the JSON KAT vectors under tessera-id/conformance/vectors/, tessera-hash/conformance/vectors/, and tessera-seal/conformance/vectors/.
-version: 1.3.0
+version: 1.4.0
 created: 2026-05-20T00:00:00Z
 updated: 2026-12-04T00:00:00Z
 ---
@@ -52,19 +52,15 @@ hybrid_supported() {
 }
 ```
 
-Languages without hybrid skip the `hybrid_*.json` files entirely and must reject suite `0x06` as `UNKNOWN_SUITE` for non-hybrid envelopes. When porting hybrid to a new language: (1) implement hybrid in the language, (2) update the language's conformance runner to accept 96-byte seeds (the standard runners hard-coded `len(seed) != 64`), (3) flip the language's `hybrid_supported()` entry, (4) verify the language's PASS count rises by 9 (the three hybrid_*.json files).
+Languages without hybrid skip the `hybrid_*.json` files entirely and must reject suite `0x06` as `UNKNOWN_SUITE` for non-hybrid envelopes. When porting hybrid to a new language: (1) implement hybrid in the language, (2) update the language's conformance runner to accept 96-byte seeds (the standard runners hard-coded `len(seed) != 64`), (3) flip the language's `hybrid_supported()` entry, (4) re-pin with `TESSERA_CONFORMANCE_UPDATE_EXPECTED=1` and check that the only `expected.json` change is the three new `hybrid_*.json` entries for that language.
 
-## Latest state (2026-06-13, post TSEAL-00030/00049 + kyberslash record)
+## Expected totals (pinned, not prose)
 
-```
-language         PASS     FAIL
-python            298        0       (288 standard + 9 hybrid + 1 kyberslash)
-c                 298        0       (288 + 9 hybrid + 1 kyberslash; TSEAL-00030)
-go                298        0       (288 + 9 hybrid + 1 kyberslash)
-rust              298        0       (288 + 9 hybrid + 1 kyberslash)
-```
+The harness pins its own totals in [`tools/conformance/expected.json`](../../../tools/conformance/expected.json) (TESS-00035): per language and vector file, the exact PASS and SKIP counts and the `skip_ids` allow-list. `run.sh` fails when a count differs, a SKIP is not allow-listed, a runner SKIPs an unknown op, or a vector file is unpinned/missing. Do **not** write PASS totals into docs, skills or whitepapers — point at the harness output or `expected.json`.
 
-C++, TypeScript, Java, CPython ext have no tessera-seal runner, so they **skip the TesseraSeal vector directory entirely** (they run tessera-id/tessera-hash only, `207 0` each). Only python/c/go/rust run TesseraSeal conformance. The full 8-language run is green. The two new TesseraSeal `invalid.json` records (`suite_0x05_rejected`, `bad_key_suite_mismatch`, TSEAL-00035) raised each alpha language by +2.
+C++, TypeScript, Java, CPython ext have no tessera-seal runner, so they **skip the TesseraSeal vector directory entirely** (they run tessera-id/tessera-hash only). Only python/c/go/rust run TesseraSeal conformance.
+
+After appending vectors: `TESSERA_CONFORMANCE_UPDATE_EXPECTED=1 bash tools/conformance/run.sh`, review the `expected.json` diff (only the new records' files should move, and only upward), commit it with the vectors. `tools/scripts/check-expected-growth.sh <base>` (run on PRs by `conformance.yml`) rejects any pin that shrinks.
 
 ## Run it
 
@@ -79,7 +75,7 @@ TESSERA_CONFORMANCE_SKIP="cpython java" bash tools/conformance/run.sh
 tools/conformance/python/run.py tessera-id/conformance/vectors/decode.json
 ```
 
-Exit code 0 = all languages green. Anything else = at least one runner failed; the runner prints the offending vector record.
+Exit code 0 = all languages green and every count matches `expected.json`. 1 = a runner failed or a pin mismatched (`EXPECTED MISMATCH` / `UNKNOWN OP` lines name the language, file and records). 2 = a build failed (the build log is printed on stderr). Each run uses a private `mktemp -d` work directory, so concurrent runs are safe.
 
 ## When to update vectors
 
@@ -98,6 +94,7 @@ You **don't** regenerate when fixing a per-language bug that brings an outlier b
 2. Use the Python reference to emit fresh JSON vectors. Each vector file has a `tools/`-side generator under `tessera-id/conformance/` or a script noted in `tessera-id/conformance/README.md`.
 3. Commit the regenerated JSON **verbatim** — don't reformat. Vector files are byte-pinned by design.
 4. Run `bash tools/conformance/run.sh` until all languages pass against the new vectors.
+5. Re-pin the totals: `TESSERA_CONFORMANCE_UPDATE_EXPECTED=1 bash tools/conformance/run.sh`, then commit `tools/conformance/expected.json` with the vectors (pins may only grow).
 5. If a language can't pass without a port: do the port. Don't widen the vector to accept the outlier's output.
 
 ## When to add a new vector

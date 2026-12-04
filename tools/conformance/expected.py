@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+"""Pinned conformance totals for tools/conformance/run.sh (TESS-00035).
+
+tools/conformance/expected.json pins, for every language and every vector file
+that language consumes, the exact PASS count, the exact SKIP count and the
+allow-list of record names that may SKIP:
+
+    {"<lang>": {"<repo-relative vector path>": {"pass": N, "skip": M,
+                                                 "skip_ids": [...]}}}
+
+A green run must match it exactly: a file that vanished, a file nobody pinned,
+a PASS count that moved, or a SKIP whose record name is not on the allow-list
+all fail the harness. FAIL is pinned implicitly at zero.
+
+Subcommands:
+
+    verify EXPECTED RESULTS LANG...   compare a run's results against the pins
+    update EXPECTED RESULTS LANG...   rewrite the pins for LANG... from a run
+    grow   BASE_EXPECTED HEAD_EXPECTED  pins may only grow against a base ref
+
+RESULTS is the tab-separated file run.sh writes, one line per (language,
+vector file): lang, relpath, pass, fail, skip, space-separated SKIP names.
+
+Python 3.9+, stdlib only.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from collections import defaultdict
+from pathlib import Path
+
+
+def load_results(path: Path) -> dict[str, dict[str, dict]]:
+    out: dict[str, dict[str, dict]] = defaultdict(dict)
+    for lineno, line in enumerate(path.read_text().splitlines(), 1):
+        if not line.strip():
+            continue
+        parts = line.split("\t")
+        if len(parts) != 6:
+            raise SystemExit(f"{path}:{lineno}: malformed results line {line!r}")
+        lang, rel, p, f, s, ids = parts
+        if rel in out[lang]:
+            raise SystemExit(f"{path}:{lineno}: duplicate result for {lang} {rel}")
+        out[lang][rel] = {
+            "pass": int(p),
+            "fail": int(f),
+            "skip": int(s),
+            "skip_ids": sorted(ids.split()),
+        }
+    return out
+
+
+def load_expected(path: Path) -> dict:
+    if not path.exists():
+        return {}
+    data = json.loads(path.read_text())
+    if not isinstance(data, dict):
+        raise SystemExit(f"{path}: top level must be an object")
+    return data
+
+
+def cmd_verify(args: argparse.Namespace) -> int:
+    expected = load_expected(Path(args.expected))
+    results = load_results(Path(args.results))
+    errors: list[str] = []
+    for lang in args.langs:
+        exp = expected.get(lang)
+        got = results.get(lang, {})
+        if exp is None:
+            errors.append(f"[{lang}] no pinned totals in expected.json")
+            continue
+        for rel in sorted(set(exp) - set(got)):
+            errors.append(f"[{lang}] {rel}: pinned in expected.json but not run (file removed or skipped?)")
+        for rel in sorted(set(got) - set(exp)):
+            errors.append(f"[{lang}] {rel}: run but not pinned in expected.json (new vector file? add its pin)")
+        for rel in sorted(set(exp) & set(got)):
+            e, g = exp[rel], got[rel]
+            if g["pass"] != e["pass"]:
+                errors.append(f"[{lang}] {rel}: PASS {g['pass']} != pinned {e['pass']}")
+            if g["skip"] != e["skip"]:
+                errors.append(f"[{lang}] {rel}: SKIP {g['skip']} != pinned {e['skip']}")
+            allowed = sorted(e.get("skip_ids", []))
+            if g["skip_ids"] != allowed:
+                extra = sorted(set(g["skip_ids"]) - set(allowed))
+                missing = sorted(set(allowed) - set(g["skip_ids"]))
+                detail = []
+                if extra:
+                    detail.append(f"not on allow-list: {extra}")
+                if missing:
+                    detail.append(f"allow-listed but not skipped: {missing}")
+                if not detail:
+                    detail.append(f"multiplicity differs: got {g['skip_ids']} want {allowed}")
+                errors.append(f"[{lang}] {rel}: SKIP set mismatch ({'; '.join(detail)})")
+    for e in errors:
+        print(f"EXPECTED MISMATCH {e}")
+    return 1 if errors else 0
+
+
+def cmd_update(args: argparse.Namespace) -> int:
+    path = Path(args.expected)
+    expected = load_expected(path)
+    results = load_results(Path(args.results))
+    for lang in args.langs:
+        got = results.get(lang, {})
+        bad = [rel for rel, r in got.items() if r["fail"]]
+        if bad:
+            print(f"refusing to pin {lang}: FAIL in {bad}", file=sys.stderr)
+            return 1
+        expected[lang] = {
+            rel: {"pass": r["pass"], "skip": r["skip"], "skip_ids": r["skip_ids"]}
+            for rel, r in sorted(got.items())
+        }
+    ordered = {k: expected[k] for k in sorted(expected)}
+    path.write_text(json.dumps(ordered, indent=2) + "\n")
+    print(f"pinned totals rewritten for: {' '.join(args.langs)} -> {path}")
+    return 0
+
+
+def cmd_grow(args: argparse.Namespace) -> int:
+    base = load_expected(Path(args.base))
+    head = load_expected(Path(args.head))
+    errors: list[str] = []
+    for lang, files in sorted(base.items()):
+        if lang not in head:
+            errors.append(f"[{lang}] language dropped from expected.json")
+            continue
+        for rel, e in sorted(files.items()):
+            h = head[lang].get(rel)
+            if h is None:
+                errors.append(f"[{lang}] {rel}: pin removed")
+            elif h["pass"] < e["pass"]:
+                errors.append(f"[{lang}] {rel}: PASS pin shrank {e['pass']} -> {h['pass']}")
+            elif h["pass"] + h["skip"] < e["pass"] + e["skip"]:
+                errors.append(
+                    f"[{lang}] {rel}: executed+skipped records shrank "
+                    f"{e['pass'] + e['skip']} -> {h['pass'] + h['skip']}"
+                )
+    for e in errors:
+        print(f"PIN SHRANK {e}")
+    if not errors:
+        print("expected.json pins only grew (or are unchanged) against the base ref")
+    return 1 if errors else 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    for name in ("verify", "update"):
+        sp = sub.add_parser(name)
+        sp.add_argument("expected")
+        sp.add_argument("results")
+        sp.add_argument("langs", nargs="+")
+    sp = sub.add_parser("grow")
+    sp.add_argument("base")
+    sp.add_argument("head")
+    args = ap.parse_args()
+    return {"verify": cmd_verify, "update": cmd_update, "grow": cmd_grow}[args.cmd](args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

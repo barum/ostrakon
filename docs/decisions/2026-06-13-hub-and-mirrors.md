@@ -16,14 +16,18 @@ per-language repository**, generated from the hub as a publish-ready **mirror**:
 | Repo | Contents | Local verification |
 |------|----------|--------------------|
 | [`tessera-vectors`](https://github.com/barum/tessera-vectors) | frozen KAT vectors + schema + runner-protocol + freeze enforcer; the **byte-identity contract** (TP-141) | n/a (data) |
-| [`tessera-rust`](https://github.com/barum/tessera-rust) | Cargo workspace, 3 crates + conformance runner | **297/0/6** |
-| [`tessera-python`](https://github.com/barum/tessera-python) | 3 flat-module packages + console scripts | **297/0/6** + 129 unit/property |
-| [`tessera-typescript`](https://github.com/barum/tessera-typescript) | 3 npm packages | id+hash **229/0/6**; seal via package KAT |
-| [`tessera-go`](https://github.com/barum/tessera-go) | 3 modules (re-rooted) + runners | **297/0/6** |
-| [`tessera-c`](https://github.com/barum/tessera-c) | 3 static libs + pkg-config; vendored `common/c` | **297/0/6** |
-| [`tessera-cpp`](https://github.com/barum/tessera-cpp) | header-only wrappers + the C reference | id+hash **229/0/6**; seal via package KAT |
+| [`tessera-rust`](https://github.com/barum/tessera-rust) | Cargo workspace, 3 crates + conformance runner | harness green |
+| [`tessera-python`](https://github.com/barum/tessera-python) | 3 flat-module packages + console scripts | harness green + 129 unit/property |
+| [`tessera-typescript`](https://github.com/barum/tessera-typescript) | 3 npm packages | id+hash harness green; seal via package KAT |
+| [`tessera-go`](https://github.com/barum/tessera-go) | 3 modules (re-rooted) + runners | harness green |
+| [`tessera-c`](https://github.com/barum/tessera-c) | 3 static libs + pkg-config; vendored `common/c` | harness green |
+| [`tessera-cpp`](https://github.com/barum/tessera-cpp) | header-only wrappers + the C reference | id+hash harness green; seal via package KAT |
 | [`tessera-java`](https://github.com/barum/tessera-java) | Maven reactor (groupId `io.github.barum`); vendored Keccak | generated; CI-verified on GitHub (no local JDK) |
 | [`tessera-cpython`](https://github.com/barum/tessera-cpython) | `tessera_id_ext` + `tessera_seal_ext`, C sources **vendored in-tree** (fixes TP-092) | id_ext 31 + seal_ext 70 tests |
+
+"Harness green" means the run matched the pinned per-file totals in
+[`tools/conformance/expected.json`](../../tools/conformance/expected.json); the counts are not restated
+here (TESS-00035).
 
 All repos are **private** initially (going public triggers the per-URL export notification, TP-116).
 Publishing to registries is **wired but inert** (see Gating).
