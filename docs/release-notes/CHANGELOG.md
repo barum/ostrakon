@@ -8,6 +8,7 @@ whitepaper, repo-wide doc/git hygiene. Per-project changes live in
 reference the former PQToolkit / PQID / PQHash / PQCrypt names are a historical
 ledger — kept verbatim; see TESS-00001 for the rename.)
 
+- 2026-12-04 — [TESS-00049 — Post-quantum guard runs in the merge gate as `validator:pq-invariant`; requirements.txt X25519 allow-listed for hybrid `0x06`; `verdict` is the required check; mirror.yml dropped from CLAUDE.md (sec)](2026-12-04-tess-00049-pq-guard-in-gate.md)
 - 2026-12-04 — [TESS-00040 — One required check `verdict` aggregating lint, validators, every port's unit suite and the blocking eight-language harness via `tools/check/all.sh`; `known_red` list; seeded-fault self-test; timing histogram informational; CLAUDE.md CI reference rewritten (fix)](2026-12-04-tess-00040-verdict-gate.md)
 - 2026-12-04 — [TESS-00041 — Vector-freeze check rewritten as a path-independent record-set check (dict-shaped files, moves, exceptions file); OstrakonMark vectors explicitly pre-1.0/unfrozen (fix)](2026-12-04-tess-00041-vector-freeze.md)
 - 2026-12-04 — [TESS-00042 — Publish from the hub (D3): mirror workflow and generator deleted; decision record, go-live checklist and docs point at barum/ostrakon; nine satellites listed for archiving (chore)](2026-12-04-tess-00042-hub-publishing.md)

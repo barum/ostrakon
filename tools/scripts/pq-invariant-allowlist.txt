@@ -22,6 +22,7 @@ pk  ostrakon-seal/cpython/ostrakon_seal_ext.c           x25519\w*
 pk  ostrakon-seal/go/ostrakon_seal.go                   x25519\w*|ecdh
 pk  ostrakon-seal/python/ostrakon_seal.py               x25519\w*
 pk  ostrakon-seal/python/ostrakon_seal_cli.py           x25519\w*
+pk  ostrakon-seal/python/requirements.txt               x25519   # TSEAL-00055: X25519 for 0x06 comes from `cryptography`
 pk  ostrakon-seal/rust/src/lib.rs                       x25519\w*|diffie_hellman
 pk  ostrakon-seal/typescript/ostrakon_seal.ts           x25519\w*|curve25519|ecdh|@noble/curves(/ed25519\.js)?
 

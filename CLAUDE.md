@@ -148,14 +148,14 @@ bash tools/check/selftest.sh                    # planted faults must each turn 
 
 | `conformance.yml` job | Runs | Blocking |
 |-----------------------|------|----------|
-| `lint` | `all.sh lint validators`: actionlint (+ shellcheck over workflow `run:` blocks), `shellcheck -S warning` over tracked `*.sh`, `check-doc-vectors.sh`, `check-lockfile-registry.sh`, `check-md-links.sh`, `check-vector-freeze.sh <merge-base>`, `check-expected-growth.sh <merge-base>`, `ostrakon-seal/conformance/scripts/generate.py --check`, `tools/registry/test_variant_registry.py` | yes |
+| `lint` | `all.sh lint validators`: actionlint (+ shellcheck over workflow `run:` blocks), `shellcheck -S warning` over tracked `*.sh`, `check-doc-vectors.sh`, `check-lockfile-registry.sh`, `check-md-links.sh`, `check-vector-freeze.sh <merge-base>`, `check-expected-growth.sh <merge-base>`, `ostrakon-seal/conformance/scripts/generate.py --check`, `tools/registry/test_variant_registry.py`, `check-pq-invariant.sh` | yes |
 | `unit (<lang>)` | `all.sh --langs <lang> unit` for each of python, c, cpp, go, rust, typescript, java, cpython — every port's unit suite, every project (incl. OstrakonMark, the seal plugin and `common/c`) | yes |
 | `cross-language` | `all.sh harness` — the full eight-language `tools/conformance/run.sh`, no `continue-on-error` | yes |
 | `selftest` | `tools/check/selftest.sh` on PRs touching `tools/**` or `.github/**` (and on dispatch); passes without running otherwise | yes |
 | `timing-histogram` | `tools/scripts/timing-histogram.py --profile ci`, report uploaded | **no** (informational; shared runners are too noisy) |
 | `verdict` | aggregates the jobs above | **the required check** |
 
-Branch protection still names `cross-language` until the owner switches it to `verdict`; the job keeps that name meanwhile.
+Branch protection on `main` requires `verdict` (switched 2026-12-04, TESS-00049).
 
 **`known_red`.** A check that cannot be green yet goes in [`tools/check/known_red.txt`](tools/check/known_red.txt) as `<check-id> <TICKET> <YYYY-MM-DD expiry> <reason>`. Listed red checks are reported as `known-red` and do not fail the verdict until the expiry; an expired entry, a listed check that is now green (remove the entry), or a malformed entry fails it. Never add an entry without a ticket that fixes the check.
 
@@ -165,7 +165,6 @@ Other workflows (none gates merges):
 - Per-language: `python.yml`, `c.yml`, `cpp.yml`, `go.yml`, `rust.yml`, `typescript.yml`, `java.yml`, `cpython.yml` — per-OS / per-toolchain-version matrices and fuzz smoke runs. **Manual dispatch only** (cost control, TESS-00004); run them before releases or when touching that language.
 - `latex.yml` — builds the three project whitepapers (`ostrakon-id/latex`, `ostrakon-hash/latex`, `ostrakon-seal/latex`) as a matrix and uploads the three PDFs. **Manual dispatch only.**
 - `release.yml` — draft-release automation (conformance, whitepapers, distributables, checksums, draft release; no registry publishing). **Manual dispatch only.**
-- `mirror.yml` — on `v*` tag push and dispatch; prints the mirror procedure, runs no gate (tracked by T1.6).
 - `scorecard.yml` — OpenSSF Scorecard on a **weekly cron** (Mondays) + manual dispatch (TESS-00019); never blocks PRs.
 
 The C-family OstrakonSeal builds need OpenSSL ≥ 3.5 (ML-KEM): CI builds the latest release from source, cached, via the local composite action [`.github/actions/setup-openssl`](.github/actions/setup-openssl/action.yml); locally `all.sh` exports `OPENSSL_INCLUDE`, `OPENSSL_LIB` and `LD_LIBRARY_PATH` from `OPENSSL_PREFIX` or `pkg-config`. Toolchains in CI track the latest stable releases (Go 1.27, Python 3.15, Node 26 with 22/24 kept as the consumer floor, Temurin JDK 27, Rust stable). All workflow actions are pinned by full commit SHA (actionlint by version + SHA-256), and every workflow declares `permissions: contents: read`.
