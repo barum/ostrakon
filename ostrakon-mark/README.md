@@ -47,6 +47,10 @@ TypeScript is conformance-only. OstrakonMark is not yet in CI or the conformance
 
 Reference implementations: correctness first. The TypeScript and Python Keccak sponges and the FF1
 numeral arithmetic (every port) are not constant-time. Keys never leave the server; only codes are embedded.
+
 The Rust port compares the check and binding tags in constant time (`split_word`, `verify_check`,
-`verify_binding`) and wipes its key material on drop (TMARK-00006); the Python and TypeScript
-fixes are separate T4.5 changes.
+`verify_binding`) and wipes its key material on drop (TMARK-00006). The TypeScript port compares
+the check tag and the binding tag (`Mark.verifyBinding`) in constant time with `node:crypto`
+`timingSafeEqual` (TMARK-00007). The Python fix is a separate T4.5 change. The TypeScript port
+makes no zeroisation claim: JavaScript cannot reliably wipe key material, which stays in
+garbage-collected memory.

@@ -70,9 +70,10 @@ outlier.
   umbrella security invariant 2 applies in full. The check tag and the binding tag are
   secret-correlated and MUST be compared in constant time. **Rust** does (TMARK-00006): `split_word`
   and `verify_check` compare the check tag, and `verify_binding` the binding tag, with a
-  constant-time helper. **Known gap (T4.5, Python and TypeScript PRs):** those ports still compare
-  the check tag with `==` / `===` and have no `verify_binding`. New code MUST NOT add more
-  variable-time tag comparisons.
+  constant-time helper. **TypeScript** does (TMARK-00007): `splitWord` compares the check tag with
+  `node:crypto` `timingSafeEqual`, and `Mark.verifyBinding(code, sessionId, tag)` compares the
+  binding tag the same way. **Known gap (T4.5, Python PR):** Python still compares the check tag
+  with `==` and has no `verify_binding`. New code MUST NOT add more variable-time tag comparisons.
 - **Range checks (Rust, TMARK-00006).** Every Rust API that takes a code or channel word rejects
   `code ≥ 2^n` / `word ≥ 2^L` with `CODE_RANGE` instead of truncating; `sequence()` uses checked
   segment arithmetic (`INDEX_RANGE` past `2^64 − 1`); `false_match_probability` returns `None` when
@@ -80,6 +81,14 @@ outlier.
 - **Zeroisation (Rust).** Key bytes held by `AssetKey` and `Mark`, KMAC256's heap copies of a key,
   the Keccak sponge state (`sha3` feature `zeroize`) and the FF1 AES key schedule (`aes` feature
   `zeroize`) are wiped on drop. Stack copies left by moves are not; do not claim more.
+- **TypeScript input contract (TMARK-00007).** Every code, word, index and segment is range-checked
+  before use (`CODE_RANGE` / `INDEX_RANGE`, segments are u64), never truncated. A `Profile` object
+  that is not field-for-field a registered profile is `BAD_PROFILE`. `fromText` follows one grammar
+  (ASCII only; trim ASCII space/tab/CR/LF; `O`→0, `I`/`L`→1; malformed structure or symbol
+  `BAD_TEXT`, pad bits `NONCANONICAL`, check symbol `BAD_CHECK`). The SPEC §6 record strings are
+  `MarkRecord.toBase64Url/fromBase64Url` (22) and `toCrockford/fromCrockford` (26). Wrong JS types
+  and conditions without a §10 code are `TypeError` / `RangeError`. The grammar is the SPEC §7
+  decoding grammar that the Rust port follows (TMARK-00006).
 - **Keys never leave the server.** Only codes are embedded. The binding tag is stored server-side
   and is never embedded.
 - **Error codes** are the 13 in SPEC §10. Errors MUST NOT reveal which check failed beyond those codes.
