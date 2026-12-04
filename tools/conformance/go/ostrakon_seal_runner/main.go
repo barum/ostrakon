@@ -7,6 +7,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/hmac"
 	"encoding/hex"
 	"encoding/json"
@@ -25,6 +26,10 @@ type Record struct {
 	Suite                *byte  `json:"suite,omitempty"`
 	PrivateKeySeedHex    string `json:"private_key_seed_hex,omitempty"`
 	PrivateKeyHex        string `json:"private_key_hex,omitempty"`
+	PublicKeyHex         string `json:"public_key_hex,omitempty"`
+	ExpectedPublicKeyHex string `json:"expected_public_key_hex,omitempty"`
+	Pkcs8PrefixHex       string `json:"pkcs8_prefix_hex,omitempty"`
+	Pkcs8Hex             string `json:"pkcs8_hex,omitempty"`
 	EnvelopeHex          string `json:"envelope_hex,omitempty"`
 	HeaderHex            string `json:"header_hex,omitempty"`
 	ExpectedADHex        string `json:"expected_ad_hex,omitempty"`
@@ -218,6 +223,66 @@ func runValidateMinTimestamp(r Record) (string, string) {
 	return statusPass, ""
 }
 
+// --- Key interchange ops (TSEAL-00056) -------------------------------------
+//
+// The seed (64 B, or 96 B hybrid) is the only private-key interchange form.
+// GenerateKeypairFromSeed is this port's private-key import entry.
+
+func runKeypairFromSeed(r Record) (string, string) {
+	_, pub, err := ostrakonseal.GenerateKeypairFromSeed(unhex(r.PrivateKeySeedHex), suiteOf(r))
+	if err != nil {
+		return statusFail, "keypair from seed: " + err.Error()
+	}
+	if !bytes.Equal(pub.PublicBytes(), unhex(r.ExpectedPublicKeyHex)) {
+		return statusFail, "public key mismatch"
+	}
+	return statusPass, ""
+}
+
+// An expanded-only private key handed to the import entry must be BadKey.
+func runPrivateKeyImportShouldFail(r Record) (string, string) {
+	key := unhex(r.PrivateKeyHex)
+	if key == nil {
+		return statusFail, "missing private_key_hex"
+	}
+	_, _, err := ostrakonseal.GenerateKeypairFromSeed(key, suiteOf(r))
+	if err == nil {
+		return statusFail, "expanded key accepted by the seed entry"
+	}
+	return checkErrorKind(r, err)
+}
+
+// A seed presented with a public key that is not its own must be refused.
+func runKeypairImportShouldFail(r Record) (string, string) {
+	_, pub, err := ostrakonseal.GenerateKeypairFromSeed(unhex(r.PrivateKeySeedHex), suiteOf(r))
+	if err == nil {
+		if bytes.Equal(pub.PublicBytes(), unhex(r.PublicKeyHex)) {
+			return statusFail, "mismatched public key accepted"
+		}
+		err = fmt.Errorf("%w: public key does not belong to the seed", ostrakonseal.ErrBadKey)
+	}
+	return checkErrorKind(r, err)
+}
+
+// Seed-only PKCS#8 = 22-byte DER prefix || 64-byte seed (documentation
+// vector; no PKCS#8 API).
+func runPkcs8SeedOnly(r Record) (string, string) {
+	seed := unhex(r.PrivateKeySeedHex)
+	prefix := unhex(r.Pkcs8PrefixHex)
+	der := unhex(r.Pkcs8Hex)
+	if len(prefix) != 22 || len(der) != 86 || !bytes.Equal(der, append(append([]byte(nil), prefix...), seed...)) {
+		return statusFail, "pkcs8 != 22-byte prefix || seed"
+	}
+	_, pub, err := ostrakonseal.GenerateKeypairFromSeed(der[len(prefix):], suiteOf(r))
+	if err != nil {
+		return statusFail, "keypair from pkcs8 seed: " + err.Error()
+	}
+	if !bytes.Equal(pub.PublicBytes(), unhex(r.ExpectedPublicKeyHex)) {
+		return statusFail, "public key mismatch"
+	}
+	return statusPass, ""
+}
+
 func dispatch(r Record) (string, string) {
 	switch r.Op {
 	case "decrypt":
@@ -246,6 +311,14 @@ func dispatch(r Record) (string, string) {
 			return statusSkip, "OstrakonID-shape validate_min_timestamp"
 		}
 		return runValidateMinTimestamp(r)
+	case "keypair_from_seed":
+		return runKeypairFromSeed(r)
+	case "private_key_import_should_fail":
+		return runPrivateKeyImportShouldFail(r)
+	case "keypair_import_should_fail":
+		return runKeypairImportShouldFail(r)
+	case "pkcs8_seed_only":
+		return runPkcs8SeedOnly(r)
 	default:
 		return statusSkip, "unsupported op " + r.Op
 	}

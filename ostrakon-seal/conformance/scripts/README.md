@@ -4,8 +4,10 @@ Vector-generation scripts for OstrakonSeal v1.
 
 ## Status
 
-- `generate.py` — complete (PQCK-00003). Produces the ten KAT files under `../vectors/`
-  (69 records). Every shipped record reproduces byte for byte (TSEAL-00053).
+- `generate.py` — complete (PQCK-00003). Produces the eleven KAT files under `../vectors/`
+  (77 records). Every shipped record reproduces byte for byte (TSEAL-00053). `key_interchange.json`
+  (TSEAL-00056) takes its expanded keys from kyber-py's `key_derive` directly, so it does not depend
+  on which private-key form the reference's `PrivateKey` exposes.
 
 ## Run
 

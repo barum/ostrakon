@@ -113,7 +113,7 @@ python3 ostrakon-seal/conformance/scripts/generate.py [--write]
 
 After any `--write`, run `bash tools/scripts/check-vector-freeze.sh` — committed records are
 frozen append-only (see [Vector freeze](#vector-freeze)). The OstrakonSeal generator also takes `--check`, which regenerates in memory
-and fails unless every shipped record reproduces byte for byte (69/69 since TSEAL-00053; run by
+and fails unless every shipped record reproduces byte for byte (77/77 since TSEAL-00056; run by
 `conformance.yml`).
 
 ## Vector freeze

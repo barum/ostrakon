@@ -19,6 +19,8 @@ Vector files:
   - ad_binding.json        - OstrakonID-as-AD positive / negative
   - commitment.json        - UtC commit-tag KATs independent of AEAD path
   - min_timestamp.json     - validate_min_timestamp helper
+  - key_interchange.json   - seed -> public key, seed-only envelope, must-reject
+                             expanded-only / mismatched keys, seed-only PKCS#8
 
 Schema (each file is a JSON array of records):
   {
@@ -41,7 +43,7 @@ the module-level SenderContext state left by earlier calls. The X25519
 ephemeral of the hybrid suite is the one input the reference cannot draw
 from a seeded source; the ephemeral public keys of the shipped hybrid
 records are pinned in _PINNED_HYBRID_EPH_PK and every other envelope byte
-is re-derived. All 69 shipped records reproduce byte for byte.
+is re-derived. All 77 shipped records reproduce byte for byte.
 
 Every runner is checked against these envelopes by decryption: the Python
 reference is the source of truth, and vectors are accepted iff every other
@@ -939,6 +941,135 @@ def make_hybrid_peek_header_vectors():
     _write(VECTORS_DIR / "hybrid_peek_header.json", records)
 
 
+# DER prefix of a seed-only ML-KEM-1024 PKCS#8 PrivateKeyInfo
+# (draft-ietf-lamps-kyber-certificates, `seed [0] IMPLICIT OCTET STRING (SIZE 64)`):
+#
+#   30 54                      SEQUENCE, 84 bytes
+#      02 01 00                  INTEGER 0 (version)
+#      30 0b                     SEQUENCE (AlgorithmIdentifier)
+#         06 09 608648016503040403   OID 2.16.840.1.101.3.4.4.3 (id-alg-ml-kem-1024)
+#      04 42                     OCTET STRING, 66 bytes (privateKey)
+#         80 40                    [0] IMPLICIT, 64 bytes: the seed d || z
+#
+# 22 bytes of prefix + 64 bytes of seed = 86 bytes. This is what OpenSSL 3.5+
+# writes with `ml-kem.output_formats=seed-only` and what JDK 27 emits by
+# default. OstrakonSeal ships no PKCS#8 API; the record documents the mapping
+# so integrators can move a seed in and out of KMS/HSM tooling (TSEAL-00056).
+PKCS8_MLKEM1024_SEED_PREFIX = bytes.fromhex("3054020100300b06096086480165030404030442" "8040")
+
+
+def make_key_interchange_vectors():
+    """The 64-byte (96-byte hybrid) seed is the only private-key interchange
+    form (TSEAL-00056, remediation T6.2/T6.3).
+
+    Records:
+      - keypair_from_seed: seed -> public key, for the pure ML-KEM-1024 suites
+        and for the hybrid suite 0x06.
+      - decrypt: one envelope that carries ONLY the seed (no expanded key);
+        every port must open it.
+      - private_key_import_should_fail: an expanded-only private key (3168 B,
+        or 3200 B hybrid) given to the port's private-key import entry must
+        be refused as BAD_KEY. Ports may keep an explicitly named legacy
+        entry for expanded keys; the default entry never accepts one.
+      - keypair_import_should_fail: a seed presented with a public key that
+        does not belong to it must be refused as BAD_KEY (re-derive and
+        compare; on a runtime that cannot re-derive, encapsulate to the
+        claimed public key and decapsulate with the seed's key).
+      - pkcs8_seed_only: the 86-byte seed-only PKCS#8 encoding of a seed
+        (22-byte DER prefix || seed), documented, not an API.
+
+    Expanded keys are computed from kyber-py's key_derive directly (not from
+    PrivateKey.to_bytes()) so this file does not depend on which private-key
+    form the reference's PrivateKey exposes.
+    """
+    _reset_kat_drbg()
+    records = []
+    s_aes = _kp_seed(1000)
+    s_chacha = _kp_seed(1001)
+    s_hyb = _hybrid_seed(1000)
+    seeds = [
+        ("seed_to_public_key_aesgcm", ostrakon_seal.SUITE_MLKEM1024_AESGCM, s_aes),
+        ("seed_to_public_key_chacha", ostrakon_seal.SUITE_MLKEM1024_CHACHA, s_chacha),
+        ("seed_to_public_key_hybrid", ostrakon_seal.SUITE_HYBRID_X25519_MLKEM1024_AESGCM, s_hyb),
+    ]
+    pubs = {}
+    for name, suite, seed in seeds:
+        _, pub = ostrakon_seal.generate_keypair_from_seed(seed, suite=suite)
+        pubs[name] = pub
+        records.append({
+            "name": name,
+            "op": "keypair_from_seed",
+            "suite": suite,
+            "private_key_seed_hex": _hex(seed),
+            "expected_public_key_hex": _hex(pub.to_bytes()),
+        })
+
+    # One envelope every port must open from the seed alone.
+    suite = ostrakon_seal.SUITE_MLKEM1024_AESGCM
+    priv, pub = ostrakon_seal.generate_keypair_from_seed(s_aes, suite=suite)
+    pt = b"the seed is the only private-key interchange form"
+    ad = b"ostrakon-seal key_interchange"
+    env = ostrakon_seal.encrypt(pt, pub, suite=suite, associated_data=ad, sender_counter=0)
+    assert ostrakon_seal.decrypt(env, priv, expected_ad=ad) == pt
+    records.append({
+        "name": "seed_only_envelope_aesgcm",
+        "op": "decrypt",
+        "suite": suite,
+        "private_key_seed_hex": _hex(s_aes),
+        "public_key_hex": _hex(pub.to_bytes()),
+        "envelope_hex": _hex(env),
+        "expected_ad_hex": _hex(ad),
+        "expected_plaintext_hex": _hex(pt),
+    })
+
+    # Expanded-only private keys: refused by the default import entry.
+    _, dk_aes = ostrakon_seal.MLKem1024.key_derive(s_aes)
+    assert len(dk_aes) == ostrakon_seal.MLKEM1024_SK_BYTES
+    records.append({
+        "name": "expanded_only_private_key_rejected",
+        "op": "private_key_import_should_fail",
+        "suite": ostrakon_seal.SUITE_MLKEM1024_AESGCM,
+        "private_key_hex": _hex(dk_aes),
+        "error_kind": "BAD_KEY",
+    })
+    _, dk_hyb = ostrakon_seal.MLKem1024.key_derive(s_hyb[:ostrakon_seal.KEYPAIR_SEED_BYTES])
+    hyb_expanded = dk_hyb + s_hyb[ostrakon_seal.KEYPAIR_SEED_BYTES:]
+    assert len(hyb_expanded) == 3200
+    records.append({
+        "name": "expanded_only_private_key_rejected_hybrid",
+        "op": "private_key_import_should_fail",
+        "suite": ostrakon_seal.SUITE_HYBRID_X25519_MLKEM1024_AESGCM,
+        "private_key_hex": _hex(hyb_expanded),
+        "error_kind": "BAD_KEY",
+    })
+
+    # A seed presented with somebody else's public key.
+    other = pubs["seed_to_public_key_chacha"].to_bytes()
+    assert other != pub.to_bytes()
+    records.append({
+        "name": "mismatched_public_key_rejected",
+        "op": "keypair_import_should_fail",
+        "suite": ostrakon_seal.SUITE_MLKEM1024_AESGCM,
+        "private_key_seed_hex": _hex(s_aes),
+        "public_key_hex": _hex(other),
+        "error_kind": "BAD_KEY",
+    })
+
+    # Seed-only PKCS#8 (documentation vector; no PKCS#8 API in any port).
+    pkcs8 = PKCS8_MLKEM1024_SEED_PREFIX + s_aes
+    assert len(PKCS8_MLKEM1024_SEED_PREFIX) == 22 and len(pkcs8) == 86
+    records.append({
+        "name": "pkcs8_seed_only_aesgcm",
+        "op": "pkcs8_seed_only",
+        "suite": ostrakon_seal.SUITE_MLKEM1024_AESGCM,
+        "private_key_seed_hex": _hex(s_aes),
+        "pkcs8_prefix_hex": _hex(PKCS8_MLKEM1024_SEED_PREFIX),
+        "pkcs8_hex": _hex(pkcs8),
+        "expected_public_key_hex": _hex(pub.to_bytes()),
+    })
+    _write(VECTORS_DIR / "key_interchange.json", records)
+
+
 def main(argv=None):
     global _WRITE, _CHECK
     parser = argparse.ArgumentParser(
@@ -989,6 +1120,8 @@ def main(argv=None):
         make_hybrid_decrypt_vectors()
         make_hybrid_ad_binding_vectors()
         make_hybrid_peek_header_vectors()
+        # Seed-only key interchange (TSEAL-00056)
+        make_key_interchange_vectors()
     finally:
         ostrakon_seal.set_now_ms_for_testing(None)
     if _CHECK:

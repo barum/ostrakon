@@ -28,6 +28,7 @@
 #include "ostrakon_header.h"
 
 #include <openssl/core_names.h>
+#include <openssl/crypto.h>
 #include <openssl/evp.h>
 #include <openssl/params.h>
 #include <openssl/rand.h>
@@ -354,6 +355,71 @@ static EVP_PKEY *mlkem_load_priv(const uint8_t sk[OSTRAKON_SEAL_MLKEM1024_SK_BYT
 done:
     EVP_PKEY_CTX_free(ctx);
     return pkey;
+}
+
+/* Rebuild an ML-KEM-1024 keypair from its 64-byte FIPS 203 seed (d || z).
+ * Returns OSTRAKON_SEAL_OK, OSTRAKON_SEAL_E_BAD_KEY if OpenSSL refuses the
+ * seed, or OSTRAKON_SEAL_E_INTERNAL. `sk` is wiped on failure. */
+static int mlkem_keypair_from_seed(const uint8_t seed[OSTRAKON_SEAL_MLKEM1024_SEED_BYTES],
+                                   uint8_t pk[OSTRAKON_SEAL_MLKEM1024_PK_BYTES],
+                                   uint8_t sk[OSTRAKON_SEAL_MLKEM1024_SK_BYTES]) {
+    EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_from_name(NULL, "ML-KEM-1024", NULL);
+    EVP_PKEY *pkey = NULL;
+    int rc = OSTRAKON_SEAL_E_INTERNAL;
+    if (!ctx) return OSTRAKON_SEAL_E_INTERNAL;
+    if (EVP_PKEY_fromdata_init(ctx) <= 0) goto done;
+    {
+        OSSL_PARAM params[] = {
+            OSSL_PARAM_octet_string(OSSL_PKEY_PARAM_ML_KEM_SEED,
+                                    (void *)seed, OSTRAKON_SEAL_MLKEM1024_SEED_BYTES),
+            OSSL_PARAM_END
+        };
+        if (EVP_PKEY_fromdata(ctx, &pkey, EVP_PKEY_KEYPAIR, params) <= 0) {
+            rc = OSTRAKON_SEAL_E_BAD_KEY;
+            goto done;
+        }
+    }
+    {
+        size_t pk_len = OSTRAKON_SEAL_MLKEM1024_PK_BYTES;
+        size_t sk_len = OSTRAKON_SEAL_MLKEM1024_SK_BYTES;
+        if (EVP_PKEY_get_octet_string_param(pkey, OSSL_PKEY_PARAM_PUB_KEY,
+                                            pk, pk_len, &pk_len) != 1
+            || pk_len != OSTRAKON_SEAL_MLKEM1024_PK_BYTES) goto done;
+        if (EVP_PKEY_get_octet_string_param(pkey, OSSL_PKEY_PARAM_PRIV_KEY,
+                                            sk, sk_len, &sk_len) != 1
+            || sk_len != OSTRAKON_SEAL_MLKEM1024_SK_BYTES) goto done;
+    }
+    rc = OSTRAKON_SEAL_OK;
+done:
+    if (rc != OSTRAKON_SEAL_OK) OPENSSL_cleanse(sk, OSTRAKON_SEAL_MLKEM1024_SK_BYTES);
+    EVP_PKEY_free(pkey);
+    EVP_PKEY_CTX_free(ctx);
+    return rc;
+}
+
+/* Byte offsets inside an expanded FIPS 203 ML-KEM-1024 decapsulation key:
+ * dk = dk_pke (1536) || ek (1568) || H(ek) (32) || z (32). */
+#define MLKEM1024_DK_PKE_BYTES 1536
+#define MLKEM1024_DK_EK_OFFSET MLKEM1024_DK_PKE_BYTES
+#define MLKEM1024_DK_H_OFFSET  (MLKEM1024_DK_EK_OFFSET + OSTRAKON_SEAL_MLKEM1024_PK_BYTES)
+
+/* Validate a legacy expanded key: the FIPS 203 §7.3 hash check
+ * (SHA3-256(ek) == the stored H(ek)) and that OpenSSL loads it. Returns
+ * OSTRAKON_SEAL_OK, OSTRAKON_SEAL_E_BAD_KEY or OSTRAKON_SEAL_E_INTERNAL. */
+static int mlkem_check_expanded(const uint8_t sk[OSTRAKON_SEAL_MLKEM1024_SK_BYTES]) {
+    uint8_t h[32];
+    unsigned int h_len = 0;
+    if (EVP_Digest(sk + MLKEM1024_DK_EK_OFFSET, OSTRAKON_SEAL_MLKEM1024_PK_BYTES,
+                   h, &h_len, EVP_sha3_256(), NULL) != 1 || h_len != sizeof(h)) {
+        return OSTRAKON_SEAL_E_INTERNAL;
+    }
+    if (CRYPTO_memcmp(h, sk + MLKEM1024_DK_H_OFFSET, sizeof(h)) != 0) {
+        return OSTRAKON_SEAL_E_BAD_KEY;
+    }
+    EVP_PKEY *pkey = mlkem_load_priv(sk);
+    if (!pkey) return OSTRAKON_SEAL_E_BAD_KEY;
+    EVP_PKEY_free(pkey);
+    return OSTRAKON_SEAL_OK;
 }
 
 static int mlkem_encaps(EVP_PKEY *pub,
@@ -745,6 +811,78 @@ void ostrakon_seal_zeroize_priv(ostrakon_seal_priv_t *priv) {
 }
 
 /* ---------------------------------------------------------------------------
+ * Seed-only key interchange (TSEAL-00056)
+ * ------------------------------------------------------------------------- */
+
+int ostrakon_seal_generate_seed(uint8_t suite, uint8_t *seed, size_t seed_len) {
+    size_t want;
+    if (suite == OSTRAKON_SEAL_SUITE_MLKEM1024_AESGCM ||
+        suite == OSTRAKON_SEAL_SUITE_MLKEM1024_CHACHA) {
+        want = OSTRAKON_SEAL_MLKEM1024_SEED_BYTES;
+    } else if (suite == OSTRAKON_SEAL_SUITE_HYBRID_X25519_MLKEM1024_AESGCM) {
+        want = OSTRAKON_SEAL_HYBRID_SEED_BYTES;
+    } else {
+        return OSTRAKON_SEAL_E_UNKNOWN_SUITE;
+    }
+    if (!seed) return OSTRAKON_SEAL_E_INTERNAL;
+    if (seed_len != want) return OSTRAKON_SEAL_E_BAD_KEY;
+    /* OS CSPRNG via OpenSSL RAND_bytes (same source as keygen). */
+    if (RAND_bytes(seed, (int)want) != 1) {
+        OPENSSL_cleanse(seed, want);
+        return OSTRAKON_SEAL_E_RNG;
+    }
+    return OSTRAKON_SEAL_OK;
+}
+
+int ostrakon_seal_keypair_from_seed(uint8_t suite,
+                                    const uint8_t *seed, size_t seed_len,
+                                    ostrakon_seal_priv_t *priv,
+                                    ostrakon_seal_pub_t  *pub) {
+    if (suite != OSTRAKON_SEAL_SUITE_MLKEM1024_AESGCM &&
+        suite != OSTRAKON_SEAL_SUITE_MLKEM1024_CHACHA) {
+        return OSTRAKON_SEAL_E_UNKNOWN_SUITE;
+    }
+    if (!seed || !priv) return OSTRAKON_SEAL_E_INTERNAL;
+    /* Only the 64-byte seed is accepted. A 3168-byte expanded key lands
+     * here as BAD_KEY; it can be loaded only through the explicit legacy
+     * entry below. */
+    if (seed_len != OSTRAKON_SEAL_MLKEM1024_SEED_BYTES) return OSTRAKON_SEAL_E_BAD_KEY;
+    uint8_t pk[OSTRAKON_SEAL_MLKEM1024_PK_BYTES];
+    int rc = mlkem_keypair_from_seed(seed, pk, priv->sk);
+    if (rc != OSTRAKON_SEAL_OK) {
+        priv->suite = 0;
+        return rc;
+    }
+    priv->suite = suite;
+    if (pub) {
+        pub->suite = suite;
+        memcpy(pub->pk, pk, sizeof(pk));
+    }
+    return OSTRAKON_SEAL_OK;
+}
+
+int ostrakon_seal_priv_from_expanded_legacy(uint8_t suite,
+                                            const uint8_t *sk, size_t sk_len,
+                                            ostrakon_seal_priv_t *priv,
+                                            ostrakon_seal_pub_t  *pub) {
+    if (suite != OSTRAKON_SEAL_SUITE_MLKEM1024_AESGCM &&
+        suite != OSTRAKON_SEAL_SUITE_MLKEM1024_CHACHA) {
+        return OSTRAKON_SEAL_E_UNKNOWN_SUITE;
+    }
+    if (!sk || !priv) return OSTRAKON_SEAL_E_INTERNAL;
+    if (sk_len != OSTRAKON_SEAL_MLKEM1024_SK_BYTES) return OSTRAKON_SEAL_E_BAD_KEY;
+    int rc = mlkem_check_expanded(sk);
+    if (rc != OSTRAKON_SEAL_OK) return rc;
+    priv->suite = suite;
+    memcpy(priv->sk, sk, OSTRAKON_SEAL_MLKEM1024_SK_BYTES);
+    if (pub) {
+        pub->suite = suite;
+        memcpy(pub->pk, sk + MLKEM1024_DK_EK_OFFSET, OSTRAKON_SEAL_MLKEM1024_PK_BYTES);
+    }
+    return OSTRAKON_SEAL_OK;
+}
+
+/* ---------------------------------------------------------------------------
  * Encrypt
  * ------------------------------------------------------------------------- */
 
@@ -1056,62 +1194,61 @@ int ostrakon_seal_generate_keypair_hybrid_from_seed(
         ostrakon_seal_priv_hybrid_t *priv,
         ostrakon_seal_pub_hybrid_t  *pub) {
     if (!seed || !priv || !pub) return OSTRAKON_SEAL_E_INTERNAL;
+    return ostrakon_seal_keypair_hybrid_from_seed(seed, OSTRAKON_SEAL_HYBRID_SEED_BYTES,
+                                                  priv, pub);
+}
+
+int ostrakon_seal_keypair_hybrid_from_seed(const uint8_t *seed, size_t seed_len,
+                                           ostrakon_seal_priv_hybrid_t *priv,
+                                           ostrakon_seal_pub_hybrid_t  *pub) {
+    if (!seed || !priv) return OSTRAKON_SEAL_E_INTERNAL;
+    /* Only the 96-byte seed is accepted (TSEAL-00056); a 3200-byte expanded
+     * hybrid key is BAD_KEY here and loads only through the legacy entry. */
+    if (seed_len != OSTRAKON_SEAL_HYBRID_SEED_BYTES) return OSTRAKON_SEAL_E_BAD_KEY;
 
     /* seed = ML-KEM seed (d || z, 64 B) || X25519 scalar (32 B). Rebuild the
      * ML-KEM keypair from its 64-byte seed via OpenSSL, then derive the X25519
      * public point from the scalar. Matches Python/Go/Rust seed ordering. */
-    const uint8_t *ml_seed = seed;
     const uint8_t *x_scalar = seed + OSTRAKON_SEAL_MLKEM1024_SEED_BYTES;
-
-    EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_from_name(NULL, "ML-KEM-1024", NULL);
-    EVP_PKEY *pkey = NULL;
-    int rc = OSTRAKON_SEAL_E_INTERNAL;
-    if (!ctx) return OSTRAKON_SEAL_E_INTERNAL;
-    if (EVP_PKEY_fromdata_init(ctx) <= 0) goto ml_done;
-    {
-        OSSL_PARAM params[] = {
-            OSSL_PARAM_octet_string(OSSL_PKEY_PARAM_ML_KEM_SEED,
-                                    (void *)ml_seed, OSTRAKON_SEAL_MLKEM1024_SEED_BYTES),
-            OSSL_PARAM_END
-        };
-        if (EVP_PKEY_fromdata(ctx, &pkey, EVP_PKEY_KEYPAIR, params) <= 0) {
-            rc = OSTRAKON_SEAL_E_BAD_KEY;
-            goto ml_done;
-        }
+    uint8_t ml_pk[OSTRAKON_SEAL_MLKEM1024_PK_BYTES];
+    uint8_t ml_sk[OSTRAKON_SEAL_MLKEM1024_SK_BYTES];
+    int rc = mlkem_keypair_from_seed(seed, ml_pk, ml_sk);
+    if (rc != OSTRAKON_SEAL_OK) return rc;
+    uint8_t x_pub[OSTRAKON_SEAL_X25519_PK_BYTES];
+    if (x25519_scalar_to_pub(x_scalar, x_pub) != 0) {
+        OPENSSL_cleanse(ml_sk, sizeof(ml_sk));
+        return OSTRAKON_SEAL_E_BAD_KEY;
     }
-    {
-        size_t ml_pk_len = OSTRAKON_SEAL_MLKEM1024_PK_BYTES;
-        size_t ml_sk_len = OSTRAKON_SEAL_MLKEM1024_SK_BYTES;
-        uint8_t ml_pk[OSTRAKON_SEAL_MLKEM1024_PK_BYTES];
-        uint8_t ml_sk[OSTRAKON_SEAL_MLKEM1024_SK_BYTES];
-        if (EVP_PKEY_get_octet_string_param(pkey, OSSL_PKEY_PARAM_PUB_KEY,
-                                            ml_pk, ml_pk_len, &ml_pk_len) != 1
-            || ml_pk_len != OSTRAKON_SEAL_MLKEM1024_PK_BYTES) goto ml_done;
-        if (EVP_PKEY_get_octet_string_param(pkey, OSSL_PKEY_PARAM_PRIV_KEY,
-                                            ml_sk, ml_sk_len, &ml_sk_len) != 1
-            || ml_sk_len != OSTRAKON_SEAL_MLKEM1024_SK_BYTES) {
-            OPENSSL_cleanse(ml_sk, sizeof(ml_sk));
-            goto ml_done;
-        }
-        uint8_t x_pub[OSTRAKON_SEAL_X25519_PK_BYTES];
-        if (x25519_scalar_to_pub(x_scalar, x_pub) != 0) {
-            rc = OSTRAKON_SEAL_E_BAD_KEY;
-            OPENSSL_cleanse(ml_sk, sizeof(ml_sk));
-            goto ml_done;
-        }
+    if (pub) {
         pub->suite = OSTRAKON_SEAL_SUITE_HYBRID_X25519_MLKEM1024_AESGCM;
         memcpy(pub->pk, ml_pk, OSTRAKON_SEAL_MLKEM1024_PK_BYTES);
         memcpy(pub->pk + OSTRAKON_SEAL_MLKEM1024_PK_BYTES, x_pub, OSTRAKON_SEAL_X25519_PK_BYTES);
-        priv->suite = OSTRAKON_SEAL_SUITE_HYBRID_X25519_MLKEM1024_AESGCM;
-        memcpy(priv->sk, ml_sk, OSTRAKON_SEAL_MLKEM1024_SK_BYTES);
-        memcpy(priv->sk + OSTRAKON_SEAL_MLKEM1024_SK_BYTES, x_scalar, OSTRAKON_SEAL_X25519_SK_BYTES);
-        OPENSSL_cleanse(ml_sk, sizeof(ml_sk));
-        rc = OSTRAKON_SEAL_OK;
     }
-ml_done:
-    EVP_PKEY_free(pkey);
-    EVP_PKEY_CTX_free(ctx);
-    return rc;
+    priv->suite = OSTRAKON_SEAL_SUITE_HYBRID_X25519_MLKEM1024_AESGCM;
+    memcpy(priv->sk, ml_sk, OSTRAKON_SEAL_MLKEM1024_SK_BYTES);
+    memcpy(priv->sk + OSTRAKON_SEAL_MLKEM1024_SK_BYTES, x_scalar, OSTRAKON_SEAL_X25519_SK_BYTES);
+    OPENSSL_cleanse(ml_sk, sizeof(ml_sk));
+    return OSTRAKON_SEAL_OK;
+}
+
+int ostrakon_seal_priv_hybrid_from_expanded_legacy(const uint8_t *sk, size_t sk_len,
+                                                   ostrakon_seal_priv_hybrid_t *priv,
+                                                   ostrakon_seal_pub_hybrid_t  *pub) {
+    if (!sk || !priv) return OSTRAKON_SEAL_E_INTERNAL;
+    if (sk_len != OSTRAKON_SEAL_HYBRID_SK_BYTES) return OSTRAKON_SEAL_E_BAD_KEY;
+    int rc = mlkem_check_expanded(sk);
+    if (rc != OSTRAKON_SEAL_OK) return rc;
+    const uint8_t *x_scalar = sk + OSTRAKON_SEAL_MLKEM1024_SK_BYTES;
+    uint8_t x_pub[OSTRAKON_SEAL_X25519_PK_BYTES];
+    if (x25519_scalar_to_pub(x_scalar, x_pub) != 0) return OSTRAKON_SEAL_E_BAD_KEY;
+    priv->suite = OSTRAKON_SEAL_SUITE_HYBRID_X25519_MLKEM1024_AESGCM;
+    memcpy(priv->sk, sk, OSTRAKON_SEAL_HYBRID_SK_BYTES);
+    if (pub) {
+        pub->suite = OSTRAKON_SEAL_SUITE_HYBRID_X25519_MLKEM1024_AESGCM;
+        memcpy(pub->pk, sk + MLKEM1024_DK_EK_OFFSET, OSTRAKON_SEAL_MLKEM1024_PK_BYTES);
+        memcpy(pub->pk + OSTRAKON_SEAL_MLKEM1024_PK_BYTES, x_pub, OSTRAKON_SEAL_X25519_PK_BYTES);
+    }
+    return OSTRAKON_SEAL_OK;
 }
 
 void ostrakon_seal_zeroize_priv_hybrid(ostrakon_seal_priv_hybrid_t *priv) {

@@ -47,6 +47,7 @@ inline constexpr std::size_t  kHybridPKBytes      = OSTRAKON_SEAL_HYBRID_PK_BYTE
 inline constexpr std::size_t  kHybridSKBytes      = OSTRAKON_SEAL_HYBRID_SK_BYTES;
 inline constexpr std::size_t  kHybridCTBytes      = OSTRAKON_SEAL_HYBRID_CT_BYTES;
 inline constexpr std::size_t  kHybridSeedBytes    = OSTRAKON_SEAL_HYBRID_SEED_BYTES;
+inline constexpr std::size_t  kMLKem1024SeedBytes = OSTRAKON_SEAL_MLKEM1024_SEED_BYTES;
 inline constexpr std::size_t  kAEADNonceBytes     = OSTRAKON_SEAL_AEAD_NONCE_BYTES;
 inline constexpr std::size_t  kAEADTagBytes       = OSTRAKON_SEAL_AEAD_TAG_BYTES;
 inline constexpr std::size_t  kCommitBytes        = OSTRAKON_SEAL_COMMIT_BYTES;
@@ -83,6 +84,12 @@ class DecryptionError : public Error {
 public:
     DecryptionError() : Error(OSTRAKON_SEAL_E_DECRYPT_FAILED, "ostrakon_seal: envelope failed authentication") {}
 };
+// Key-class structural error (OSTRAKON_SEAL_E_BAD_KEY): suite/key mismatch,
+// a key of the wrong length, or (TSEAL-00056) an expanded private key given
+// where the seed is required. Distinguishable from DecryptionError by design.
+class BadKey : public Error {
+public: using Error::Error;
+};
 // Sender-context counter exhausted: 0xFFFF envelopes already issued in the
 // current millisecond (TSEAL-00047). Sender-side, structural; retry on a
 // later millisecond.
@@ -108,7 +115,7 @@ inline void throw_for_code(int rc, const char* where) {
         case OSTRAKON_SEAL_E_BUF_TOO_SMALL:
             throw Error(rc, "ostrakon_seal: output buffer too small");
         case OSTRAKON_SEAL_E_BAD_KEY:
-            throw Error(rc, "ostrakon_seal: bad key");
+            throw BadKey(rc, std::string("ostrakon_seal: bad key at ") + where);
         case OSTRAKON_SEAL_E_CTR_EXHAUSTED:
             throw CounterExhausted(rc, std::string("ostrakon_seal: sender counter exhausted for this millisecond at ") + where);
         default:
@@ -157,7 +164,7 @@ public:
 
     static PublicKey from_bytes(const std::vector<std::uint8_t>& pk, std::uint8_t suite) {
         if (pk.size() != kMLKem1024PKBytes) {
-            throw Error(OSTRAKON_SEAL_E_BAD_KEY, "ostrakon_seal: public key must be 1568 bytes");
+            throw BadKey(OSTRAKON_SEAL_E_BAD_KEY, "ostrakon_seal: public key must be 1568 bytes");
         }
         PublicKey out;
         out.inner_.suite = suite;
@@ -194,13 +201,31 @@ public:
     [[nodiscard]] ostrakon_seal_priv_t* c_ptr() noexcept { return &inner_; }
     [[nodiscard]] std::uint8_t suite() const noexcept { return inner_.suite; }
 
-    static PrivateKey from_bytes(const std::vector<std::uint8_t>& sk, std::uint8_t suite) {
-        if (sk.size() != kMLKem1024SKBytes) {
-            throw Error(OSTRAKON_SEAL_E_BAD_KEY, "ostrakon_seal: private key must be 3168 bytes");
-        }
+    // Seed-only import (TSEAL-00056): the 64-byte FIPS 203 seed (d || z) is
+    // the only private-key interchange form. Any other length -- including a
+    // 3168-byte expanded key -- throws BadKey; use from_expanded_legacy() to
+    // load a key issued before TSEAL-00056.
+    static PrivateKey from_seed(const std::vector<std::uint8_t>& seed, std::uint8_t suite) {
         PrivateKey out;
-        out.inner_.suite = suite;
-        std::memcpy(out.inner_.sk, sk.data(), kMLKem1024SKBytes);
+        int rc = ostrakon_seal_keypair_from_seed(suite, seed.data(), seed.size(),
+                                                 &out.inner_, nullptr);
+        detail::throw_for_code(rc, "PrivateKey::from_seed");
+        return out;
+    }
+
+    // Same as from_seed(): the seed is the byte form of a private key.
+    static PrivateKey from_bytes(const std::vector<std::uint8_t>& seed, std::uint8_t suite) {
+        return from_seed(seed, suite);
+    }
+
+    // LEGACY: load an expanded 3168-byte decapsulation key (FIPS 203 hash
+    // check enforced). Only for decrypting envelopes sealed to keys issued
+    // before TSEAL-00056; such keys cannot be converted to a seed.
+    static PrivateKey from_expanded_legacy(const std::vector<std::uint8_t>& sk, std::uint8_t suite) {
+        PrivateKey out;
+        int rc = ostrakon_seal_priv_from_expanded_legacy(suite, sk.data(), sk.size(),
+                                                         &out.inner_, nullptr);
+        detail::throw_for_code(rc, "PrivateKey::from_expanded_legacy");
         return out;
     }
 
@@ -232,8 +257,8 @@ public:
 
     static HybridPublicKey from_bytes(const std::vector<std::uint8_t>& pk) {
         if (pk.size() != kHybridPKBytes) {
-            throw Error(OSTRAKON_SEAL_E_BAD_KEY,
-                        "ostrakon_seal: hybrid public key must be 1600 bytes");
+            throw BadKey(OSTRAKON_SEAL_E_BAD_KEY,
+                         "ostrakon_seal: hybrid public key must be 1600 bytes");
         }
         HybridPublicKey out;
         out.inner_.suite = kSuiteHybridX25519MLKEM1024AESGCM;
@@ -270,14 +295,29 @@ public:
     [[nodiscard]] ostrakon_seal_priv_hybrid_t* c_ptr() noexcept { return &inner_; }
     [[nodiscard]] std::uint8_t suite() const noexcept { return inner_.suite; }
 
-    static HybridPrivateKey from_bytes(const std::vector<std::uint8_t>& sk) {
-        if (sk.size() != kHybridSKBytes) {
-            throw Error(OSTRAKON_SEAL_E_BAD_KEY,
-                        "ostrakon_seal: hybrid private key must be 3200 bytes");
-        }
+    // Seed-only import (TSEAL-00056): the 96-byte hybrid seed (ML-KEM-1024
+    // d || z, 64 B || X25519 scalar, 32 B). Any other length -- including a
+    // 3200-byte expanded key -- throws BadKey.
+    static HybridPrivateKey from_seed(const std::vector<std::uint8_t>& seed) {
         HybridPrivateKey out;
-        out.inner_.suite = kSuiteHybridX25519MLKEM1024AESGCM;
-        std::memcpy(out.inner_.sk, sk.data(), kHybridSKBytes);
+        int rc = ostrakon_seal_keypair_hybrid_from_seed(seed.data(), seed.size(),
+                                                        &out.inner_, nullptr);
+        detail::throw_for_code(rc, "HybridPrivateKey::from_seed");
+        return out;
+    }
+
+    // Same as from_seed(): the seed is the byte form of a private key.
+    static HybridPrivateKey from_bytes(const std::vector<std::uint8_t>& seed) {
+        return from_seed(seed);
+    }
+
+    // LEGACY: load an expanded 3200-byte hybrid key (ML-KEM-1024 sk || X25519
+    // scalar) issued before TSEAL-00056.
+    static HybridPrivateKey from_expanded_legacy(const std::vector<std::uint8_t>& sk) {
+        HybridPrivateKey out;
+        int rc = ostrakon_seal_priv_hybrid_from_expanded_legacy(sk.data(), sk.size(),
+                                                                &out.inner_, nullptr);
+        detail::throw_for_code(rc, "HybridPrivateKey::from_expanded_legacy");
         return out;
     }
 
@@ -304,6 +344,30 @@ inline std::pair<PrivateKey, PublicKey> generate_keypair(std::uint8_t suite = kS
     int rc = ostrakon_seal_generate_keypair(suite, priv.c_ptr(), pub.c_ptr());
     detail::throw_for_code(rc, "generate_keypair");
     return {std::move(priv), std::move(pub)};
+}
+
+// Fresh seed from the OS CSPRNG (64 B for 0x01/0x02, 96 B for 0x06). Persist
+// THIS, never the expanded key (TSEAL-00056).
+inline std::vector<std::uint8_t> generate_seed(std::uint8_t suite = kSuiteMLKEM1024AESGCM) {
+    std::size_t n = (suite == kSuiteHybridX25519MLKEM1024AESGCM) ? kHybridSeedBytes
+                                                                  : kMLKem1024SeedBytes;
+    std::vector<std::uint8_t> seed(n);
+    detail::throw_for_code(ostrakon_seal_generate_seed(suite, seed.data(), seed.size()),
+                           "generate_seed");
+    return seed;
+}
+
+// Deterministic suite 0x01/0x02 keypair from a 64-byte seed (TSEAL-00056).
+// Any other length, including a 3168-byte expanded key, throws BadKey.
+inline std::pair<PrivateKey, PublicKey>
+generate_keypair_from_seed(const std::vector<std::uint8_t>& seed,
+                           std::uint8_t suite = kSuiteMLKEM1024AESGCM) {
+    PrivateKey priv;
+    PublicKey pub;
+    int rc = ostrakon_seal_keypair_from_seed(suite, seed.data(), seed.size(),
+                                             priv.c_ptr(), pub.c_ptr());
+    detail::throw_for_code(rc, "generate_keypair_from_seed");
+    return {std::move(priv), pub};
 }
 
 inline std::vector<std::uint8_t> encrypt(
@@ -375,8 +439,8 @@ inline std::pair<HybridPrivateKey, HybridPublicKey> generate_keypair_hybrid() {
 inline std::pair<HybridPrivateKey, HybridPublicKey>
 generate_keypair_hybrid_from_seed(const std::vector<std::uint8_t>& seed) {
     if (seed.size() != kHybridSeedBytes) {
-        throw Error(OSTRAKON_SEAL_E_BAD_KEY,
-                    "ostrakon_seal: hybrid seed must be 96 bytes");
+        throw BadKey(OSTRAKON_SEAL_E_BAD_KEY,
+                     "ostrakon_seal: hybrid seed must be 96 bytes");
     }
     HybridPrivateKey priv;
     HybridPublicKey pub;

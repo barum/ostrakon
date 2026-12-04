@@ -132,6 +132,11 @@
       "skip": 0,
       "skip_ids": []
     },
+    "ostrakon-seal/conformance/vectors/key_interchange.json": {
+      "pass": 8,
+      "skip": 0,
+      "skip_ids": []
+    },
     "ostrakon-seal/conformance/vectors/kyberslash_regression.json": {
       "pass": 1,
       "skip": 0,
@@ -484,6 +489,11 @@
       "skip": 0,
       "skip_ids": []
     },
+    "ostrakon-seal/conformance/vectors/key_interchange.json": {
+      "pass": 8,
+      "skip": 0,
+      "skip_ids": []
+    },
     "ostrakon-seal/conformance/vectors/kyberslash_regression.json": {
       "pass": 1,
       "skip": 0,
@@ -732,6 +742,14 @@
       "skip": 0,
       "skip_ids": []
     },
+    "ostrakon-seal/conformance/vectors/key_interchange.json": {
+      "pass": 6,
+      "skip": 2,
+      "skip_ids": [
+        "expanded_only_private_key_rejected",
+        "expanded_only_private_key_rejected_hybrid"
+      ]
+    },
     "ostrakon-seal/conformance/vectors/kyberslash_regression.json": {
       "pass": 1,
       "skip": 0,
@@ -878,6 +896,11 @@
     },
     "ostrakon-seal/conformance/vectors/invalid.json": {
       "pass": 32,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "ostrakon-seal/conformance/vectors/key_interchange.json": {
+      "pass": 8,
       "skip": 0,
       "skip_ids": []
     },

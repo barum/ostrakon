@@ -34,6 +34,7 @@ The conformance harness is the single quality signal that catches polyglot drift
     - `hybrid_decrypt.json` (4 records) — KAT round-trip for hybrid suite `0x06`
     - `hybrid_ad_binding.json` (4 records) — hybrid AD binding positive + negative
     - `hybrid_peek_header.json` (1 record) — hybrid header parse
+    - `key_interchange.json` (8 records, TSEAL-00056) — seed → public key (0x01/0x02/0x06), one seed-only envelope every port must open, `BAD_KEY` for expanded-only keys and for a seed paired with a foreign public key, the 86-byte seed-only PKCS#8. Not a `hybrid_*` file: every seal runner must handle its suite-`0x06` records. Runners load private keys from `private_key_seed_hex`; the expanded `private_key_hex` is legacy material
 - **Schema docs**: [ostrakon-id/conformance/README.md](../../../ostrakon-id/conformance/README.md), [ostrakon-seal/conformance/README.md](../../../ostrakon-seal/conformance/README.md).
 
 ## Hybrid suite `0x06` skip logic

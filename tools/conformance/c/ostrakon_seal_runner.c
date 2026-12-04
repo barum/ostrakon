@@ -9,12 +9,21 @@
  *
  * Schema: a JSON array of objects with at least "name" and "op", plus
  * op-specific hex fields. Op values handled here:
- *   - decrypt                       (private_key_hex, envelope_hex, expected_ad_hex, expected_plaintext_hex)
- *   - decrypt_should_fail           (private_key_hex, envelope_hex, expected_ad_hex)  — peek-only if no key
+ *   - decrypt                       (private_key_seed_hex | private_key_hex, envelope_hex, expected_ad_hex, expected_plaintext_hex)
+ *   - decrypt_should_fail           (private_key_seed_hex | private_key_hex, envelope_hex, expected_ad_hex)  — peek-only if no key
+ *   - keypair_from_seed             (suite, private_key_seed_hex, expected_public_key_hex)       — TSEAL-00056
+ *   - private_key_import_should_fail (suite, private_key_hex, error_kind)                         — TSEAL-00056
+ *   - keypair_import_should_fail    (suite, private_key_seed_hex, public_key_hex, error_kind)    — TSEAL-00056
+ *   - pkcs8_seed_only               (private_key_seed_hex, pkcs8_prefix_hex, pkcs8_hex, expected_public_key_hex)
  *   - peek_header                   (header_hex, expected)
  *   - peek_header_should_fail       (envelope_hex)
  *   - utc_commit                    (k_commit_hex, header_hex, kem_ct_hex, ad_hex, aead_ct_hex, expected_commit_hex)
  *   - validate_min_timestamp        (envelope_hex, min_ms, expected) — OstrakonSeal-shape only
+ *
+ * Private keys are loaded from the SEED (the only interchange form,
+ * TSEAL-00056) through ostrakon_seal_keypair_from_seed() /
+ * ostrakon_seal_keypair_hybrid_from_seed(). A record that carries only the
+ * expanded private_key_hex is loaded through the explicit legacy entry.
  *
  * The runner uses a string-search JSON parser (the schema is machine-
  * generated and stable). For unrecognized / non-OstrakonSeal ops and 'doc'
@@ -26,6 +35,9 @@
 #define _POSIX_C_SOURCE 200809L
 #include "ostrakon_seal.h"
 #include "hkdf_sha3.h"
+
+#include <openssl/evp.h>
+#include <openssl/x509.h>
 
 #include <ctype.h>
 #include <stdint.h>
@@ -260,15 +272,32 @@ static int handle_decrypt(const char *obj_start, const char *obj_end, int should
     (void)extract_long(obj_start, obj_end, "suite", &rec_suite_ll);
     uint8_t rec_suite = (uint8_t)rec_suite_ll;
     int is_hybrid = (rec_suite == OSTRAKON_SEAL_SUITE_HYBRID_X25519_MLKEM1024_AESGCM);
-    /* Optional: private_key_hex. Non-hybrid keys are 3168 B (ML-KEM-1024 sk);
-     * hybrid (suite 0x06) keys are 3200 B (ML-KEM-1024 sk || X25519 scalar). */
-    static uint8_t sk[OSTRAKON_SEAL_HYBRID_SK_BYTES];
-    size_t sk_len = 0;
-    int have_sk = (extract_hex(obj_start, obj_end, "private_key_hex", sk, sizeof(sk), &sk_len) == 0);
-    if (have_sk) {
-        size_t want = is_hybrid ? OSTRAKON_SEAL_HYBRID_SK_BYTES
-                                : OSTRAKON_SEAL_MLKEM1024_SK_BYTES;
-        if (sk_len != want) have_sk = 0;
+    /* Key material: the seed (64 B, or 96 B hybrid) is the interchange form
+     * (TSEAL-00056) and is preferred. A record with only the expanded
+     * private_key_hex (3168 B / 3200 B) goes through the legacy entry. */
+    static ostrakon_seal_priv_t priv_nh;
+    static ostrakon_seal_priv_hybrid_t priv_h;
+    memset(&priv_nh, 0, sizeof(priv_nh));
+    memset(&priv_h, 0, sizeof(priv_h));
+    int have_sk = 0;
+    {
+        static uint8_t keybuf[OSTRAKON_SEAL_HYBRID_SK_BYTES];
+        size_t key_len = 0;
+        int krc = 1;
+        if (extract_hex(obj_start, obj_end, "private_key_seed_hex", keybuf, sizeof(keybuf), &key_len) == 0) {
+            krc = is_hybrid
+                ? ostrakon_seal_keypair_hybrid_from_seed(keybuf, key_len, &priv_h, NULL)
+                : ostrakon_seal_keypair_from_seed(rec_suite, keybuf, key_len, &priv_nh, NULL);
+        } else if (extract_hex(obj_start, obj_end, "private_key_hex", keybuf, sizeof(keybuf), &key_len) == 0) {
+            krc = is_hybrid
+                ? ostrakon_seal_priv_hybrid_from_expanded_legacy(keybuf, key_len, &priv_h, NULL)
+                : ostrakon_seal_priv_from_expanded_legacy(rec_suite, keybuf, key_len, &priv_nh, NULL);
+        }
+        if (krc == OSTRAKON_SEAL_OK) {
+            have_sk = 1;
+        } else if (krc != 1) {
+            printf("FAIL %s: key load rc=%d\n", name, krc); g_fail++; return -1;
+        }
     }
     /* envelope_hex / expected_ad_hex / expected_plaintext_hex are heap-
      * allocated: the TESS-00009 boundary KATs carry 64 KiB plaintexts and
@@ -307,15 +336,9 @@ static int handle_decrypt(const char *obj_start, const char *obj_end, int should
         size_t out_len = out_cap;
         int rc;
         if (is_hybrid) {
-            ostrakon_seal_priv_hybrid_t priv = {0};
-            priv.suite = rec_suite;
-            memcpy(priv.sk, sk, OSTRAKON_SEAL_HYBRID_SK_BYTES);
-            rc = ostrakon_seal_decrypt_hybrid(env, env_len, &priv, ad_len ? ad : NULL, ad_len, out, out_cap, &out_len);
+            rc = ostrakon_seal_decrypt_hybrid(env, env_len, &priv_h, ad_len ? ad : NULL, ad_len, out, out_cap, &out_len);
         } else {
-            ostrakon_seal_priv_t priv = {0};
-            priv.suite = rec_suite;
-            memcpy(priv.sk, sk, OSTRAKON_SEAL_MLKEM1024_SK_BYTES);
-            rc = ostrakon_seal_decrypt(env, env_len, &priv, ad_len ? ad : NULL, ad_len, out, out_cap, &out_len);
+            rc = ostrakon_seal_decrypt(env, env_len, &priv_nh, ad_len ? ad : NULL, ad_len, out, out_cap, &out_len);
         }
         if (rc != OSTRAKON_SEAL_OK) {
             printf("FAIL %s: decrypt rc=%d\n", name, rc); g_fail++;
@@ -337,15 +360,9 @@ static int handle_decrypt(const char *obj_start, const char *obj_end, int should
             size_t out_len = out_cap;
             int rc;
             if (is_hybrid) {
-                ostrakon_seal_priv_hybrid_t priv = {0};
-                priv.suite = rec_suite;
-                memcpy(priv.sk, sk, OSTRAKON_SEAL_HYBRID_SK_BYTES);
-                rc = ostrakon_seal_decrypt_hybrid(env, env_len, &priv, ad_len ? ad : NULL, ad_len, out, out_cap, &out_len);
+                rc = ostrakon_seal_decrypt_hybrid(env, env_len, &priv_h, ad_len ? ad : NULL, ad_len, out, out_cap, &out_len);
             } else {
-                ostrakon_seal_priv_t priv = {0};
-                priv.suite = rec_suite;
-                memcpy(priv.sk, sk, OSTRAKON_SEAL_MLKEM1024_SK_BYTES);
-                rc = ostrakon_seal_decrypt(env, env_len, &priv, ad_len ? ad : NULL, ad_len, out, out_cap, &out_len);
+                rc = ostrakon_seal_decrypt(env, env_len, &priv_nh, ad_len ? ad : NULL, ad_len, out, out_cap, &out_len);
             }
             if (rc == OSTRAKON_SEAL_OK) {
                 printf("FAIL %s: expected failure, got OK\n", name); g_fail++;
@@ -366,6 +383,8 @@ static int handle_decrypt(const char *obj_start, const char *obj_end, int should
     }
     free(env);
     free(ad);
+    ostrakon_seal_zeroize_priv(&priv_nh);
+    ostrakon_seal_zeroize_priv_hybrid(&priv_h);
     return 0;
 }
 
@@ -475,6 +494,134 @@ static int handle_validate_min_ts(const char *obj_start, const char *obj_end) {
     return 0;
 }
 
+/* --- Key interchange ops (TSEAL-00056) ---------------------------------- */
+
+static uint8_t rec_suite_of(const char *obj_start, const char *obj_end) {
+    long long v = OSTRAKON_SEAL_SUITE_MLKEM1024_AESGCM;
+    (void)extract_long(obj_start, obj_end, "suite", &v);
+    return (uint8_t)v;
+}
+
+/* Derive the public key for `seed` under `suite` through the library's seed
+ * entries (the default private-key import path). Returns the library status;
+ * on success *pk_len is set. */
+static int pub_from_seed(uint8_t suite, const uint8_t *seed, size_t seed_len,
+                         uint8_t *pk, size_t *pk_len) {
+    int rc;
+    if (suite == OSTRAKON_SEAL_SUITE_HYBRID_X25519_MLKEM1024_AESGCM) {
+        static ostrakon_seal_priv_hybrid_t p;
+        static ostrakon_seal_pub_hybrid_t q;
+        rc = ostrakon_seal_keypair_hybrid_from_seed(seed, seed_len, &p, &q);
+        if (rc == OSTRAKON_SEAL_OK) { memcpy(pk, q.pk, sizeof(q.pk)); *pk_len = sizeof(q.pk); }
+        ostrakon_seal_zeroize_priv_hybrid(&p);
+    } else {
+        static ostrakon_seal_priv_t p;
+        static ostrakon_seal_pub_t q;
+        rc = ostrakon_seal_keypair_from_seed(suite, seed, seed_len, &p, &q);
+        if (rc == OSTRAKON_SEAL_OK) { memcpy(pk, q.pk, sizeof(q.pk)); *pk_len = sizeof(q.pk); }
+        ostrakon_seal_zeroize_priv(&p);
+    }
+    return rc;
+}
+
+static int handle_keypair_from_seed(const char *obj_start, const char *obj_end) {
+    char name[128] = "?";
+    extract_str(obj_start, obj_end, "name", name, sizeof(name));
+    uint8_t suite = rec_suite_of(obj_start, obj_end);
+    static uint8_t seed[128], want[OSTRAKON_SEAL_HYBRID_PK_BYTES], got[OSTRAKON_SEAL_HYBRID_PK_BYTES];
+    size_t seed_len = 0, want_len = 0, got_len = 0;
+    if (extract_hex(obj_start, obj_end, "private_key_seed_hex", seed, sizeof(seed), &seed_len) != 0
+        || extract_hex(obj_start, obj_end, "expected_public_key_hex", want, sizeof(want), &want_len) != 0) {
+        printf("FAIL %s: missing seed / expected_public_key_hex\n", name); g_fail++; return -1;
+    }
+    int rc = pub_from_seed(suite, seed, seed_len, got, &got_len);
+    if (rc != OSTRAKON_SEAL_OK) { printf("FAIL %s: keypair_from_seed rc=%d\n", name, rc); g_fail++; return -1; }
+    if (got_len != want_len || memcmp(got, want, want_len) != 0) {
+        printf("FAIL %s: public key mismatch\n", name); g_fail++; return -1;
+    }
+    printf("PASS %s\n", name); g_pass++;
+    return 0;
+}
+
+/* The default import entry is the seed entry; an expanded key must be
+ * refused there (BAD_KEY). */
+static int handle_private_key_import_should_fail(const char *obj_start, const char *obj_end) {
+    char name[128] = "?";
+    extract_str(obj_start, obj_end, "name", name, sizeof(name));
+    uint8_t suite = rec_suite_of(obj_start, obj_end);
+    static uint8_t key[OSTRAKON_SEAL_HYBRID_SK_BYTES], pk[OSTRAKON_SEAL_HYBRID_PK_BYTES];
+    size_t key_len = 0, pk_len = 0;
+    if (extract_hex(obj_start, obj_end, "private_key_hex", key, sizeof(key), &key_len) != 0) {
+        printf("FAIL %s: missing private_key_hex\n", name); g_fail++; return -1;
+    }
+    int rc = pub_from_seed(suite, key, key_len, pk, &pk_len);
+    if (rc == OSTRAKON_SEAL_OK) {
+        printf("FAIL %s: expanded key accepted by the seed entry\n", name); g_fail++; return -1;
+    }
+    finish_should_fail(obj_start, obj_end, name, rc);
+    return 0;
+}
+
+/* A (seed, public key) pair whose public key is not the seed's must be
+ * refused: re-derive the public key from the seed and compare. */
+static int handle_keypair_import_should_fail(const char *obj_start, const char *obj_end) {
+    char name[128] = "?";
+    extract_str(obj_start, obj_end, "name", name, sizeof(name));
+    uint8_t suite = rec_suite_of(obj_start, obj_end);
+    static uint8_t seed[128], claimed[OSTRAKON_SEAL_HYBRID_PK_BYTES], derived[OSTRAKON_SEAL_HYBRID_PK_BYTES];
+    size_t seed_len = 0, claimed_len = 0, derived_len = 0;
+    if (extract_hex(obj_start, obj_end, "private_key_seed_hex", seed, sizeof(seed), &seed_len) != 0
+        || extract_hex(obj_start, obj_end, "public_key_hex", claimed, sizeof(claimed), &claimed_len) != 0) {
+        printf("FAIL %s: missing seed / public_key_hex\n", name); g_fail++; return -1;
+    }
+    int rc = pub_from_seed(suite, seed, seed_len, derived, &derived_len);
+    if (rc == OSTRAKON_SEAL_OK) {
+        if (derived_len == claimed_len && memcmp(derived, claimed, claimed_len) == 0) {
+            printf("FAIL %s: mismatched public key accepted\n", name); g_fail++; return -1;
+        }
+        rc = OSTRAKON_SEAL_E_BAD_KEY;
+    }
+    finish_should_fail(obj_start, obj_end, name, rc);
+    return 0;
+}
+
+/* Seed-only PKCS#8: prefix || seed == pkcs8, and OpenSSL (an independent
+ * decoder) parses it to the same public key the seed entry derives. */
+static int handle_pkcs8_seed_only(const char *obj_start, const char *obj_end) {
+    char name[128] = "?";
+    extract_str(obj_start, obj_end, "name", name, sizeof(name));
+    uint8_t suite = rec_suite_of(obj_start, obj_end);
+    static uint8_t seed[128], prefix[64], der[256];
+    static uint8_t want[OSTRAKON_SEAL_HYBRID_PK_BYTES], got[OSTRAKON_SEAL_HYBRID_PK_BYTES];
+    size_t seed_len = 0, prefix_len = 0, der_len = 0, want_len = 0, got_len = 0;
+    if (extract_hex(obj_start, obj_end, "private_key_seed_hex", seed, sizeof(seed), &seed_len) != 0
+        || extract_hex(obj_start, obj_end, "pkcs8_prefix_hex", prefix, sizeof(prefix), &prefix_len) != 0
+        || extract_hex(obj_start, obj_end, "pkcs8_hex", der, sizeof(der), &der_len) != 0
+        || extract_hex(obj_start, obj_end, "expected_public_key_hex", want, sizeof(want), &want_len) != 0) {
+        printf("FAIL %s: missing pkcs8 fields\n", name); g_fail++; return -1;
+    }
+    if (prefix_len != 22 || der_len != 86 || der_len != prefix_len + seed_len
+        || memcmp(der, prefix, prefix_len) != 0 || memcmp(der + prefix_len, seed, seed_len) != 0) {
+        printf("FAIL %s: pkcs8 != 22-byte prefix || seed\n", name); g_fail++; return -1;
+    }
+    int rc = pub_from_seed(suite, seed, seed_len, got, &got_len);
+    if (rc != OSTRAKON_SEAL_OK || got_len != want_len || memcmp(got, want, want_len) != 0) {
+        printf("FAIL %s: seed entry public key mismatch (rc=%d)\n", name, rc); g_fail++; return -1;
+    }
+    const unsigned char *p = der;
+    EVP_PKEY *pkey = d2i_AutoPrivateKey(NULL, &p, (long)der_len);
+    if (!pkey) {
+        printf("FAIL %s: OpenSSL cannot parse the seed-only PKCS#8\n", name); g_fail++; return -1;
+    }
+    size_t ossl_len = sizeof(got);
+    int ok = EVP_PKEY_get_octet_string_param(pkey, "pub", got, sizeof(got), &ossl_len) == 1
+             && ossl_len == want_len && memcmp(got, want, want_len) == 0;
+    EVP_PKEY_free(pkey);
+    if (!ok) { printf("FAIL %s: OpenSSL-decoded public key mismatch\n", name); g_fail++; return -1; }
+    printf("PASS %s\n", name); g_pass++;
+    return 0;
+}
+
 /* --- Dispatcher --------------------------------------------------------- */
 
 static int dispatch_record(const char *obj_start, const char *obj_end) {
@@ -497,6 +644,10 @@ static int dispatch_record(const char *obj_start, const char *obj_end) {
     if (strcmp(op, "peek_header_should_fail") == 0)    return handle_peek_header_should_fail(obj_start, obj_end);
     if (strcmp(op, "utc_commit") == 0)                 return handle_utc_commit(obj_start, obj_end);
     if (strcmp(op, "validate_min_timestamp") == 0)     return handle_validate_min_ts(obj_start, obj_end);
+    if (strcmp(op, "keypair_from_seed") == 0)          return handle_keypair_from_seed(obj_start, obj_end);
+    if (strcmp(op, "private_key_import_should_fail") == 0) return handle_private_key_import_should_fail(obj_start, obj_end);
+    if (strcmp(op, "keypair_import_should_fail") == 0) return handle_keypair_import_should_fail(obj_start, obj_end);
+    if (strcmp(op, "pkcs8_seed_only") == 0)            return handle_pkcs8_seed_only(obj_start, obj_end);
     /* Other ops (OstrakonID, OstrakonHash) — not our job. */
     printf("SKIP %s (unsupported op %s)\n", name, op);
     return 0;

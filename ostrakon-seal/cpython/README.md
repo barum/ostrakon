@@ -23,9 +23,11 @@ python3 test_ostrakon_seal_ext.py
 
 | Function | Notes |
 |----------|-------|
-| `generate_keypair(suite=0x01) -> (sk_bytes, pk_bytes)` | Raw key bytes (no suite tag) |
+| `generate_keypair(suite=0x01) -> (seed, pk_bytes)` | The private key is the seed: 64 B, or 96 B for `0x06` (TSEAL-00056) |
+| `keypair_from_seed(seed, suite=0x01) -> (seed, pk_bytes)` | Deterministic; any non-seed (including an expanded 3168 / 3200 B key) raises `BadKey` |
+| `generate_keypair_hybrid() / generate_keypair_hybrid_from_seed(seed)` | `(seed[96], pk[1600])` for suite `0x06` |
 | `encrypt(pt, pk_bytes, suite=0x01, ad=b"", ts_ms=None, counter=0) -> envelope` | |
-| `decrypt(envelope, sk_bytes, expected_ad=b"") -> plaintext` | Adopts the envelope header's suite (TSEAL-00036) |
+| `decrypt(envelope, sk_bytes, expected_ad=b"", legacy_expanded=False) -> plaintext` | `sk_bytes` is the seed. Adopts the envelope header's suite (TSEAL-00036). `legacy_expanded=True` takes an expanded key issued before TSEAL-00056 instead (FIPS 203 hash check enforced) |
 | `peek_header(envelope) -> dict` | Structural; does NOT authenticate |
 | `peek_ad(envelope) -> bytes` | Structural AD peek (TSEAL-00047); UNAUTHENTICATED until `decrypt()` — routing/lookup only |
 | `validate(envelope) -> bool` | Structural; does NOT authenticate |
@@ -47,7 +49,7 @@ All subclass `ostrakon_seal_ext.OstrakonSealError`:
 | `UnknownVariant` | `OSTRAKON_SEAL_E_UNKNOWN_VARIANT` | Variant byte != `0x04` |
 | `UnknownSuite` | `OSTRAKON_SEAL_E_UNKNOWN_SUITE` | Suite byte not `0x01`/`0x02` |
 | `DecryptionError` | `OSTRAKON_SEAL_E_DECRYPT_FAILED` | Every authentication-class failure (single class — no distinguishing oracle) |
-| `BadKey` | `OSTRAKON_SEAL_E_BAD_KEY` | Suite/key mismatch (structural, pre-KEM) |
+| `BadKey` | `OSTRAKON_SEAL_E_BAD_KEY` | Suite/key mismatch, or a private key that is not a seed (structural, pre-KEM) |
 
 `OstrakonSealError` itself is raised for the remaining codes (`E_RNG`, `E_BUF_TOO_SMALL`,
 `E_INTERNAL`).

@@ -46,6 +46,8 @@ export const MLKEM1024_SK_BYTES = 3168 as const;
 export const MLKEM1024_CT_BYTES = 1568 as const;
 export const MLKEM1024_SS_BYTES = 32 as const;
 export const MLKEM1024_SEED_BYTES = 64 as const;
+// FIPS 203 expanded decapsulation key: dk_pke (1536) || ek || H(ek) || z.
+const MLKEM1024_DK_PKE_BYTES = 1536;
 // X25519 sizes (RFC 7748) — all 32 bytes.
 export const X25519_PK_BYTES = 32 as const;
 export const X25519_SK_BYTES = 32 as const;
@@ -193,12 +195,16 @@ export interface PublicKey {
 }
 
 export interface PrivateKey {
-    // Suites 0x01/0x02: 3168-byte expanded form (FIPS 203). Suite 0x06:
-    // 3200 B (ML-KEM-1024 sk || X25519 scalar).
-    bytes: Uint8Array;
-    // Non-hybrid: 64-byte (d || z). Hybrid: 96-byte (d || z || X25519 scalar).
-    // Kept for KAT round-trips.
+    // The seed is the private key (TSEAL-00056) and its only interchange
+    // form: 64 bytes (FIPS 203 d || z) for suites 0x01/0x02, 96 bytes
+    // (d || z || X25519 scalar) for suite 0x06. Export it with
+    // privateKeyToBytes(); import it with privateKeyFromBytes(). Empty only
+    // for a key loaded through privateKeyFromExpandedLegacy().
     seed: Uint8Array;
+    // In-memory expanded form derived from the seed (never an interchange
+    // form): suites 0x01/0x02 3168 B (FIPS 203), suite 0x06 3200 B
+    // (ML-KEM-1024 sk || X25519 scalar).
+    bytes: Uint8Array;
     suite: number;
 }
 
@@ -214,8 +220,9 @@ export function generateKeypairFromSeed(
 ): { priv: PrivateKey; pub: PublicKey } {
     checkSuite(suite);
     if (!isHybrid(suite)) {
+        // A 3168-byte expanded key is not a seed: BadKey (TSEAL-00056).
         if (seed.length !== MLKEM1024_SEED_BYTES) {
-            throw new OstrakonSealError(`seed must be ${MLKEM1024_SEED_BYTES} bytes`);
+            throw new BadKeyError(`seed must be ${MLKEM1024_SEED_BYTES} bytes`);
         }
         const { secretKey, publicKey } = MLKem1024.keygen(seed);
         return {
@@ -225,7 +232,7 @@ export function generateKeypairFromSeed(
     }
     // Hybrid path: 96-byte seed = ML-KEM seed (64) || X25519 scalar (32).
     if (seed.length !== HYBRID_SEED_BYTES) {
-        throw new OstrakonSealError(
+        throw new BadKeyError(
             `hybrid seed must be ${HYBRID_SEED_BYTES} bytes (64 ML-KEM seed || 32 X25519 scalar)`
         );
     }
@@ -239,6 +246,62 @@ export function generateKeypairFromSeed(
         priv: { bytes: concat(mlSk, xScalar), seed: new Uint8Array(seed), suite },
         pub: { bytes: concat(mlPk, xPk), suite },
     };
+}
+
+/**
+ * Import a private key from its interchange form: the seed (64 B for
+ * 0x01/0x02, 96 B for 0x06). Any other length -- including an expanded
+ * 3168/3200-byte key -- throws BadKeyError; see
+ * privateKeyFromExpandedLegacy() for keys issued before TSEAL-00056.
+ */
+export function privateKeyFromBytes(seed: Uint8Array, suite: number = SUITE_MLKEM1024_AESGCM): PrivateKey {
+    return generateKeypairFromSeed(seed, suite).priv;
+}
+
+/** Export a private key: returns a copy of its seed (the interchange form). */
+export function privateKeyToBytes(priv: PrivateKey): Uint8Array {
+    if (priv.seed.length !== skSeedSizeFor(priv.suite)) {
+        throw new BadKeyError("key has no seed (loaded from a legacy expanded key); re-issue it");
+    }
+    return new Uint8Array(priv.seed);
+}
+
+/**
+ * LEGACY: load an expanded decapsulation key (3168 B for 0x01/0x02; 3200 B =
+ * ML-KEM-1024 sk || X25519 scalar for 0x06) issued before TSEAL-00056, only
+ * to decrypt envelopes already sealed to it. Enforces the FIPS 203 hash check
+ * (SHA3-256(ek) equals the H(ek) stored in the key). The returned key has an
+ * empty seed and cannot be exported; re-issue such keys.
+ */
+export function privateKeyFromExpandedLegacy(sk: Uint8Array, suite: number = SUITE_MLKEM1024_AESGCM): PrivateKey {
+    checkSuite(suite);
+    const want = isHybrid(suite) ? HYBRID_SK_BYTES : MLKEM1024_SK_BYTES;
+    if (sk.length !== want) {
+        throw new BadKeyError(`expanded key for suite 0x${suite.toString(16).padStart(2, "0")} must be ${want} bytes`);
+    }
+    const ek = sk.subarray(MLKEM1024_DK_PKE_BYTES, MLKEM1024_DK_PKE_BYTES + MLKEM1024_PK_BYTES);
+    const h = sk.subarray(MLKEM1024_DK_PKE_BYTES + MLKEM1024_PK_BYTES, MLKEM1024_DK_PKE_BYTES + MLKEM1024_PK_BYTES + 32);
+    if (!ctEq(sha3_256(ek), h)) {
+        throw new BadKeyError("expanded key fails the FIPS 203 hash check");
+    }
+    // Canonical encoding: every 12-bit coefficient of dk_pke and ek is < q
+    // (3329), the same keys OpenSSL accepts in the C reference.
+    if (!canonical12(sk.subarray(0, MLKEM1024_DK_PKE_BYTES)) || !canonical12(ek.subarray(0, MLKEM1024_DK_PKE_BYTES))) {
+        throw new BadKeyError("expanded key is not canonically encoded");
+    }
+    return { seed: new Uint8Array(0), bytes: new Uint8Array(sk), suite };
+}
+
+// True iff every 12-bit little-endian coefficient packed in `b` (3 bytes per
+// 2 coefficients, FIPS 203 ByteEncode_12) is < q = 3329.
+function canonical12(b: Uint8Array): boolean {
+    let bad = 0;
+    for (let i = 0; i + 2 < b.length; i += 3) {
+        const c0 = b[i]! | ((b[i + 1]! & 0x0f) << 8);
+        const c1 = (b[i + 1]! >> 4) | (b[i + 2]! << 4);
+        bad |= (c0 >= 3329 ? 1 : 0) | (c1 >= 3329 ? 1 : 0);
+    }
+    return bad === 0;
 }
 
 export function publicKeyFromBytes(pk: Uint8Array, suite: number = SUITE_MLKEM1024_AESGCM): PublicKey {

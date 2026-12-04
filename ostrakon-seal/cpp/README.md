@@ -13,6 +13,17 @@ cd ostrakon-seal/cpp
 make test     # builds the C reference first, then the C++ tests
 ```
 
+## Keys (TSEAL-00056)
+
+The seed is the only private-key interchange form. `PrivateKey::from_bytes(seed, suite)` /
+`PrivateKey::from_seed` take the 64-byte seed; `HybridPrivateKey::from_bytes(seed)` /
+`from_seed` take the 96-byte hybrid seed. Any other length — including an expanded 3168 / 3200-byte
+key — throws `BadKey` (a subclass of `Error`, code `OSTRAKON_SEAL_E_BAD_KEY`). Expanded keys issued
+before TSEAL-00056 load only through `PrivateKey::from_expanded_legacy` /
+`HybridPrivateKey::from_expanded_legacy`. `generate_seed(suite)` and
+`generate_keypair_from_seed(seed, suite)` make a key you can persist; `generate_keypair()` exposes
+no seed.
+
 ## Install / consumption
 
 The library is **publish-ready but not distributed as a system package** — see the posture record at
