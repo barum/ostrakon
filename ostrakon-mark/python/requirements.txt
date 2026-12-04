@@ -1,0 +1,7 @@
+# OstrakonMark Python reference — runtime requirements (not a package; no pyproject.toml before
+# the Phase 4 exit). Umbrella CLAUDE.md security invariant 7, TMARK-00005:
+#   - SHAKE256 comes from the standard library (hashlib).
+#   - cSHAKE256/KMAC256 come from kmac.py (neither hashlib nor cryptography exposes cSHAKE).
+#   - FF1 mode uses AES-256 from `cryptography`, the same pin OstrakonSeal's Python reference uses
+#     (CI installs it from the hash-pinned ostrakon-seal/python/requirements-lock.txt).
+cryptography>=51.0.1

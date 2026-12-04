@@ -9,6 +9,12 @@ TENANT = b"tenant-demo"
 # 41-byte OstrakonID-shaped asset / session ids (fixed bytes, variant 0x01 at offset 6).
 ASSET_ID = bytes.fromhex("019a1b2c3d4e01000a") + bytes([0x11]) * 32
 ASSET_HASH = bytes.fromhex("019a1b2c3d4e030001") + bytes([0x22]) * 64
+# (candidates N, observations m, agreements j). v0 SPEC 5.2 union bound; NOT evidence (mark-design-0).
+FALSE_MATCH_CASES = (
+    (1, 10, 0), (1, 10, 10), (1, 48, 24), (1_000_000, 48, 30), (1_000_000, 48, 48),
+    (1_000_000, 200, 190), (1_000_000, 200, 150), (1 << 32, 64, 60), (10, 1000, 700),
+)
+FALSE_MATCH_REL_TOL = 1e-9
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -54,21 +60,38 @@ def build():
         {"name": "short_record", "op": "decode_record", "input_hex": good[:15].hex(),
          "error": "INVALID_LEN"},
     ]
+    ff1 = []
+    for p in tm.PROFILES.values():
+        m = tm.Mark(k_asset, p, mode="ff1")
+        for idx in (0, 1, 2, 1000, (1 << p.code_bits) - 1):
+            ff1.append({"name": f"ff1_{p.name.lower()}_index_{idx}", "op": "allocate_ff1",
+                        "profile": p.name, "index": idx, "code": m.encode_index(idx)})
+    false_match = []
+    for n, obs, agree in FALSE_MATCH_CASES:
+        false_match.append({
+            "name": f"false_match_n{n}_m{obs}_j{agree}", "op": "false_match_probability",
+            "candidates": n, "observations": obs, "agreements": agree,
+            # repr() of the correctly rounded float; ports compare with REL_TOL (they sum logs).
+            "expected": repr(tm.false_match_probability(n, obs, agree)),
+            "rel_tol": FALSE_MATCH_REL_TOL,
+        })
     header = {"master_key_hex": MASTER.hex(), "tenant": TENANT.decode(),
               "asset_id_hex": ASSET_ID.hex(), "asset_hash_hex": ASSET_HASH.hex(),
               "asset_key_hex": k_asset.hex(), "asset_tag_hex": tm.asset_tag(ASSET_ID).hex()}
-    return header, codec, invalid
+    return header, codec, invalid, ff1, false_match
 
 
 def main():
-    header, codec, invalid = build()
+    header, codec, invalid, ff1, false_match = build()
     out = os.path.join(HERE, "..", "conformance", "vectors")
     os.makedirs(out, exist_ok=True)
-    for name, body in (("context", header), ("allocate", codec), ("invalid", invalid)):
+    for name, body in (("context", header), ("allocate", codec), ("invalid", invalid),
+                       ("ff1", ff1), ("false_match", false_match)):
         with open(os.path.join(out, f"{name}.json"), "w") as f:
             json.dump(body, f, indent=2)
             f.write("\n")
-    print(f"wrote {len(codec)} allocate + {len(invalid)} invalid vectors to {out}")
+    print(f"wrote {len(codec)} allocate + {len(invalid)} invalid + {len(ff1)} ff1 + "
+          f"{len(false_match)} false_match vectors to {out}")
 
 
 if __name__ == "__main__":
