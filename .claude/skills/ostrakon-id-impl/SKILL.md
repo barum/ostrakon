@@ -1,9 +1,9 @@
 ---
 name: ostrakon-id-impl
 description: This skill should be used when the user wants to "add an OstrakonID feature", "port OstrakonID across languages", "change the OstrakonID wire format", "modify the HLC drift bound", "add a new variant byte", "update OstrakonID encoders/decoders", "regenerate OstrakonID benchmarks", "fix an OstrakonID cross-language mismatch", "audit OstrakonID invariants", or any request that touches generator semantics, encodings (Base64URL/Crockford), variant bytes, HLC behavior, or the 41-byte layout across the polyglot reference implementations under ostrakon-id/.
-version: 1.0.0
+version: 1.1.0
 created: 2026-05-19T13:18:49Z
-updated: 2026-12-05T00:00:00Z
+updated: 2026-12-05T01:00:00Z
 ---
 
 # ostrakon-id-impl — Working on the OstrakonID reference implementations
@@ -24,8 +24,8 @@ Never resolve a cross-language disagreement by changing the spec to match the ou
 ## The five invariants (do not silently break)
 
 1. **41-byte layout**: `TS(6) || VAR(1) || CTR(2) || RAND(32)`, big-endian. Offsets are baked into `ostrakon_id.h` macros and asserted by every test suite.
-2. **Variants**: `0x01` = Standard, `0x02` = HLC. Any other byte → decode error. Allocation table: [REGISTRY.md](../../../REGISTRY.md) (adding a variant = edit there + spec + cross-rejection vectors everywhere).
-3. **Encodings**: Base64URL = 55 chars, no padding. Crockford Base32 = 66 chars, case-insensitive on decode (ASCII-only — reject non-ASCII before folding, TID-00024), `I/L→1`, `O→0` confusables accepted, **top 2 bits of the 330-bit decoded value must be zero**.
+2. **Variants**: `0x01` = Standard, `0x02` = HLC. Any other byte → decode error — including `0x03` (OstrakonHash), `0x04` (OstrakonSeal) and `0x05` (OstrakonMark). Allocation table: [REGISTRY.md](../../../REGISTRY.md) (adding a variant = edit there + spec + cross-rejection vectors everywhere).
+3. **Encodings**: Base64URL = 55 chars, no padding. Crockford Base32 = 66 chars, case-insensitive on decode (ASCII-only — reject non-ASCII before folding, TID-00024), `I/L→1`, `O→0` confusables accepted. 66 chars carry 330 bits for 328: the 2 stream-trailing pad bits — **the low 2 bits of the final character** — must be zero (the first character's high bits are timestamp data, not the guard).
 4. **Locking**:
    - `StandardGenerator` — **not** internally locked. Per-thread or wrap externally.
    - `HLCGenerator` — **must** be internally locked. Atomic (l, c) RMW.
@@ -70,7 +70,7 @@ cd ostrakon-id/go && go test -bench=.
 
 # Rust
 cd ostrakon-id/rust && cargo test --release
-cd ostrakon-id/rust && cargo bench
+cd ostrakon-id/rust && cargo run --release --bin bench   # bench is a [[bin]] target; `cargo bench` runs nothing
 
 # TypeScript
 cd ostrakon-id/typescript && npm install && npm test
@@ -89,7 +89,7 @@ cd ostrakon-id/java && make test
 cd ostrakon-id/java && make bench
 
 # CPython extension (matches ostrakon_id_fast.py, not ostrakon_id.py)
-cd ostrakon-id/cpython && python3 setup.py build_ext --inplace && python test_ostrakon_id_ext.py
+cd ostrakon-id/cpython && python3 setup.py build_ext --inplace && python3 test_ostrakon_id_ext.py
 cd ostrakon-id/cpython && python bench_ostrakon_id_ext.py
 
 # Whitepaper (LaTeX)
@@ -117,16 +117,17 @@ If any language disagrees, that language is wrong — Python (matching the spec)
 - `ostrakon-id/python/ostrakon_id.py` — reference, prioritizes clarity.
 - `ostrakon-id/python/ostrakon_id_fast.py` — optimized; the CPython C extension mirrors **this** file's API.
 - `ostrakon-id/c/ostrakon_id.h` — canonical C ABI, the source of truth for offsets and error codes.
-- `ostrakon-id/benchmarks/<lang>.txt` — checked-in bench output, one per language.
+- `ostrakon-id/benchmarks/<lang>.txt` — checked-in bench output, one per language (`bench.py`, `collision.py` and `methodology.md` live there too).
+- `ostrakon-id/conformance/scripts/generate.py` — regenerates the KAT vectors from the Python reference (append-only; see the ostrakon-conformance skill).
 - `ostrakon-id/docs/` — non-normative notes (`positioning.md`, `hlc-interop.md`) and the release notes (`release-notes/`). The DOCX pipeline that used to live here was retired in TESS-00045.
 - `ostrakon-id/latex/` — LaTeX source for the typeset whitepaper.
 - `ostrakon-id/latex/OstrakonID_Whitepaper.pdf` — the published artifact (root single-project copies are gitignored).
 
 ## Anti-patterns specific to this repo
 
-- Don't add internal locking to `StandardGenerator`. It is deliberate; see `ostrakon-id/python/ostrakon_id.py:96-104`.
+- Don't add internal locking to `StandardGenerator`. It is deliberate; see the `StandardGenerator` docstring in `ostrakon-id/python/ostrakon_id.py`.
 - Don't "fix" the random-step counter increment to be `+1`. It's `1 + (rand & 0x0F)` on purpose, to make counter values opaque to outside observers.
-- Don't relax the Crockford 2-bit overflow check. A 66-char Crockford string carries 330 bits; the high 2 must be zero or the input doesn't correspond to a 41-byte OstrakonID.
+- Don't relax the Crockford pad-bit check. A 66-char Crockford string carries 330 bits for a 328-bit value; the low 2 bits of the final character must be zero or the input is a non-canonical second spelling of a 41-byte OstrakonID. Don't "fix" a decoder to test the first character's high bits instead — those carry timestamp data.
 - Don't replace `os.urandom` / `getrandom` / OS-CSRNG calls with a userspace PRNG, even a fast one. The 256-bit random tail is what makes OstrakonIDs unguessable and gives the collision margin (OstrakonID makes no post-quantum claim — TID-00025; collision figures come from `ostrakon-id/benchmarks/collision.py`, never hand-edited).
 - Don't widen the variant set without a whitepaper update. New variants are not free — they are an ABI break.
 
@@ -138,5 +139,7 @@ In the PR description / commit summary, name explicitly:
 - Whether this was a spec change (and if so, that the whitepaper and all impls were updated).
 - Whether benchmark files were refreshed.
 - Test command(s) you ran and that they passed.
+
+Commit and PR titles use the `TID-NNNNN` ticket prefix (`<type>(TID-NNNNN) - <description>`); cross-project work uses `TESS-NNNNN`.
 
 If a change is purely internal with no operator impact: state `release-notes: minimal — code-only refactor, identical wire behavior`.

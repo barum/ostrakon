@@ -1,9 +1,9 @@
 ---
 name: ostrakon-seal-impl
 description: This skill should be used when the user wants to "add an OstrakonSeal feature", "port OstrakonSeal across languages", "change the OstrakonSeal wire format", "add an OstrakonSeal suite", "modify ML-KEM-1024 binding", "port the hybrid suite 0x06 to a new language", "update OstrakonSeal encoders/decoders", "regenerate OstrakonSeal benchmarks", "fix an OstrakonSeal cross-language mismatch", "audit OstrakonSeal invariants", "add an AEAD construction to OstrakonSeal", "implement the plugin protocol", "extend the ostrakon-seal CLI", "review the side-channel disclaimer", or any request that touches the OstrakonSeal 16-byte header, variant byte 0x04, suite bytes (0x01 / 0x02 / 0x06), ML-KEM-1024 + AES-256-GCM + UtC commit construction, X25519 hybrid combiner, plugin protocol, .tseal-key-v1.1 keyfile format, or polyglot reference implementations under ostrakon-seal/.
-version: 1.3.0
+version: 1.4.0
 created: 2026-05-20T00:00:00Z
-updated: 2026-12-05T00:00:00Z
+updated: 2026-12-05T01:00:00Z
 ---
 
 # ostrakon-seal-impl — Working on the OstrakonSeal reference implementations
@@ -35,7 +35,7 @@ Never resolve a cross-language disagreement by changing the spec to match an out
 ## The hard invariants (do not silently break)
 
 1. **16-byte fixed header**: `TS(6) || VAR(1)=0x04 || SUITE(1) || CTR(2) || KEM_CT_LEN(2) || AD_LEN(4)`, big-endian.
-2. **Variant byte = `0x04`.** Decoders MUST reject every other byte (including `0x06`, the **draft** OstrakonSeal v2 variant). Variant and suite allocations live in [REGISTRY.md](../../../REGISTRY.md); the suite list below summarises it.
+2. **Variant byte = `0x04`.** Decoders MUST reject every other byte (including `0x06`, the **draft** OstrakonSeal v2 variant). Variant and suite allocations live in [REGISTRY.md](../../../REGISTRY.md); the suite list below summarises it. OstrakonID owns `0x01`/`0x02`, OstrakonHash owns `0x03`, OstrakonMark owns `0x05`; every other project's decoder MUST reject `0x04`.
 3. **Suite byte allocation (v1.x):**
    - `0x01` mandatory: ML-KEM-1024 + AES-256-GCM + UtC commit (32 B) + HKDF-SHA3-256. Pure post-quantum.
    - `0x02` optional: ML-KEM-1024 + ChaCha20-Poly1305 + UtC commit + HKDF-SHA3-256. Pure post-quantum.
@@ -51,7 +51,7 @@ Never resolve a cross-language disagreement by changing the spec to match an out
 11. **No "Kyber" naming** in public APIs. Use `ML-KEM-1024`. Hybrid surface uses `X25519` and `ML-KEM-1024` only; never "Curve25519" or "ECDH" in user-facing names.
 12. **Length limits**: `KEM_CT_LEN ≤ 4096` (1568 for non-hybrid, 1600 for hybrid), `AD_LEN ≤ 65536`, plaintext ≤ 2^32 bytes (4 GiB) inclusive. In C, compare lengths against the `uint64_t` `OSTRAKON_SEAL_MAX_PLAINTEXT` and never narrow a `size_t` length to `int` for an OpenSSL call — chunk it (TSEAL-00051).
 13. **The seed is the only private-key interchange form (TSEAL-00056).** 64 B (FIPS 203 `d || z`) for `0x01`/`0x02`, 96 B for `0x06`. Default private-key import entries accept only the seed; an expanded key (3168 / 3200 B) is `BadKey` there and loads only through an explicitly named legacy entry (FIPS 203 hash check enforced). The expanded struct/bytes are the in-memory form. Pinned by `key_interchange.json`; the seed-only PKCS#8 is 22-byte prefix ‖ seed (86 B), documented, no API.
-14. **Polyglot hybrid coverage gate.** Hybrid `0x06` is a polyglot KAT contract: as of v1.3 the contract covers Python ↔ Rust ↔ Go. Languages without hybrid MUST reject `0x06` as `UNKNOWN_SUITE` and skip `hybrid_*.json` KAT files per [tools/conformance/run.sh:hybrid_supported()](../../../tools/conformance/run.sh).
+14. **Polyglot hybrid coverage gate.** Hybrid `0x06` is a polyglot KAT contract. The harness-enforced byte-identical contract covers the four ports with a seal conformance runner — Python, Rust, Go and C (TSEAL-00030) — listed in [tools/conformance/run.sh:hybrid_supported()](../../../tools/conformance/run.sh). C++ (TSEAL-00031), TypeScript (TSEAL-00032) and the CPython ext (TSEAL-00034) ship hybrid at library level, proven by an in-suite test that decodes the frozen `hybrid_*.json` vectors; they have no seal runner, so the harness skips every seal vector for them. **Java is the only port that MUST still reject `0x06` as `UNKNOWN_SUITE`; its hybrid port (TSEAL-00033) is not planned — Java is conformance-only ([docs/NOT-DOING.md](../../../docs/NOT-DOING.md)).**
 
 A change that affects any of these is a **spec change**. See "Spec change workflow" below.
 
@@ -84,7 +84,7 @@ Prefer parallel agent execution for the per-language port — each port is indep
 
 ## How to port hybrid suite `0x06` to a new language (historical playbook)
 
-Hybrid landed in Python (TSEAL-00021), Rust (TSEAL-00028), Go (TSEAL-00029), C (TSEAL-00030), C++ (TSEAL-00031), TypeScript (TSEAL-00032) and the CPython ext (TSEAL-00034). The Java port (TSEAL-00033) is **not planned** — Java is conformance-only (D4); see [docs/NOT-DOING.md](../../../docs/NOT-DOING.md) for its reopen condition. The pattern from the Rust/Go ports, kept for that case:
+Hybrid landed in Python (TSEAL-00021), Rust (TSEAL-00028), Go (TSEAL-00029), C (TSEAL-00030), C++ (TSEAL-00031), TypeScript (TSEAL-00032) and the CPython ext (TSEAL-00034). The Java port (TSEAL-00033) is **not planned** — Java is conformance-only (D4); see [docs/NOT-DOING.md](../../../docs/NOT-DOING.md) for its reopen condition. The pattern from the Rust/Go/C ports, kept for that case:
 
 1. **Pin the X25519 source.** Prefer stdlib (Go's `crypto/ecdh`); otherwise a constant-time, audited library that does not bring in a userspace PRNG. **For C:** OpenSSL 3.5+ `EVP_PKEY_X25519` (matches the existing ML-KEM source). **For TS:** `@noble/curves/ed25519` X25519 (matches the `@noble` family). **For Java:** SunJCE `XDH` (JEP 339, no BouncyCastle).
 2. **Add the suite constant** (`SUITE_HYBRID_X25519_MLKEM1024_AESGCM = 0x06`) and the hybrid size constants (X25519: 32 B all sizes; hybrid pk=1600, sk=3200, KEM_CT=1600, seed=96).
@@ -93,12 +93,12 @@ Hybrid landed in Python (TSEAL-00021), Rust (TSEAL-00028), Go (TSEAL-00029), C (
 5. **Update encrypt/decrypt** to call the new helpers and add the suite/key consistency checks (`pub.suite == suite`; `priv.suite == header.suite`).
 6. **Route hybrid through AES-256-GCM** in the AEAD dispatch (suite `0x06` shares the AES-GCM AEAD with `0x01`).
 7. **Add conformance runner support** for 96-byte seeds (the Python/Rust/Go runners had a hard `len(seed) != 64` check that needed widening to `64 or 96`).
-8. **Flip the language's entry** in [tools/conformance/run.sh:hybrid_supported()](../../../tools/conformance/run.sh).
+8. **Flip the language's entry** in [tools/conformance/run.sh:hybrid_supported()](../../../tools/conformance/run.sh) — only possible for a language that has a seal conformance runner. A port without one proves byte-identity with an in-suite test that consumes the `hybrid_*.json` vectors (the C++/TypeScript/CPython pattern).
 9. **Add the per-language tests** matching the Rust set (~6 tests): roundtrip, envelope size, wire `KEM_CT_LEN == 1600`, AD-binding negative, X25519-half tamper → `DecryptionError`, KAT consumption of `hybrid_decrypt.json` + `hybrid_ad_binding.json`.
 10. **Refresh the language's bench file** under [ostrakon-seal/benchmarks/](../../../ostrakon-seal/benchmarks/) with hybrid keygen / encrypt_1KB / decrypt_1KB lines.
-11. **Verify byte-identity**: `bash tools/conformance/run.sh` reports the language's PASS count rising by 9 (the three hybrid_*.json files).
+11. **Verify byte-identity**: `bash tools/conformance/run.sh` reports the language's PASS count rising by 9 (the three hybrid_*.json files); re-pin with `OSTRAKON_CONFORMANCE_UPDATE_EXPECTED=1` and commit the `tools/conformance/expected.json` change.
 
-Reference release notes for the shape: [tseal-00028-hybrid-rust.md](../../../ostrakon-seal/docs/release-notes/2026-05-21-pqcrypt-00028-hybrid-rust.md), [tseal-00029-hybrid-go.md](../../../ostrakon-seal/docs/release-notes/2026-05-21-pqcrypt-00029-hybrid-go.md).
+Reference release notes for the shape: [Rust (TSEAL-00028)](../../../ostrakon-seal/docs/release-notes/2026-05-21-pqcrypt-00028-hybrid-rust.md), [Go (TSEAL-00029)](../../../ostrakon-seal/docs/release-notes/2026-05-21-pqcrypt-00029-hybrid-go.md), [C (TSEAL-00030)](../../../ostrakon-seal/docs/release-notes/2026-06-13-tseal-00030-hybrid-c-port.md), and the library-level ports [C++ (TSEAL-00031)](../../../ostrakon-seal/docs/release-notes/2026-06-13-tseal-00031-hybrid-cpp-port.md), [TypeScript (TSEAL-00032)](../../../ostrakon-seal/docs/release-notes/2026-06-13-tseal-00032-hybrid-typescript-port.md), [CPython ext (TSEAL-00034)](../../../ostrakon-seal/docs/release-notes/2026-06-13-tseal-00034-hybrid-cpython-port.md).
 
 ## Commands
 
@@ -122,6 +122,15 @@ cd ostrakon-seal/go && go test -bench=. -benchmem
 cd ostrakon-seal/rust && cargo test --release
 cd ostrakon-seal/rust && cargo run --release --bin ostrakon-seal-bench
 
+# C++ / TypeScript / Java / CPython ext (no seal conformance runner; unit suites only)
+cd ostrakon-seal/cpp && make test
+cd ostrakon-seal/typescript && npm ci && npm test
+cd ostrakon-seal/java && make test
+cd ostrakon-seal/cpython && OPENSSL_INCLUDE="$(pkg-config --variable=includedir openssl)" OPENSSL_LIB="$(pkg-config --variable=libdir openssl)" python3 setup.py build_ext --inplace && python3 test_ostrakon_seal_ext.py
+
+# Vector generator reproduces the shipped vectors (run by conformance.yml)
+python3 ostrakon-seal/conformance/scripts/generate.py --check
+
 # Whitepaper
 cd ostrakon-seal/latex && make
 
@@ -140,7 +149,7 @@ OSTRAKON_CONFORMANCE_SKIP="cpython java cpp typescript" bash tools/conformance/r
 - [ostrakon-seal/go/ostrakon_seal.go](../../../ostrakon-seal/go/ostrakon_seal.go) — uses **stdlib `crypto/mlkem`** (Go 1.27+) and **stdlib `crypto/ecdh`** for hybrid (TSEAL-00029).
 - [ostrakon-seal/rust/src/lib.rs](../../../ostrakon-seal/rust/src/lib.rs) — uses **RustCrypto `ml-kem` 0.3** and **`x25519-dalek` 3** for hybrid (TSEAL-00028). Bench bin at `benches/bench_bin.rs`.
 - [ostrakon-seal/cpython/ostrakon_seal_ext.c](../../../ostrakon-seal/cpython/ostrakon_seal_ext.c) — CPython extension; `setup.py` compiles it against `../c/ostrakon_seal.c` (+ `../../common/c/hkdf_sha3.c`), so it wraps the C reference directly. No `ostrakon_seal_fast.py` mirror exists yet.
-- [ostrakon-seal/conformance/vectors/](../../../ostrakon-seal/conformance/vectors/) — KAT vectors generated from Python. Hybrid vectors: `hybrid_decrypt.json`, `hybrid_ad_binding.json`, `hybrid_peek_header.json` (TSEAL-00021).
+- [ostrakon-seal/conformance/vectors/](../../../ostrakon-seal/conformance/vectors/) — KAT vectors generated from Python by [ostrakon-seal/conformance/scripts/generate.py](../../../ostrakon-seal/conformance/scripts/generate.py) (`--check` verifies the shipped files). Hybrid vectors: `hybrid_decrypt.json`, `hybrid_ad_binding.json`, `hybrid_peek_header.json` (TSEAL-00021).
 - [ostrakon-seal/plugin/ostrakon-seal-plugin-protocol.md](../../../ostrakon-seal/plugin/ostrakon-seal-plugin-protocol.md) — plugin wire protocol. Reference plugin: [ostrakon-seal/plugin/ostrakon_seal_plugin_file.py](../../../ostrakon-seal/plugin/ostrakon_seal_plugin_file.py); keyfile format `.tseal-key-v1.1`.
 - [ostrakon-seal/docs/side-channel-disclaimer.md](../../../ostrakon-seal/docs/side-channel-disclaimer.md) — normative side-channel posture.
 - [ostrakon-seal/docs/security-audit-v1.2.md](../../../ostrakon-seal/docs/security-audit-v1.2.md) — internal threat-model + known-attacks walk-through (TSEAL-00025).
@@ -169,7 +178,7 @@ Python is right by [authority order](#authority-order). If a language disagrees,
 - Don't change the combiner order or label for hybrid `0x06`. It is fixed: `SHAKE-256("pqcrypt v1 hybrid combiner" ‖ ss_mlkem ‖ x_ss ‖ ml_kem_ct ‖ x_eph_pk, 32)` (frozen v1 wire tag — not a rebrandable name). Flipping the order is a polyglot KAT break, not a design choice.
 - Don't expose the token "Kyber" in any Python class name, Rust type, Go identifier, C macro, or doc string. Rename at the binding layer. Same rule for "Curve25519" / "ECDH" in hybrid surfaces — use `X25519` and `ML-KEM-1024`.
 - Don't replace `os.urandom` / `getrandom` / `crypto/rand.Read` / `OsRng` / `SecureRandom` / `crypto.randomBytes` with a userspace PRNG, even a fast one. The IND-CCA2 claim depends on it. Same rule for the X25519 ephemeral in hybrid.
-- Don't add hybrid `0x06` to a new language without flipping its entry in [`tools/conformance/run.sh:hybrid_supported()`](../../../tools/conformance/run.sh) AND verifying byte-identical KAT consumption against Python/Rust/Go.
+- Don't add hybrid `0x06` to a new language without verifying byte-identical KAT consumption of the frozen `hybrid_*.json` vectors — through the harness (flip its entry in [`tools/conformance/run.sh:hybrid_supported()`](../../../tools/conformance/run.sh)) when it has a seal runner, or through an in-suite KAT test when it does not.
 - Don't relax the side-channel disclaimer ([docs/side-channel-disclaimer.md](../../../ostrakon-seal/docs/side-channel-disclaimer.md)). v1 explicitly does not defend against power/EM/DVFS/prefetcher attacks; saying otherwise is a security claim OstrakonSeal v1 cannot make.
 - Don't bake a key-on-disk format into the core wire spec. That belongs in plugins (modeled on age C2SP #5). The reference format is `.tseal-key-v1.1` (Argon2id + AES-256-GCM key wrap, embeds public key).
 
@@ -183,6 +192,7 @@ In the PR / commit summary, name explicitly:
 - Whether benchmark files were refreshed.
 - Test command(s) you ran and that they passed.
 - Whether `bash tools/conformance/run.sh` stayed green.
+- The ticket: OstrakonSeal work uses the `TSEAL-NNNNN` prefix (historical `PQCK-NNNNN` IDs stay as written in old notes).
 - Whether any [security invariant](../../../CLAUDE.md#security-invariants-do-not-silently-break) was touched — if yes, the PR is `sec(TSEAL-NNNNN)` and the release-notes entry has a "Security considerations" section.
 
 If the change is purely internal with no operator impact: state `release-notes: minimal — code-only refactor, identical wire behavior`.
