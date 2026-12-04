@@ -13,6 +13,8 @@ Date: 2026-12-04 · Type: `docs` · Branch: `docs/tseal-00057-whitepaper-build-a
   blocking eight-language harness, the informational timing histogram, and the single required
   check `verdict` (TESS-00040, TESS-00049). §12's CI-gate subsection gains the label
   `sec:conformance-ci`.
+- §9.3 and §10 called the timing histogram a blocking PR gate; they now say it is informational
+  and why. §5 names the pinned Go 1.27 toolchain for `crypto/mlkem` (it said 1.26).
 - `OstrakonSeal_Whitepaper.pdf` rebuilt.
 
 ## Wire/API changes
