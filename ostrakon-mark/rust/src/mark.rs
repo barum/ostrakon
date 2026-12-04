@@ -1,4 +1,4 @@
-//! Per-(asset, profile) codec: keyed permutation, check tag, binding tag, A/B channel (SPEC §3-§5).
+//! Per-(asset, profile) codec: keyed permutation, check tag, binding tag, A/B channel (spec-v0 §3-§5).
 
 use zeroize::Zeroizing;
 
@@ -6,13 +6,13 @@ use crate::ff1::Ff1;
 use crate::kmac::{encode_string, kmac256, kmac256_into, left_encode};
 use crate::{MarkError, Profile};
 
-/// Minimum key length in bytes (SPEC §3).
+/// Minimum key length in bytes (spec-v0 §3).
 pub const MIN_KEY_LEN: usize = 32;
 /// Feistel rounds of the default KMAC PRP.
 pub const FEISTEL_ROUNDS: u64 = 12;
 const CUSTOM: &[u8] = b"TesseraMark v1"; // frozen wire label (pre-rename name kept on purpose)
 
-/// Which keyed permutation maps index to code (SPEC §4.1). Not part of the wire record: a
+/// Which keyed permutation maps index to code (spec-v0 §4.1). Not part of the wire record: a
 /// deployment stores it next to the asset key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum PrpMode {
@@ -283,7 +283,7 @@ impl Mark {
     }
 
     /// Recomputes the binding tag of `code` to `session_id` and compares it with the stored `tag`
-    /// in constant time (SPEC §4.3, §5.1 step 4). `CODE_RANGE` if `code >= 2^n`.
+    /// in constant time (spec-v0 §4.3, §5.1 step 4). `CODE_RANGE` if `code >= 2^n`.
     pub fn verify_binding(
         &self,
         code: u64,
@@ -316,7 +316,7 @@ impl Mark {
         Ok((start..=last).map(|s| self.variant_of(word, s)).collect())
     }
 
-    /// Direct decode from `(segment, variant)` observations (SPEC §5.1).
+    /// Direct decode from `(segment, variant)` observations (spec-v0 §5.1).
     pub fn decode_observations(&self, obs: &[(u64, u8)]) -> Result<Decoded, MarkError> {
         let l = self.profile.channel_bits() as usize;
         let mut votes = vec![[0u64; 2]; l];
@@ -367,7 +367,7 @@ impl Mark {
         })
     }
 
-    /// Maximum-likelihood mode: `(agreements, code)` per candidate, best first (SPEC §5.2).
+    /// Maximum-likelihood mode: `(agreements, code)` per candidate, best first (spec-v0 §5.2).
     /// `CODE_RANGE` if any candidate is `>= 2^n`.
     pub fn score_candidates(
         &self,

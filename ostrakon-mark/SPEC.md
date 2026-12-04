@@ -1,88 +1,129 @@
-# OstrakonMark — Keyed Compact Forensic Mark (v0, experimental)
+# OstrakonMark — Keyed Forensic Mark (spec v0.2, draft, experimental)
 
 > [!CAUTION]
-> **v0, experimental. The accusation probability in §5.2 (and the §5.5 threshold computed from
-> it) is invalid. A decoded mark MUST NOT be used as the basis of an accusation, as evidence, or to
-> trigger any action against a person or account.**
+> **Experimental, pre-1.0. A decoded or scored mark MUST NOT be used as the basis of an accusation,
+> as evidence, or to trigger any action against a person or account.**
 >
-> The 2026-12-04 audit confirmed two high-severity design flaws. First (`mark-design-0`), the §5.2
-> union bound counts repeated cycles of the same `L`-bit word as independent observations, so it
-> overstates confidence. (Separately, TM32, the default profile, does not meet the `< 10⁻⁹`
-> threshold at `N = 10⁶`; see the §9 table.) Second (`mark-design-1`), the §4.4 whitening is the same for every session of an asset, so anyone
-> who has observed one cycle of a victim's segment stream can stamp the victim's mark onto other
-> content. The redesign is spec v0.2 (remediation plan task T4.3, owner decision D7 = option A):
-> per-session Tardos-family patterns, decoding only by scoring candidates, a corrected bound over
-> independent segments, and no keyless direct decode. Until v0.2 is accepted and the Phase 4 exit
-> criteria in
-> [docs/decisions/2026-12-04-tesseramark-admission.md](../docs/decisions/2026-12-04-tesseramark-admission.md)
-> are met, this document, its vectors and the reference implementations are pre-1.0. The wire may
-> still change, despite §13, and nothing is published or tagged. The `"TesseraMark v1 …"`
-> customization strings are frozen wire labels, not a version claim. (TMARK-00003)
+> This is spec **v0.2** (TMARK-00004, remediation plan tasks T4.3 and T4.4, owner decision D7 =
+> option A). It replaces the v0 design, whose two high-severity flaws are reproduced by
+> [python/test_v0_flaws.py](python/test_v0_flaws.py): the v0 accusation bound counted repeated
+> cycles as independent evidence (`mark-design-0`), and the v0 whitening let anyone who observed
+> one cycle of a victim's stream stamp the victim's mark (`mark-design-1`). v0.2 is a **draft for
+> review**. The shipped Python, Rust and TypeScript code and `conformance/vectors/` still implement
+> v0, whose text is kept in [docs/spec-v0.md](docs/spec-v0.md). This banner stays until v0.2 is
+> implemented, the reproduction tests pass against the implementation, and one external reviewer
+> has read §5 (the Phase 4 exit, T4.11, in
+> [docs/decisions/2026-12-04-tesseramark-admission.md](../docs/decisions/2026-12-04-tesseramark-admission.md)).
+> Nothing is published or tagged before then. The `"TesseraMark v1 …"` customization strings are
+> frozen wire labels, not a version claim.
 
-> **Status: v0 (pre-1.0, experimental). First merged 2026-10-23 (`298f8dd`) as "v1, under review".**
-> Allocates variant byte `0x05` in the shared ostrakon
-> namespace. OstrakonID, OstrakonHash and OstrakonSeal decoders already reject `0x05` (their
-> `invalid.json` vectors cover it). Reference implementations: Rust, TypeScript, Python.
+> **Status: v0.2 draft (pre-1.0).** Variant byte `0x05` in the shared ostrakon namespace
+> ([../REGISTRY.md](../REGISTRY.md)); OstrakonID, OstrakonHash and OstrakonSeal decoders reject it.
+> Reference implementation: Python (complete reference), then Rust and Go (Tier 1) and TypeScript
+> (conformance-only), per owner decision D12.
 
 Key words MUST, SHOULD, MAY are per RFC 2119 / RFC 8174.
 
 ## 1. What it is
 
-An OstrakonMark is a **short (24–64 bit) keyed code** carried in a low-bandwidth forensic channel
-(A/B segment watermarks, audio marks, image marks, text/whitespace marks). It is:
+An OstrakonMark ties a copy of a work to the **delivered stream of one session**. The work is cut
+into segments that exist in two variants (A/B segment watermarking, or any channel carrying one
+keyed bit per segment). Each session receives a **per-session pseudo-random variant pattern**
+derived with KMAC256 from a secret key and the session's code. A leaked copy is attributed by
+**scoring a fixed set of candidate sessions** against the variants observed in the copy, with a
+false-match bound computed over independent segments only (§5).
 
-- **Bound** to a full OstrakonID (the session/license) and to its asset (OstrakonID, optionally
-  OstrakonHash) via a server-side index and a 256-bit binding tag.
-- **Unique per asset by construction**: it is a keyed *permutation* of an allocation index, so no
-  two sessions of one asset can collide (no birthday bound).
-- **Non-sequential and unlinkable**: without the asset key, codes look uniformly random; they
-  reveal neither issue order nor session counts, and the same index on two assets gives unrelated
-  codes.
-- **Authenticated**: a keyed check tag makes forged or noise-produced words fail with probability
-  `1 − 2^-c` before any lookup.
-- **Invertible**: the key holder recovers the allocation index directly (no search); one indexed
-  row lookup maps it to the session OstrakonID.
+- **Code.** Each session is allocated a 40-bit code, a keyed permutation of a per-asset allocation
+  index (§4.1). Codes are unique per (asset, profile, mode, epoch) by construction, do not reveal
+  issue order or session counts, and are what the 16-byte **record** (§6) stores. The code is
+  never embedded; only the pattern it seeds is.
+- **Pattern.** The variant of segment `s` for a session is a keyed function of (code, `s`) and of
+  nothing that other sessions share (§4.3). Observing a session's segments reveals nothing about
+  its variants on any other segment.
+- **Scoring only.** There is **no keyless direct decode**, no channel word, no check tag and no
+  session-independent whitening. Attribution requires the asset key and a candidate set.
+- **Binding.** A 256-bit binding tag ties the code to the full session OstrakonID server-side
+  (§4.5).
 
-It is **not** an identifier for general use (use OstrakonID), not a content hash (OstrakonHash), and
-not encryption (OstrakonSeal). The embedded payload never carries a variant byte; the variant byte
-appears only in the 16-byte **record** form (§6) used for storage, export and evidence.
+What a mark can and cannot show:
 
-## 2. Profiles
+- A sound attribution shows that the copy's observed segments match the **delivered stream** of a
+  session far better than chance. It cannot show **who** made the copy: anyone who obtained that
+  stream (a shared or compromised account, an intercepted or recorded stream, a malicious device)
+  produces the same copy. This is why §5.5 never turns a score into an accusation of a person.
+- It is not an identifier for general use (OstrakonID), not a content hash (OstrakonHash) and not
+  encryption (OstrakonSeal). The variant byte appears only in the record.
 
-| Profile | PROFILE byte | code `n` | check `c` | channel word `L = n + c` | max erasures `e_max = c − 12` | Target |
+## 2. Profiles and PRP modes
+
+| PROFILE | Name | Pattern family (§4.3) | Code `n` | Score / bound | Collusion (§5.4) | Status |
 |---|---|---|---|---|---|---|
-| TM24 | `0x01` | 24 | 12 | 36 | 0 | small VOD, screener lists (≤ 10⁴ sessions/asset) |
-| TM32 | `0x02` | 32 | 16 | 48 | 4 | **default**; live sports at 2 s segments |
-| TM40 | `0x03` | 40 | 16 | 56 | 4 | ≥ 10⁷ sessions/asset |
-| TM48 | `0x04` | 48 | 16 | 64 | 4 | very large / long-lived assets |
-| TM64 | `0x05` | 64 | 16 | 80 | 4 | images, documents, text (no time pressure) |
+| `0x06` | **MS40** | binary Tardos family, bias fixed at 1/2 | 40 | agreement count; §5.3 bound | at most 2 colluders, proven for full-window captures (§5.4.1; not under selective erasure); **none** for 3 or more | v0.2 draft, **default** |
+| `0x07`–`0x0F` | — | reserved for Tardos-family profiles with a non-trivial bias distribution (§5.4.2) | — | — | — | reserved |
+| `0x01`–`0x05` | TM24, TM32, TM40, TM48, TM64 | v0 (docs/spec-v0.md) | — | — | — | **retired**: never reissued, never reinterpreted; v0.2 decoders reject them (`UNKNOWN_PROFILE`) |
 
-`0x00`, `0xFF` permanently reserved; `0x06`–`0x0F` reserved for coded profiles (§5.3, §5.4);
-`0x10`–`0xFE` reserved-future. Decoders MUST reject unknown PROFILE bytes (`UNKNOWN_PROFILE`).
-`n` MUST be even (balanced Feistel). The index space is `[0, 2^n)`; implementations SHOULD start at a
-random offset or 0 — the permutation hides order either way.
+`0x00` and `0xFF` are permanently reserved; `0x10`–`0xFE` are reserved-future. Decoders MUST reject
+every PROFILE byte they do not implement (`UNKNOWN_PROFILE`).
 
-## 3. Keys (single primitive: KMAC256, NIST SP 800-185)
+The profile does not choose a channel width any more: there is no fixed-length word. The width that
+matters is the number of **independent covered segments** `L_cov` a capture needs before the
+§5.3 bound can fall below the §5.5 threshold at the number of candidates scored. §9 tabulates it
+(`L_cov ≥ 50` for a clean capture at `N = 10⁶`).
 
-All keyed functions are KMAC256 [SP800-185 §4]; `encode_string`/`left_encode` are SP 800-185 §2.3.
+| MODE | PRP for the allocation permutation (§4.1) |
+|---|---|
+| `0x01` | KMAC256 Feistel (default) |
+| `0x02` | FF1-AES-256, radix 2 (§4.2) |
+
+`0x00` and `0xFF` permanently reserved; `0x03`–`0xFE` reserved-future (`UNKNOWN_MODE`). The mode
+is carried in the record (§6), so a decode under the wrong mode is an error, not a wrong index.
+
+**No "FIPS mode" (T4.4).** v0 offered FF1 as an "opt-in FIPS mode". v0.2 drops the term and keeps
+FF1 only as PRP mode `0x02`. Reasons:
+
+1. No OstrakonMark implementation is a FIPS 140-3 validated module, and none is planned; a mode
+   named "FIPS" reads as a compliance claim nobody can back (the same reasoning as the OstrakonSeal
+   compliance corrections, T3.7).
+2. v0's FIPS mode swapped only the PRP. Its keyed check tag stayed at 12–16 bits, below the 32-bit
+   minimum that NIST SP 800-185 §8.4.2 sets for KMAC used as a MAC. Raising it to 32 bits would
+   have lengthened every embedded cycle by 16–20 segments.
+3. v0.2 removes the embedded check tag together with direct decode (D7). The only KMAC output used
+   as a MAC is the 256-bit binding tag; every other KMAC output is a derived key or a PRF stream of
+   at least 24 bits, and the security of an attribution rests on the §5.3 statistical bound, not
+   on a MAC forgery bound. The SP 800-185 floor is therefore met by construction.
+
+FF1 stays available because some deployments are required to use a NIST-approved format-preserving
+encryption for an identifier permutation. Choosing mode `0x02` makes no compliance claim. §4.2 sets
+the SP 800-38G limits an implementation MUST enforce.
+
+## 3. Keys and epochs (single keyed primitive: KMAC256, NIST SP 800-185)
+
+All keyed functions are KMAC256 [SP 800-185 §4]; `encode_string` and `left_encode` are
+SP 800-185 §2.3. `I2OSP(x, k)` is the `k`-byte big-endian encoding of `x`.
 
 ```
-K_master : >= 32 bytes, per tenant, held by the key service (HSM-wrapped)
-K_asset  = KMAC256(K_master, encode_string(tenant) || encode_string(asset_OstrakonID)
-                              || encode_string(asset_OstrakonHash or ""), 256, "TesseraMark v1 asset key")
-K_x      = KMAC256(K_asset, x || PROFILE, 256, "TesseraMark v1 subkey")   for x in
-           {"prp", "check", "whiten", "bind"}
+K_master[e] : >= 32 bytes per tenant and key epoch e (0 <= e < 2^16), held by the key service
+K_asset     = KMAC256(K_master[e], encode_string(tenant) || encode_string(asset_OstrakonID)
+                                   || encode_string(asset_OstrakonHash or ""), 256,
+                      "TesseraMark v1 asset key")
+ctx         = PROFILE || MODE || I2OSP(e, 2)                       (4 bytes)
+K_x         = KMAC256(K_asset, x || ctx, 256, "TesseraMark v1 subkey")
+              for x in {"prp", "ff1", "pattern", "bind"}
 ```
 
-Keys shorter than 32 bytes MUST be rejected (`SHORT_KEY`). Binding the OstrakonHash makes a
-re-encoded or substituted asset a different key domain (anti-replay across assets, §8).
-Lockitdown MAY instead store a random 32-byte `K_asset` wrapped under the tenant KEK (as migration
-0035 already does); the derivation above is the default when only a tenant key exists.
+Keys shorter than 32 bytes MUST be rejected (`SHORT_KEY`). A deployment MAY store a random 32-byte
+`K_asset` per (asset, epoch), wrapped under the tenant KEK, instead of deriving it. The epoch
+selects `K_master[e]` (or the stored `K_asset`) and is bound into every subkey through `ctx`, so
+key rotation is a new epoch and old records stay attributable under their own epoch. An epoch the
+key service does not hold is `UNKNOWN_EPOCH`. Binding the OstrakonHash makes a re-encoded or
+substituted asset a different key domain.
 
 ## 4. Construction
 
-### 4.1 Code = keyed permutation of the index
-Balanced Feistel, `R = 12` rounds, halves of `h = n/2` bits, `B = ceil(h/8)`:
+### 4.1 Code: keyed permutation of the allocation index (MODE `0x01`)
+
+Balanced Feistel over `n = 40` bits, `R = 12` rounds, halves of `h = 20` bits, `B = 3` bytes:
+
 ```
 (Lft, Rgt) = (index >> h, index mod 2^h)
 for r in 0..R-1:
@@ -90,205 +131,372 @@ for r in 0..R-1:
     (Lft, Rgt) = (Rgt, Lft XOR F)
 code = (Lft << h) | Rgt
 ```
-Decode runs the rounds in reverse.
 
-### 4.1.1 FF1 mode (optional, FIPS deployments)
-The PRP MAY instead be FF1 [SP800-38G §5.1] with AES-256, radix 2, numeral string = the `n` code
-bits MSB first, tweak = the single PROFILE byte, and key
-`K_ff1 = KMAC256(K_asset, "ff1" || PROFILE, 256, "TesseraMark v1 subkey")`. The domain is
-`2^n ≥ 2^24 ≥ 10⁶`, satisfying the Rev. 1 draft minimum. The mode is **not** carried in the record:
-a deployment stores it next to the asset key and key epoch, and KMAC Feistel is the default.
-Check tag, whitening, binding and record are identical in both modes. FF3/FF3-1 MUST NOT be used
-(removed in the SP 800-38G Rev. 1 2nd public draft). Vectors: `conformance/vectors/ff1.json`; the
-FF1 core is pinned to NIST SP 800-38G samples 7–9.
+The inverse runs the rounds backwards. `index` and `code` MUST be in `[0, 2^40)` (`INDEX_RANGE`,
+`CODE_RANGE`). Allocation SHOULD start at 0 or a random offset; the permutation hides order either
+way. Codes within one (asset, PROFILE, MODE, epoch) never collide.
 
-### 4.2 Check tag and channel word
+### 4.2 Code under FF1 (MODE `0x02`)
+
+`code = FF1.Encrypt(K_ff1, T, X)` per SP 800-38G §5.1 (Algorithm 7) with AES-256, where
+`K_ff1 = K_x` for `x = "ff1"`, radix 2, `X` = the 40 index bits MSB first and tweak `T = ctx`
+(4 bytes). The domain `2^40` satisfies the SP 800-38G Rev. 1 draft minimum `radix^len ≥ 10⁶`.
+Any exported FF1 function MUST enforce: `2 ≤ radix ≤ 2^16`; `radix^minlen ≥ 1 000 000`;
+`2 ≤ minlen ≤ len ≤ maxlen < 2^32`; tweak length `≤ maxTlen`, with `maxTlen` stated by the
+implementation; and inside OstrakonMark exactly radix 2, `len = 40` and a 4-byte tweak. Anything
+else is `CODE_RANGE` / `INDEX_RANGE`. FF3 and FF3-1 MUST NOT be used (removed in the SP 800-38G
+Rev. 1 2nd public draft). The pattern (§4.3), binding (§4.5) and record (§6) are identical in both
+modes; the mode changes only which code an index maps to.
+
+### 4.3 Per-session pattern (MS40)
+
+For segment index `s` (the absolute media-timeline index, `0 ≤ s < 2^64`), block `b = s >> 12` and
+offset `o = s & 4095`:
+
 ```
-check = first c bits of KMAC256(K_check, I2OSP(code, ceil(n/8)), ceil(c/8)*8, "check")
-word  = code || check          (L bits, MSB first)
+X_b(code) = KMAC256(K_pattern, I2OSP(code, 5) || I2OSP(b, 8), 4096, "pattern")    (512 bytes)
+x(code, s) = bit o of X_b(code), MSB first: (X_b[o >> 3] >> (7 - (o & 7))) & 1
 ```
 
-### 4.3 Binding tag (server side, never embedded)
+`x(code, s) = 0` means variant A, `1` means variant B. One KMAC call yields 4096 segments of a
+session's pattern.
+
+Why this closes `mark-design-1`: in v0 the variant was `word[s mod L] XOR w(s)` with `w` shared by
+every session of the asset, so one observed cycle of a victim plus one's own copy determined the
+victim's variant on every segment. Here `x(code, s)` for distinct `(code, s)` are outputs of a PRF
+on distinct inputs. An adversary without `K_pattern` who has seen any set of segments of any set of
+sessions learns nothing about a victim's variant on a segment it has not seen; predicting it is a
+fair coin (`test_one_cycle_restamp_does_not_frame_victim`). Replaying the victim's **actually
+delivered** segments is still possible for whoever holds them, which is the §1 limitation, not a
+forgery.
+
+Why this is a Tardos-family code: Tardos codes draw a secret bias `p_i` per position from a
+distribution `F` and give each user an independent `Bernoulli(p_i)` bit. MS40 is the member with
+`F` concentrated at `1/2` (the discrete Tardos codes of Nuida et al. use exactly this distribution
+for coalitions of at most 2). The symmetric Tardos score then reduces to `2j − L_cov`, a monotone
+function of the agreement count `j`, which is why §5.3 can use an exact binomial bound.
+
+### 4.4 Delivery requirements (the marking assumption)
+
+The §5.4 collusion statement, and any useful attribution, hold only if:
+
+1. **A session can obtain only its own variant of each segment.** Variant URLs or keys MUST be
+   bound to the session (signed per-session URLs, per-session manifests or per-variant keys
+   delivered through the licence). If both variants of a segment are freely fetchable, anyone can
+   assemble a copy with arbitrary variants: such a copy is unattributable. It still cannot frame a
+   chosen session, because nobody without the key knows that session's pattern.
+2. **Segment indices are absolute and stable.** The same `s` names the same content position for
+   every session; ad insertion, time-shifting and rendition switches do not renumber segments.
+3. **Both variants are perceptually equivalent** and survive the expected transformations; the
+   detector reports per segment either a variant or "unreadable". Colluders who can make chosen
+   segments unreadable defeat the §5.4.1 statement (they erase where their variants agree); see
+   §5.1 and §8.
+
+### 4.5 Binding tag (server side, never embedded)
+
 ```
-bind = KMAC256(K_bind, I2OSP(code, ceil(n/8)) || encode_string(session_OstrakonID), 256, "bind")
+bind = KMAC256(K_bind, ctx || I2OSP(code, 5) || encode_string(session_OstrakonID), 256, "bind")
 ```
-Stored with the allocation row; recomputed at decode time to show the row was not edited after
-issuance by anyone without the key (combine with lockitdown's hash-chained audit for full evidence).
 
-### 4.4 A/B segment channel
-Segment `s` (absolute media-timeline index) carries word bit `pos = s mod L`, XOR a keyed whitening
-bit:
+Stored with the allocation row. Verification MUST recompute the tag and compare it in constant
+time (`verify_binding`). A tag computed under a different PROFILE, MODE or epoch never verifies.
+It shows that the row was not edited after issuance by anyone without `K_bind`; combine it with a
+hash-chained audit log for the history of the row.
+
+## 5. Attribution: scoring candidates (the only decode)
+
+### 5.1 Observation set
+
+The detector turns a capture into a set of observations `(s, v)`, `v ∈ {0, 1}`, before any
+candidate is scored:
+
+- One observation per distinct segment index. Repeated captures of the same segment with the same
+  variant count once; conflicting readings of the same segment drop that segment. Unreadable
+  segments are absent. `L_cov` is the number of segments that remain.
+- The set MUST be fixed from the capture alone. It MUST NOT be chosen, trimmed or extended by
+  looking at any candidate's pattern or score. Extending the capture after a run counts as a new
+  run (§5.2).
+- For the §5.4 collusion statement the covered set `C` MUST NOT depend on the colluders' choices.
+  The window is fixed first (for example every segment index of a contiguous time range), and
+  `L_cov` is the size of that window, **not** the number of segments that happen to be readable in
+  it. Colluders who compare their copies know where their variants agree, and can degrade, cut or
+  blur exactly those segments; if unreadable segments simply left the set, `|A|` (§5.4.1) would drop
+  to 0 and each colluder would score about `L_cov/2`, like an innocent. So the collusion statement
+  covers only captures in which every segment of the window is read; a window with any segment
+  unreadable, conflicting or cut out is scored on its readable segments, and only the innocent
+  bound (§5.3) applies to it. (Counting erased segments as agreements with a candidate is not a
+  fix: it would break the §5.3 innocent bound.)
+
+Observations with `v ∉ {0, 1}` or `s ≥ 2^64` are `BAD_OBSERVATION`.
+
+### 5.2 Candidate set and `N`
+
+The candidate set is every session allocated under the (asset, PROFILE, MODE, epoch) that could
+have received the observed segments (for live content, the sessions live during that window). `N`
+is the number of **hypotheses tested for the incident**:
+
 ```
-w(s)        = KMAC256(K_whiten, I2OSP(s, 8), 8, "whiten")[0] & 1
-variant(s)  = word[pos] XOR w(s)            (0 = A, 1 = B)
+N = (candidates scored) × (segment-alignment hypotheses tried) × (scoring runs on this incident)
 ```
-Whitening makes the A/B sequence key-dependent so colluders cannot read positions directly and two
-assets never share patterns.
 
-## 5. Decoding
+summed over every (PROFILE, MODE, epoch) tried. Every run counts, including earlier runs that
+accused nobody. `N` MUST be fixed before scores are compared with the threshold, and MUST NOT be
+reduced after seeing them. An empty candidate set, or `N` smaller than the candidates scored, is
+`BAD_COUNT`.
 
-### 5.1 Direct decode (no candidate set)
-1. For each observed `(s, v)`: vote `v XOR w(s)` at `s mod L`.
-2. Majority per position; uncovered or tied positions are **erasures**. If erasures > `e_max`:
-   `TOO_MANY_ERASURES`.
-3. Try all `2^e` fills; keep fills whose `check` verifies. Exactly one → success; none →
-   `CHECK_FAILED`; more than one → `AMBIGUOUS`.
-4. `index = PRP⁻¹(code)`; look up `(tenant, asset, profile, index)` → session OstrakonID; verify `bind`.
-5. Report agreement = matching observations / observations.
+### 5.3 Score and false-match bound (MS40)
 
-False accept per decode attempt (garbage or forgery reaches an *allocated* session):
-`P_fa ≈ 2^(e − c) · N / 2^n` for `N` allocated sessions.
+For candidate `u`, `j_u` = number of observations with `x(code_u, s) = v`. The false-match bound is
 
-### 5.2 Maximum-likelihood decode (candidate scoring)
-When the candidate set is small (e.g. sessions concurrently live for that event), score every
-allocated code by agreement with the observations and accuse only above a threshold `τ`. Union
-bound: `P_false ≤ N · P[Bin(m, 1/2) ≥ τm]`. This tolerates heavy noise but needs more segments
-(see table). It is the recommended mode once direct decode fails.
+```
+false_match_probability(N, L_cov, j) = min(1, N · P[Bin(L_cov, 1/2) ≥ j])
+```
 
-### 5.3 Coded profiles (reserved `0x06`–`0x0B`, not in v0.1)
-Outer error-correcting codes over the word (e.g. shortened BCH or RS over GF(2⁸) with erasure
-decoding) trade channel bits for burst/noise tolerance. v0.1 relies on repetition across cycles +
-majority + keyed-check erasure search, which is what the prototype implements. A coded profile is
-only added with its own vectors.
+computed exactly (integer binomial sums, or an upper bound on them; never a normal approximation).
+The bound is floored at `N / 2^L_cov` (every covered segment agrees), so no amount of repetition of
+the same segments can push it lower. Arguments with `j > L_cov`, `L_cov < 0` or `N < 1` are
+`BAD_COUNT`.
 
-### 5.4 Collusion-resistant profile (reserved `0x0C`–`0x0F`, not in v0.1)
-A binary Tardos-family code [Tardos 2003; Škorić et al. 2008] whose per-user codeword is generated
-from `KMAC256(K_tardos, index ...)` replaces the word. Length is `m = A · c₀² · ln(N/ε)` bits
-(A = 100 original; π² provable symmetric; π²/2 Gaussian approx.; asymptotic limit 2). These are
-**minutes to hours** of video (RATIONALE §5), so it is a forensic-after-the-fact profile, not a
-live-takedown one.
+Why it holds: if `u` is innocent (not a source of the copy), the copy is a function of other
+sessions' patterns, noise and the adversary's choices, all independent of `u`'s pattern. By §4.3
+`u`'s variants on the `L_cov` distinct segments are independent fair coins given all of that, so
+`j_u ~ Bin(L_cov, 1/2)` (up to the PRF advantage against KMAC256). The union over the `N`
+hypotheses gives the bound. v0 instead used `Bin(m, 1/2)` over all `m` observations although
+segments one cycle apart repeated the same bit; observing one 48-bit cycle ten times turned a
+`4.2 × 10⁻⁶` bound into `10⁻¹⁰⁴` (`analysis.py --v0`). That is `mark-design-0`, reproduced by
+`test_repeated_cycles_do_not_inflate_evidence`.
 
-### 5.5 Accusation policy (normative for automated actions)
+A score is **accusable** only if its bound is below `α = 10⁻⁹` (§5.5). Equivalently there is a
+threshold `j*(N, L_cov)`, fixed before scoring, and a candidate is accusable iff `j_u ≥ j*`.
 
-> **Suspended in v0.** Condition (a) relies on the invalid §5.2 bound, so no v0 decode meets this
-> policy. A decoded mark MUST NOT be used as the basis of an accusation (see the banner at the top).
+### 5.4 Collusion
 
-An implementation that triggers external action (takedown, account action) MUST require all of:
-(a) false-match probability `< 10⁻⁹`, computed as the §5.2 union bound over the full candidate set
-(`false_match_probability(N, m, agreements)` in the reference implementations); (b) the keyed check
-passing on **at least two independent captures**; (c) a stored binding tag (§4.3) that verifies.
-Anything weaker is flagged for human review and MUST NOT trigger an automatic action.
+#### 5.4.1 MS40: two colluders (proven for full-window captures), three or more (none)
+
+Precondition: the window `C` (`|C| = L_cov`) is fixed independently of the colluders' choices and
+**every** segment of `C` is read (§5.1, third item). Adversarial erasure is outside the statement:
+if the colluders can make segments of their choice unreadable, they erase the segments where their
+variants agree and no guarantee holds (see §8). Under the precondition, let two colluders `u₁`,
+`u₂` build a copy under §4.4. Let `A ⊆ C` be the segments where `x(u₁, s) = x(u₂, s)`. On `A` the
+copy carries that common variant (marking assumption). On `C \ A` the copy carries one of the two
+variants, so exactly one colluder agrees there. Hence `j₁ + j₂ = 2|A| + (L_cov − |A|) = L_cov + |A|`
+and
+
+```
+max(j₁, j₂) ≥ (L_cov + |A|) / 2,      |A| ~ Bin(L_cov, 1/2), fixed by the keys and C alone.
+```
+
+`|A|` is binomial because `C` does not depend on the colluders; their choice of variant on `C \ A`
+cannot change `|A|`.
+
+So at least one colluder reaches `j*` with probability at least `P[Bin(L_cov, 1/2) ≥ 2j* − L_cov]`,
+while every innocent stays under the §5.3 bound. With noise the colluder side degrades as in §9.
+This is the property `test_two_colluder_mix_traces_a_colluder_and_no_innocent` checks; v0 failed it
+because its inflated bound made innocents accusable (44 innocent accusations over 5 trials in the
+harness).
+
+For **three or more** colluders MS40 has **no** tracing guarantee. Example: three colluders who, on
+every segment where they disagree, output the minority variant leave each colluder with expected
+agreement `1/4 + (3/4)(1/3) = 1/2`, indistinguishable from an innocent. The bound still protects
+innocents (nobody is falsely accused); the copy is simply not attributable.
+
+#### 5.4.2 Tardos profiles with real collusion resistance (reserved `0x07`–`0x0F`, not specified for use)
+
+A profile resistant to `c₀ ≥ 3` colluders needs a non-trivial bias distribution. The construction a
+future profile would use, recorded here so its cost is visible:
+
+- Per segment a secret bias `p(s) ∈ [t, 1 − t]`, `t = 1/(300c₀)`, from Tardos's arcsine density,
+  shared by all sessions of the (asset, PROFILE, MODE, epoch) and derived from `K_bias` (a new
+  subkey label) through a **published quantized table** (so that every port computes bit-identical
+  patterns without floating point); session bits `x(u, s) = [V_u(s) < p(s) · 2^32]` with
+  `V_u(s)` a 32-bit KMAC256 stream value.
+- Tardos's original score and proven parameters (G. Tardos, J. ACM 2008): with
+  `k = ⌈ln(N/α)⌉`, length `m = 100 c₀² k`, threshold `Z = 20 c₀ k`. An innocent is accused with
+  probability `≤ e^{−k}`, pointwise for every bias in `[t, 1 − t]` (so quantization does not
+  affect it), hence `≤ α` over `N`; if at most `c₀` colluders built the copy, some colluder is
+  accused except with probability `≤ (α/N)^{c₀/4}`.
+- Cost at one bit per segment, `α = 10⁻⁹`, `N = 10⁶`: `m = 31 500` segments for `c₀ = 3`
+  (17.5 h at 2 s segments) and `56 000` for `c₀ = 4` (31 h). Smaller constants (symmetric scores,
+  Gaussian approximations) are not proven in a form this spec can rely on and MUST NOT be used for
+  the accusation threshold.
+
+Such a profile is longer than most single works at one bit per segment. It becomes worth
+specifying only with a channel carrying several bits per segment or sub-segment chunk marking,
+and it needs its own vectors and an external review of the quantized distribution's effect on the
+colluder guarantee.
+
+### 5.5 Accusation policy (normative for any automated action)
+
+> **Suspended until the Phase 4 exit (T4.11).** Until spec v0.2 is implemented and one external
+> reviewer has read this §5, no score, however small its bound, is used as the basis of an
+> accusation (see the banner).
+
+After the exit, an implementation that triggers external action (takedown, account action) MUST
+require all of:
+
+1. a bound `< α = 10⁻⁹` under §5.3 with `N` counted per §5.2 and the observation set fixed per §5.1;
+2. the record's PROFILE, MODE and epoch equal to the parameters the scoring used;
+3. a stored binding tag (§4.5) that verifies, compared in constant time;
+4. human review that treats the result as "this copy derives from session X's delivered stream",
+   never as "the holder of session X made the copy" (§1).
+
+Anything weaker is flagged for human review and MUST NOT trigger an automatic action. A result
+for a capture that violates §4.4 or §5.1 is not accusable.
 
 ## 6. Record wire format (16 bytes)
 
 ```
-offset  0      6        7        8                         16
-        | ATAG(6) | VARIANT | PROFILE | CODE (8, big-endian) |
+offset  0          6         7         8      9             11                   16
+        | ATAG (6) | VARIANT | PROFILE | MODE | EPOCH (2, BE) | CODE (5, big-endian) |
 ATAG    = SHAKE256("TesseraMark v1 asset tag" || encode_string(asset_OstrakonID), 48 bits)
 VARIANT = 0x05
 ```
-Matches the ostrakon convention: variant byte at offset 6. Bits of CODE above `n` MUST be zero
-(`NONCANONICAL`). Length ≠ 16 → `INVALID_LEN`; VARIANT ≠ `0x05` → `UNKNOWN_VARIANT` (and every other
-ostrakon decoder MUST reject `0x05`). ATAG is public routing data, not a secret. The allocation is
-recorded in [../REGISTRY.md](../REGISTRY.md); bytes 0–5 and 7 are Mark-specific and share no layout
-with the other formats beyond the variant byte at offset 6.
 
-Encodings: record → Base64URL (22 chars) or Crockford Base32 (26 chars; low 2 pad bits MUST be 0).
+The variant byte sits at offset 6 like the rest of the family. Length ≠ 16 → `INVALID_LEN`;
+VARIANT ≠ `0x05` → `UNKNOWN_VARIANT` (and every other ostrakon decoder MUST reject `0x05`);
+unknown PROFILE → `UNKNOWN_PROFILE` (including the retired v0 bytes `0x01`–`0x05`, so a v0 record
+can never be misread as v0.2); unknown MODE → `UNKNOWN_MODE`. ATAG is public routing data, not a
+secret. The record carries no secret and decodes without a key; mapping its epoch to a key is the
+key service's job (`UNKNOWN_EPOCH`).
 
-## 7. Human text form (for incident reports and legal exhibits)
+String encodings: Base64URL without padding (22 characters; the 4 trailing pad bits MUST be 0) or
+Crockford Base32 (26 characters; the 2 trailing pad bits MUST be 0). Non-zero pad bits are
+`NONCANONICAL`.
 
-`<PROFILE>-<Crockford Base32 of code, ceil(n/5) chars>-<check symbol>` e.g. `TM32-00030E8-1`.
-The check symbol is Crockford's mod-37 symbol (`0-9A-Z*~$=U` minus ILOU in the 32 data symbols) over
-`(PROFILE << n) | code`. Decode is case-insensitive with `I/L→1`, `O→0`; non-zero pad bits are rejected.
+## 7. Human text form (for incident reports)
 
-Decoding grammar (every port, applied in this order; TMARK-00006, `mark-impl-6`):
+```
+<PROFILE name>-<13 Crockford Base32 characters>-<check symbol>
+```
 
-1. Any character outside ASCII → `BAD_TEXT`. No Unicode case mapping, whitespace or BOM handling.
-2. Remove leading and trailing SP, HT, LF and CR, and nothing else.
-3. Upper-case ASCII letters, then map `O → 0` and `I`, `L → 1`.
-4. Exactly three `-`-separated fields; a known profile name; exactly `ceil(n/5)` body symbols from
-   the 32 Crockford data symbols; exactly one check character. Anything else → `BAD_TEXT`.
-5. Non-zero pad bits → `NONCANONICAL`.
-6. A check character other than the expected mod-37 symbol → `BAD_CHECK`.
-
-Encoding rejects `code ≥ 2^n` with `CODE_RANGE`.
+The body encodes the 64 bits `MODE (8) || EPOCH (16) || CODE (40)`, MSB first, followed by one zero
+pad bit. The check symbol is Crockford's mod-37 symbol (alphabet `0-9A-Z*~$=U` minus `ILOU` in the
+32 data symbols) over the integer `(PROFILE << 64) | body`. Decode is case-insensitive with
+`I/L → 1` and `O → 0`; a wrong number of parts or characters is `BAD_TEXT`, a non-zero pad bit is
+`NONCANONICAL`, a wrong check symbol is `BAD_CHECK`. Example: MODE `0x01`, epoch 1, code
+`0x123456789A` under MS40 is `MS40-040024HMASW9M-3` (T4.7 adds text vectors).
 
 ## 8. Threat model (summary; detail in RATIONALE §3)
 
 | Threat | Mitigation | Residual |
 |---|---|---|
-| Enumeration / counting sessions | keyed PRP: codes are a pseudorandom permutation of indices | none without `K_asset` |
-| Guess a valid mark to frame someone | keyed check (`2^-c`) × sparse allocation (`N/2^n`); accusation also requires the observed sequence | `P_fa` table §9 |
-| Learn other users' marks from own copy | own copy reveals only own code; PRP/whitening are keyed | none |
-| Replay a mark across assets | `K_asset` binds asset OstrakonID (+ OstrakonHash); ATAG in record | — |
-| Partial / noisy capture | majority over cycles, erasure search, ML scoring | longer capture needed |
-| Collusion (mix segments) | v0.1: detected as low agreement / CHECK_FAILED, not traced | needs §5.4 profile |
-| Quantum adversary | 256-bit keys, KMAC256 (≥128-bit PQ); tags verifiable only online | see RATIONALE §6 |
-| Insider edits allocation row | `bind` tag + hash-chained audit | key holder trust |
+| Enumeration / counting sessions | keyed PRP: codes are a pseudorandom permutation of indices | none without `K_prp` / `K_ff1` |
+| Framing: forge a copy that accuses a chosen victim | per-session PRF pattern (§4.3); predicting an unseen segment is a coin flip | replay of segments actually delivered to the victim (§1); key-holder insiders |
+| Re-stamping from one observed cycle (`mark-design-1`) | no shared whitening, no cycle structure | none beyond the replay residual |
+| Inflated evidence from repeated observations (`mark-design-0`) | §5.1 one observation per distinct segment; §5.3 bound over `L_cov` | — |
+| Multiple-testing (many candidates, alignments, retries) | §5.2 counts every hypothesis in `N` | operator discipline; audit the run log |
+| Learn other users' patterns from one's own copy | patterns are keyed per session | none |
+| Replay a mark across assets | `K_asset` binds the asset OstrakonID (+ OstrakonHash); ATAG in record | — |
+| Wrong mode / epoch / profile at decode | all three in the record and in `ctx`; binding fails under the wrong ones | — |
+| Noisy or partial capture | scoring tolerates errors; more coverage needed (§9) | longer capture |
+| Collusion | 2 colluders traced when every segment of a pre-fixed window is read (§5.4.1) | selective erasure: 2 colluders who degrade or cut exactly the segments where their variants agree score like innocents (copy unattributable, nobody framed); 3+ colluders: not traceable with MS40 |
+| Both variants publicly fetchable | §4.4 requirement 1 | if violated: copies become unattributable (not framing) |
+| Quantum adversary | 256-bit keys, KMAC256 (≥ 128-bit post-quantum security against key search) | see RATIONALE §6 |
+| Insider edits allocation row | binding tag + hash-chained audit | key-holder trust |
 
-## 9. Profile numbers (from `python/analysis.py`)
+## 9. Numbers (from `python/analysis.py`)
 
-Time to identify = channel bits × segment duration (1 bit/segment). "Clean" = one full cycle with
-no errors; "robust" = 3 cycles (majority survives ~1 error per position).
+Minimum independent coverage `L_cov` at which the source session reaches the threshold `j*` with
+probability at least 0.99, for a bound below `10⁻⁹`; times at one bit per segment. "Errors" is the
+detector's per-segment misread rate. "2 colluders" uses the §5.4.1 guarantee.
 
-| Profile | L | clean @2 s | clean @4 s | clean @6 s | robust @2 s | robust @6 s | P_fa N=10⁶ | P_fa N=10⁷ |
-|---|---|---|---|---|---|---|---|---|
-| TM24 | 36 | 72 s | 2.4 min | 3.6 min | 3.6 min | 10.8 min | 1.5e-05 | 1.5e-04 |
-| TM32 | 48 | 96 s | 3.2 min | 4.8 min | 4.8 min | 14.4 min | 3.6e-09 | 3.6e-08 |
-| TM40 | 56 | 112 s | 3.7 min | 5.6 min | 5.6 min | 16.8 min | 1.4e-11 | 1.4e-10 |
-| TM48 | 64 | 2.1 min | 4.3 min | 6.4 min | 6.4 min | 19.2 min | 5.4e-14 | 5.4e-13 |
-| TM64 | 80 | 2.7 min | 5.3 min | 8.0 min | 8.0 min | 24.0 min | 8.3e-19 | 8.3e-18 |
+| N (hypotheses, §5.2) | clean `L_cov` / `j*` | @2 s | @6 s | 5 % errors | @2 s | 10 % errors | @2 s | 2 colluders | @2 s |
+|---|---|---|---|---|---|---|---|---|---|
+| 10⁴ | 44 / 44 | 88 s | 4.4 min | 82 / 73 | 2.7 min | 118 / 98 | 3.9 min | 288 / 206 | 9.6 min |
+| 10⁶ | 50 / 50 | 100 s | 5.0 min | 93 / 83 | 3.1 min | 130 / 109 | 4.3 min | 329 / 236 | 11.0 min |
+| 10⁷ | 54 / 54 | 108 s | 5.4 min | 97 / 87 | 3.2 min | 141 / 118 | 4.7 min | 348 / 250 | 11.6 min |
 
-Code collisions within an asset: **0** for every profile (permutation).
+At `N = 10⁶` a clean capture of 49 segments bounds at `1.8 × 10⁻⁹` (not accusable) and 50 segments
+at `8.9 × 10⁻¹⁰`. Code collisions within an (asset, PROFILE, MODE, epoch): **0** (permutation);
+allocation capacity `2^40 ≈ 1.1 × 10¹²` sessions.
 
 ## 10. Errors
 
-`SHORT_KEY`, `BAD_PROFILE`, `INDEX_RANGE`, `CODE_RANGE`, `INVALID_LEN`, `UNKNOWN_VARIANT`,
-`UNKNOWN_PROFILE`, `NONCANONICAL`, `TOO_MANY_ERASURES`, `CHECK_FAILED`, `AMBIGUOUS`, `BAD_TEXT`,
-`BAD_CHECK`. Errors MUST NOT reveal which check failed beyond these codes.
+`SHORT_KEY`, `INDEX_RANGE`, `CODE_RANGE`, `INVALID_LEN`, `UNKNOWN_VARIANT`, `UNKNOWN_PROFILE`,
+`UNKNOWN_MODE`, `UNKNOWN_EPOCH`, `NONCANONICAL`, `BAD_TEXT`, `BAD_CHECK`, `BAD_OBSERVATION`,
+`BAD_COUNT` (13). v0's `BAD_PROFILE`, `TOO_MANY_ERASURES`, `CHECK_FAILED` and `AMBIGUOUS` are
+removed with the direct decode. Errors MUST NOT reveal which check failed beyond these codes.
 
-## 11. API sketch (mirrors ostrakon-id / ostrakon-hash shape)
+## 11. API sketch (Python reference names; ports mirror them)
 
-Rust:
-```rust
-pub enum Profile { Tm24, Tm32, Tm40, Tm48, Tm64 }
-pub struct AssetKey(Zeroizing<[u8; 32]>);
-impl AssetKey { pub fn derive(master: &[u8], tenant: &[u8], asset: &OstrakonId, hash: Option<&OstrakonHash>) -> Result<Self, MarkError>; }
-pub struct Mark { /* subkeys */ }
-impl Mark {
-    pub fn new(key: &AssetKey, p: Profile) -> Self;
-    pub fn encode_index(&self, index: u64) -> Result<Code, MarkError>;
-    pub fn decode_code(&self, code: Code) -> Result<u64, MarkError>;
-    pub fn binding(&self, code: Code, session: &OstrakonId) -> Result<[u8; 32], MarkError>;
-    pub fn verify_binding(&self, code: Code, session: &OstrakonId, tag: &[u8; 32]) -> Result<bool, MarkError>; // constant time
-    pub fn segment_variant(&self, code: Code, segment: u64) -> Variant;
-    pub fn decode_observations(&self, obs: &[(u64, Variant)]) -> Result<Decoded, MarkError>;
-}
-pub struct Record([u8; 16]);   // from_bytes / to_bytes / to_text / from_text / validate
+```python
+derive_asset_key(master, tenant, asset_id, asset_hash=b"") -> bytes          # SHORT_KEY
+Mark(asset_key, profile, mode, epoch)                                          # SHORT_KEY, UNKNOWN_*
+Mark.allocate(index) -> code                                                   # INDEX_RANGE
+Mark.index_of(code) -> index                                                   # CODE_RANGE
+Mark.pattern_bit(code, segment) -> 0 | 1
+Mark.binding(code, session_id) -> bytes                                        # 32 bytes
+Mark.verify_binding(code, session_id, tag) -> bool                             # constant time
+Mark.score(observations, candidates, n_total) -> list[Score]                   # BAD_OBSERVATION, BAD_COUNT
+    # Score = (code, agreements, l_cov, bound, accusable), sorted by bound
+false_match_probability(n_total, l_cov, agreements) -> float                  # BAD_COUNT
+encode_record(asset_id, profile, mode, epoch, code) -> bytes
+decode_record(raw) -> (atag, profile, mode, epoch, code)
+to_text(profile, mode, epoch, code) -> str ; from_text(text) -> (profile, mode, epoch, code)
 ```
-TypeScript: `Mark.create(assetKey, "TM32")`, `encodeIndex(bigint)`, `decodeCode(bigint)`,
-`segmentVariant(code, segment)`, `decodeObservations(obs)`, `Record.fromBytes/ toText/ fromText`;
-codes are `bigint`. Error names match §10.
 
-## 12. Conformance vectors
+Rust and Go use the same names in their idiom; codes are `u64` (TypeScript `bigint`) restricted to
+40 bits. The v0 `channel_word`, `split_word`, `check`, `whiten`, `segment_bit`,
+`decode_observations` and `score_candidates` are removed.
 
-`conformance/vectors/`: `context.json` (fixed master key, tenant, asset OstrakonID/Hash, derived key,
-ATAG), `allocate.json` (per profile: index 0, 1, 2, 1000, 2ⁿ−1 → code, check, word, text, record,
-binding, first 16 segment variants), `ff1.json` (FF1-mode codes), `false_match.json` (§5.2 union
-bound for fixed `(N, m, j)`; decimal-string expected value plus a relative tolerance), `invalid.json` (cross-variant rejection `0x00–0x04, 0x06, 0xFF`,
-unknown profiles, non-canonical high bits, short record). The KMAC256 primitive is pinned to the
-NIST SP 800-185 sample #6 test. Every vector file is generated by the Python reference
-(`python/gen_vectors.py`). Adoption adds `0x05` rejection vectors to ostrakon-id, -hash, -seal.
+## 12. Conformance vectors (planned, T4.7)
+
+v0.2 vectors are generated from the Python reference once it implements this spec: `context.json`
+(keys, `ctx`, subkeys, ATAG), `allocate.json` (per mode: index → code, record, text, binding),
+`pattern.json` (pattern bits across a block boundary), `score.json` (observations, candidates, `N`
+→ agreements, `L_cov`, bounds, accusable), `false_match.json` (the §5.3 function, values as
+decimal strings), `ff1.json`, and `invalid.json` with one record per error code. 64-bit values are
+decimal strings or hex, never bare JSON numbers. The KMAC primitive is pinned to the NIST
+SP 800-185 KMAC samples. The current files implement v0 and are replaced, not appended to, at
+T4.7 (pre-1.0); from then on the directory is append-only.
 
 ## 13. Versioning
 
-Wire changes are new PROFILE bytes or a new VARIANT, never a reinterpretation. Customization string
-`"TesseraMark v1 …"` labels are frozen wire tags. Key rotation: a new `K_master` epoch is a new
-`K_asset`; existing marks stay decodable with the old key (record the key epoch next to the row).
+Wire changes are new PROFILE or MODE bytes or a new VARIANT, never a reinterpretation; retired
+bytes are never reassigned. The `"TesseraMark v1 …"` customization strings are frozen wire labels.
+Key rotation is a new epoch (§3).
+
+## 14. Changes from v0, and claims corrected or dropped (T4.3, T4.4)
+
+| v0 statement | v0.2 | Finding |
+|---|---|---|
+| §5.2 bound `N · P[Bin(m, 1/2) ≥ τm]` over all `m` observations | `min(1, N · P[Bin(L_cov, 1/2) ≥ j])` over distinct segments, floor `N/2^L_cov` (§5.3) | `mark-design-0` |
+| §4.4 whitening `w(s)` shared by all sessions | per-session PRF pattern (§4.3) | `mark-design-1` |
+| §5.1 keyless direct decode, check tag, erasure search, `P_fa ≈ 2^(e−c) · N/2^n` | removed; scoring only (D7 = option A) | `mark-design-1` |
+| TM32 default, "meets `< 10⁻⁹`" (it gave `3.6 × 10⁻⁹` at `N = 10⁶`) | v0 profiles retired; required coverage stated per `N` (§9) | |
+| "96 s" clean identification (one 48-bit cycle at 2 s) | dropped; recomputed as 100 s clean at `N = 10⁶`, 3.1 min with 5 % errors (§9) | |
+| Birthday figures for random codes labelled as probabilities | relabelled as expected pair counts, with the probabilities beside them (RATIONALE §2) | |
+| "Authenticated: forged words fail with `1 − 2^−c`" | dropped (no check tag) | |
+| "Invertible: the key holder recovers the index directly from the mark" | only a record or text form inverts; a capture is scored | |
+| Collusion "detected as low agreement / CHECK_FAILED" | 2 colluders traced with a proof for full-window captures (no selective erasure); 3+ explicitly not (§5.4) | |
+| PRP mode not in the record ("stored next to the asset key") | PROFILE, MODE and epoch in the record and in `ctx` (§6, §3) | |
+| "FIPS mode" (FF1 with a 12–16-bit KMAC tag) | term dropped; FF1 is MODE `0x02` with enforced SP 800-38G limits (§2, §4.2) | `mark-design-6` |
+| Accusation needs "the keyed check on two independent captures" | §5.5 conditions; suspended until T4.11 | |
+
+## 15. Open items for the external review (T4.11)
+
+1. The §5.3 independence argument (PRF model, adversary-independent observation set) and the §5.2
+   hypothesis count.
+2. The §5.4.1 two-colluder proof, including noisy channels and partial captures, and its
+   precondition: selective erasure of the segments where the colluders agree removes the guarantee,
+   so whether a capture pipeline can tell adversarial erasure from channel loss, and what to claim
+   for windows with unread segments, is open.
+3. The statement that MS40 is the bias-1/2 member of the Tardos family (Nuida et al.) and that
+   nothing beyond two colluders is claimed.
+4. Whether §4.4's delivery requirements are achievable in the target CDN set-ups.
 
 ## References
 
-- NIST SP 800-185, *SHA-3 Derived Functions: cSHAKE, KMAC, TupleHash and ParallelHash* (2016).
+- NIST SP 800-185, *SHA-3 Derived Functions: cSHAKE, KMAC, TupleHash and ParallelHash* (2016),
+  §8.4.2 (KMAC output length).
 - NIST FIPS 202, *SHA-3 Standard* (2015).
-- NIST SP 800-38G (2016, final) and SP 800-38G Rev. 1 2nd Public Draft (Feb 3 2025; still a draft
-  per CSRC as of Oct 2026): FF3/FF3-1 removed (Beyne's tweak-schedule attack), FF1 kept, domain
-  ≥ 10⁶ required. https://csrc.nist.gov/pubs/sp/800/38/g/r1/2pd
-- G. Tardos, *Optimal probabilistic fingerprint codes*, STOC 2003 / J. ACM 55(2), 2008.
+- NIST SP 800-38G (2016, final) and SP 800-38G Rev. 1 2nd Public Draft (Feb 2025): FF3/FF3-1
+  removed, FF1 kept, domain ≥ 10⁶. https://csrc.nist.gov/pubs/sp/800/38/g/r1/2pd
+- G. Tardos, *Optimal probabilistic fingerprint codes*, STOC 2003; J. ACM 55(2), 2008.
 - B. Škorić, S. Katzenbeisser, M. Celik, *Symmetric Tardos fingerprinting codes for arbitrary
   alphabet sizes*, Des. Codes Cryptogr. 46, 2008. doi:10.1007/s10623-007-9142-x
-- B. Škorić, T. Vladimirova, M. Celik, J. Talstra, *Tardos fingerprinting is better than we
-  thought*, IEEE Trans. IT 54(8), 2008. doi:10.1109/TIT.2008.926307
-- E. Amiri, G. Tardos, *High rate fingerprinting codes and the fingerprinting capacity*, SODA 2009;
-  Y.-W. Huang, P. Moulin, *On the saddle-point solution and the large-coalition asymptotics of
-  fingerprinting games*, IEEE TIFS 2012.
-- L. Grover, STOC 1996; D. Crockford, *Base32* (crockford.com/base32.html).
+- K. Nuida, S. Fujitsu, M. Hagiwara, T. Kitagawa, H. Watanabe, K. Ogawa, H. Imai, *An improvement
+  of discrete Tardos fingerprinting codes*, Des. Codes Cryptogr. 52, 2009.
+- D. Boneh, J. Shaw, *Collusion-secure fingerprinting for digital data*, IEEE Trans. IT 44(5),
+  1998 (the marking assumption).
+- D. Crockford, *Base32* (crockford.com/base32.html).

@@ -1,6 +1,6 @@
 //! Regression tests for remediation task T4.5 in the Rust port (TMARK-00006): range checks,
 //! constant-time tag verification, checked segment arithmetic, the false-match argument check,
-//! the SPEC §7 text grammar and the error-code set.
+//! the spec-v0 §7 text grammar and the error-code set.
 
 use ostrakon_mark::*;
 
@@ -112,7 +112,7 @@ fn false_match_probability_arguments() {
     assert_eq!(false_match_probability(u64::MAX, 10, 10), Some(1.0));
 }
 
-/// `mark-impl-6` / `mark-design-10`: the SPEC §7 grammar is ASCII-only, trims SP/HT/LF/CR only,
+/// `mark-impl-6` / `mark-design-10`: the spec-v0 §7 grammar is ASCII-only, trims SP/HT/LF/CR only,
 /// and maps each malformed input to one error code.
 #[test]
 fn text_grammar() {
@@ -171,7 +171,7 @@ fn text_grammar() {
     }
 }
 
-/// `mark-impl-11`: the Rust error set is SPEC §10 minus `BAD_PROFILE`, which a closed `Profile`
+/// `mark-impl-11`: the Rust error set is spec-v0 §10 minus `BAD_PROFILE`, which a closed `Profile`
 /// enum cannot produce.
 #[test]
 fn error_codes_match_spec() {

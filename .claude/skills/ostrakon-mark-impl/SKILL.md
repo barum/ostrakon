@@ -3,7 +3,7 @@ name: ostrakon-mark-impl
 description: This skill should be used when the user wants to "add an OstrakonMark feature", "port OstrakonMark across languages", "change the OstrakonMark wire format", "add an OstrakonMark profile", "regenerate OstrakonMark vectors", "fix an OstrakonMark cross-language mismatch", "audit OstrakonMark invariants", "work on the TesseraMark redesign", "implement spec v0.2 / Tardos scoring", "touch KMAC256 or FF1 in OstrakonMark", "add the OstrakonMark Go port", or any request that touches variant byte 0x05, the 16-byte mark record, profiles TM24–TM64, the keyed check/binding tags, the A/B segment channel, accusation or false-match math, or the polyglot implementations under ostrakon-mark/.
 version: 1.0.0
 created: 2026-12-04T00:00:00Z
-updated: 2026-12-04T00:00:00Z
+updated: 2026-12-04T12:00:00Z
 ---
 
 # ostrakon-mark-impl — Working on OstrakonMark (variant `0x05`)
@@ -28,14 +28,20 @@ umbrella discipline is in [../../../CLAUDE.md](../../../CLAUDE.md).
 
 ## Rules that override habit
 
-- **Never present a decode as evidence.** The SPEC §5.2 accusation bound is invalid
-  (`mark-design-0`) and the §4.4 whitening allows one-cycle re-stamping (`mark-design-1`). Do not
+- **Never present a decode as evidence.** The shipped code implements v0
+  ([docs/spec-v0.md](../../../ostrakon-mark/docs/spec-v0.md)). Its §5.2 accusation bound is invalid
+  (`mark-design-0`) and its §4.4 whitening allows one-cycle re-stamping (`mark-design-1`); both are
+  reproduced as expected failures in
+  [python/test_v0_flaws.py](../../../ostrakon-mark/python/test_v0_flaws.py).
+  [SPEC.md](../../../ostrakon-mark/SPEC.md) is the v0.2 draft (TMARK-00004), not implemented yet.
+  Its two-colluder guarantee (§5.4.1) holds only when every segment of a window fixed in advance is
+  read; selective erasure of agreed segments is a stated residual (§8). Do not
   remove the experimental banners from `SPEC.md` or `README.md`, and do not write docs, examples or
   APIs that call a v0 decode an accusation. The banners come off only at the T4.11 exit.
 - **D7 = option A is decided.** v0.2 uses per-session Tardos-family patterns, decodes only by
   scoring candidates, and uses `min(1, N · P[Bin(L_cov, 1/2) ≥ j])` (floor `N/2^L`) over
   independent segments. There is no keyless direct decode and no locator layer. Do not propose
-  option B, and do not extend §5.1 direct decode or §4.4 whitening.
+  option B, and do not extend the v0 direct decode (spec-v0 §5.1) or whitening (spec-v0 §4.4).
 - **D12 is decided.** Python is the complete reference. Rust and Go are Tier 1 (Go is T4.10).
   TypeScript is conformance-only.
 - **Do not publish.** Keep `publish = false` (Rust) and `"private": true` (npm), add no Python
@@ -70,7 +76,7 @@ umbrella discipline is in [../../../CLAUDE.md](../../../CLAUDE.md).
    ```bash
    cargo test -p ostrakon-mark
    (cd ostrakon-mark/typescript && npm ci && npm test)
-   (cd ostrakon-mark/python && python3 -B -m unittest test_ostrakon_mark)   # ~4 CPU-minutes
+   (cd ostrakon-mark/python && python3 -B -m unittest test_ostrakon_mark test_v0_flaws)   # ~4 CPU-minutes; 3 expected failures
    ```
 
 7. Write the release note in
@@ -85,8 +91,8 @@ umbrella discipline is in [../../../CLAUDE.md](../../../CLAUDE.md).
 
 | Gap | Fixed by |
 |-----|----------|
-| Invalid accusation bound, one-cycle re-stamping, TM32 misses `< 1e-9` at `N = 1e6`, PRP mode/epoch not in the record | T4.3 (spec v0.2) |
-| "FIPS mode" below SP 800-185 / 800-38G limits | T4.4 |
+| Invalid accusation bound, one-cycle re-stamping, TM32 misses `< 1e-9` at `N = 1e6`, PRP mode/epoch not in the record | T4.3: closed in the design by SPEC v0.2 (TMARK-00004); the code still implements v0 until the v0.2 implementation PR flips `test_v0_flaws.py` |
+| "FIPS mode" below SP 800-185 / 800-38G limits | T4.4: term dropped in SPEC v0.2 §2; FF1 is MODE `0x02` with SP 800-38G limits (§4.2) |
 | Variable-time tag comparison, no `verify_binding`, unchecked ranges/arithmetic, divergent text grammar, zeroisation claim, §6 string encodings unimplemented | T4.5 |
 | Python lacks FF1 and `false_match_probability`; re-vendored `keccak.py`; `ff1.json` generated from Rust | T4.6 |
 | Missing negative vectors, bare JSON numbers above 2^53, vectors not frozen | T4.7 |

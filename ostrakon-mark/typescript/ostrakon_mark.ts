@@ -2,12 +2,14 @@
  * OstrakonMark — keyed compact forensic mark, variant byte 0x05 (TypeScript implementation).
  *
  * A short (24–64 bit) keyed code: a keyed permutation of a per-asset allocation index, carried in
- * A/B segment watermarks and similar channels. Codes are bigint. Normative text: ../SPEC.md.
+ * A/B segment watermarks and similar channels. Codes are bigint. Normative text for this
+ * (v0) code: ../docs/spec-v0.md (`spec-v0 §` references point there); ../SPEC.md is the v0.2 draft,
+ * not implemented yet.
  *
  * Experimental, pre-1.0: a decoded mark MUST NOT be used as the basis of an accusation (SPEC banner).
  *
- * Error model (TMARK-00007): every condition SPEC §10 names throws `MarkError` with that code. API
- * misuse that SPEC §10 has no code for (a wrong JS type, an unknown PRP mode, a variant that is not
+ * Error model (TMARK-00007): every condition spec-v0 §10 names throws `MarkError` with that code. API
+ * misuse that spec-v0 §10 has no code for (a wrong JS type, an unknown PRP mode, a variant that is not
  * 0 or 1, invalid `falseMatchProbability` arguments) throws `TypeError` or `RangeError`.
  */
 
@@ -22,12 +24,12 @@ export const VARIANT_MARK = 0x05 as const;
 export const RECORD_LEN = 16 as const;
 export const FEISTEL_ROUNDS = 12 as const;
 export const MIN_KEY_LEN = 32 as const;
-/** Binding tag length in bytes (SPEC §4.3). */
+/** Binding tag length in bytes (spec-v0 §4.3). */
 export const BINDING_LEN = 32 as const;
-/** Record string lengths (SPEC §6): Base64URL without padding, Crockford Base32. */
+/** Record string lengths (spec-v0 §6): Base64URL without padding, Crockford Base32. */
 export const RECORD_B64_LEN = 22 as const;
 export const RECORD_B32_LEN = 26 as const;
-/** Segment indices are u64: SPEC §4.4 encodes them with I2OSP(s, 8). */
+/** Segment indices are u64: spec-v0 §4.4 encodes them with I2OSP(s, 8). */
 export const SEGMENT_MAX = (1n << 64n) - 1n;
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ*~$=U";
 const te = new TextEncoder();
@@ -38,7 +40,7 @@ export type MarkErrorCode =
   | "UNKNOWN_PROFILE" | "NONCANONICAL" | "TOO_MANY_ERASURES" | "CHECK_FAILED" | "AMBIGUOUS"
   | "BAD_TEXT" | "BAD_CHECK";
 
-/** Every SPEC §10 failure. The message is the code only, so it reveals nothing more. */
+/** Every spec-v0 §10 failure. The message is the code only, so it reveals nothing more. */
 export class MarkError extends Error {
   readonly code: MarkErrorCode;
   constructor(code: MarkErrorCode) {
@@ -282,7 +284,7 @@ export class Mark {
     return [code, ctEqual(got, this.checkBytes(code))];
   }
 
-  /** 32-byte binding tag of `code` to a session OstrakonID (SPEC §4.3; stored server side). */
+  /** 32-byte binding tag of `code` to a session OstrakonID (spec-v0 §4.3; stored server side). */
   binding(code: bigint, sessionId: Uint8Array): Uint8Array {
     checkCode(this.profile, code);
     needBytes(sessionId, "session id");
@@ -397,13 +399,13 @@ export class MarkRecord {
     return new MarkRecord(Uint8Array.from(raw));
   }
 
-  /** SPEC §6: 22-char Base64URL, no padding. */
+  /** spec-v0 §6: 22-char Base64URL, no padding. */
   toBase64Url(): string {
     return Buffer.from(this.bytes).toString("base64url");
   }
 
   /**
-   * Strict SPEC §6 Base64URL decode: exactly 22 symbols of the URL-safe alphabet (no padding, no
+   * Strict spec-v0 §6 Base64URL decode: exactly 22 symbols of the URL-safe alphabet (no padding, no
    * whitespace) or `BAD_TEXT`; the 4 pad bits of the last symbol must be zero (`NONCANONICAL`);
    * then the record checks of `fromBytes`.
    */
@@ -416,7 +418,7 @@ export class MarkRecord {
     return MarkRecord.fromBytes(raw);
   }
 
-  /** SPEC §6: 26-char Crockford Base32 (128 bits + 2 zero pad bits), upper case. */
+  /** spec-v0 §6: 26-char Crockford Base32 (128 bits + 2 zero pad bits), upper case. */
   toCrockford(): string {
     const v = fromBytes(this.bytes) << 2n;
     let out = "";
@@ -425,7 +427,7 @@ export class MarkRecord {
   }
 
   /**
-   * Strict SPEC §6 Crockford decode: exactly 26 data symbols (case-insensitive, I/L read as 1, O as
+   * Strict spec-v0 §6 Crockford decode: exactly 26 data symbols (case-insensitive, I/L read as 1, O as
    * 0; no whitespace or hyphens) or `BAD_TEXT`; the low 2 pad bits must be zero (`NONCANONICAL`);
    * then the record checks of `fromBytes`.
    */
@@ -473,7 +475,7 @@ const NON_ASCII = /[^\x00-\x7f]/;
 const EDGE_WS = /^[ \t\r\n]+|[ \t\r\n]+$/g;
 
 /**
- * Parses the SPEC §7 text form with one grammar (TMARK-00007):
+ * Parses the spec-v0 §7 text form with one grammar (TMARK-00007):
  *
  * 1. Any non-ASCII character → `BAD_TEXT` (no Unicode case mapping or Unicode whitespace).
  * 2. Strip leading and trailing ASCII space, tab, CR and LF; upper-case ASCII letters; read `O` as
@@ -508,9 +510,9 @@ export function fromText(text: string): [Profile, bigint] {
 }
 
 /**
- * Union bound `min(1, candidates · P[Bin(observations, 1/2) >= agreements])` (SPEC §5.2).
+ * Union bound `min(1, candidates · P[Bin(observations, 1/2) >= agreements])` (spec-v0 §5.2).
  *
- * The SPEC §5.2 bound is invalid for repeated cycles (`mark-design-0`); this function is kept for
+ * The spec-v0 §5.2 bound is invalid for repeated cycles (`mark-design-0`); this function is kept for
  * conformance and MUST NOT be used to justify an accusation. Every argument must be a non-negative
  * safe integer and `agreements <= observations`, otherwise `RangeError` (no silent 0).
  */

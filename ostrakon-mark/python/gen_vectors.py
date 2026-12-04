@@ -9,7 +9,7 @@ TENANT = b"tenant-demo"
 # 41-byte OstrakonID-shaped asset / session ids (fixed bytes, variant 0x01 at offset 6).
 ASSET_ID = bytes.fromhex("019a1b2c3d4e01000a") + bytes([0x11]) * 32
 ASSET_HASH = bytes.fromhex("019a1b2c3d4e030001") + bytes([0x22]) * 64
-# (candidates N, observations m, agreements j). v0 SPEC 5.2 union bound; NOT evidence (mark-design-0).
+# (candidates N, observations m, agreements j). spec-v0 §5.2 union bound; NOT evidence (mark-design-0).
 FALSE_MATCH_CASES = (
     (1, 10, 0), (1, 10, 10), (1, 48, 24), (1_000_000, 48, 30), (1_000_000, 48, 48),
     (1_000_000, 200, 190), (1_000_000, 200, 150), (1 << 32, 64, 60), (10, 1000, 700),
