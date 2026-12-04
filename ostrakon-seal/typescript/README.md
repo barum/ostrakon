@@ -29,6 +29,9 @@ key — throws `BadKeyError`. `privateKeyFromExpandedLegacy(sk, suite)` is the e
 expanded keys issued before TSEAL-00056 (FIPS 203 hash check enforced); such a key has an empty
 `seed`, cannot be exported, and should be re-issued. `PrivateKey.bytes` is the in-memory expanded
 form, never an interchange form.
+`decrypt()` and `privateKeyToBytes()` accept only keys minted by these functions (they are frozen
+and registered with a private copy of their key material); a hand-built or copied
+`{ seed, bytes, suite }` object throws `BadKeyError`.
 
 ## Error taxonomy
 

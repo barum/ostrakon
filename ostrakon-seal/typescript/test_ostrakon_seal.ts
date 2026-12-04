@@ -359,6 +359,30 @@ test("expanded key: BadKey by default, explicit legacy entry decrypts", () => {
     assert.deepEqual(decrypt(henv, hl, new Uint8Array(0)), new Uint8Array([9]));
 });
 
+test("decrypt refuses a hand-built PrivateKey (only the seed or legacy entry mints keys)", () => {
+    // Reviewer repro on PR #34: an expanded-only key handed straight to
+    // decrypt() must be BadKey, not a successful decrypt.
+    const recs = loadVectors("key_interchange.json");
+    const envRec = recs.find((r: any) => r.name === "seed_only_envelope_aesgcm");
+    const expRec = recs.find((r: any) => r.name === "expanded_only_private_key_rejected");
+    assert.ok(envRec && expRec);
+    const env = hex(envRec.envelope_hex);
+    const ad = hex(envRec.expected_ad_hex);
+    const forged = { seed: new Uint8Array(0), bytes: hex(expRec.private_key_hex), suite: SUITE_MLKEM1024_AESGCM };
+    assert.throws(() => decrypt(env, forged, ad), BadKeyError);
+    assert.throws(() => privateKeyToBytes(forged), BadKeyError);
+    // Seed and bytes that disagree: still hand-built, still refused.
+    const real = privateKeyFromBytes(hex(envRec.private_key_seed_hex), SUITE_MLKEM1024_AESGCM);
+    assert.deepEqual(decrypt(env, real, ad), hex(envRec.expected_plaintext_hex));
+    const other = generateKeypair(SUITE_MLKEM1024_AESGCM).priv;
+    const mixed = { seed: real.seed, bytes: other.bytes, suite: SUITE_MLKEM1024_AESGCM };
+    assert.throws(() => decrypt(env, mixed, ad), BadKeyError);
+    // Minted keys are frozen; decrypt never reads the public bytes field.
+    assert.ok(Object.isFrozen(real));
+    real.bytes.fill(0);
+    assert.deepEqual(decrypt(env, real, ad), hex(envRec.expected_plaintext_hex));
+});
+
 // key_interchange.json — same record semantics as the C/Go/Rust/Python
 // conformance runners (TypeScript has no ostrakon-seal runner yet).
 test("KAT key_interchange.json", () => {

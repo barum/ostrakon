@@ -200,12 +200,51 @@ export interface PrivateKey {
     // (d || z || X25519 scalar) for suite 0x06. Export it with
     // privateKeyToBytes(); import it with privateKeyFromBytes(). Empty only
     // for a key loaded through privateKeyFromExpandedLegacy().
-    seed: Uint8Array;
+    readonly seed: Uint8Array;
     // In-memory expanded form derived from the seed (never an interchange
     // form): suites 0x01/0x02 3168 B (FIPS 203), suite 0x06 3200 B
-    // (ML-KEM-1024 sk || X25519 scalar).
-    bytes: Uint8Array;
+    // (ML-KEM-1024 sk || X25519 scalar). A copy for inspection only:
+    // decrypt() never reads this field (see issuedKeys below).
+    readonly bytes: Uint8Array;
+    readonly suite: number;
+}
+
+// Every PrivateKey this module hands out is registered here with a private
+// copy of its key material (TSEAL-00056). decrypt() and privateKeyToBytes()
+// use only the registered material and throw BadKeyError for any object not
+// minted by generateKeypair[FromSeed]() / privateKeyFromBytes() /
+// privateKeyFromExpandedLegacy() -- so a hand-built { seed, bytes, suite }
+// object cannot bypass the seed entry or the legacy entry's FIPS 203 checks,
+// and mutating a key's public fields cannot change what decrypt() uses.
+interface KeyMaterial {
+    seed: Uint8Array;
+    expanded: Uint8Array;
     suite: number;
+}
+const issuedKeys = new WeakMap<object, KeyMaterial>();
+
+function issuePrivateKey(seed: Uint8Array, expanded: Uint8Array, suite: number): PrivateKey {
+    const priv: PrivateKey = Object.freeze({
+        seed: new Uint8Array(seed),
+        bytes: new Uint8Array(expanded),
+        suite,
+    });
+    issuedKeys.set(priv, { seed: new Uint8Array(seed), expanded: new Uint8Array(expanded), suite });
+    return priv;
+}
+
+function keyMaterial(priv: PrivateKey): KeyMaterial {
+    const m = typeof priv === "object" && priv !== null ? issuedKeys.get(priv) : undefined;
+    if (m === undefined) {
+        throw new BadKeyError(
+            "private key was not created by generateKeypairFromSeed()/privateKeyFromBytes() " +
+            "or privateKeyFromExpandedLegacy()"
+        );
+    }
+    if (priv.suite !== m.suite) {
+        throw new BadKeyError("private key suite field does not match the key it was created for");
+    }
+    return m;
 }
 
 export function generateKeypair(suite: number = SUITE_MLKEM1024_AESGCM): { priv: PrivateKey; pub: PublicKey } {
@@ -226,7 +265,7 @@ export function generateKeypairFromSeed(
         }
         const { secretKey, publicKey } = MLKem1024.keygen(seed);
         return {
-            priv: { bytes: secretKey, seed: new Uint8Array(seed), suite },
+            priv: issuePrivateKey(seed, secretKey, suite),
             pub: { bytes: publicKey, suite },
         };
     }
@@ -243,7 +282,7 @@ export function generateKeypairFromSeed(
     // `cryptography` reference and the recorded KAT public keys).
     const xPk = x25519.getPublicKey(xScalar);
     return {
-        priv: { bytes: concat(mlSk, xScalar), seed: new Uint8Array(seed), suite },
+        priv: issuePrivateKey(seed, concat(mlSk, xScalar), suite),
         pub: { bytes: concat(mlPk, xPk), suite },
     };
 }
@@ -260,10 +299,11 @@ export function privateKeyFromBytes(seed: Uint8Array, suite: number = SUITE_MLKE
 
 /** Export a private key: returns a copy of its seed (the interchange form). */
 export function privateKeyToBytes(priv: PrivateKey): Uint8Array {
-    if (priv.seed.length !== skSeedSizeFor(priv.suite)) {
+    const m = keyMaterial(priv);
+    if (m.seed.length !== skSeedSizeFor(m.suite)) {
         throw new BadKeyError("key has no seed (loaded from a legacy expanded key); re-issue it");
     }
-    return new Uint8Array(priv.seed);
+    return new Uint8Array(m.seed);
 }
 
 /**
@@ -289,7 +329,7 @@ export function privateKeyFromExpandedLegacy(sk: Uint8Array, suite: number = SUI
     if (!canonical12(sk.subarray(0, MLKEM1024_DK_PKE_BYTES)) || !canonical12(ek.subarray(0, MLKEM1024_DK_PKE_BYTES))) {
         throw new BadKeyError("expanded key is not canonically encoded");
     }
-    return { seed: new Uint8Array(0), bytes: new Uint8Array(sk), suite };
+    return issuePrivateKey(new Uint8Array(0), sk, suite);
 }
 
 // True iff every 12-bit little-endian coefficient packed in `b` (3 bytes per
@@ -561,10 +601,10 @@ function suiteEncaps(suite: number, recipientPub: PublicKey): { ss: Uint8Array; 
  * so a null return here is reserved for genuine structural problems; the
  * subsequent AEAD/commit verify catches the authentication-class cases.
  */
-function suiteDecaps(suite: number, recipientPriv: PrivateKey, kemCt: Uint8Array): Uint8Array | null {
+function suiteDecaps(suite: number, expanded: Uint8Array, kemCt: Uint8Array): Uint8Array | null {
     if (!isHybrid(suite)) {
         try {
-            return MLKem1024.decapsulate(kemCt, recipientPriv.bytes);
+            return MLKem1024.decapsulate(kemCt, expanded);
         } catch {
             return null;
         }
@@ -572,8 +612,8 @@ function suiteDecaps(suite: number, recipientPriv: PrivateKey, kemCt: Uint8Array
     if (kemCt.length !== HYBRID_CT_BYTES) return null;
     const mlKemCt = kemCt.subarray(0, MLKEM1024_CT_BYTES);
     const xEphPk = kemCt.subarray(MLKEM1024_CT_BYTES);
-    const mlKemSk = recipientPriv.bytes.subarray(0, MLKEM1024_SK_BYTES);
-    const xSk = recipientPriv.bytes.subarray(MLKEM1024_SK_BYTES);
+    const mlKemSk = expanded.subarray(0, MLKEM1024_SK_BYTES);
+    const xSk = expanded.subarray(MLKEM1024_SK_BYTES);
     let ssMLKEM: Uint8Array;
     try {
         ssMLKEM = MLKem1024.decapsulate(mlKemCt, mlKemSk);
@@ -661,13 +701,16 @@ export function encrypt(
 export function decrypt(env: Uint8Array, priv: PrivateKey, expectedAd: Uint8Array): Uint8Array {
     if (env.length < HEADER_BYTES) throw new InvalidLength("short");
     const h = peekHeader(env);
+    // Only keys minted by the seed entry or the legacy entry decrypt
+    // (TSEAL-00056); anything else is BadKey, before any KEM/AEAD work.
+    const km = keyMaterial(priv);
     // Suite/key consistency (whitepaper §2, §9). Reject a private key whose
     // suite tag does not match the envelope header's suite — structural BadKey,
     // before any KEM/AEAD work. Distinguishable-but-safe: the check is on the
     // public suite byte, not on secret-correlated bytes.
-    if (priv.suite !== h.suite) {
+    if (km.suite !== h.suite) {
         throw new BadKeyError(
-            `private key suite 0x${priv.suite.toString(16).padStart(2, "0")} ` +
+            `private key suite 0x${km.suite.toString(16).padStart(2, "0")} ` +
             `!= envelope header suite 0x${h.suite.toString(16).padStart(2, "0")}`
         );
     }
@@ -689,7 +732,7 @@ export function decrypt(env: Uint8Array, priv: PrivateKey, expectedAd: Uint8Arra
     // substituted X25519 ephemeral also yields a wrong session key. suiteDecaps
     // returns null only on a genuine structural error (e.g. wrong-size hybrid
     // ct); we fall through to the uniform AEAD/commit verify either way.
-    let ss = suiteDecaps(h.suite, priv, kemCt);
+    let ss = suiteDecaps(h.suite, km.expanded, kemCt);
     let ssOk = true;
     if (ss === null) {
         ssOk = false;
