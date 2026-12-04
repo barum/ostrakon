@@ -3,7 +3,7 @@ name: ostrakon-seal-impl
 description: This skill should be used when the user wants to "add an OstrakonSeal feature", "port OstrakonSeal across languages", "change the OstrakonSeal wire format", "add an OstrakonSeal suite", "modify ML-KEM-1024 binding", "port the hybrid suite 0x06 to a new language", "update OstrakonSeal encoders/decoders", "regenerate OstrakonSeal benchmarks", "fix an OstrakonSeal cross-language mismatch", "audit OstrakonSeal invariants", "add an AEAD construction to OstrakonSeal", "implement the plugin protocol", "extend the ostrakon-seal CLI", "review the side-channel disclaimer", or any request that touches the OstrakonSeal 16-byte header, variant byte 0x04, suite bytes (0x01 / 0x02 / 0x06), ML-KEM-1024 + AES-256-GCM + UtC commit construction, X25519 hybrid combiner, plugin protocol, .tseal-key-v1.1 keyfile format, or polyglot reference implementations under ostrakon-seal/.
 version: 1.3.0
 created: 2026-05-20T00:00:00Z
-updated: 2026-12-04T23:30:00Z
+updated: 2026-12-05T00:00:00Z
 ---
 
 # ostrakon-seal-impl — Working on the OstrakonSeal reference implementations
@@ -35,7 +35,7 @@ Never resolve a cross-language disagreement by changing the spec to match an out
 ## The hard invariants (do not silently break)
 
 1. **16-byte fixed header**: `TS(6) || VAR(1)=0x04 || SUITE(1) || CTR(2) || KEM_CT_LEN(2) || AD_LEN(4)`, big-endian.
-2. **Variant byte = `0x04`.** Decoders MUST reject every other byte. OstrakonID owns `0x01`/`0x02`, OstrakonHash owns `0x03`, both MUST reject `0x04`.
+2. **Variant byte = `0x04`.** Decoders MUST reject every other byte (including `0x06`, the **draft** OstrakonSeal v2 variant). Variant and suite allocations live in [REGISTRY.md](../../../REGISTRY.md); the suite list below summarises it.
 3. **Suite byte allocation (v1.x):**
    - `0x01` mandatory: ML-KEM-1024 + AES-256-GCM + UtC commit (32 B) + HKDF-SHA3-256. Pure post-quantum.
    - `0x02` optional: ML-KEM-1024 + ChaCha20-Poly1305 + UtC commit + HKDF-SHA3-256. Pure post-quantum.

@@ -42,7 +42,7 @@ def test_ostrakon_id_rejects_ostrakon_hash():
     except ostrakon_id.InvalidEncoding:
         pass
 
-    # Even trimming to 41 bytes, the variant byte 0x03 is reserved-future
+    # Even trimming to 41 bytes, the variant byte 0x03 belongs to OstrakonHash
     # and OstrakonID's decoder must reject it.
     try:
         ostrakon_id.decode(h[:41])

@@ -43,10 +43,9 @@ An OstrakonID is exactly 41 bytes (328 bits), structured as four contiguous fiel
     \begin{itemize}
       \item \code{0x01} = Standard (wall-clock).
       \item \code{0x02} = HLC (Hybrid Logical Clock).
-      \item \code{0x03} = OstrakonHash (sibling content-identifier format, §\ref{sec:ostrakon_hash}). Allocated 2026 from the reserved-future range; OstrakonID decoders MUST reject \code{0x03} (a 0x03 buffer is not an OstrakonID).
+      \item Every other value MUST be rejected with an unknown-variant error. In particular \code{0x03}--\code{0x05} belong to sibling formats (OstrakonHash, \ostrakonseal{} v1, OstrakonMark) and \code{0x06} is held as a draft for \ostrakonseal{} v2.
       \item \code{0x00} and \code{0xFF} are \textbf{permanently reserved}: they MUST be rejected by conformant decoders and MUST NOT be assigned in any future revision of this specification. These two values are reserved defensively so that OstrakonID buffers cannot be confused with zero-filled or all-ones uninitialized memory.
-      \item \code{0x04} = \ostrakonseal{} (sibling encryption-envelope format; allocated 2026 from the reserved-future range). OstrakonID decoders MUST reject \code{0x04} with an unknown-variant error: a \code{0x04} buffer is a \ostrakonseal{} envelope, not an OstrakonID.
-      \item \code{0x05}--\code{0xFE} are reserved for future variants. Conformant decoders MUST reject them with an unknown-variant error until they are assigned by a future revision of this specification.
+      \item The allocation table for all 256 values is maintained in \texttt{REGISTRY.md} at the repository root (TESS-00044); this list states only what an OstrakonID decoder accepts.
     \end{itemize}
   \item[Counter (offsets 7--8).] Big-endian unsigned 16-bit integer. For Standard, the counter is incremented within a single millisecond by a small random step (1--16); for HLC, it is the HLC logical counter.
   \item[Random tail (offsets 9--40).] 32 bytes from a cryptographically-strong random source. The 256 bits make the identifier unguessable and give the collision margin computed in \S\ref{sec:security-birthday}. They are not a cryptographic key and carry no post-quantum claim (\S\ref{sec:security-quantum}).
@@ -179,7 +178,7 @@ OstrakonHash is a \textbf{sibling format} to OstrakonID, sharing OstrakonID's 9-
 
 \begin{description}
   \item[Timestamp (offsets 0--5).] Big-endian unsigned 48-bit ms since Unix epoch. Provenance metadata: \emph{when} this identifier was assigned. NOT a security claim.
-  \item[Variant (offset 6).] Fixed at \code{0x03}, allocated from OstrakonID's reserved-future range (§\ref{sec:variant-reservation}).
+  \item[Variant (offset 6).] Fixed at \code{0x03}, allocated from the shared variant-byte namespace (§\ref{sec:variant-reservation}; \texttt{REGISTRY.md}).
   \item[Counter (offsets 7--8).] Big-endian unsigned 16-bit. Same-ms disambiguator within a generator.
   \item[Tail (offsets 9--72).] 64 bytes (512 bits) of \code{SHAKE256(content)} \citep{fips202}, output truncated to 64 bytes. The tail is \emph{deterministic from the content alone}: two callers that OstrakonHash the same content produce the same tail, regardless of generator or timestamp.
 \end{description}

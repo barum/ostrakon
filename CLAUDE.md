@@ -99,20 +99,7 @@ These are cross-cutting and apply to every project in this monorepo:
 
 1. **OS CSPRNG only for randomness.** OstrakonID's 32-byte random tail MUST come from `getrandom` / `getentropy` / `BCryptGenRandom` / `os.urandom` / `SecureRandom` / `crypto.getRandomValues` / `/dev/urandom`. No userspace PRNG fallback, even a fast one. CSPRNG failure surfaces an error and produces no output.
 2. **Constant-time discipline.** Where a comparison touches secret-correlated bytes, use constant-time equality. This is no longer forward-looking: OstrakonMark (`0x05`) is the family's first keyed variant, and its KMAC256 check tag and binding tag are secret-correlated, so they MUST be compared in constant time in every port. Known gap: every port compares the check tag with `==` today and no port has a `verify_binding` API; remediation task T4.5 fixes both. New code must not copy the `==` comparison. Flag any further variant byte or field that introduces secrets.
-3. **Reject reserved variant bytes defensively.** Shared variant-byte namespace across all four projects:
-
-   | Byte | Owner | Meaning |
-   |------|-------|---------|
-   | `0x00` | — | **Permanently reserved**, never assign |
-   | `0x01` | OstrakonID | Standard generator |
-   | `0x02` | OstrakonID | HLC generator |
-   | `0x03` | OstrakonHash | SHAKE-256 / 64 B digest |
-   | `0x04` | **OstrakonSeal** | **Encryption envelope v1** |
-   | `0x05` | OstrakonMark | Keyed forensic mark, 16-byte storage record only (never embedded) |
-   | `0x06`–`0xFE` | — | Reserved-future (current decoders MUST reject) |
-   | `0xFF` | — | **Permanently reserved**, never assign |
-
-   Every project's decoder rejects every byte it does not own. New variant byte = ABI break = whitepaper update required. **Moratorium:** no new variant or suite byte is allocated until 20 merges have passed through the required `verdict` gate (T1.3) and every audit high is closed; the sole exception is the OstrakonSeal v2 variant byte `0x06`, allocated with status *draft* and made permanent only at the V2.12 freeze ([docs/NOT-DOING.md](docs/NOT-DOING.md)).
+3. **Reject reserved variant bytes defensively.** The shared variant byte (offset 6 of every wire form — the only field all formats share) and the OstrakonSeal suite bytes are allocated in **[REGISTRY.md](REGISTRY.md)**, the single registry; do not restate its tables elsewhere, link to it. Assigned today: `0x01`/`0x02` OstrakonID, `0x03` OstrakonHash, `0x04` OstrakonSeal v1, `0x05` OstrakonMark; `0x06` is **draft** (OstrakonSeal v2, D13 — every released decoder rejects it); `0x00`/`0xFF` permanently reserved. Every decoder rejects every byte it does not own; `tools/registry/test_variant_registry.py` sweeps all 256 values through every Python decode entry point against the registry. New allocation = ABI break = owning spec update + `REGISTRY.md` edit + cross-rejection vectors in every project. **Moratorium:** no new variant or suite byte is allocated until 20 merges have passed through the required `verdict` gate (T1.3) and every audit high is closed; the sole exception is the OstrakonSeal v2 variant byte `0x06`, allocated with status *draft* and made permanent only at the V2.12 freeze ([docs/NOT-DOING.md](docs/NOT-DOING.md)).
 
 4. **Crockford 2-bit guard.** A 66-char Crockford string carries 330 bits for a 328-bit (41-byte) value; the 2 stream-trailing pad bits — the **low 2 bits of the final character** — must be zero. Removing this check accepts non-canonical inputs. (OstrakonID only; OstrakonHash uses a 117-char Crockford with an analogous final-character pad-bit guard; OstrakonSeal v1 ships binary-only.)
 5. **HLC drift bound.** `HLC_MAX_DRIFT_MS = 60_000`. Peer HLC > 60s ahead → hard error (`HLCDriftError`), never clamp. Relaxing this defeats the monotonicity guarantee.
@@ -161,7 +148,7 @@ bash tools/check/selftest.sh                    # planted faults must each turn 
 
 | `conformance.yml` job | Runs | Blocking |
 |-----------------------|------|----------|
-| `lint` | `all.sh lint validators`: actionlint (+ shellcheck over workflow `run:` blocks), `shellcheck -S warning` over tracked `*.sh`, `check-doc-vectors.sh`, `check-lockfile-registry.sh`, `check-md-links.sh`, `check-vector-freeze.sh <merge-base>`, `check-expected-growth.sh <merge-base>`, `ostrakon-seal/conformance/scripts/generate.py --check` | yes |
+| `lint` | `all.sh lint validators`: actionlint (+ shellcheck over workflow `run:` blocks), `shellcheck -S warning` over tracked `*.sh`, `check-doc-vectors.sh`, `check-lockfile-registry.sh`, `check-md-links.sh`, `check-vector-freeze.sh <merge-base>`, `check-expected-growth.sh <merge-base>`, `ostrakon-seal/conformance/scripts/generate.py --check`, `tools/registry/test_variant_registry.py` | yes |
 | `unit (<lang>)` | `all.sh --langs <lang> unit` for each of python, c, cpp, go, rust, typescript, java, cpython — every port's unit suite, every project (incl. OstrakonMark, the seal plugin and `common/c`) | yes |
 | `cross-language` | `all.sh harness` — the full eight-language `tools/conformance/run.sh`, no `continue-on-error` | yes |
 | `selftest` | `tools/check/selftest.sh` on PRs touching `tools/**` or `.github/**` (and on dispatch); passes without running otherwise | yes |

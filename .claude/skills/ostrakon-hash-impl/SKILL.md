@@ -3,7 +3,7 @@ name: ostrakon-hash-impl
 description: This skill should be used when the user wants to "add an OstrakonHash feature", "port OstrakonHash across languages", "change the OstrakonHash wire format", "add a new OstrakonHash variant", "update OstrakonHash encoders/decoders", "regenerate OstrakonHash benchmarks", "fix an OstrakonHash cross-language mismatch", "audit OstrakonHash invariants", "modify SHAKE-256 handling in OstrakonHash", or any request that touches the OstrakonHash 73-byte layout, SHAKE-256 digest behavior, variant byte 0x03, Base64URL/Crockford encodings, or the polyglot reference implementations under ostrakon-hash/.
 version: 1.0.0
 created: 2026-05-20T00:00:00Z
-updated: 2026-12-04T23:00:00Z
+updated: 2026-12-05T00:00:00Z
 ---
 
 # ostrakon-hash-impl — Working on the OstrakonHash reference implementations
@@ -22,7 +22,7 @@ Never resolve a cross-language disagreement by changing the spec to match the ou
 ## The hard invariants (do not silently break)
 
 1. **73-byte layout**: `TS(6) || VAR(1) || CTR(2) || SHAKE256(content)(64)`, big-endian.
-2. **Variant byte = `0x03`.** Allocated from OstrakonID's reserved-future range. OstrakonID decoders MUST reject `0x03`; OstrakonHash decoders MUST reject every byte that isn't `0x03` (today). See umbrella [variant byte allocation](../../../CLAUDE.md#security-invariants-do-not-silently-break).
+2. **Variant byte = `0x03`.** OstrakonID decoders MUST reject `0x03`; OstrakonHash decoders MUST reject every byte that isn't `0x03`. Allocations live in [REGISTRY.md](../../../REGISTRY.md); the layout prefix is shared with OstrakonID only (OstrakonSeal shares just the variant byte).
 3. **Hash primitive**: SHAKE-256 (Keccak-f[1600]) with a 64-byte digest length. Python uses `hashlib.shake_256`; Go uses `golang.org/x/crypto/sha3`; C, C++, Java use the vendored Keccak in [common/](../../../common/).
 4. **No re-vendoring** of Keccak/SHAKE-256 inside `ostrakon-hash/`. Every C/C++/Java impl includes from `common/`.
 5. **Canonical encodings**: Base64URL (98 chars, no padding) and Crockford Base32 (117 chars, ASCII only — reject non-ASCII before any case folding, since Python's `str.upper()` maps U+0131→`I`, U+017F→`S`, U+00DF→`SS` (THASH-00009) — case-insensitive, `I/L→1`, `O→0` confusables accepted). Encoded lengths are fixed per variant; conformance vectors pin them.

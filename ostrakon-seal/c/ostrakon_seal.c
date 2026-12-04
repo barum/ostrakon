@@ -13,7 +13,6 @@
  *   - common/c/random.{h,c}      OS CSPRNG wrapper (used indirectly via
  *                                 OpenSSL's RAND_bytes here; included so
  *                                 future ports can swap)
- *   - common/c/ostrakon_header.h     Variant-byte allocation table (umbrella)
  *
  * The "Kyber" token does not appear anywhere in the public surface; we
  * call into OpenSSL via the EVP_PKEY ML-KEM-1024 binding which uses the
@@ -25,7 +24,6 @@
 
 #include "ostrakon_seal.h"
 #include "hkdf_sha3.h"
-#include "ostrakon_header.h"
 
 #include <openssl/core_names.h>
 #include <openssl/crypto.h>

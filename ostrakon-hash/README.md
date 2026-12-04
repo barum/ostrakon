@@ -22,8 +22,8 @@ specification, rationale, and security analysis, see
 ```
 
 - `VARIANT_HASH = 0x03` — the only OstrakonHash variant. Decoders MUST reject every
-  other byte (the namespace is shared monorepo-wide: `0x01`/`0x02` belong to
-  OstrakonID, `0x04` to OstrakonSeal, `0x00`/`0xFF` are permanently reserved).
+  other byte (the namespace is shared monorepo-wide; allocations are listed in
+  [../REGISTRY.md](../REGISTRY.md)).
 - The (TS, CTR) header is **provenance metadata only**: two hashes of the same
   content produced at different times share the 64-byte tail and differ only in
   the header. Verification touches the tail exclusively.

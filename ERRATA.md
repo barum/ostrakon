@@ -37,8 +37,7 @@ What survived, and where:
 ### Normative content relocated, not retracted
 
 The umbrella paper also restated two rules that remain in force. They are now owned by
-`REGISTRY.md` (remediation task T3.9, TESS-00044, landing separately); until it lands, the
-variant-byte table in [CLAUDE.md](CLAUDE.md) (security invariant 3) is the reference.
+[REGISTRY.md](REGISTRY.md) (remediation task T3.9, TESS-00044).
 
 - **Variant-byte allocation** (formerly `latex/sec03_shared_namespace.tex` and
   `latex/sec08_roadmap.tex`, "Scope discipline"): `0x00` and `0xFF` are permanently reserved;

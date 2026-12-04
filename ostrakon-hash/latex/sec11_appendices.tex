@@ -86,24 +86,7 @@ Min sanity timestamp (non-normative) & 1{,}700{,}000{,}000{,}000 ms $\approx$ 20
 
 \textbf{When \emph{not} to use \ostrakonhash{}.} For a freshly minted unique handle, use a random identifier (\ostrakonid{} or UUIDv7): \ostrakonhash{} is content-bound, so two callers hashing the same content produce the same tail. For password hashing, use Argon2id \citep{rfc9106} or scrypt: \ostrakonhash{} has no work factor and no salt. For message authentication, use HMAC or KMAC: \ostrakonhash{} is keyless. For confidentiality, use an encryption format: \ostrakonhash{} reveals the content to anyone who can guess it. For a general-purpose, widely supported content address, a plain SHA-256 or BLAKE3 digest in a multihash/CID container is the established choice.
 
-The summary of cross-project byte allocations:
-
-\begin{center}
-\small
-\begin{tabular}{@{}llll@{}}
-\toprule
-\textbf{Byte} & \textbf{Owner} & \textbf{Meaning} & \textbf{Status} \\
-\midrule
-\code{0x00}     & ---        & Permanently reserved (never assign) & MUST reject \\
-\code{0x01}     & \ostrakonid{}    & Standard generator                    & assigned \\
-\code{0x02}     & \ostrakonid{}    & HLC generator                         & assigned \\
-\code{0x03}     & \ostrakonhash{}  & SHAKE-256 / 64-byte tail              & assigned (this document) \\
-\code{0x04}     & \ostrakonseal{} & Encryption envelope (suite byte at offset 7) & assigned \\
-\code{0x05}--\code{0xFE} & --- & Reserved-future                  & MUST reject \\
-\code{0xFF}     & ---        & Permanently reserved (never assign) & MUST reject \\
-\bottomrule
-\end{tabular}
-\end{center}
+\ostrakonhash{} owns variant byte \code{0x03} and rejects every other value. The allocation table for all 256 values is maintained in one file, \texttt{REGISTRY.md} at the repository root (TESS-00044), and is not restated here.
 
 \section{Author and Document Provenance}
 \label{sec:appendix-provenance}

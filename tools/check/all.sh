@@ -102,6 +102,7 @@ validators - validator:md-links bash tools/scripts/check-md-links.sh
 validators - validator:vector-freeze bash tools/scripts/check-vector-freeze.sh "$BASE"
 validators - validator:expected-growth bash tools/scripts/check-expected-growth.sh "$BASE"
 validators - validator:seal-generator python3 ostrakon-seal/conformance/scripts/generate.py --check
+validators - validator:variant-registry python3 -B tools/registry/test_variant_registry.py
 unit python unit:python:ostrakon-id cd ostrakon-id/python && python3 -m pytest -q -p no:cacheprovider test_ostrakon_id.py test_properties.py
 unit python unit:python:ostrakon-hash cd ostrakon-hash/python && python3 -m pytest -q -p no:cacheprovider test_ostrakon_hash.py test_properties.py
 unit python unit:python:ostrakon-seal cd ostrakon-seal/python && python3 -m pytest -q -p no:cacheprovider test_ostrakon_seal.py test_properties.py
