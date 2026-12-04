@@ -58,7 +58,7 @@ hybrid_supported() {
 }
 ```
 
-C++, TypeScript and the CPython ext implement hybrid at library level (TSEAL-00031/00032/00034) but have no seal runner, so the harness skips every seal vector for them; their own unit suites consume `hybrid_*.json`. Java (TSEAL-00033, backlog) has no hybrid and must reject suite `0x06` as `UNKNOWN_SUITE`. When adding a language to the harness hybrid contract: (1) implement hybrid in the language, (2) update the language's conformance runner to accept 96-byte seeds (the standard runners hard-coded `len(seed) != 64`), (3) flip the language's `hybrid_supported()` entry, (4) re-pin with `OSTRAKON_CONFORMANCE_UPDATE_EXPECTED=1` and check that the only `expected.json` change is the three new `hybrid_*.json` entries for that language.
+C++, TypeScript and the CPython ext implement hybrid at library level (TSEAL-00031/00032/00034) but have no seal runner, so the harness skips every seal vector for them; their own unit suites consume `hybrid_*.json`. Java (TSEAL-00033, not planned: Java is conformance-only, see [docs/NOT-DOING.md](../../../docs/NOT-DOING.md)) has no hybrid and must reject suite `0x06` as `UNKNOWN_SUITE`. When adding a language to the harness hybrid contract: (1) implement hybrid in the language, (2) update the language's conformance runner to accept 96-byte seeds (the standard runners hard-coded `len(seed) != 64`), (3) flip the language's `hybrid_supported()` entry, (4) re-pin with `OSTRAKON_CONFORMANCE_UPDATE_EXPECTED=1` and check that the only `expected.json` change is the three new `hybrid_*.json` entries for that language.
 
 ## Expected totals (pinned, not prose)
 
