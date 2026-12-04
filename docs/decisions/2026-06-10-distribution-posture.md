@@ -51,9 +51,10 @@ Outside reviewers / adopters (append rows):
 | — | — | — | — |
 
 Further prerequisites that are not part of the gate but must also be settled before the first publish:
-the final name (owner decision D2, [name-clearance §6](2026-06-10-name-clearance.md)), the publisher
-(D3: hub or mirrors, task T10.1), counsel's export-control determination (task T0.2), and the release
-pipeline conditions of task T10.7. Name clearance is therefore still required, but it is no longer
+the final name (owner decision D2, [name-clearance §6](2026-06-10-name-clearance.md)), counsel's export-control determination (task T0.2), and the release
+pipeline conditions of task T10.7. The publisher is decided (D3, 2026-12-04, TESS-00042): everything is
+published from the hub `barum/ostrakon` with path-prefixed tags, and the generated mirrors are retired
+([hub-and-mirrors amendment](2026-06-13-hub-and-mirrors.md)). Name clearance is therefore still required, but it is no longer
 *sufficient*: the 2026-06-10 version of this section said "nothing else blocks publication", which the
 2026-12-04 audit showed to be wrong.
 
@@ -67,9 +68,10 @@ below publish 1.3.1 as-is." A second, softer prerequisite was version tags (TP-0
 - **Java groupId.** The table above says `com.tessera`; the name-clearance decision (§5) and the
   hub-and-mirrors record chose `io.github.barum` for Maven coordinates. The hub `pom.xml` files still say
   `com.tessera`. Alignment waits for T10.6.
-- **Go import paths.** The table above gives `github.com/barum/tessera/<project>/go`; the hub-and-mirrors
-  record re-roots them to `github.com/barum/tessera-go/<project>` in the mirror. Which path is canonical
-  depends on D3. Alignment waits for T10.6.
+- **Go import paths.** ~~The hub-and-mirrors record re-roots them to `github.com/barum/tessera-go/<project>`
+  in the mirror; which path is canonical depends on D3.~~ **Resolved 2026-12-04 (D3 = hub, TESS-00042):**
+  the canonical path is the hub's, `github.com/barum/ostrakon/<project>/go` after the rename
+  (TESS-00039), and the `go.mod` files already declare it. The mirror path is retired.
 - The version in the table (1.3.1) and the publish commands below predate the 2026-12-04 plan, whose
   first tag is `0.9.0` for Tier 1 packages (T10.7). Do not run the commands below until T10.7 revises them.
 

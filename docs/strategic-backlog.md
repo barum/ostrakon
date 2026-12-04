@@ -157,6 +157,8 @@ refer to the remediation plan; per-item detail lives there.
 - **Readiness:** HIGH — the vectors are already frozen append-only (`check-vector-freeze.sh`),
   schema-stable, and runner-protocol-documented; making them a standalone versioned artifact is
   mostly packaging (Wycheproof model: make the harness the product).
+- **Publisher (D3, 2026-12-04, TESS-00042):** the kit is published from the hub as a `vectors/kit-N`
+  release, not as a separate repository; the former `tessera-vectors` mirror is retired and archived.
 - **First step:** carve out vectors + schema + runner-protocol doc into a publishable artifact;
   open the CCTV PR with the negative-vector suite (reserved bytes, BadKey, malformed envelopes).
 - **Blocked by:** publication posture (TP-085); pairs naturally with the TP-119 C2SP PR.
