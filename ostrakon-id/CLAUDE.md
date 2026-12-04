@@ -6,7 +6,7 @@ Project-specific guidance for the OstrakonID identifier format. The repo-wide um
 
 OstrakonID is a **41-byte time-sortable identifier with a 256-bit random tail** (unguessability and collision margin; it makes no post-quantum claim and does not make records unforgeable — TID-00025). The wire format is normative; the per-language code is a reference implementation. Authoritative sources, in order:
 
-1. The whitepaper PDF at [latex/OstrakonID_Whitepaper.pdf](latex/OstrakonID_Whitepaper.pdf) and its LaTeX source at [latex/](latex/). (The repo root publishes the umbrella [../Ostrakon_Whitepaper.pdf](../Ostrakon_Whitepaper.pdf), not this project's PDF.)
+1. The whitepaper PDF at [latex/OstrakonID_Whitepaper.pdf](latex/OstrakonID_Whitepaper.pdf) and its LaTeX source at [latex/](latex/).
 2. The Python reference at [python/ostrakon_id.py](python/ostrakon_id.py) and the C header at [c/ostrakon_id.h](c/ostrakon_id.h) — these define the canonical API shape.
 3. [../AGENTS.md](../AGENTS.md) — invariants that MUST NOT be silently broken.
 
@@ -28,7 +28,7 @@ These are checked by tests in every language. Breaking them in one implementatio
   - Standard: random starting offset per new ms; small random step (1..16) on same-ms collisions; on counter exhaust, spin to next ms and reseed.
   - HLC: counter increments are deterministic from (l_old, l_msg, pt) — see [python/ostrakon_id.py:170-225](python/ostrakon_id.py#L170-L225) for the canonical merge rule. Counter overflow bumps `l` by 1 and resets `c` to 0.
 
-If a change is meant to alter any of the above, it is a spec change: update [latex/](latex/), the [docs/](docs/) sources, AND every language implementation in lockstep.
+If a change is meant to alter any of the above, it is a spec change: update [latex/](latex/) AND every language implementation in lockstep.
 
 ## Files to keep aligned
 
@@ -80,12 +80,9 @@ If you add a new test, mirror it to the other languages.
 
 ## Whitepaper
 
-The whitepaper has two source forms that must agree:
+The whitepaper has one source: LaTeX at [latex/main.tex](latex/main.tex) with per-section `secNN_*.tex` files; build with `cd ostrakon-id/latex && make`. The tracked artifact is [latex/OstrakonID_Whitepaper.pdf](latex/OstrakonID_Whitepaper.pdf).
 
-- LaTeX (typeset PDF): [latex/main.tex](latex/main.tex) with per-section `secNN_*.tex` files; build with `cd ostrakon-id/latex && make`.
-- DOCX-generation JS pipeline: [docs/build_whitepaper.js](docs/build_whitepaper.js) plus `wp_section*.js` modules; produces [docs/OstrakonID_Whitepaper.docx](docs/OstrakonID_Whitepaper.docx).
-
-The tracked artifact is [latex/OstrakonID_Whitepaper.pdf](latex/OstrakonID_Whitepaper.pdf) (the repo root publishes the umbrella `Ostrakon_Whitepaper.pdf` instead). When the spec changes, both source pipelines must be updated.
+The DOCX pipeline and the comparison, migration, AI-scale and "why at hyperscale" chapters were retired in TESS-00045 (owner decision D8); their surviving corrections live in `sec07_part6_security.tex` (`sec:not-evidence`, collision figures) and `sec05_part4_when.tex`. Retracted claims are listed in [../ERRATA.md](../ERRATA.md). Do not reintroduce comparison or scale-narrative prose without a script or vector that checks it.
 
 ## Scope discipline
 

@@ -140,7 +140,7 @@
     \textbf{Spec version:} v1.0 \quad\textbf{Wire variant:} \texttt{0x03}
   \end{tcolorbox}
   \vfill
-  {\small \ostrakonhash{} is the content-hash project in the \ostrakon{} monorepo, which also contains \ostrakonid{} (variant \code{0x01}/\code{0x02}, 41-byte identifier) and \ostrakonseal{} (variant \code{0x04}, ML-KEM-1024 encryption envelope). When \ostrakonid{} identifies a record whose content needs an integrity binding, use \ostrakonhash{}; when that content also needs confidentiality, wrap with \ostrakonseal{}. See Section~\ref{sec:monorepo} for the cross-project relationship.\par}
+  {\small \ostrakonhash{} is the content-hash project in the \ostrakon{} monorepo, which also contains \ostrakonid{} (variant \code{0x01}/\code{0x02}, 41-byte identifier) and \ostrakonseal{} (variant \code{0x04}, ML-KEM-1024 encryption envelope). When \ostrakonid{} identifies a record whose content needs an integrity binding, use \ostrakonhash{}; when that content also needs confidentiality, wrap with \ostrakonseal{}. See Appendix~\ref{sec:appendix-monorepo} for the cross-project relationship.\par}
   \vspace{0.5cm}
 \end{titlepage}
 
@@ -153,7 +153,6 @@
 The key words ``MUST'', ``MUST NOT'', ``REQUIRED'', ``SHALL'', ``SHALL NOT'', ``SHOULD'', ``SHOULD NOT'', ``RECOMMENDED'', ``NOT RECOMMENDED'', ``MAY'', and ``OPTIONAL'' in this document are to be interpreted as described in BCP~14 \citep{rfc2119,rfc8174} when, and only when, they appear in all capitals, as shown here.
 
 \input{sec01_tldr.tex}
-\input{sec01b_why.tex}
 \input{sec02_threat_model.tex}
 \input{sec03_wire_format.tex}
 \input{sec04_shake256_binding.tex}
@@ -161,8 +160,6 @@ The key words ``MUST'', ``MUST NOT'', ``REQUIRED'', ``SHALL'', ``SHALL NOT'', ``
 \input{sec06_generator_and_provenance.tex}
 \input{sec07_security_and_collisions.tex}
 \input{sec08_conformance_and_implementations.tex}
-\input{sec09_comparison.tex}
-\input{sec10_monorepo.tex}
 \input{sec11_appendices.tex}
 
 \bibliography{references}

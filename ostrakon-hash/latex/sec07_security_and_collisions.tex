@@ -46,7 +46,7 @@ This differs from \ostrakonid{}, whose 256-bit tail is a random field sized for 
 
 \subsection{Where the timestamp leaks}
 
-The 48-bit timestamp is plaintext. An attacker who sees a \ostrakonhash{} learns approximately when the identifier was generated --- not when the content was created (different generators can hash the same content at different times). If the timestamp is sensitive, encrypt the entire \ostrakonhash{} (use \ostrakonseal{}; \cref{sec:monorepo}), or do not generate the \ostrakonhash{} until you are ready to publish.
+The 48-bit timestamp is plaintext. An attacker who sees a \ostrakonhash{} learns approximately when the identifier was generated --- not when the content was created (different generators can hash the same content at different times). If the timestamp is sensitive, encrypt the entire \ostrakonhash{} (use \ostrakonseal{}; \cref{sec:appendix-monorepo}), or do not generate the \ostrakonhash{} until you are ready to publish.
 
 \subsection{Side channels}
 

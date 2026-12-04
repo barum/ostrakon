@@ -1,11 +1,10 @@
 # ostrakon-hash/latex/
 
-Scaffold for the OstrakonHash whitepaper LaTeX source. Empty until spec write-up begins.
+LaTeX source of the OstrakonHash whitepaper.
 
-When content lands here, follow the same pattern as [../../ostrakon-id/latex/](../../ostrakon-id/latex/):
+- `main.tex` is the top-level document; it `\input`s the `secNN_*.tex` section files.
+- `make` builds the PDF; the tracked artifact is `OstrakonHash_Whitepaper.pdf`.
 
-- `main.tex` as the top-level document.
-- `secNN_*.tex` per-section files.
-- `Makefile` for `make` → produces the published PDF.
-
-The DOCX-generation JS pipeline mirror (if OstrakonHash adopts one) lives under [../docs/](../docs/).
+The comparison, "why at scale" and monorepo chapters were retired in TESS-00045; their surviving
+corrections are in the appendix and in [../../docs/composition-patterns.md](../../docs/composition-patterns.md).
+Retracted claims are listed in [../../ERRATA.md](../../ERRATA.md).

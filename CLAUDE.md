@@ -23,11 +23,11 @@ The project family was renamed by owner decision D2; see [docs/decisions/2026-12
 - **Conformance vectors**: contents byte-identical and file names kept (`tessera_hash_*.json`, the `tessera_hash_*` op names, the generators' `doc` strings marked `frozen vector content`). Only their project directories moved; `check-vector-freeze.sh` (via the `[[project_move]]` entries in `tools/conformance/freeze-exceptions.toml`) and `expected.py grow` map the old directories to the new ones.
 - **History**: release notes, CHANGELOG indexes, decision records, the remediation plans and the v1.2 seal audit keep their prose and file names.
 - **External names**: `transparency-dev/tessera`, an unrelated project.
-- **Binary artifacts** (whitepaper PDFs, logo PNGs, the OstrakonID DOCX) were moved only; their contents still show the old name until the next rebuild/re-render.
+- **Binary artifacts** (whitepaper PDFs, logo PNGs) were moved only; their contents still show the old name until the next rebuild/re-render. (The OstrakonID DOCX was deleted in TESS-00045.)
 
 ## Authority order (when sources disagree)
 
-1. Project whitepaper (LaTeX under `<project>/latex/`, with the built `*_Whitepaper.pdf` tracked in that same `latex/` dir). The repo root publishes one artifact — the umbrella `Ostrakon_Whitepaper.pdf` (the unifying project narrative, TESS-00024), which is **non-normative** relative to the project whitepapers.
+1. Project whitepaper (LaTeX under `<project>/latex/`, with the built `*_Whitepaper.pdf` tracked in that same `latex/` dir). There is no umbrella paper: the repo-root `latex/` and `Ostrakon_Whitepaper.pdf` were retired in TESS-00045 (owner decision D8); retracted claims are listed in [ERRATA.md](ERRATA.md).
 2. Project Python reference (`<project>/python/<project>.py`) — readable canonical source.
 3. Project C header (`<project>/c/<project>.h`) — canonical ABI, field offsets, error codes.
 4. All other languages (Go, Rust, TS, C++, Java, CPython ext) follow.
@@ -73,7 +73,7 @@ Every behavior-changing PR updates:
 
 1. **Project `CLAUDE.md`** when project invariants move.
 2. **Project release notes** at `<project>/docs/release-notes/YYYY-MM-DD-<slug>.md`. Required sections: Summary, Wire/API changes, Migration guidance, Test plan, Rollback. Add an entry to the project's rolling `docs/release-notes/CHANGELOG.md` index (reverse-chronological).
-3. **Whitepaper LaTeX** for any spec change. Rebuild and check in the produced `*_Whitepaper.pdf` artifact in that project's `latex/` dir. Each project tracks exactly one named `*_Whitepaper.pdf` in its `latex/` dir; `main.pdf` build outputs are ignored. The repo root tracks only the umbrella `Ostrakon_Whitepaper.pdf` (cp-synced from `latex/Ostrakon_Whitepaper.pdf` after a rebuild); root single-project copies are gitignored.
+3. **Whitepaper LaTeX** for any spec change. Rebuild and check in the produced `*_Whitepaper.pdf` artifact in that project's `latex/` dir. Each project tracks exactly one named `*_Whitepaper.pdf` in its `latex/` dir; `main.pdf` build outputs are ignored. The repo root tracks no whitepaper PDF (the umbrella paper was retired in TESS-00045); root copies are gitignored. Do not add comparison, positioning or scale-narrative chapters back to a whitepaper without a script or vector that checks their claims.
 4. **README files** when the public surface area changes (root `README.md`, `<project>/README.md`, per-language READMEs).
 
 If a change is purely internal with no operator/consumer impact, state it explicitly in the PR description: `release-notes: minimal — code-only refactor, identical wire behavior`.
@@ -170,7 +170,7 @@ Other workflows (none gates merges):
 
 - `ostrakon-seal.yml` — OstrakonSeal-only matrix (Python, C, C++, Go, Rust, TS, Java 24 + 27, CPython ext, LaTeX) on Ubuntu and macOS where applicable. **Manual dispatch only.**
 - Per-language: `python.yml`, `c.yml`, `cpp.yml`, `go.yml`, `rust.yml`, `typescript.yml`, `java.yml`, `cpython.yml` — per-OS / per-toolchain-version matrices and fuzz smoke runs. **Manual dispatch only** (cost control, TESS-00004); run them before releases or when touching that language.
-- `latex.yml` — builds the whitepapers as a matrix and uploads the PDFs. **Manual dispatch only.**
+- `latex.yml` — builds the three project whitepapers (`ostrakon-id/latex`, `ostrakon-hash/latex`, `ostrakon-seal/latex`) as a matrix and uploads the three PDFs. **Manual dispatch only.**
 - `release.yml` — draft-release automation (conformance, whitepapers, distributables, checksums, draft release; no registry publishing). **Manual dispatch only.**
 - `mirror.yml` — on `v*` tag push and dispatch; prints the mirror procedure, runs no gate (tracked by T1.6).
 - `scorecard.yml` — OpenSSF Scorecard on a **weekly cron** (Mondays) + manual dispatch (TESS-00019); never blocks PRs.

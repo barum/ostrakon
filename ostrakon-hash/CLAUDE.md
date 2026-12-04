@@ -8,7 +8,7 @@ OstrakonHash is a **SHAKE-256-based content hash** format with canonical Base64U
 
 Authoritative sources, in order:
 
-1. The whitepaper LaTeX under [latex/](latex/) — 11 complete sections (`sec01`..`sec11`) plus the built `OstrakonHash_Whitepaper.pdf` (version 1.0, 2026-05-21). **Normative.**
+1. The whitepaper LaTeX under [latex/](latex/) — the TL;DR plus normative sections `sec02`..`sec08` and the appendices `sec11` (the why/comparison/monorepo chapters were retired in TESS-00045) plus the built `OstrakonHash_Whitepaper.pdf` (version 1.0, 2026-05-21). **Normative.**
 2. The Python reference at [python/ostrakon_hash.py](python/ostrakon_hash.py) — the readable canonical source.
 3. The C reference at [c/ostrakon_hash.h](c/ostrakon_hash.h) and [c/ostrakon_hash.c](c/ostrakon_hash.c) — defines the C API shape.
 
@@ -68,7 +68,7 @@ If you add a new test, mirror it to the other languages.
 
 ## Whitepaper
 
-The LaTeX source under [latex/](latex/) is a complete whitepaper — 11 sections (`sec01_tldr` through `sec11_appendices`) built to `OstrakonHash_Whitepaper.pdf` (version 1.0, 2026-05-21), following the same structure as the OstrakonID and OstrakonSeal whitepapers. Build via `cd ostrakon-hash/latex && make`.
+The LaTeX source under [latex/](latex/) is a complete whitepaper — `sec01_tldr` through `sec08_conformance_and_implementations` plus `sec11_appendices` (the `sec01b_why`, `sec09_comparison` and `sec10_monorepo` chapters were retired in TESS-00045; see [../ERRATA.md](../ERRATA.md)) built to `OstrakonHash_Whitepaper.pdf` (version 1.0, 2026-05-21), following the same structure as the OstrakonID and OstrakonSeal whitepapers. Build via `cd ostrakon-hash/latex && make`.
 
 ## Scope discipline
 

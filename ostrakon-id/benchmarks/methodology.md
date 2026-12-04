@@ -161,8 +161,8 @@ These benchmarks are **not**:
     in our measurements but the comparison is dominated by RNG cost
     and depends on the random-source path in the standard library.
   - A justification for choosing a format. The format-choice decision
-    is informed by `sec09_part8_compare.tex` (Part VIII of the
-    whitepaper) — security margin, distributed-systems support,
+    is informed by `sec05_part4_when.tex` (Part IV of the whitepaper,
+    "When to Use What") — security margin, distributed-systems support,
     intra-ms ordering, byte cost. Performance is in the second tier.
   - Reproducible across CPU families without re-running. Apple M-series,
     AMD Zen, and Intel Xeon all produce different absolute numbers; ratios

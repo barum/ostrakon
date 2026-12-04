@@ -65,7 +65,14 @@ UUIDv7    &  74 & 1 ms & $1.2$ \\
 \end{tabular}
 \end{center}
 
-An earlier revision of this table applied the whole-stream birthday bound $\sqrt{\pi/2} \cdot 2^{b/2}$ to every format, ignoring the timestamp buckets, and divided inconsistently; its figures (for example $1.35 \times 10^{22}$ years for OstrakonID and 5 years for UUIDv7) are withdrawn. At $10^{9}$ IDs/s --- far above most deployments --- UUIDv7 reaches an expected collision in about a year and ULID in decades; at $10^{8}$ IDs/s the UUIDv7 expectation over a year is $8 \times 10^{-3}$. OstrakonID's margin is effectively unlimited. Part \ref{sec:ai-scale} works through training-run scenarios with the same script.
+An earlier revision of this table applied the whole-stream birthday bound $\sqrt{\pi/2} \cdot 2^{b/2}$ to every format, ignoring the timestamp buckets, and divided inconsistently; its figures (for example $1.35 \times 10^{22}$ years for OstrakonID and 5 years for UUIDv7) are withdrawn. At $10^{9}$ IDs/s --- far above most deployments --- UUIDv7 reaches an expected collision in about a year and ULID in decades; at $10^{8}$ IDs/s the UUIDv7 expectation over a year is $8 \times 10^{-3}$. OstrakonID's margin is effectively unlimited. The same script also prints training-run scenarios; for example, a 6-month run of $5 \times 10^{11}$ identifiers gives UUIDv7 an expected collision count of $4.1 \times 10^{-10}$. (An earlier revision put that probability at 33\%, ``one in three frontier training runs''; that figure was wrong by about nine orders of magnitude and is withdrawn, together with the chapter that carried it --- see \texttt{ERRATA.md} at the repository root.) Below roughly $10^{8}$ aggregate IDs/s, UUIDv7 collisions are not a practical concern, and a collision is detectable by a downstream uniqueness check.
+
+\subsection{Identifiers are not evidence}
+\label{sec:not-evidence}
+
+An OstrakonID proves nothing about when, or by whom, a record was made. Anyone with a CSPRNG --- including the operator of the system that stores the record --- can mint a fresh, valid OstrakonID carrying any timestamp, copy an existing one, or back-date a record, and the 256-bit random tail does nothing to prevent it: there is no secret, signature, or chain that a verifier could check. (An earlier revision claimed that an audit log indexed by OstrakonIDs ``cannot be forged after the fact, even by the system operator''. That claim was false and is withdrawn.)
+
+Tamper evidence needs an append-only log whose state is checked by parties other than its operator: a transparency log with independent witnesses, such as Rekor v2, Sigsum, a SCITT transparency service, or any log that serves the C2SP tlog-tiles API. In such a design OstrakonIDs are useful as the \emph{record keys} --- unique, time-sortable, and unguessable --- while the log, its signed checkpoints, and the witnesses' cosignatures carry the evidence. Records that must also be attributable to a producer should be signed by that producer (\S\ref{sec:when}).
 
 \subsection{Side channels}
 

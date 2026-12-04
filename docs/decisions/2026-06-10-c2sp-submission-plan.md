@@ -133,12 +133,12 @@ rewritten brief and marked non-normative:
 | 9 | Associated-data binding | `sec08_ad_binding.tex` | Normative |
 | 10 | Failure modes & oracle discipline (single `DecryptionError`, BadKey class) | `sec09_failure_modes.tex` | Normative (drop per-language notes) |
 | 11 | Test vectors | `sec12_conformance.tex` | Pointer to `tessera-seal/conformance/vectors/` (+ CCTV once TP-141 lands) |
-| A | Shared variant-byte registry | umbrella `latex/sec03_shared_namespace.tex` | Normative appendix |
+| A | Shared variant-byte registry | `REGISTRY.md` (T3.9; the former umbrella `latex/sec03_shared_namespace.tex` was retired in TESS-00045) | Normative appendix |
 
 **Excluded from extraction:** `sec10_side_channels.tex` (implementation guidance — remains
 [tessera-seal/docs/side-channel-disclaimer.md](../../ostrakon-seal/docs/side-channel-disclaimer.md),
 referenced non-normatively), `sec11_plugin_protocol.tex` (out of wire-spec scope),
-`sec13_comparison.tex` (positioning), `sec14_appendices.tex` (only individually-vetted normative
+`sec13_comparison.tex` (positioning; retired in TESS-00045), `sec14_appendices.tex` (only individually-vetted normative
 residue, e.g. the size tables, gets folded into §3–§9).
 
 ## 5. Next steps (in order, post-gate)

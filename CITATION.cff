@@ -1,6 +1,6 @@
 cff-version: 1.2.0
 message: "If you use Ostrakon or cite its specifications, please cite this repository as below."
-title: "Ostrakon: spec-first polyglot reference implementations for OstrakonID, OstrakonHash, and OstrakonSeal"
+title: "Ostrakon: sortable identifiers, a content-hash wrapper, a sealed-envelope format and a forensic mark, defined by test vectors"
 type: software
 authors:
   - family-names: Samani
@@ -9,19 +9,16 @@ repository-code: "https://github.com/barum/ostrakon"
 license: Apache-2.0
 date-released: "2026-06-08"
 abstract: >-
-  Ostrakon is a specification-first monorepo housing three post-quantum-era wire formats with
-  byte-identical reference implementations in eight languages: OstrakonID (a 41-byte sortable
-  identifier with Standard and Hybrid-Logical-Clock variants), OstrakonHash (a 73-byte SHAKE-256
-  content hash), and OstrakonSeal (an ML-KEM-1024 + AES-256-GCM encryption envelope with a
-  key-committing UtC tag). Each project ships a normative whitepaper, a canonical Python
-  reference, a canonical C ABI, and a cross-language known-answer-test conformance harness.
+  Ostrakon is an experimental, not externally reviewed, specification-first monorepo of four
+  wire formats whose reference implementations must reproduce shared known-answer test vectors
+  byte for byte: OstrakonID (a 41-byte sortable identifier with Standard and
+  Hybrid-Logical-Clock variants), OstrakonHash (a 73-byte SHAKE-256 content-hash wrapper),
+  OstrakonSeal (an ML-KEM-1024 encryption envelope with a key commitment tag; its only
+  post-quantum claim is conditional) and OstrakonMark (a keyed forensic mark, under redesign).
+  OstrakonID, OstrakonHash and OstrakonSeal each ship a normative whitepaper, a Python
+  reference, a C ABI and a cross-language conformance harness. Retracted claims are listed in
+  ERRATA.md.
 references:
-  - type: report
-    title: "Ostrakon Umbrella Whitepaper"
-    authors:
-      - family-names: Samani
-        given-names: Bahram
-    url: "https://github.com/barum/ostrakon/blob/main/Ostrakon_Whitepaper.pdf"
   - type: report
     title: "OstrakonID Whitepaper"
     authors:
@@ -33,10 +30,10 @@ references:
     authors:
       - family-names: Samani
         given-names: Bahram
-    url: "https://github.com/barum/ostrakon/blob/main/ostrakon-hash/latex"
+    url: "https://github.com/barum/ostrakon/blob/main/ostrakon-hash/latex/OstrakonHash_Whitepaper.pdf"
   - type: report
     title: "OstrakonSeal Whitepaper"
     authors:
       - family-names: Samani
         given-names: Bahram
-    url: "https://github.com/barum/ostrakon/blob/main/ostrakon-seal/latex"
+    url: "https://github.com/barum/ostrakon/blob/main/ostrakon-seal/latex/OstrakonSeal_Whitepaper.pdf"

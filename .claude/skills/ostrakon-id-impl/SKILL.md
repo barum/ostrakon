@@ -3,7 +3,7 @@ name: ostrakon-id-impl
 description: This skill should be used when the user wants to "add an OstrakonID feature", "port OstrakonID across languages", "change the OstrakonID wire format", "modify the HLC drift bound", "add a new variant byte", "update OstrakonID encoders/decoders", "regenerate OstrakonID benchmarks", "fix an OstrakonID cross-language mismatch", "audit OstrakonID invariants", or any request that touches generator semantics, encodings (Base64URL/Crockford), variant bytes, HLC behavior, or the 41-byte layout across the polyglot reference implementations under ostrakon-id/.
 version: 1.0.0
 created: 2026-05-19T13:18:49Z
-updated: 2026-12-04T15:00:00Z
+updated: 2026-12-04T22:00:00Z
 ---
 
 # ostrakon-id-impl — Working on the OstrakonID reference implementations
@@ -14,7 +14,7 @@ OstrakonID is a **spec-first, polyglot** repository: one wire format, many imple
 
 When sources disagree, resolve in this order:
 
-1. `OstrakonID_Whitepaper.pdf` and `ostrakon-id/latex/` LaTeX source — normative spec.
+1. `ostrakon-id/latex/OstrakonID_Whitepaper.pdf` and its `ostrakon-id/latex/` LaTeX source — normative spec.
 2. `ostrakon-id/python/ostrakon_id.py` — readable reference. Defines API shape and semantics.
 3. `ostrakon-id/c/ostrakon_id.h` — defines the canonical C ABI and the per-field offsets.
 4. Other languages (Go, Rust, TS, C++, Java, CPython ext) follow.
@@ -45,7 +45,7 @@ For optimization or bug-fix work within one language that keeps observable behav
 
 ## How to make a spec change (cross-language)
 
-1. **Update the spec first**: edit `ostrakon-id/latex/secNN_*.tex` (and `ostrakon-id/docs/wp_section*.js` if the same content lives there), rebuild the whitepaper.
+1. **Update the spec first**: edit `ostrakon-id/latex/secNN_*.tex` (the only whitepaper source; the DOCX pipeline was retired in TESS-00045), rebuild the whitepaper.
 2. **Update the Python reference** (`ostrakon-id/python/ostrakon_id.py`) so it matches the new spec. Make the new tests pass.
 3. **Update C** (`ostrakon-id/c/ostrakon_id.h` first if any constants/offsets change, then `ostrakon_id.c`).
 4. **Port to remaining languages** — Go, Rust, TypeScript, C++, Java, CPython ext. Each must produce byte-identical output for the same input as Python.
@@ -118,9 +118,9 @@ If any language disagrees, that language is wrong — Python (matching the spec)
 - `ostrakon-id/python/ostrakon_id_fast.py` — optimized; the CPython C extension mirrors **this** file's API.
 - `ostrakon-id/c/ostrakon_id.h` — canonical C ABI, the source of truth for offsets and error codes.
 - `ostrakon-id/benchmarks/<lang>.txt` — checked-in bench output, one per language.
-- `ostrakon-id/docs/` — DOCX-generation JS pipeline for the whitepaper.
+- `ostrakon-id/docs/` — non-normative notes (`positioning.md`, `hlc-interop.md`) and the release notes (`release-notes/`). The DOCX pipeline that used to live here was retired in TESS-00045.
 - `ostrakon-id/latex/` — LaTeX source for the typeset whitepaper.
-- `OstrakonID_Whitepaper.pdf` (root) — the published artifact.
+- `ostrakon-id/latex/OstrakonID_Whitepaper.pdf` — the published artifact (root single-project copies are gitignored).
 
 ## Anti-patterns specific to this repo
 

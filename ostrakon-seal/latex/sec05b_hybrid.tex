@@ -41,7 +41,7 @@ The combiner is an IND-CCA2 KEM iff \emph{either} component KEM is IND-CCA2-secu
 
 \subsection{Cost}
 
-One additional X25519 keygen plus one X25519 ECDH per envelope on encrypt; one X25519 ECDH per envelope on decrypt. On Apple M4 Max with the Go stdlib \code{crypto/ecdh}, the per-envelope amortized cost is approximately 50\,\textmu{}s on top of the ML-KEM-1024 baseline (\cref{sec:comparison}). \code{KEM\_CT} grows by 32 bytes per envelope.
+One additional X25519 keygen plus one X25519 ECDH per envelope on encrypt; one X25519 ECDH per envelope on decrypt. On Apple M4 Max with the Go stdlib \code{crypto/ecdh}, the per-envelope amortized cost is approximately 50\,\textmu{}s on top of the ML-KEM-1024 baseline (captured bench outputs: \texttt{ostrakon-seal/benchmarks/}). \code{KEM\_CT} grows by 32 bytes per envelope.
 
 \subsection{Constant-time and supply-chain posture}
 

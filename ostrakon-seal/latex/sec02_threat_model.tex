@@ -24,4 +24,4 @@ For callers who cannot accept that residual risk, v1.2 introduced the \emph{opt-
 \item \textbf{No replay protection.} A captured envelope remains valid forever; detecting replays is an application concern (\cref{sec:ad-binding}).
 \end{itemize}
 
-The ``harvest-now, decrypt-later'' resistance claimed in \cref{sec:why-seal} therefore holds only while both ML-KEM-1024 stays unbroken (or, for suite \code{0x06}, at least one of ML-KEM-1024 and X25519) and the recipient's private key stays secret for the lifetime of the data.
+The ``harvest-now, decrypt-later'' resistance that \pqcrypt{} aims for therefore holds only while both ML-KEM-1024 stays unbroken (or, for suite \code{0x06}, at least one of ML-KEM-1024 and X25519) and the recipient's private key stays secret for the lifetime of the data.

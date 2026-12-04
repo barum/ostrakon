@@ -26,7 +26,7 @@ tail = ostrakon_hash.hash_only(content)         # 64 bytes: SHAKE256(content, 64
 \texttt{hash\_only(content)} returns just the 64-byte tail. There is no header, no timestamp, no counter. Two callers in different processes who hash the same content with this function get the same 64 bytes. Use this when:
 \begin{itemize}
 \item You want to deduplicate by content without committing to a generator identity.
-\item You want to pin content for a check after decryption: compare the tail of a decrypted \ostrakonseal{} payload against an authenticated pin (\cref{sec:monorepo}). Do not use the tail as an AEAD AD; the AD travels in cleartext.
+\item You want to pin content for a check after decryption: compare the tail of a decrypted \ostrakonseal{} payload against an authenticated pin (\cref{sec:appendix-monorepo}). Do not use the tail as an AEAD AD; the AD travels in cleartext.
 \item You are computing the tail for verification: given an existing \ostrakonhash{}, check that the trailing 64 bytes equal \texttt{hash\_only(content)} for the candidate content.
 \end{itemize}
 
