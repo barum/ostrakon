@@ -3,7 +3,7 @@ name: tessera-seal-impl
 description: This skill should be used when the user wants to "add a TesseraSeal feature", "port TesseraSeal across languages", "change the TesseraSeal wire format", "add a TesseraSeal suite", "modify ML-KEM-1024 binding", "port the hybrid suite 0x06 to a new language", "update TesseraSeal encoders/decoders", "regenerate TesseraSeal benchmarks", "fix a TesseraSeal cross-language mismatch", "audit TesseraSeal invariants", "add an AEAD construction to TesseraSeal", "implement the plugin protocol", "extend the tessera-seal CLI", "review the side-channel disclaimer", or any request that touches the TesseraSeal 16-byte header, variant byte 0x04, suite bytes (0x01 / 0x02 / 0x06), ML-KEM-1024 + AES-256-GCM + UtC commit construction, X25519 hybrid combiner, plugin protocol, .tseal-key-v1.1 keyfile format, or polyglot reference implementations under tessera-seal/.
 version: 1.3.0
 created: 2026-05-20T00:00:00Z
-updated: 2026-06-10T00:00:00Z
+updated: 2026-12-04T00:00:00Z
 ---
 
 # tessera-seal-impl — Working on the TesseraSeal reference implementations
@@ -136,8 +136,8 @@ TESSERA_CONFORMANCE_SKIP="cpython java cpp typescript" bash tools/conformance/ru
 - `tessera-seal/python/tessera_seal_fast.py` — **planned v1.1 optimized variant, not yet written.** Until it lands, the CPython extension wraps the C reference directly (see below), not a `tessera_seal_fast.py` mirror.
 - [tessera-seal/python/cli.py](../../../tessera-seal/python/cli.py) — CLI binary (TSEAL-00022).
 - [tessera-seal/c/tessera_seal.{h,c}](../../../tessera-seal/c/) — canonical ABI. Uses **OpenSSL 3.5+ `EVP_PKEY` ML-KEM (encapsulate/decapsulate)** for ML-KEM-1024 (TSEAL-00005). Bench at `bench_tessera_seal.c`.
-- [tessera-seal/go/tessera_seal.go](../../../tessera-seal/go/tessera_seal.go) — uses **stdlib `crypto/mlkem`** (Go 1.26+) and **stdlib `crypto/ecdh`** for hybrid (TSEAL-00029).
-- [tessera-seal/rust/src/lib.rs](../../../tessera-seal/rust/src/lib.rs) — uses **RustCrypto `ml-kem` 0.3** and **`x25519-dalek` 2** for hybrid (TSEAL-00028). Bench bin at `benches/bench_bin.rs`.
+- [tessera-seal/go/tessera_seal.go](../../../tessera-seal/go/tessera_seal.go) — uses **stdlib `crypto/mlkem`** (Go 1.27+) and **stdlib `crypto/ecdh`** for hybrid (TSEAL-00029).
+- [tessera-seal/rust/src/lib.rs](../../../tessera-seal/rust/src/lib.rs) — uses **RustCrypto `ml-kem` 0.3** and **`x25519-dalek` 3** for hybrid (TSEAL-00028). Bench bin at `benches/bench_bin.rs`.
 - [tessera-seal/cpython/tessera_seal_ext.c](../../../tessera-seal/cpython/tessera_seal_ext.c) — CPython extension; `setup.py` compiles it against `../c/tessera_seal.c` (+ `../../common/c/hkdf_sha3.c`), so it wraps the C reference directly. No `tessera_seal_fast.py` mirror exists yet.
 - [tessera-seal/conformance/vectors/](../../../tessera-seal/conformance/vectors/) — KAT vectors generated from Python. Hybrid vectors: `hybrid_decrypt.json`, `hybrid_ad_binding.json`, `hybrid_peek_header.json` (TSEAL-00021).
 - [tessera-seal/plugin/tessera-seal-plugin-protocol.md](../../../tessera-seal/plugin/tessera-seal-plugin-protocol.md) — plugin wire protocol. Reference plugin: [tessera-seal/plugin/tessera_seal_plugin_file.py](../../../tessera-seal/plugin/tessera_seal_plugin_file.py); keyfile format `.tseal-key-v1.1`.

@@ -18,42 +18,51 @@ jobs:
           - os: macos-latest
             cc: gcc
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # tools/conformance/c `make` also compiles the TesseraSeal C reference,
-      # which needs OpenSSL 3.5+ (ML-KEM). Ubuntu apt only has 3.0.x, so build
-      # 3.5.7 from source once and cache it (TP-007). macOS uses Homebrew
-      # openssl@3 via the Makefile's discovery order.
-      - name: Cache OpenSSL 3.5 (Ubuntu, TP-007)
+      # which needs OpenSSL 3.5+ (ML-KEM). Builds use the latest OpenSSL release
+      # rather than whatever the runner's apt ships: build 4.1.1 from source once
+      # and cache it (TP-007). macOS uses Homebrew openssl@4 via OPENSSL_PREFIX.
+      - name: Cache OpenSSL (Ubuntu, TP-007)
         if: runner.os == 'Linux'
         id: cache-openssl
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/openssl-3.5
-          key: openssl-3.5.7-${{ runner.os }}-${{ runner.arch }}
-      - name: Build OpenSSL 3.5.7 from source (Ubuntu, cache miss only)
+          path: ~/openssl
+          key: openssl-4.1.1-${{ runner.os }}-${{ runner.arch }}
+      - name: Build OpenSSL 4.1.1 from source (Ubuntu, cache miss only)
         if: runner.os == 'Linux' && steps.cache-openssl.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
-          curl -fsSLO https://github.com/openssl/openssl/releases/download/openssl-3.5.7/openssl-3.5.7.tar.gz
-          echo "a8c0d28a529ca480f9f36cf5792e2cd21984552a3c8e4aa11a24aa31aeac98e8  openssl-3.5.7.tar.gz" | sha256sum -c -
-          tar xzf openssl-3.5.7.tar.gz
-          cd openssl-3.5.7
-          ./Configure --prefix="$HOME/openssl-3.5" --libdir=lib no-docs no-tests
+          curl -fsSLO https://github.com/openssl/openssl/releases/download/openssl-4.1.1/openssl-4.1.1.tar.gz
+          echo "cb6a1080edd2f71fd0cf785d57df479fe67998aa166151f407cb50e50db8fc62  openssl-4.1.1.tar.gz" | sha256sum -c -
+          tar xzf openssl-4.1.1.tar.gz
+          cd openssl-4.1.1
+          ./Configure --prefix="$HOME/openssl" --libdir=lib no-docs no-tests
           make -s -j"$(nproc)"
           make -s install_sw
-      - name: Point C builds at OpenSSL 3.5 (Ubuntu)
+      - name: Point C builds at OpenSSL (Ubuntu)
         if: runner.os == 'Linux'
         run: |
-          echo "OPENSSL_PREFIX=$HOME/openssl-3.5" >> "$GITHUB_ENV"
-          echo "LD_LIBRARY_PATH=$HOME/openssl-3.5/lib" >> "$GITHUB_ENV"
+          echo "OPENSSL_PREFIX=$HOME/openssl" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$HOME/openssl/lib" >> "$GITHUB_ENV"
       - name: Assert OpenSSL >= 3.5 (fail fast — ML-KEM requires 3.5+)
         run: |
           set -euo pipefail
           if [ "$RUNNER_OS" = "macOS" ]; then
-            brew list openssl@3 >/dev/null 2>&1 || brew install openssl@3
-            OPENSSL_BIN="$(brew --prefix openssl@3)/bin/openssl"
+            brew list openssl@4 >/dev/null 2>&1 || brew install openssl@4
+            OSSL_PREFIX="$(brew --prefix openssl@4)"
+            OPENSSL_BIN="$OSSL_PREFIX/bin/openssl"
+            # Point every later build step at the newest Homebrew OpenSSL
+            # (the Makefiles' OPENSSL_PREFIX beats their openssl@3 discovery;
+            # setup.py reads OPENSSL_INCLUDE / OPENSSL_LIB).
+            {
+              echo "OPENSSL_PREFIX=$OSSL_PREFIX"
+              echo "OPENSSL_INCLUDE=$OSSL_PREFIX/include"
+              echo "OPENSSL_LIB=$OSSL_PREFIX/lib"
+            } >> "$GITHUB_ENV"
           else
-            OPENSSL_BIN="$HOME/openssl-3.5/bin/openssl"
+            OPENSSL_BIN="$HOME/openssl/bin/openssl"
           fi
           "$OPENSSL_BIN" version
           v="$("$OPENSSL_BIN" version | awk '{print $2}')"

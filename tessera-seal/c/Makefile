@@ -5,7 +5,7 @@
 #   - ../../common/c/hkdf_sha3.{h,c}   HMAC-SHA3-256, HKDF-SHA3-256
 #   - ../../common/c/tessera_header.h    shared header offsets
 #
-# OpenSSL discovery: Homebrew on macOS uses `pkg-config openssl@3`. Linux
+# OpenSSL discovery: Homebrew on macOS uses openssl@4 (newest), then openssl@3. Linux
 # distros usually have system OpenSSL with libssl/libcrypto on the default
 # search path. Override via OPENSSL_CFLAGS and OPENSSL_LDFLAGS if needed.
 
@@ -40,6 +40,12 @@ ifdef OPENSSL_PREFIX
 else ifeq ($(shell command -v $(PKG_CONFIG) >/dev/null 2>&1 && $(PKG_CONFIG) --exists openssl && echo yes),yes)
   OPENSSL_CFLAGS  ?= $(shell $(PKG_CONFIG) --cflags openssl)
   OPENSSL_LDFLAGS ?= $(shell $(PKG_CONFIG) --libs openssl)
+else ifneq ($(wildcard /opt/homebrew/opt/openssl@4/include/openssl/evp.h),)
+  OPENSSL_CFLAGS  ?= -I/opt/homebrew/opt/openssl@4/include
+  OPENSSL_LDFLAGS ?= -L/opt/homebrew/opt/openssl@4/lib -lcrypto
+else ifneq ($(wildcard /usr/local/opt/openssl@4/include/openssl/evp.h),)
+  OPENSSL_CFLAGS  ?= -I/usr/local/opt/openssl@4/include
+  OPENSSL_LDFLAGS ?= -L/usr/local/opt/openssl@4/lib -lcrypto
 else ifneq ($(wildcard /opt/homebrew/opt/openssl@3/include/openssl/evp.h),)
   OPENSSL_CFLAGS  ?= -I/opt/homebrew/opt/openssl@3/include
   OPENSSL_LDFLAGS ?= -L/opt/homebrew/opt/openssl@3/lib -lcrypto

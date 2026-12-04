@@ -1,6 +1,6 @@
 module conformance_runner
 
-go 1.26
+go 1.27.4
 
 require (
 	github.com/barum/tessera/tessera-hash/go v0.0.0
@@ -8,8 +8,8 @@ require (
 )
 
 require (
-	golang.org/x/crypto v0.51.0 // indirect
-	golang.org/x/sys v0.44.0 // indirect
+	golang.org/x/crypto v0.59.0 // indirect
+	golang.org/x/sys v0.50.0 // indirect
 )
 
 replace (

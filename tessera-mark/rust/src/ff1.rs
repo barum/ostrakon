@@ -5,7 +5,7 @@
 //! profile (radix 2, n <= 64) and the NIST sample vectors.
 
 use aes::Aes256;
-use aes::cipher::{BlockEncrypt, KeyInit, generic_array::GenericArray};
+use aes::cipher::{Array, BlockCipherEncrypt, KeyInit};
 
 /// FF1 instance keyed with a 32-byte AES-256 key.
 pub struct Ff1 {
@@ -37,13 +37,13 @@ impl Ff1 {
     pub fn new(key: &[u8; 32], radix: u32) -> Self {
         assert!((2..=1 << 16).contains(&radix), "FF1 radix out of range");
         Self {
-            aes: Aes256::new(GenericArray::from_slice(key)),
+            aes: Aes256::new(key.into()),
             radix,
         }
     }
 
     fn ciph(&self, block: &mut [u8; 16]) {
-        let mut b = GenericArray::clone_from_slice(block);
+        let mut b = Array::from(*block);
         self.aes.encrypt_block(&mut b);
         block.copy_from_slice(&b);
     }

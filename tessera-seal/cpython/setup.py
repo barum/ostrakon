@@ -17,6 +17,8 @@ openssl_include = os.environ.get("OPENSSL_INCLUDE", "")
 openssl_lib = os.environ.get("OPENSSL_LIB", "")
 if not openssl_include:
     for candidate in (
+        "/opt/homebrew/opt/openssl@4/include",
+        "/usr/local/opt/openssl@4/include",
         "/opt/homebrew/opt/openssl@3/include",
         "/usr/local/opt/openssl@3/include",
         "/usr/include",
@@ -26,6 +28,8 @@ if not openssl_include:
             break
 if not openssl_lib:
     for candidate in (
+        "/opt/homebrew/opt/openssl@4/lib",
+        "/usr/local/opt/openssl@4/lib",
         "/opt/homebrew/opt/openssl@3/lib",
         "/usr/local/opt/openssl@3/lib",
         "/usr/lib",

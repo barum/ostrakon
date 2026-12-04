@@ -5,6 +5,9 @@
   "license": "Apache-2.0",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
   "scripts": {
     "build": "tsc",
     "run": "node dist/conformance_runner.js"
@@ -14,7 +17,7 @@
     "tessera-hash": "file:../../../tessera-hash/typescript"
   },
   "devDependencies": {
-    "@types/node": "^20.0.0",
-    "typescript": "^5.0.0"
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2"
   }
 }

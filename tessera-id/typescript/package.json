@@ -10,6 +10,9 @@
   },
   "private": false,
   "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
   "main": "./dist/tessera_id.js",
   "types": "./dist/tessera_id.d.ts",
   "exports": {
@@ -29,7 +32,7 @@
     "bench": "tsc && node dist/bench.js"
   },
   "devDependencies": {
-    "@types/node": "^20.0.0",
-    "typescript": "^5.0.0"
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2"
   }
 }
