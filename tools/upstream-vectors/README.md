@@ -1,0 +1,54 @@
+# tools/upstream-vectors
+
+Pinned subsets of two external test-vector corpora (TESS-00053, remediation task T7.5). They
+check the code Ostrakon carries itself (the vendored Keccak in `common/`) and the key-import
+behaviour of the OstrakonSeal ports against vectors written by someone else.
+
+| Upstream | Pinned commit | Files used |
+|----------|---------------|------------|
+| [usnistgov/ACVP-Server](https://github.com/usnistgov/ACVP-Server) | `c719d09ba78c58c8a2083f0967c23fafb2e088bc` | `gen-val/json-files/SHA3-256-2.0/internalProjection.json`, `gen-val/json-files/SHAKE-256-1.0/internalProjection.json` |
+| [C2SP/wycheproof](https://github.com/C2SP/wycheproof) | `c0cfeee0654850a5f407628a00381e6e685227cd` | `testvectors_v1/hmac_sha3_256_test.json`, `mlkem_1024_keygen_seed_test.json`, `mlkem_1024_encaps_test.json`, `mlkem_1024_semi_expanded_decaps_test.json`, `x25519_test.json` |
+
+[manifest.json](manifest.json) holds, for every upstream file, the repository, commit, path and
+SHA-256 of the whole file, and for every derived file in [data/](data/) the subset rule, the
+line format, the record count and its SHA-256. The upstream files total about 6 MB and are not
+committed; the subsets total about 290 KB.
+
+## Subset rules
+
+| Data file | Rule | Consumer |
+|-----------|------|----------|
+| `acvp-sha3-256.txt` | AFT cases with a byte-aligned message of at most 1360 bytes (10 Keccak blocks; keeps every length 0..136 and the rate boundary); the Monte Carlo case (seed + 100 checkpoints); LDT dropped (8 GiB inputs) | `common/c` `ostrakon_sha3_256` |
+| `acvp-shake-256.txt` | AFT and VOT cases with a byte-aligned message of at most 1360 bytes and a byte-aligned output; the Monte Carlo case | `common/c` `ostrakon_id_shake256`, `common/java` `Keccak.shake256` |
+| `wycheproof-hmac-sha3-256.txt` | every record (short tags are truncated MACs) | `common/c` `ostrakon_hmac_sha3_256` |
+| `wycheproof-mlkem-1024-keygen-seed.txt` | tcId 1–10, expanded dk dropped | OstrakonSeal `keypair_from_seed` records |
+| `wycheproof-mlkem-1024-encaps-invalid.txt` | first 4 CCTV `ModulusOverflow`, first 4 "Public key not reduced", first "too short", first "too long" | OstrakonSeal `encrypt_should_fail` (`BAD_KEY`) |
+| `wycheproof-mlkem-1024-invalid-dk.txt` | records flagged `IncorrectDecapsulationKeyLength` or `InvalidDecapsulationKey`; only the dk | OstrakonSeal `private_key_import_should_fail` (`BAD_KEY`) |
+| `wycheproof-x25519-low-order.txt` | the distinct public values of the `ZeroSharedSecret` records | OstrakonSeal hybrid `encrypt_should_fail` (`BAD_KEY`) and `decrypt_should_fail` (`DECRYPT_FAILED`) |
+
+Valid Wycheproof `mlkem_1024_encaps` cases are not used: they need the encapsulation randomness
+`m`, which no port exposes. The OstrakonSeal records live in
+[`ostrakon-seal/conformance/vectors/upstream_import.json`](../../ostrakon-seal/conformance/vectors/upstream_import.json),
+written by `ostrakon-seal/conformance/scripts/generate.py` from these files.
+
+## Commands
+
+```bash
+# Offline check (validator:upstream-vectors in tools/check/all.sh): every data file matches
+# manifest.json, and every SHA3-256 / SHAKE-256 / HMAC record re-checks against hashlib.
+python3 -I -B tools/upstream-vectors/extract.py
+
+# Re-derive the subsets from upstream: download into a new empty directory, check each file's
+# SHA-256 against the pin, then compare the derived files byte for byte with data/.
+mkdir "$SCRATCH/upstream" && python3 -I -B tools/upstream-vectors/extract.py --fetch "$SCRATCH/upstream"
+python3 -I -B tools/upstream-vectors/extract.py --from "$SCRATCH/upstream"
+```
+
+Moving a pin: change `commit` and `sha256` in `manifest.json`, `--fetch` into a fresh directory,
+then `--from DIR --write` rewrites `data/` and the output hashes. Then regenerate the seal vectors
+(new records only; existing `upstream_import.json` records are frozen like every shipped vector)
+and run `make -C common/c kat` and `make -C common/java test`.
+
+Downloaded files are data: `extract.py` only parses them with `json`, reads them from the
+directory named on the command line and is meant to run under `python3 -I`. Keep each download in
+its own new directory outside the repository.

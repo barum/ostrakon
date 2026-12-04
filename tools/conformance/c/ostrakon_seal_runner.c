@@ -21,7 +21,7 @@
  *   - validate_min_timestamp        (envelope_hex, min_ms, expected) — OstrakonSeal-shape only
  *   - encrypt                       (suite, public_key_hex, plaintext_hex, ad_hex, timestamp_ms, counter)
  *                                   — reports "ENC <name> <env1> <env2>"; the judge decides (TSEAL-00063)
- *   - encrypt_should_fail           (same + public_key_suite, error_kind)                         — TSEAL-00063
+ *   - encrypt_should_fail           (same + public_key_suite, error_kind)    — TSEAL-00063, TESS-00053
  *   - key_id, key_id_should_fail, key_id_route (key_id.json, TSEAL-00058) —
  *     SKIPped: the key identifier helper is Tier 1 only (Python, Go, Rust);
  *     C is a conformance-only port and gains no new API (D4). The SKIPs are
@@ -705,7 +705,15 @@ static int handle_encrypt(const char *obj_start, const char *obj_end, int should
     if (should_fail) {
         uint8_t *env = NULL;
         size_t env_len = 0;
-        int rc = seal_once(obj_start, obj_end, suite, (uint8_t)ks, pk, pk_len, &env, &env_len);
+        /* The C public key types are fixed-size structs, so a key of the wrong
+         * length for public_key_suite cannot be represented: BAD_KEY at this
+         * boundary (Wycheproof mlkem_1024_encaps wrong-length cases in
+         * upstream_import.json, TESS-00053). */
+        size_t key_pk = ((uint8_t)ks == OSTRAKON_SEAL_SUITE_HYBRID_X25519_MLKEM1024_AESGCM)
+                        ? OSTRAKON_SEAL_HYBRID_PK_BYTES : OSTRAKON_SEAL_MLKEM1024_PK_BYTES;
+        int rc = (pk_len != key_pk)
+                 ? OSTRAKON_SEAL_E_BAD_KEY
+                 : seal_once(obj_start, obj_end, suite, (uint8_t)ks, pk, pk_len, &env, &env_len);
         free(env);
         free(pk);
         if (rc == OSTRAKON_SEAL_OK) {

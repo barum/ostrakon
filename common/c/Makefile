@@ -2,7 +2,10 @@
 #
 # Targets:
 #   make test     — build and run common/c self-tests (SHA3-256, HMAC-SHA3-256,
-#                   HKDF-SHA3-256 round-trip, CSPRNG smoke)
+#                   HKDF-SHA3-256 round-trip, CSPRNG smoke) and then `make kat`
+#   make kat      — upstream known-answer tests (TESS-00053): NIST ACVP SHA3-256
+#                   and SHAKE-256 plus Wycheproof HMAC-SHA3-256 from the pinned
+#                   subsets in ../../tools/upstream-vectors/data/
 #   make install  — install headers + libostrakon_common.a + pkg-config file
 #   make clean    — remove build artifacts
 #
@@ -26,15 +29,23 @@ PCDIR       = $(LIBDIR)/pkgconfig
 
 HEADERS := keccak.h hkdf_sha3.h random.h
 
-.PHONY: all test clean install
+.PHONY: all test kat clean install
+
+KAT_DATA ?= ../../tools/upstream-vectors/data
 
 all: test
 
 test_common: test_common.c hkdf_sha3.c random.c hkdf_sha3.h random.h
 	$(CC) $(CFLAGS) test_common.c hkdf_sha3.c random.c -o test_common
 
-test: test_common
+test: test_common kat
 	./test_common
+
+test_upstream_kat: test_upstream_kat.c keccak.c hkdf_sha3.c keccak.h hkdf_sha3.h
+	$(CC) $(CFLAGS) test_upstream_kat.c keccak.c hkdf_sha3.c -o test_upstream_kat
+
+kat: test_upstream_kat
+	./test_upstream_kat $(KAT_DATA)
 
 keccak.o: keccak.c keccak.h
 	$(CC) $(CFLAGS) -c keccak.c -o keccak.o
@@ -58,4 +69,4 @@ install: libostrakon_common.a ostrakon-common.pc
 	install -m 644 ostrakon-common.pc $(DESTDIR)$(PCDIR)/
 
 clean:
-	rm -f test_common *.o *.a ostrakon-common.pc
+	rm -f test_common test_upstream_kat *.o *.a ostrakon-common.pc

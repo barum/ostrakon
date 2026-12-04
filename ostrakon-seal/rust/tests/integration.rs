@@ -422,3 +422,17 @@ fn hybrid_kat_ad_binding() {
     }
     println!("KAT hybrid_ad_binding: {} records OK", recs.len());
 }
+
+/// TESS-00053: a low-order X25519 recipient half (Wycheproof x25519 tcId 32,
+/// the zero point) is refused as BadKey by encrypt. The full Wycheproof set
+/// runs in conformance/vectors/upstream_import.json.
+#[test]
+fn hybrid_low_order_recipient_is_bad_key() {
+    let suite = SUITE_HYBRID_X25519_MLKEM1024_AESGCM;
+    let (_, pk) = generate_keypair(suite).unwrap();
+    let mut raw = pk.to_bytes();
+    let n = raw.len();
+    raw[n - 32..].fill(0);
+    let bad = ostrakon_seal::PublicKey::from_bytes(&raw, suite).unwrap();
+    assert!(matches!(encrypt(b"x", &bad, suite, &[], None, 0), Err(Error::BadKey(_))));
+}

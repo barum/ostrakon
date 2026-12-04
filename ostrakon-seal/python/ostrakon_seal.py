@@ -358,7 +358,10 @@ class PublicKey:
             raise UnknownSuite(f"suite 0x{suite:02x} is not allocated")
         expected = _pk_size_for(suite)
         if not isinstance(ek, (bytes, bytearray)) or len(ek) != expected:
-            raise OstrakonSealError(
+            # BadKey (a subclass of OstrakonSealError) since TESS-00053: a
+            # wrong-length public key is a key-import failure like an
+            # unreduced one (Wycheproof mlkem_1024_encaps "too short/long").
+            raise BadKey(
                 f"public key for suite 0x{suite:02x} must be {expected} bytes (got {len(ek)})"
             )
         self._ek = bytes(ek)

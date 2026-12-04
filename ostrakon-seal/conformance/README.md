@@ -21,6 +21,7 @@ Cross-language Known-Answer-Test (KAT) vectors for OstrakonSeal v1. Generated ag
 | `encrypt.json` | 16 | Encrypt direction, suites 0x01/0x02 (TSEAL-00063): 8 `encrypt` records (inputs only; judged, see below) and 8 `encrypt_should_fail` records — suite/key mismatch both ways (`BAD_KEY`), suites 0x03 and 0x07 (`UNKNOWN_SUITE`), AD of 65 537 bytes and timestamp 2^48 (`INVALID_LEN`), ML-KEM-1024 key with a coefficient ≥ q (`BAD_KEY`) |
 | `hybrid_encrypt.json` | 10 | Encrypt direction, suite 0x06 (TSEAL-00063): 4 `encrypt` records and 6 `encrypt_should_fail` records — hybrid key as 0x01 and 0x01 key as 0x06 (`BAD_KEY`), all-zero and u=1 X25519 halves (`BAD_KEY`, low-order point), coefficient ≥ q (`BAD_KEY`), oversize AD (`INVALID_LEN`) |
 | `unit/encrypt_kat.json` | 6 | Byte-exact encrypt KATs with fixed ML-KEM randomness `m` (and X25519 ephemeral scalar for 0x06). **Not read by the harness**; consumed only by each port's own unit suite through a private test seam (see below) |
+| `upstream_import.json` | 52 | Wycheproof key-import cases (TESS-00053), generated from the pinned subsets in [`../../tools/upstream-vectors/`](../../tools/upstream-vectors/): seed → public key for Wycheproof `mlkem_1024_keygen_seed` tcId 1–10; `BAD_KEY` at encrypt for invalid ML-KEM-1024 encapsulation keys (`mlkem_1024_encaps`: coefficients not reduced mod q, wrong length) and for a hybrid key whose X25519 half is a low-order point (`x25519` ZeroSharedSecret, 14 distinct values); `BAD_KEY` at the seed-only import for invalid decapsulation keys (`mlkem_1024_semi_expanded_decaps`); `DECRYPT_FAILED` for the frozen `hybrid_empty` envelope with its X25519 ephemeral replaced by each low-order value. Every record carries `source` (repo@commit:path) and `tc_id` |
 
 ### Encrypt direction (TSEAL-00063)
 
@@ -50,7 +51,7 @@ Regeneration: `python3 ostrakon-seal/conformance/scripts/generate.py` is a dry r
 pass `--write` to rewrite (TESS-00009 / TP-113), then run
 `bash tools/scripts/check-vector-freeze.sh` — committed records are frozen append-only.
 `--check` regenerates in memory and compares every shipped record byte for byte (exit 1 on any
-difference); all 114 shipped records reproduce (TSEAL-00053, TSEAL-00056, TSEAL-00058, TSEAL-00063) and `conformance.yml` runs it on every
+difference); every shipped record reproduces (TSEAL-00053, TSEAL-00056, TSEAL-00058, TSEAL-00063, TESS-00053) and `conformance.yml` runs it on every
 PR. Every encrypt in the generator passes an explicit sender counter, and the X25519 ephemeral
 public keys of the 8 hybrid envelope records are pinned inputs (`_PINNED_HYBRID_EPH_PK`) because
 the reference draws that ephemeral from the OS CSPRNG; every other byte is re-derived.
@@ -68,7 +69,8 @@ Record schema: each file is a JSON array of records with `name`, `op`
 `keypair_from_seed`, `private_key_import_should_fail`, `keypair_import_should_fail`,
 `pkcs8_seed_only`, for `key_id.json`: `key_id`, `key_id_should_fail`, `key_id_route`, and
 for `encrypt.json` / `hybrid_encrypt.json`: `encrypt`, `encrypt_should_fail`; `encrypt_kat` in
-`unit/encrypt_kat.json`) plus op-specific hex fields;
+`unit/encrypt_kat.json`; for `upstream_import.json`: `keypair_from_seed`, `encrypt_should_fail`,
+`private_key_import_should_fail`, `decrypt_should_fail`) plus op-specific hex fields;
 should-fail records carry an `error_kind` enum
 (`INVALID_LEN | UNKNOWN_VARIANT | UNKNOWN_SUITE | BAD_KEY | DECRYPT_FAILED`)
 that every runner asserts.
@@ -97,6 +99,13 @@ Key-identifier ops (TSEAL-00058; Python, Go and Rust runners — the Tier 1 port
   `key_id_hint_hex` (8 B), `envelope_hex`, `expected_ad_hex`, `expected_plaintext_hex`: the key id
   matches, its first 8 bytes equal the hint, `peek_ad` returns `expected_ad_hex` and it starts
   with the hint, and decrypting with the seed yields the plaintext.
+
+Upstream key-import op (TESS-00053; Python, C, Go and Rust runners).
+
+- `encrypt_should_fail` — `suite`, `public_key_hex`, `error_kind` `BAD_KEY`: importing the
+  recipient public key under `suite`, or encrypting an empty plaintext to it, must fail with
+  `BAD_KEY`. The C public-key types are fixed-size structs, so the C runner reports a wrong-length
+  key as `BAD_KEY` at that boundary.
 
 Since TSEAL-00055 the Python reference's import is seed-only too, so the Python runner passes
 both `private_key_import_should_fail` records (`BadKey`) like every other seal runner.

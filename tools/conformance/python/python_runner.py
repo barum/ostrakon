@@ -593,7 +593,8 @@ DISPATCH = {
     "key_id": run_ostrakon_seal_key_id,
     "key_id_should_fail": run_ostrakon_seal_key_id_should_fail,
     "key_id_route": run_ostrakon_seal_key_id_route,
-    # Encrypt direction (TSEAL-00063)
+    # Encrypt direction (TSEAL-00063); encrypt_should_fail also runs the
+    # Wycheproof key-import cases in upstream_import.json (TESS-00053)
     "encrypt": run_ostrakon_seal_encrypt,
     "encrypt_should_fail": run_ostrakon_seal_encrypt_should_fail,
     # NB: validate_min_timestamp is already mapped above for OstrakonID; OstrakonSeal

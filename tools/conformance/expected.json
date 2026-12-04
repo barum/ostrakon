@@ -179,6 +179,11 @@
       "pass": 5,
       "skip": 0,
       "skip_ids": []
+    },
+    "ostrakon-seal/conformance/vectors/upstream_import.json": {
+      "pass": 52,
+      "skip": 0,
+      "skip_ids": []
     }
   },
   "cpp": {
@@ -612,6 +617,11 @@
       "pass": 5,
       "skip": 0,
       "skip_ids": []
+    },
+    "ostrakon-seal/conformance/vectors/upstream_import.json": {
+      "pass": 52,
+      "skip": 0,
+      "skip_ids": []
     }
   },
   "java": {
@@ -894,6 +904,11 @@
       "pass": 5,
       "skip": 0,
       "skip_ids": []
+    },
+    "ostrakon-seal/conformance/vectors/upstream_import.json": {
+      "pass": 52,
+      "skip": 0,
+      "skip_ids": []
     }
   },
   "rust": {
@@ -1068,6 +1083,11 @@
     },
     "ostrakon-seal/conformance/vectors/peek_header.json": {
       "pass": 5,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "ostrakon-seal/conformance/vectors/upstream_import.json": {
+      "pass": 52,
       "skip": 0,
       "skip_ids": []
     }

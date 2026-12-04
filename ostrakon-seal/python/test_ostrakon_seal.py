@@ -675,11 +675,27 @@ class TestHybridSuite:
         with pytest.raises(DecryptionError):
             ostrakon_seal.decrypt(bytes(tampered), priv, expected_ad=b"a")
 
+    def test_low_order_x25519_recipient_is_bad_key(self):
+        """TESS-00053: a low-order X25519 half (Wycheproof x25519 tcId 32,
+        the zero point) gives the all-zero shared secret; encrypt refuses it
+        as BadKey instead of leaking the backend's ValueError."""
+        _, pub = ostrakon_seal.generate_keypair(suite=self.SUITE)
+        bad = ostrakon_seal.PublicKey(
+            pub.to_bytes()[: ostrakon_seal.MLKEM1024_PK_BYTES] + bytes(32), suite=self.SUITE
+        )
+        with pytest.raises(BadKey):
+            ostrakon_seal.encrypt(b"x", bad, suite=self.SUITE)
+
 
 class TestKeyWrappers:
     def test_public_key_size(self):
         with pytest.raises(OstrakonSealError):
             ostrakon_seal.PublicKey(b"\x00" * 100)
+
+    def test_public_key_wrong_length_is_bad_key(self):
+        # TESS-00053 (Wycheproof mlkem_1024_encaps "too short/too long").
+        with pytest.raises(BadKey):
+            ostrakon_seal.PublicKey(b"\x00" * 1567)
 
     def test_private_key_size(self):
         with pytest.raises(OstrakonSealError):
@@ -811,8 +827,10 @@ print(n)
         )
         # 9 decrypt + 6 ad_binding + 11 invalid + 1 kyberslash + 4 + 4 hybrid
         # + 1 seed-only envelope in key_interchange.json (TSEAL-00056)
-        # + 1 routing-hint envelope in key_id.json (TSEAL-00058).
-        assert int(out.stdout.strip()) == 37
+        # + 1 routing-hint envelope in key_id.json (TSEAL-00058)
+        # + 14 low-order X25519 ephemeral envelopes in upstream_import.json
+        # (TESS-00053).
+        assert int(out.stdout.strip()) == 51
 
 
 # ---------------------------------------------------------------------------

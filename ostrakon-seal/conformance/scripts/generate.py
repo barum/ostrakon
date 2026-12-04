@@ -28,6 +28,9 @@ Vector files:
                              runners + the harness judge; must-fail encrypts
   - unit/encrypt_kat.json  - byte-exact encrypt KATs with fixed KEM randomness,
                              for each port's unit suite only (not harness input)
+  - upstream_import.json   - Wycheproof ML-KEM-1024 / X25519 key-import cases
+                             (from tools/upstream-vectors/data/) as BAD_KEY /
+                             DECRYPT_FAILED / keypair_from_seed records
 
 Schema (each file is a JSON array of records):
   {
@@ -1460,6 +1463,165 @@ def make_encrypt_kat_vectors():
         ostrakon_seal._mlkem_encaps, ostrakon_seal._x25519_ephemeral = real_mlkem, real_eph
         ostrakon_seal.set_now_ms_for_testing(KAT_TS_MS)
     _write(VECTORS_DIR / "unit" / "encrypt_kat.json", records)
+# Pinned upstream subsets (TESS-00053): tools/upstream-vectors/data/, derived
+# by tools/upstream-vectors/extract.py from Wycheproof at a pinned commit.
+UPSTREAM_DIR = PROJECT_ROOT.parent / "tools" / "upstream-vectors"
+
+
+def _upstream_records(name: str):
+    path = UPSTREAM_DIR / "data" / name
+    return [ln.split() for ln in path.read_text(encoding="ascii").splitlines()
+            if ln and not ln.startswith("#")]
+
+
+def _upstream_source(source_id: str) -> str:
+    man = json.loads((UPSTREAM_DIR / "manifest.json").read_text(encoding="utf-8"))
+    src = next(s for s in man["sources"] if s["id"] == source_id)
+    return f"{src['repo']}@{src['commit'][:12]}:{src['path']}"
+
+
+def _upstream_encrypt_fields(suite: int, pk_hex: str) -> dict:
+    """The encrypt_should_fail inputs of encrypt.json (TSEAL-00063) for an
+    upstream key case: the key is imported under its own suite and sealed with
+    an empty plaintext and AD at the KAT clock, counter 0."""
+    return {
+        "public_key_suite": suite,
+        "public_key_hex": pk_hex,
+        "plaintext_hex": "",
+        "ad_hex": "",
+        "timestamp_ms": ENCRYPT_TS_MS,
+        "counter": 0,
+    }
+
+
+def make_upstream_import_vectors():
+    """Wycheproof key-import cases as port-level records (TESS-00053, T7.5).
+
+    Every record carries `source` (upstream repo@commit:path) and `tc_id`.
+
+      - keypair_from_seed (0x01): Wycheproof mlkem_1024_keygen_seed, seed ->
+        encapsulation key (FIPS 203 KeyGen_internal).
+      - encrypt_should_fail (0x01): Wycheproof mlkem_1024_encaps invalid
+        encapsulation keys (coefficients not reduced mod q, wrong length)
+        given as the recipient public key -> BAD_KEY (FIPS 203 §7.2 input
+        check at key import or encapsulation).
+      - private_key_import_should_fail (0x01): Wycheproof
+        mlkem_1024_semi_expanded_decaps invalid decapsulation keys at the
+        default (seed-only) private-key import entry -> BAD_KEY.
+      - encrypt_should_fail (0x06): a valid ML-KEM-1024 half followed by a
+        Wycheproof x25519 ZeroSharedSecret public value (low-order point) as
+        the recipient X25519 key -> BAD_KEY (no all-zero DH output is used).
+      - decrypt_should_fail (0x06): the frozen hybrid_decrypt.json record
+        `hybrid_empty` with the X25519 ephemeral (last 32 bytes of KEM_CT)
+        replaced by the same low-order values -> DECRYPT_FAILED, the single
+        authentication-class error; no other error class may surface.
+    """
+    # No record depends on encapsulation randomness (every encrypt here must
+    # fail), so run the reference's runtime ML-KEM backend, not the seeded one:
+    # the records are checked against the runtime backend's key validation.
+    _use_runtime_encaps()
+    try:
+        records = _upstream_import_records()
+    finally:
+        _reset_kat_drbg()
+    _write(VECTORS_DIR / "upstream_import.json", records)
+
+
+def _upstream_import_records():
+    records = []
+    aes = ostrakon_seal.SUITE_MLKEM1024_AESGCM
+    hyb = ostrakon_seal.SUITE_HYBRID_X25519_MLKEM1024_AESGCM
+
+    src = _upstream_source("wycheproof-mlkem-1024-keygen-seed")
+    for tc, seed, ek in _upstream_records("wycheproof-mlkem-1024-keygen-seed.txt"):
+        _, pub = ostrakon_seal.generate_keypair_from_seed(bytes.fromhex(seed), suite=aes)
+        assert pub.to_bytes().hex() == ek, tc
+        records.append({
+            "name": f"wycheproof_mlkem1024_keygen_seed_tc{tc}",
+            "op": "keypair_from_seed",
+            "suite": aes,
+            "source": src,
+            "tc_id": int(tc),
+            "private_key_seed_hex": seed,
+            "expected_public_key_hex": ek,
+        })
+
+    src = _upstream_source("wycheproof-mlkem-1024-encaps")
+    for tc, reason, ek in _upstream_records("wycheproof-mlkem-1024-encaps-invalid.txt"):
+        _expect_encrypt_error(bytes.fromhex(ek), aes, aes, b"", b"", ENCRYPT_TS_MS, 0, "BAD_KEY")
+        records.append({
+            "name": f"wycheproof_mlkem1024_encaps_tc{tc}_{reason.lower()}",
+            "op": "encrypt_should_fail",
+            "suite": aes,
+            "source": src,
+            "tc_id": int(tc),
+            **_upstream_encrypt_fields(aes, ek),
+            "error_kind": "BAD_KEY",
+        })
+
+    src = _upstream_source("wycheproof-mlkem-1024-semi-expanded-decaps")
+    for tc, flag, dk in _upstream_records("wycheproof-mlkem-1024-invalid-dk.txt"):
+        try:
+            ostrakon_seal.generate_keypair_from_seed(bytes.fromhex(dk), suite=aes)
+        except ostrakon_seal.BadKey:
+            pass
+        else:
+            raise AssertionError(f"decaps-key tcId {tc} accepted by the reference")
+        records.append({
+            "name": f"wycheproof_mlkem1024_dk_tc{tc}_{flag.lower()}",
+            "op": "private_key_import_should_fail",
+            "suite": aes,
+            "source": src,
+            "tc_id": int(tc),
+            "private_key_hex": dk,
+            "error_kind": "BAD_KEY",
+        })
+
+    src = _upstream_source("wycheproof-x25519")
+    low_order = _upstream_records("wycheproof-x25519-low-order.txt")
+    _, pub_hyb = ostrakon_seal.generate_keypair_from_seed(_hybrid_seed(1200), suite=hyb)
+    ml_half = pub_hyb.to_bytes()[:ostrakon_seal.MLKEM1024_PK_BYTES]
+    for tc, point in low_order:
+        pk = ml_half + bytes.fromhex(point)
+        _expect_encrypt_error(pk, hyb, hyb, b"", b"", ENCRYPT_TS_MS, 0, "BAD_KEY")
+        records.append({
+            "name": f"wycheproof_x25519_tc{tc}_low_order_recipient",
+            "op": "encrypt_should_fail",
+            "suite": hyb,
+            "source": src,
+            "tc_id": int(tc),
+            **_upstream_encrypt_fields(hyb, _hex(pk)),
+            "error_kind": "BAD_KEY",
+        })
+
+    base = next(r for r in json.loads((VECTORS_DIR / "hybrid_decrypt.json").read_text())
+                if r["name"] == "hybrid_empty")
+    env = bytes.fromhex(base["envelope_hex"])
+    eph_off = ostrakon_seal.HEADER_BYTES + ostrakon_seal.MLKEM1024_CT_BYTES
+    priv, _ = ostrakon_seal.generate_keypair_from_seed(
+        bytes.fromhex(base["private_key_seed_hex"]), suite=hyb)
+    ad = bytes.fromhex(base["expected_ad_hex"])
+    for tc, point in low_order:
+        bad = env[:eph_off] + bytes.fromhex(point) + env[eph_off + ostrakon_seal.X25519_PK_BYTES:]
+        assert len(bad) == len(env) and bad != env
+        try:
+            ostrakon_seal.decrypt(bad, priv, expected_ad=ad)
+        except ostrakon_seal.DecryptionError:
+            pass
+        else:
+            raise AssertionError(f"x25519 tcId {tc} envelope did not fail as DecryptionError")
+        records.append({
+            "name": f"wycheproof_x25519_tc{tc}_low_order_ephemeral",
+            "op": "decrypt_should_fail",
+            "suite": hyb,
+            "source": src,
+            "tc_id": int(tc),
+            "private_key_seed_hex": base["private_key_seed_hex"],
+            "envelope_hex": _hex(bad),
+            "expected_ad_hex": base["expected_ad_hex"],
+            "error_kind": "DECRYPT_FAILED",
+        })
+    return records
 
 
 def main(argv=None):
@@ -1520,6 +1682,8 @@ def main(argv=None):
         make_encrypt_vectors()
         make_hybrid_encrypt_vectors()
         make_encrypt_kat_vectors()
+        # Wycheproof key-import cases (TESS-00053)
+        make_upstream_import_vectors()
     finally:
         ostrakon_seal.set_now_ms_for_testing(None)
     if _CHECK:
