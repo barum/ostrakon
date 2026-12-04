@@ -2,6 +2,7 @@
 
 Reverse-chronological. One entry per PR (or per logical change shipped together).
 
+- 2026-12-04 — [TID-00023 — CPython ext: `tessera_hash_hash_at` status check + range-checked arguments (sec)](2026-12-04-tid-00023-cpython-hash-at.md)
 - 2026-06-10 — [TID-00022 — Python packaging: pyproject, tessera-id CLI, py.typed (feat)](2026-06-10-tid-00022-python-packaging-cli.md)
 - 2026-06-10 — [TID-00021 — Whitepaper truthfulness: real Appendix C vectors, variant registry, drift/decode contracts, benchmark provenance (docs)](2026-06-10-tid-00021-whitepaper-truthfulness.md)
 - 2026-06-10 — [TID-00020 — C/C++/CPython ext: decode-time variant validation, drift clamp, typed errors (sec)](2026-06-10-tid-00020-c-cpp-ext-variant-and-taxonomy.md)
