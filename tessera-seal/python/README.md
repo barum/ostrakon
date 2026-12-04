@@ -20,7 +20,7 @@ pip install -r requirements.txt
 Dependencies:
 
 - `cryptography ≥ 46` — AES-256-GCM and ChaCha20-Poly1305.
-- `kyber-py ≥ 1.0` — ML-KEM-1024 (renamed to `MLKem1024` at the binding boundary; no "Kyber" name leaks into tessera_seal's public surface).
+- `kyber-py ≥ 1.2.0` — ML-KEM-1024 (renamed to `MLKem1024` at the binding boundary; no "Kyber" name leaks into tessera_seal's public surface). kyber-py is an **educational** implementation: per its own README it is not constant-time and must not be used for cryptographic applications. This package is the readable reference and KAT generator, not a production path for long-term keys.
 - `pycryptodome ≥ 3.20` — only required by the conformance-vector generator's deterministic DRBG mode. Production callers can omit it.
 
 ## Test

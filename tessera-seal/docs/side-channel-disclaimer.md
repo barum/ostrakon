@@ -12,7 +12,7 @@ authoritative table in [tessera-seal/CLAUDE.md](../CLAUDE.md):
 
 | Language | ML-KEM-1024 source (pinned) | Notes |
 |----------|------------------------------|-------|
-| Python | `kyber-py ≥ 1.0` (NCC Group audit, Q2 2024) | Renamed to ML-KEM at the binding layer. Chosen for spec readability and KAT generation — the Python reference is the readable canonical source, **not a hardened production path**. |
+| Python | `kyber-py ≥ 1.2.0` (educational; no audit this project can cite) | Renamed to ML-KEM at the binding layer. Chosen for spec readability and KAT generation. Its own README says it is **not constant-time** and not for cryptographic use, so the Python reference makes **no timing claim** and is **not a production path**: do not decapsulate long-term keys with it. |
 | C | **OpenSSL 3.5+ `EVP_PKEY` ML-KEM** (encapsulate/decapsulate) | *Not* `mlkem-native` (named in an earlier revision of this document; never shipped). |
 | Go | **stdlib `crypto/mlkem`** (Go 1.26+) | *Not* `filippo.io/mlkem` (named in an earlier revision; never shipped). |
 | Rust | RustCrypto [`ml-kem` 0.3](https://github.com/RustCrypto/KEMs/tree/master/ml-kem) | `#![forbid(unsafe_code)]`. |

@@ -24,8 +24,19 @@ AD = TesseraID (41 bytes) || chunk_index (8 bytes, big-endian) || chunk_total (8
   chunk's AD.
 
 The 57-byte AD is far below the 65 536-byte `AD_LEN` cap. Because AD is authenticated by the AEAD and bound into
-the UtC commitment, any reorder, drop, duplicate, cross-file splice, or truncation attempt changes the AD the
-receiver reconstructs and fails decryption with the single auth-class `DecryptionError`.
+the UtC commitment, rearranging **envelopes the genuine sender produced** — reordering them, presenting one at the
+wrong index, or splicing in chunks from another file sealed under a different TesseraID — changes the AD the receiver
+reconstructs and fails decryption with the single auth-class `DecryptionError`. Dropping a chunk is detected only
+because the receiver insists on all `chunk_total` indices.
+
+> **This is not integrity against an active attacker.** TesseraSeal has **no sender authentication**: sealing needs
+> only the recipient's *public* key, and every chunk's AD (TesseraID, index, total) is **cleartext** on the wire. Anyone
+> who holds the public key — which is public — can seal a replacement chunk with the same AD and arbitrary
+> plaintext, or a whole replacement file with a fresh `chunk_total`, and it will decrypt cleanly. The recipe binds
+> chunks to each other; it does not bind them to the sender. If an attacker can write to the channel or the store,
+> authenticate the file separately: have the sender sign the TesseraID, `chunk_total`, and a hash of the whole
+> plaintext (for example a TesseraHash) with a signature scheme such as ML-DSA, and verify that signature after
+> assembly and before using any plaintext.
 
 ### Why this is safe under v1's guarantees
 
@@ -36,8 +47,9 @@ receiver reconstructs and fails decryption with the single auth-class `Decryptio
 - **`CTR` stays monotonic per sender.** Use a `SenderContext` (Python/Go/Rust/TS) or otherwise increment the
   16-bit header counter across chunks. The counter is provenance — uniqueness comes from the KEM — but monotonic
   counters preserve the same-sender ordering signal and match the spec's sender discipline.
-- **chunk_total seals the length.** A truncated file is detectable without trusting the transport: the receiver
-  knows from any single chunk how many chunks must exist.
+- **chunk_total fixes the length — for genuine chunks.** A truncated set of genuine chunks is detectable without
+  trusting the transport: the receiver knows from any single chunk how many chunks must exist. It does not stop an
+  attacker who holds the public key from sealing a different set with a different total (see the warning above).
 
 ## Sender procedure
 
@@ -68,8 +80,9 @@ envelopes = [
 
 Never append plaintext to the output file before the chunk's envelope has authenticated. The safe order is:
 
-1. Learn `tessera_id` and `chunk_total` from the first successfully **decrypted** chunk (peeked AD values are
-   unauthenticated hints only).
+1. Learn `tessera_id` and `chunk_total` from a trusted source — ideally the sender's signature over them — or, failing
+   that, from the first successfully **decrypted** chunk. Decryption proves only that *someone* holding the public key
+   sealed that AD, not that the genuine sender did (peeked AD values are not even that).
 2. For each expected `chunk_index`, decrypt with the reconstructed
    `expected_ad = tessera_id || be64(chunk_index) || be64(chunk_total)`. A chunk presented out of position fails
    here — the envelope's bound index disagrees with the expected one.
@@ -96,8 +109,12 @@ the *authenticated* AD is what places a chunk, never the transport's claim.)
 
 ## What this recipe does NOT give you
 
+- **No sender authentication.** Nothing in the recipe or in TesseraSeal v1 proves who sealed the chunks; see the
+  warning under *The pattern*. A hash of the file is only useful if it reaches the receiver authenticated (signed, or
+  over a separately authenticated channel); a bare hash shipped next to the envelopes can be replaced along with them.
 - **No single commitment over the whole file.** Each chunk is individually key-committing, but there is no
-  cross-chunk commitment tag. If you need one, hash the file (e.g. a TesseraHash) and verify it after assembly.
+  cross-chunk commitment tag. If you need one, hash the file (e.g. a TesseraHash), authenticate that hash as above,
+  and verify it after assembly.
 - **No constant-memory CLI today.** The reference `tessera-seal` CLI still buffers `--in`/stdin entirely; this
   recipe is a library-level pattern. CLI chunking support is backlog alongside v2 streaming.
 - **No resumable/partial-read semantics.** Verify-then-assemble means the application sees all-or-nothing.

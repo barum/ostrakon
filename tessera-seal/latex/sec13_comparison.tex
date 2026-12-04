@@ -1,32 +1,39 @@
 \section{Comparison with Existing Formats}
 \label{sec:comparison}
 
-A grounded marketplace view as of mid-2026 (this revision: 2026-06-10). \pqcrypt{} is the only envelope format in the table that offers \emph{both} (a) a pure-PQ option (suites \code{0x01}/\code{0x02}) and (b) a key-committing AEAD --- with a hybrid alternative (suite \code{0x06}) layered on the same wire format for callers who want defense-in-depth.
+This revision: 2026-12-04 (TSEAL-00054). It replaces the mid-2026 table, which was stale on age, HPKE-PQ and MLS and claimed that \pqcrypt{} was the only format offering both a pure post-quantum option and a key-committing AEAD. That claim does not hold and is withdrawn. Facts below are dated; re-check them before relying on them.
 
-\subsection{Envelope formats}
+\subsection{Post-quantum public-key encryption formats}
 
 \begin{center}
 \small
-\begin{tabularx}{\textwidth}{@{}lXXXX@{}}
+\footnotesize
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{2.4cm}*{5}{>{\raggedright\arraybackslash}X}@{}}
 \toprule
-\textbf{Format} & \textbf{Algorithms (2026)} & \textbf{PQ status} & \textbf{Commit?} & \textbf{Notes} \\
+\textbf{Format} & \textbf{Post-quantum KEM} & \textbf{Standing} & \textbf{Key commitment} & \textbf{Sender auth.} & \textbf{Forward secrecy} \\
 \midrule
-age v1.2.1 \citep{age-releases} & X25519 + ChaCha20-Poly1305 & Experimental plugin only & No & Multi-recipient confusion class still open \\
-Tink v1.17 \citep{tink-releases} & AES-GCM, GCM-SIV, ChaCha-Poly, HPKE 9180 & ML-KEM tracked, not GA upstream & No & Library, no file-format spec \\
-PASETO v4.local \citep{paseto-v4} & XChaCha20 + BLAKE2b-MAC (EtM) & None & Yes (by construction) & Inspired our deterministic-nonce + separate-MAC \\
-HPKE-PQ draft 09 \citep{hpke-pq} & X-Wing (X25519 + ML-KEM-768) & Hybrid (KEM 0x647A) & No & The agility-camp answer to the same problem \\
-MLS RFC 9420 \citep{rfc9420} & X25519MLKEM768 ciphersuite & Hybrid & No & Group messaging, not file \\
-Signal PQXDH \citep{signal-pqxdh} & X25519 + Kyber-1024 & Hybrid (legacy Kyber) & No & Messaging handshake \\
-Apple iMessage PQ3 \citep{apple-pq3} & ECDH P-256 + Kyber-1024 + rekey & Hybrid (legacy Kyber) & No & Production scale ($\sim$1B devices) \\
-AWS KMS PQ TLS \citep{aws-kms-pq} & ML-KEM-768 hybrid for TLS to endpoints & Transport hybrid & N/A & Not an envelope \\
-GCP Cloud KMS \citep{gcp-kms-pq} & ML-DSA-65, SLH-DSA GA; ML-KEM preview & PQ signing GA & N/A & KMS not envelope \\
-\textbf{TesseraSeal suites \code{0x01}/\code{0x02}} & \textbf{ML-KEM-1024 + AES-256-GCM (or ChaCha) + UtC} & \textbf{Pure PQ} & \textbf{Yes (32 B UtC tag)} & v1.0, this document \\
-\textbf{TesseraSeal suite \code{0x06}} & \textbf{X25519 + ML-KEM-1024 + AES-256-GCM + UtC} & \textbf{Hybrid} & \textbf{Yes (32 B UtC tag)} & v1.2, opt-in (\cref{sec:hybrid}) \\
+age v1.4.0 \citep{age-v140} & X25519 + ML-KEM-768 hybrid recipients, the \emph{default} since v1.4.0 (2026-12-01); native since v1.3.0 & Stable file format, widely packaged; C2SP spec & File key bound by the header HMAC; no separate payload commitment claim & None & None (static recipient keys) \\
+HPKE-PQ, draft-ietf-hpke-pq-05 \citep{hpke-pq} & ML-KEM-512/768/1024 (\code{0x0040}--\code{0x0042}); hybrids MLKEM768-P256 (\code{0x0050}), MLKEM1024-P384 (\code{0x0051}), MLKEM768-X25519 / X-Wing (\code{0x647A}) & IETF Internet-Draft (not yet an RFC); a scheme and API, not a file format & None (registered AEADs are non-committing) & Not via the KEM: the PQ KEMs have no AuthEncap; use PSK mode or a signature & None for a static recipient key \\
+CMS with ML-KEM, RFC 9936 \citep{rfc9936} & ML-KEM-512/768/1024 via \texttt{KEMRecipientInfo} & IETF Standards Track RFC (March 2026); S/MIME and CMS toolchains & None (AES-GCM / AES-CBC content encryption) & Yes, when wrapped in \texttt{SignedData} (e.g.\ with ML-DSA) & None \\
+MLS, RFC 9420 \citep{rfc9420} + draft-ietf-mls-pq-ciphersuites-06 \citep{mls-pq} & ML-KEM-768/1024 and hybrid cipher suites in the draft; RFC 9420 itself defines none & Base protocol is an RFC; PQ suites are a draft & Not a design goal & Yes (member signatures) & Yes, plus post-compromise security \\
+\textbf{\pqcrypt{} \code{0x01}/\code{0x02}} & \textbf{ML-KEM-1024} & Project specification; no external review yet & \textbf{Yes (32-byte UtC tag)} & \textbf{None} & \textbf{None} \\
+\textbf{\pqcrypt{} \code{0x06}} & \textbf{X25519 + ML-KEM-1024} (own combiner, not X-Wing) & Project specification; no external review yet & \textbf{Yes (32-byte UtC tag)} & \textbf{None} & \textbf{None} \\
 \bottomrule
 \end{tabularx}
 \end{center}
 
-The cross-format point: every other hybrid PQ format in 2026 (HPKE-PQ, MLS, Signal, Apple PQ3) is \emph{exclusively} hybrid; every other pure-PQ envelope-shaped artifact is academic. \pqcrypt{} is the only deployed envelope spec that offers \emph{both} a pure-PQ promise and an opt-in hybrid promise on the same wire, distinguished by a single byte. This dual-promise design draws directly on the immutable-variant-byte discipline that \pqid{} (variants \code{0x01}/\code{0x02}) and \pqhash{} (variant \code{0x03}) established earlier in the \pqtoolkit{} monorepo: a byte \emph{is} a version, never a renegotiation surface.
+Other post-quantum deployments are protocols rather than at-rest envelope formats and are not compared row by row: Signal PQXDH and its successor ratchet, Apple iMessage PQ3, TLS~1.3 \texttt{X25519MLKEM768}, and OpenSSH \texttt{mlkem768x25519-sha256} all get forward secrecy from interactive or ratcheting key exchange, which a one-shot envelope to a static recipient key cannot provide. PASETO v4.local \citep{paseto-v4} is symmetric only; it inspired \pqcrypt{}'s deterministic-nonce-plus-separate-MAC design.
+
+\textbf{What \pqcrypt{} v1 actually adds.} A fixed 16-byte header with one interpretation per suite byte, a 32-byte UtC key commitment on every suite, a single \texttt{DecryptionError} class as a spec rule, and a cross-language KAT contract. It lacks what the table shows the others have: standardization, external review, multiple recipients per envelope, streaming, sender authentication, and forward secrecy. Pure ML-KEM is not unique to it (HPKE-PQ, CMS and the MLS draft all register pure ML-KEM), and an application can layer key commitment onto HPKE or CMS.
+
+\textbf{The plain rule.}
+\begin{itemize}
+\item \emph{General-purpose file encryption:} use \textbf{age} (v1.4.0 or later; post-quantum recipients by default).
+\item \emph{CNSA 2.0 is required:} use \textbf{CMS with ML-KEM-1024} (RFC 9936) under the CNSA 2.0 profile your program mandates \citep{cnsa2}, from a FIPS 140-3 validated module. No \pqcrypt{} v1 suite is CNSA 2.0-compliant: its HKDF and UtC commitment use SHA3-256, which is outside the CNSA 2.0 algorithm set.
+\item \emph{Protocol work and HPKE-consuming systems (TLS ECH, OHTTP, MLS):} use \textbf{HPKE-PQ} once it is an RFC.
+\item \emph{Group messaging with forward secrecy:} use \textbf{MLS}.
+\item \emph{\pqcrypt{} v1:} only where its specific conjunction --- key commitment on a single-recipient, fixed-layout at-rest envelope with a byte-identical polyglot KAT contract --- is the requirement, and where the absence of sender authentication and forward secrecy (\cref{sec:threat-model:not-provided}) is acceptable or handled outside the envelope.
+\end{itemize}
 
 \subsection{KEM cost (Zen 4, cycles; sizes in bytes)}
 

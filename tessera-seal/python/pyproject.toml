@@ -26,8 +26,10 @@ classifiers = [
     "Programming Language :: Python :: 3",
     "Topic :: Security :: Cryptography",
 ]
-# Pinned dependency floors mirror requirements.txt verbatim (security-reviewed
-# floors; raising them requires a security-review note in the PR).
+# Pinned dependency floors mirror requirements.txt verbatim (raising them
+# requires a security-review note in the PR). kyber-py is an educational ML-KEM
+# that is not constant-time (see requirements.txt); it is not a hardened
+# production dependency.
 # pycryptodome is only exercised by the conformance-vector generator's
 # deterministic DRBG mode, but ships with requirements.txt and so is kept here.
 # argon2-cffi is required by the `tessera-seal keygen`/`decrypt` key-custody

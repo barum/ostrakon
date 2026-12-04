@@ -54,7 +54,11 @@ every field for that horizon: TesseraID's 256-bit tail retains ~128-bit second-p
 against Grover search (an attacker can't feasibly target or forge a specific record's ID),
 TesseraHash carries a 512-bit SHAKE-256 content tail for dedup and integrity across exabyte
 datasets, and TesseraSeal encrypts artifacts under ML-KEM-1024 with a key-committing AEAD — so
-*harvest-now, decrypt-later* fails against anything sealed today. The three share one variant-byte
+*harvest-now, decrypt-later* fails against what is sealed today **as long as ML-KEM-1024 (Module-LWE)
+stays unbroken and the recipient's static private key is never exposed**. TesseraSeal has no forward
+secrecy (one compromised recipient key opens everything ever sealed to it) and no sender
+authentication (anyone holding the public key can seal); see
+[tessera-seal/docs/forward-secrecy.md](tessera-seal/docs/forward-secrecy.md). The three share one variant-byte
 namespace, so an artifact can be **identified** (TesseraID), **content-addressed** (TesseraHash),
 and **sealed** (TesseraSeal) with primitives that interlock — e.g. binding a TesseraID as an
 envelope's associated data pins ciphertext to the record it belongs to.
