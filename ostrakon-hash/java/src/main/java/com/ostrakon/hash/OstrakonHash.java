@@ -5,7 +5,7 @@ import com.ostrakon.common.Keccak;
 import java.util.Arrays;
 
 /**
- * OstrakonHash — Post-Quantum Content Identifier.
+ * OstrakonHash — SHAKE-256 Content Identifier.
  *
  * 73-byte sortable content identifier with a 512-bit SHAKE-256 tail.
  * Variant byte 0x03. Sibling to OstrakonID, NOT a hash function.

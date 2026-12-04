@@ -220,6 +220,24 @@ func Validate(raw []byte) error {
 	return nil
 }
 
+// SameContent reports whether two OstrakonHash values name the same content.
+//
+// It is the deduplication comparison: only the 64-byte tails (bytes 9..73)
+// are compared. The 9-byte header is an unauthenticated creation receipt and
+// differs between two hashes of the same content made at different times, so
+// whole-value equality (bytes.Equal on all 73 bytes) MUST NOT be used to
+// deduplicate. Both arguments must be valid OstrakonHash values; otherwise
+// the error from Validate (ErrInvalidLength or ErrUnknownVariant) is returned.
+func SameContent(a, b []byte) (bool, error) {
+	if err := Validate(a); err != nil {
+		return false, err
+	}
+	if err := Validate(b); err != nil {
+		return false, err
+	}
+	return subtle.ConstantTimeCompare(a[TailOffset:], b[TailOffset:]) == 1, nil
+}
+
 // ValidateMinTimestamp is a non-normative defensive helper.
 func ValidateMinTimestamp(raw []byte) bool {
 	if len(raw) != SizeBytes {

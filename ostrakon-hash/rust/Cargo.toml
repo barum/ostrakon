@@ -6,7 +6,7 @@ license = "Apache-2.0"
 description = "OstrakonHash: 73-byte SHAKE-256 content hash format - Rust reference implementation"
 repository = "https://github.com/barum/ostrakon"
 readme = "README.md"
-keywords = ["hash", "shake-256", "sha3", "content-hash", "post-quantum"]
+keywords = ["hash", "shake-256", "sha3", "content-hash", "content-addressing"]
 categories = ["cryptography", "encoding"]
 # Publish-ready, not yet published: registry publication is gated on the
 # name-clearance decision (docs/decisions/2026-06-10-name-clearance.md).

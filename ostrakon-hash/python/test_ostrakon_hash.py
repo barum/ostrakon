@@ -297,6 +297,40 @@ def test_validate_min_timestamp():
     print("✓ validate_min_timestamp helper")
 
 
+def test_same_content():
+    """THASH-00010: identity is the tail; the header is a receipt."""
+    a = ostrakon_hash.hash_at(b"payload", 1_700_000_000_000, 0)
+    b = ostrakon_hash.hash_at(b"payload", 1_800_000_000_000, 7)
+    c = ostrakon_hash.hash_at(b"payload!", 1_700_000_000_000, 0)
+    assert a != b, "same content at different times must differ on the wire"
+    assert ostrakon_hash.same_content(a, b)
+    assert ostrakon_hash.same_content(b, a)
+    assert ostrakon_hash.same_content(a, a)
+    assert ostrakon_hash.same_content(bytearray(a), memoryview(b))
+    assert not ostrakon_hash.same_content(a, c), "header-equal, tail-different"
+    # A one-bit change in the tail is a different content identity.
+    flipped = bytearray(a)
+    flipped[72] ^= 0x01
+    assert not ostrakon_hash.same_content(a, bytes(flipped))
+    # Invalid inputs raise the decode errors, on either side.
+    for bad, exc in (
+        (a[:72], ostrakon_hash.InvalidEncoding),
+        (a + b"\x00", ostrakon_hash.InvalidEncoding),
+        (a[:6] + b"\x01" + a[7:], ostrakon_hash.UnknownVariant),
+    ):
+        for args in ((bad, a), (a, bad)):
+            try:
+                ostrakon_hash.same_content(*args)
+            except exc:
+                pass
+            else:
+                raise AssertionError(f"same_content accepted invalid input {args!r}")
+    # Multihash form of the tail (documented, sec03): 0x19 0x40 || tail.
+    mh = b"\x19\x40" + ostrakon_hash.decode(a).tail
+    assert len(mh) == 66 and mh[2:] == ostrakon_hash.hash_only(b"payload")
+    print("✓ same_content compares tails only and validates both inputs")
+
+
 def test_concurrent_safety():
     import threading
     g = ostrakon_hash.Generator()
@@ -340,5 +374,6 @@ if __name__ == "__main__":
     test_crockford_non_canonical_rejected()
     test_crockford_non_ascii_rejected()
     test_validate_min_timestamp()
+    test_same_content()
     test_concurrent_safety()
     print("\nAll OstrakonHash tests passed.")

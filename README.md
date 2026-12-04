@@ -54,8 +54,8 @@ field width *plus* a Hybrid-Logical-Clock variant for causal ordering across the
 for years — across the arrival of cryptographically-relevant quantum computers. ostrakon sizes
 every field for that horizon: OstrakonID's 256-bit tail retains ~128-bit second-preimage strength
 against Grover search (an attacker can't feasibly target or forge a specific record's ID),
-OstrakonHash carries a 512-bit SHAKE-256 content tail for dedup and integrity across exabyte
-datasets, and OstrakonSeal encrypts artifacts under ML-KEM-1024 with a key-committing AEAD — so
+OstrakonHash carries a 512-bit SHAKE-256 content tail — the dedup key — whose width is classical
+safety margin rather than a post-quantum property, and OstrakonSeal encrypts artifacts under ML-KEM-1024 with a key-committing AEAD — so
 *harvest-now, decrypt-later* fails against what is sealed today **as long as ML-KEM-1024 (Module-LWE)
 stays unbroken and the recipient's static private key is never exposed**. OstrakonSeal has no forward
 secrecy (one compromised recipient key opens everything ever sealed to it) and no sender
@@ -89,11 +89,14 @@ monotonic counter) and HLC (Hybrid Logical Clock for distributed causality).
 - CLI (Python): `ostrakon-id` after `pip install -e ostrakon-id/python`, or
   `python3 ostrakon-id/python/cli.py` from a checkout (new / new-hlc / decode / encode)
 
-### [ostrakon-hash/](ostrakon-hash/) — Post-Quantum Content Hash
+### [ostrakon-hash/](ostrakon-hash/) — SHAKE-256 Content Identifier
 
 A 73-byte SHAKE-256-based content identifier with a 512-bit hash tail and provenance
 metadata (timestamp + counter). NOT a hash function, NOT a MAC, NOT a signature — a
-content identifier with hash-derived collision resistance.
+content identifier with hash-derived collision resistance. The 64-byte tail is the content
+identity and the only deduplication key (`same_content(a, b)` in Python, Go and Rust); the
+9-byte header is an unauthenticated creation receipt. The 512-bit width is classical margin;
+OstrakonHash makes no post-quantum claim.
 
 - Project README: [ostrakon-hash/README.md](ostrakon-hash/README.md)
 - Project CLAUDE.md: [ostrakon-hash/CLAUDE.md](ostrakon-hash/CLAUDE.md)

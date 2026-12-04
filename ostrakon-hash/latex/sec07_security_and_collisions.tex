@@ -1,40 +1,45 @@
 \section{Security and Collision Math}
 \label{sec:security}
 
-\ostrakonhash{}'s security claim reduces to ``SHAKE-256 is collision-resistant.'' This section quantifies the margin and lays out the threat boundaries explicitly.
+\ostrakonhash{}'s security claim reduces to ``SHAKE-256 with 512-bit output is collision- and second-preimage-resistant.'' This section states the parameters, gives generic-attack estimates under a single cost model, and lays out the threat boundaries explicitly.
 
-\subsection{Collision and second-preimage bounds}
+\subsection{Parameters and generic-attack estimates}
+\label{sec:security-estimates}
 
-For an \emph{ideal} $n$-bit hash output, the generic bounds are $2^n$ classical second-preimage, $2^{n/2}$ classical collision, $2^{n/2}$ under Grover \citep{grover1996}, and $2^{n/3}$ under BHT \citep{bht1998}. SHAKE-256 is not an ideal $d$-bit hash for large $d$: FIPS 202 \citep{fips202} caps its generic preimage-class security at $\min(d, 256)$ bits (the sponge capacity bound) and collision at $\min(d/2, 256)$ bits. For \ostrakonhash{}'s $d = 512$ output, both caps bind at 256 bits:
+\textbf{Parameters.} The tail is SHAKE-256 \citep{fips202} with output length $d = 512$ bits. SHAKE-256 is a Keccak-f[1600] sponge with capacity $c = 512$ bits and rate $1088$ bits (136 bytes). FIPS 202 (Table~4) claims, for output length $d$, collision strength $\min(d/2,\ 256)$ bits and preimage and second-preimage strength $\min(d,\ 256)$ bits. At $d = 512$ every claim is \textbf{256 bits}: the capacity, not the output length, sets the preimage-class figure. Doubling the output from 256 to 512 bits raises the collision claim from 128 to 256 bits and leaves the preimage-class claim at 256 bits. (SHA3-512 is a different parameter set; see \cref{sec:shake256}.)
+
+\textbf{Cost model.} Every figure in this section uses \emph{one} model: the number of evaluations of SHAKE-256 (classical) or of a quantum oracle for it (quantum) made by a \emph{generic} attack, with no charge for memory, communication, parallel hardware or quantum error correction. The figures are \textbf{estimates of the best known generic attack, not bounds}: they say nothing about attacks that exploit the structure of Keccak-f[1600], and the quantum column is not a lower bound on any real attacker's cost.
 
 \begin{center}
 \small
-\begin{tabular}{@{}lcccl@{}}
+\begin{tabular}{@{}lll@{}}
 \toprule
-\textbf{Property} & \textbf{Ideal} & \textbf{Grover} & \textbf{BHT} & \textbf{OstrakonHash ($d=512$)} \\
+\textbf{Property (tail, $d = 512$)} & \textbf{Classical} & \textbf{Quantum (same model)} \\
 \midrule
-Second preimage  & $2^n$       & $2^{n/2}$ & ---       & $\min(2^{d}, 2^{256}) = 2^{256}$; Grover $2^{256}$ \\
-Collision        & $2^{n/2}$   & ---       & $2^{n/3}$ & $2^{256}$; BHT $\sim 2^{170}$ \\
+Collision                  & $\approx 2^{256}$ (birthday; capacity $c/2$) & $\approx 2^{171}$ (BHT, $2^{d/3}$ \citep{bht1998}) \\
+Preimage, second preimage  & $\approx 2^{256}$ (FIPS 202 claim)           & $\approx 2^{256}$ (Grover on the output, $2^{d/2}$ \citep{grover1996}) \\
 \bottomrule
 \end{tabular}
 \end{center}
 
-The dominant quantum bound is Brassard--H{\o}yer--Tapp collision at $\sim 2^{170}$. To put $2^{170}$ in perspective: at a generation rate of $10^{12}$ \ostrakonhash{}es per second --- vastly beyond any realistic system --- finding a collision would take $\sim 10^{31}$ years, or roughly $10^{21}$ times the current age of the universe.
+Two caveats keep the quantum column honest. First, the Grover row counts only search over the 512-bit output; generic quantum attacks on the 512-bit \emph{capacity} are not analysed here, so that figure is an estimate in the same sense as the others. Second, the model is deliberately generous to the attacker: BHT's $2^{d/3}$ queries need about $2^{d/3}$ bits of quantum-accessible memory. Models that charge for memory and parallel hardware \citep{bernstein2009} find BHT no faster than classical parallel collision search, and the best known quantum collision search without quantum-accessible memory costs about $2^{2d/5}$ evaluations \citep{cns2017}. Those models are not mixed into the table; they only raise the quantum figures.
 
-The relevant point for content-identifier use cases is that \emph{second-preimage} is usually the threat that matters (``can an attacker produce content that hashes to this specific identifier?'') and second-preimage is bounded by $2^{256}$ even under Grover. This is the same security margin NIST targets for ML-KEM-1024 \citep{fips203} and AES-256-GCM-equivalent symmetric strength.
+\textbf{What the second-preimage figure means.} For content-identifier use the threat that usually matters is second preimage (``can an attacker produce different content with this tail?''). In the model above that costs about $2^{256}$ evaluations, classically or with Grover.
 
-\subsection{Why 512 bits, not 256 bits}
+\subsection{Why 512 bits, not 256 bits: margin, not a post-quantum property}
+\label{sec:security-why512}
 
-A 256-bit tail (SHAKE-256 truncated, or SHA3-256) would provide $2^{128}$ classical collision and $\sim 2^{85}$ BHT collision. The $2^{85}$ figure --- ``one trillion years at one trillion generations per second'' --- is comfortable but not 30--50 year-comfortable. OstrakonHash is intended to outlive any individual deployment; budgeting collision resistance for two centuries beyond the most aggressive realistic generation rate motivates the 512-bit choice. The 9 extra bytes of header relative to a hypothetical 32-byte (256-bit-tail) variant cost essentially nothing in practice.
+A 256-bit tail (SHAKE-256 at $d = 256$, or SHA3-256) has a 128-bit collision claim. In the query model above BHT would need about $2^{85}$ quantum queries, but only with about $2^{85}$ bits of quantum-accessible memory; in memory-charging models no quantum speed-up over $2^{128}$ is known \citep{bernstein2009}. NIST's post-quantum call uses collision search on SHA-256 / SHA3-256 as the reference for its security Category~2 \citep{nistpqc2016}: it treats a 256-bit hash's collision resistance as a quantum-era security level in its own right.
 
-This contrasts with OstrakonID: OstrakonID's 256-bit tail is sized for \emph{unguessability} (a random field where Grover second-preimage at $2^{128}$ is the binding bound), not collision. The two projects use different bit budgets because the threats differ.
+The 512-bit tail is therefore \textbf{classical safety margin}: a 256-bit collision claim instead of 128 bits, headroom against future cryptanalysis of Keccak, and a birthday probability that stays negligible at any corpus size ($P \approx n^{2}/2^{513}$; $10^{18}$ distinct contents give about $4 \times 10^{-119}$). It does \emph{not} give \ostrakonhash{} a post-quantum property that a 256-bit tail lacks. Within the \ostrakon{} family only \ostrakonseal{}'s ML-KEM-1024 key transport meets a need created by quantum computers. The cost of the margin is 32 bytes per identifier relative to a 256-bit tail.
+
+This differs from \ostrakonid{}, whose 256-bit tail is a random field sized for unguessability and collision margin: a randomly drawn value is not the output of any function, so Grover and BHT have no oracle to run against it (see the \ostrakonid{} whitepaper).
 
 \subsection{What an attacker controls}
 
 \begin{itemize}
   \item \textbf{Content.} Yes --- the attacker can submit any content they want. The collision/second-preimage cost is what it is.
-  \item \textbf{Timestamp.} The attacker controls the timestamp on their own generator. The timestamp is provenance metadata; it cannot be forged ``against'' a third party because the third party never signed it.
-  \item \textbf{Counter.} Similarly attacker-controlled on their own generator.
+  \item \textbf{Timestamp and counter.} Fully attacker-controlled, and not only on the attacker's own generator: nothing binds the 9-byte header to the tail, so anyone holding an \ostrakonhash{} can rewrite its timestamp and counter and obtain another valid \ostrakonhash{} for the same content (\cref{sec:wire-identity}). The header is an unauthenticated creation receipt; it proves nothing about when the content was created or by whom unless an outer signature or witnessed log covers it.
   \item \textbf{Variant byte.} Setting variant to anything other than \code{0x03} causes decode rejection. Setting variant to \code{0x01}, \code{0x02}, or \code{0x04} additionally triggers cross-project rejection in OstrakonID's and OstrakonSeal's decoders --- attackers cannot smuggle a \ostrakonhash{} past an OstrakonID parser by flipping the variant byte (and vice versa).
   \item \textbf{Tail.} The attacker chooses the content; the tail is then forced. The attacker cannot independently set the tail.
 \end{itemize}

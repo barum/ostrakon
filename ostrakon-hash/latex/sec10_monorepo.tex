@@ -11,7 +11,7 @@
 \toprule
 \textbf{Project} & \textbf{Concern} & \textbf{Variant byte} & \textbf{Wire size (bytes)} \\
 \midrule
-\ostrakonid{}    & Post-quantum-era identifier         & \code{0x01} (Standard), \code{0x02} (HLC)  & 41 \\
+\ostrakonid{}    & Time-sortable random identifier     & \code{0x01} (Standard), \code{0x02} (HLC)  & 41 \\
 \ostrakonhash{}  & SHAKE-256 content hash              & \code{0x03}                                 & 73 \\
 \ostrakonseal{} & ML-KEM-1024 encryption envelope     & \code{0x04}                                 & variable (header 16 + body) \\
 \bottomrule

@@ -2,7 +2,7 @@
 
 # OstrakonHash Reference Implementations
 
-OstrakonHash (Post-Quantum Content Hash) — 73-byte content identifier with a 512-bit
+OstrakonHash — 73-byte content identifier with a 512-bit
 SHAKE-256 tail and provenance metadata (timestamp + counter). NOT a hash function,
 NOT a MAC, NOT a signature — a content identifier with hash-derived collision
 resistance.
@@ -27,6 +27,40 @@ specification, rationale, and security analysis, see
 - The (TS, CTR) header is **provenance metadata only**: two hashes of the same
   content produced at different times share the 64-byte tail and differ only in
   the header. Verification touches the tail exclusively.
+
+## Identity and deduplication
+
+- **The 64-byte tail is the content identity and the only deduplication key.**
+  Two OstrakonHash values MUST NOT be compared as whole 73-byte values to decide
+  whether they name the same content: the same content hashed at two different
+  times gives two different 73-byte values. Use `same_content(a, b)` (Python),
+  `SameContent(a, b)` (Go) or `same_content(a, b)` / `OstrakonHash::same_content`
+  (Rust), or compare bytes `9..73` yourself. Whole-value equality (`==` on the
+  Rust type, `bytes ==` in Python) is *wire* equality, not content equality.
+- **The 9-byte header is an unauthenticated creation receipt.** Nothing binds the
+  timestamp or counter to the tail; anyone can rewrite them, and they record when
+  *some* generator ran, not when the content was created or by whom. Bind them with
+  a signature or a witnessed log if they matter.
+- **Multihash form.** The tail is exactly a SHAKE-256 multihash digest:
+  `0x19 0x40 ‖ tail` (multicodec `shake-256` = `0x19`, varint length 64 = `0x40`),
+  66 bytes. Use it to interoperate with IPFS/CID tooling; the header has no
+  multihash equivalent and is dropped.
+
+## Input size limits (one-shot APIs)
+
+Every port hashes a complete in-memory buffer; there is no streaming API yet.
+
+| Port        | Largest content per call                                         |
+|-------------|------------------------------------------------------------------|
+| Python      | available memory (`bytes`/`bytearray`/`memoryview`)              |
+| C, C++      | `SIZE_MAX` bytes (`size_t` length; address space in practice)    |
+| Go          | `math.MaxInt` bytes (`[]byte`)                                   |
+| Rust        | `isize::MAX` bytes (`&[u8]`)                                     |
+| TypeScript  | 2³¹ − 1 bytes: Node's `Hash.update` throws `ERR_OUT_OF_RANGE` ("data is too long") above that (measured on Node 26), even though a `Uint8Array` can be larger |
+| Java        | the JVM's maximum `byte[]` length, just under 2³¹ (`Integer.MAX_VALUE − 2` on HotSpot) |
+
+Content of 2 GiB or more therefore cannot be hashed by the TypeScript or Java ports
+today; use Python, C, C++, Go or Rust.
 
 ## Encodings
 
@@ -84,6 +118,10 @@ h = ostrakon_hash.Generator().new(b"content")   # 73-byte OstrakonHash (variant 
 assert ostrakon_hash.verify(h, b"content")      # constant-time tail check
 text = ostrakon_hash.encode_b64(h)              # 98 chars (or encode_b32 → 117 chars)
 assert ostrakon_hash.decode_b64(text) == h
+
+later = ostrakon_hash.hash_at(b"content", 1_800_000_000_000)
+assert later != h                                # different receipts...
+assert ostrakon_hash.same_content(h, later)      # ...same content
 ```
 
 ## CLI

@@ -3,7 +3,7 @@ name: ostrakon-hash-impl
 description: This skill should be used when the user wants to "add an OstrakonHash feature", "port OstrakonHash across languages", "change the OstrakonHash wire format", "add a new OstrakonHash variant", "update OstrakonHash encoders/decoders", "regenerate OstrakonHash benchmarks", "fix an OstrakonHash cross-language mismatch", "audit OstrakonHash invariants", "modify SHAKE-256 handling in OstrakonHash", or any request that touches the OstrakonHash 73-byte layout, SHAKE-256 digest behavior, variant byte 0x03, Base64URL/Crockford encodings, or the polyglot reference implementations under ostrakon-hash/.
 version: 1.0.0
 created: 2026-05-20T00:00:00Z
-updated: 2026-12-04T15:00:00Z
+updated: 2026-12-04T18:00:00Z
 ---
 
 # ostrakon-hash-impl — Working on the OstrakonHash reference implementations
@@ -26,7 +26,8 @@ Never resolve a cross-language disagreement by changing the spec to match the ou
 3. **Hash primitive**: SHAKE-256 (Keccak-f[1600]) with a 64-byte digest length. Python uses `hashlib.shake_256`; Go uses `golang.org/x/crypto/sha3`; C, C++, Java use the vendored Keccak in [common/](../../../common/).
 4. **No re-vendoring** of Keccak/SHAKE-256 inside `ostrakon-hash/`. Every C/C++/Java impl includes from `common/`.
 5. **Canonical encodings**: Base64URL (98 chars, no padding) and Crockford Base32 (117 chars, ASCII only — reject non-ASCII before any case folding, since Python's `str.upper()` maps U+0131→`I`, U+017F→`S`, U+00DF→`SS` (THASH-00009) — case-insensitive, `I/L→1`, `O→0` confusables accepted). Encoded lengths are fixed per variant; conformance vectors pin them.
-6. **Identity semantics**: bytes 9..73 (the 64-byte digest tail) are the content identity. The 6-byte timestamp is *provenance metadata*, not a security claim — don't compare timestamps when deduping.
+6. **Identity semantics** (normative since THASH-00010, whitepaper `sec:wire-identity`): bytes 9..73 (the 64-byte digest tail) are the content identity and the **only** deduplication key; two values MUST NOT be compared as whole 73-byte values to dedupe (use `same_content(a, b)` in Python/Rust, `SameContent` in Go). The 9-byte header is an *unauthenticated creation receipt* — anyone can rewrite it. Multihash form of the tail: `0x19 0x40 ‖ tail`.
+7. **Honest strength statement**: SHAKE-256 at d = 512 has capacity 512 (not SHA3-512's 1024); FIPS 202 claims 256-bit collision *and* 256-bit (second-)preimage. Quantum figures are query-model estimates, not bounds (whitepaper `sec:security-estimates`); the 512-bit width is classical margin, not a post-quantum property. Don't reintroduce "post-quantum" framing for OstrakonHash.
 
 A change that affects any of these is a **spec change**. See "Spec change workflow" below.
 

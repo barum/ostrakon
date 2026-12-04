@@ -24,8 +24,27 @@ The 9-byte header is \emph{layout-identical} to \ostrakonid{}'s header (\code{TS
 
 \subsection{Tail (offsets 9--72)}
 
-64 bytes of SHAKE-256 \citep{fips202} output computed deterministically from the input content. \ostrakonhash{} uses SHAKE-256 in its standard arbitrary-output-length mode with a fixed output length of 64 bytes (512 bits). The choice of SHAKE-256 over fixed-output SHA3-512 is deliberate: the same primitive is vendored in \texttt{common/c/keccak.\{h,c\}} for use by \ostrakonseal{}'s HKDF-SHA3-256 construction, so the C, C++, and Java implementations of all three projects share a single audited Keccak source.
+64 bytes of SHAKE-256 \citep{fips202} output computed deterministically from the input content: \code{TAIL = SHAKE256(content, 512)}, with FIPS 202's 512-bit capacity and output length $d = 512$ bits. This is not SHA3-512, which has a 1024-bit capacity and a different domain-separation suffix and produces a different digest for the same input; the trade-off is set out in \cref{sec:shake256}. The C, C++ and Java ports take SHAKE-256 from the single Keccak source under \texttt{common/} (\texttt{common/c/keccak.\{h,c\}}, \texttt{common/java/}); the other ports use the sources listed in \cref{sec:shake256}.
 
-\subsection{Length and identifier-equality semantics}
+\subsection{Identity: the tail is the content identity (normative)}
+\label{sec:wire-identity}
 
-Two \ostrakonhash{}es are \emph{content-equivalent} iff their 64-byte tails are identical. They are \emph{wire-equal} iff all 73 bytes are identical. Code that deduplicates content should compare bytes \code{9..73}; code that needs a generator-provenance view (e.g., ``which generator produced this identifier first?'') compares the full 73 bytes. The encodings (\cref{sec:encodings}) preserve both byte ranges.
+The key words MUST, MUST NOT and SHOULD in this subsection are to be interpreted as described in BCP~14 \citep{rfc2119,rfc8174}.
+
+\begin{enumerate}
+  \item \textbf{The 64-byte tail is the content identity and the only deduplication key.} Two \ostrakonhash{}es name the same content iff their tails (bytes \code{9..72}) are identical. Implementations and applications that deduplicate, index or look up content by identity MUST key on the tail alone.
+  \item \textbf{Two \ostrakonhash{} values MUST NOT be compared as whole 73-byte values to deduplicate.} Whole-value equality is \emph{wire equality}: the same content hashed at two different times, or by two generators, yields two different 73-byte values. A language's built-in equality on the 73-byte type (for example Rust's derived \code{==}, Python's \code{bytes ==}) is wire equality.
+  \item \textbf{The 9-byte header is an unauthenticated creation receipt.} The timestamp, variant and counter are not bound to the tail by any MAC, signature or hash. Anyone holding an \ostrakonhash{} can rewrite its timestamp and counter and obtain another valid \ostrakonhash{} for the same content. The header records when \emph{some} generator ran; it does not show when the content was created, who created it, or which value came first, unless an outer signature or witnessed log covers the full 73 bytes.
+  \item \textbf{Comparison helper.} Tier~1 ports expose a content comparison that validates both inputs (length 73, variant \code{0x03}) and compares only the tails: \code{same\_content(a, b)} in Python and Rust (also \code{OstrakonHash::same\_content} on the Rust type), \code{SameContent(a, b)} in Go. Applications SHOULD use it, or compare bytes \code{9..72} directly, rather than whole values.
+\end{enumerate}
+
+The encodings (\cref{sec:encodings}) preserve both byte ranges, so the same rules apply to text forms after decoding. Text forms MUST NOT be compared as strings to deduplicate: they encode the header, and Crockford decoding accepts case and \code{I}/\code{L}/\code{O} aliases.
+
+\subsection{Multihash form of the tail}
+\label{sec:wire-multihash}
+
+The tail is exactly a SHAKE-256 multihash digest of length 64. Its multihash form is the 66 bytes
+\begin{center}
+\code{0x19 0x40 || TAIL}
+\end{center}
+where \code{0x19} is the multicodec code for \texttt{shake-256} \citep{multicodec} and \code{0x40} is the unsigned-varint encoding of the digest length 64. Systems that speak multihash or CID (for example IPFS) can carry an \ostrakonhash{} content identity in this form. The conversion is one-way in the sense that matters: the header has no multihash equivalent and is dropped, which is correct because the header is not part of the identity.

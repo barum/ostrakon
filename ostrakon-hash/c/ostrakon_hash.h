@@ -1,5 +1,5 @@
 /*
- * ostrakon_hash.h — Post-Quantum Content Identifier (C reference).
+ * ostrakon_hash.h — SHAKE-256 Content Identifier (C reference).
  *
  * 73-byte sortable content identifier. Sibling to OstrakonID, variant byte 0x03.
  * Tail is the 512-bit SHAKE-256 digest of the content; deterministic given

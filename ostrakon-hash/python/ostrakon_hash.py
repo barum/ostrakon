@@ -1,5 +1,5 @@
 """
-OstrakonHash — Post-Quantum Content Identifier (Python reference implementation)
+OstrakonHash — SHAKE-256 Content Identifier (Python reference implementation)
 
 73-byte sortable content identifier. NOT a hash function. This is a sibling
 format to OstrakonID, sharing OstrakonID's 9-byte header but carrying a deterministic
@@ -16,25 +16,27 @@ Layout (73 bytes total):
   VAR = 0x03 (OstrakonHash). Variant byte allocated from OstrakonID's reserved-future
         range (OstrakonID-00005). OstrakonID decoders MUST continue to reject 0x03.
 
-Security:
-  - 512-bit SHAKE-256 tail → 2^256 PQ second-preimage (Grover on 512 bits)
-                          → 2^170 PQ collision    (BHT on 512 bits)
-                          → 2^256 classical second-preimage
-                          → 2^256 classical collision (birthday)
+Security (generic-attack estimates, not bounds; see whitepaper sec07):
+  - 512-bit SHAKE-256 tail: FIPS 202 claims min(d/2, 256) = 256 bits of
+    collision and min(d, 256) = 256 bits of (second-)preimage strength for
+    d = 512. The 512-bit width is classical safety margin; it is not a
+    post-quantum property (a 256-bit tail is already NIST's Category 2
+    reference for quantum-era collision strength).
   - The timestamp is provenance metadata — NOT a security claim. Two
     identifiers for the same content from different times will differ only
     in TS and counter, sharing the 512-bit tail.
 
 Identity semantics:
-  - OstrakonHash is content-addressing: two callers that OstrakonHash the same content
-    produce the same TAIL. They will differ only in (TS, counter).
-  - For deduplication, compare the tail (bytes 9..73). For provenance, read
-    the timestamp.
+  - The 64-byte TAIL (bytes 9..73) is the content identity and the only
+    deduplication key. Two OstrakonHash values MUST NOT be compared as whole
+    73-byte values to deduplicate — use ``same_content(a, b)``.
+  - The 9-byte header is an unauthenticated creation receipt: nothing binds it
+    to the tail, and anyone can rewrite it.
+  - Multihash form of the tail: ``b"\\x19\\x40" + tail`` (shake-256, 64 bytes).
 
 Use cases:
-  - Archive identifiers that must survive multi-decade quantum-adversary timelines.
   - Content-addressed blob keys where you also want generation provenance.
-  - DO NOT use as a MAC, signature, key, or anywhere an adversary controls input.
+  - DO NOT use as a MAC, signature or key.
 """
 from __future__ import annotations
 
@@ -99,10 +101,10 @@ def _now_ms() -> int:
 # ---------------------------------------------------------------------------
 
 def _shake256_64(content: bytes) -> bytes:
-    """SHAKE-256 over the content, output truncated to 64 bytes (512 bits).
+    """SHAKE-256 over the content, output length 64 bytes (512 bits).
 
-    SHAKE is parameterizable; we pick 512 bits to give 2^170 collision
-    resistance under BHT — comfortable past any practical adversary.
+    At d = 512 the FIPS 202 claim is 256-bit collision and preimage strength
+    (capped by the 512-bit sponge capacity); the width is classical margin.
     """
     return hashlib.shake_256(content).digest(TAIL_BYTES)
 
@@ -263,6 +265,25 @@ def verify(raw: bytes, content: Union[bytes, bytearray, memoryview]) -> bool:
     # Constant-time compare to avoid timing oracles on the tail.
     import hmac
     return hmac.compare_digest(raw[9:73], expected)
+
+
+def same_content(a: bytes, b: bytes) -> bool:
+    """Return True iff two OstrakonHash values name the same content.
+
+    This is the deduplication comparison: it compares only the 64-byte tails
+    (bytes 9..73) and ignores the 9-byte header, which is an unauthenticated
+    creation receipt that differs between two hashes of the same content made
+    at different times. Whole-value equality (``a == b``) is wire equality and
+    MUST NOT be used to deduplicate.
+
+    Both arguments must be valid 73-byte OstrakonHash values; a wrong length
+    raises ``InvalidEncoding`` and a variant other than 0x03 raises
+    ``UnknownVariant`` (the same errors as ``decode``).
+    """
+    import hmac
+    ta = decode(bytes(a)).tail
+    tb = decode(bytes(b)).tail
+    return hmac.compare_digest(ta, tb)
 
 
 def validate_min_timestamp(raw: bytes) -> bool:
