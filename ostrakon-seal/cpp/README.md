@@ -2,7 +2,11 @@
 
 C++ reference implementation of OstrakonSeal v1.
 
-**Status:** v1.1 placeholder. Wraps the C library at [`../c/`](../c/).
+**Status:** implemented (suites `0x01`/`0x02` and hybrid `0x06`, TSEAL-00031). Wraps the C library at
+[`../c/`](../c/).
+
+**Support status:** **Conformance-only** port for OstrakonSeal. Tier, checked platforms, minimum toolchain and review status are in the
+[support table](../../SECURITY.md#support-table) (the single source of truth).
 
 Authoritative spec: [../latex/](../latex/) and the built `../latex/OstrakonSeal_Whitepaper.pdf`.
 

@@ -33,9 +33,24 @@ Date: 2026-12-04 · Type: `docs` · Remediation plan tasks T5.1, T5.2, T5.3 (own
   the OstrakonSeal v2 variant byte `0x06` (status *draft* until V2.12). The strategic backlog gains a
   status table.
 
+- **Review follow-ups (same PR).** The C-header authority correction now reaches every place that gave
+  `ostrakon_seal.h` (or "the C header" generically) authority over other ports: `CONTRIBUTING.md`,
+  `ostrakon-seal/c/README.md`, the header comment in `ostrakon_seal.h`, the Go/Rust/Python/TypeScript
+  seal READMEs, the seal skill, `latex/sec05_polyglot_discipline.tex`, `latex/sec09_appendices.tex`, and
+  `ostrakon-seal/latex/sec01_tldr.tex`, `sec05_mlkem_binding.tex`, `sec14_appendices.tex`. TSEAL-00033
+  is "not planned" everywhere it was still "open"/"backlog" (`ostrakon-seal/java/README.md`, Java
+  comments, `ostrakon-seal/docs/policy-profiles.md`, `latex/sec06_conformance_and_ci.tex`,
+  `latex/sec08_roadmap.tex`, and seal LaTeX `sec01`, `sec05b`, `sec09`, `sec12`). The support table's
+  *Platforms* column now says which ports the blocking merge-gate step actually checks: C++,
+  TypeScript, Java and the CPython ext are only in the informational (`continue-on-error`) harness run
+  for OstrakonID/OstrakonHash, and their OstrakonSeal ports are checked only by in-suite tests in
+  manual-dispatch workflows. Every per-language port README now links to the support table; the
+  OstrakonHash CPython README no longer calls the standalone extension a pending follow-up, and the
+  seal C++/TypeScript READMEs no longer describe hybrid `0x06` as unported.
+
 ## Wire/API changes
 
-None. No code, no vectors, no allocated byte changes. The moratorium constrains future allocations only.
+None. Comments in `ostrakon_seal.h`, `fuzz_decrypt.c` and the Java seal sources changed; no code. No vectors, no allocated byte changes. The moratorium constrains future allocations only.
 
 ## Migration guidance
 

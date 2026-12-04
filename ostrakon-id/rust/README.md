@@ -4,6 +4,9 @@ Rust reference implementation of OstrakonID — the 41-byte sortable identifier 
 variants). The whitepaper at `../latex/` is normative; the Python reference at `../python/ostrakon_id.py` is the
 readable canonical source.
 
+**Support status:** **Tier 1** port for OstrakonID. Tier, checked platforms, minimum toolchain and review status are in the
+[support table](../../SECURITY.md#support-table) (the single source of truth).
+
 ## Install / consumption
 
 The crate is **publish-ready but not yet published** — crates.io publication is gated on the name-clearance

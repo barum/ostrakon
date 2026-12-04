@@ -36,7 +36,7 @@ CPython ext & wraps the C reference (OpenSSL 3.5+ \texttt{EVP\_KEM})    & inheri
 \item \emph{Go uses stdlib \texttt{crypto/mlkem} (Go 1.26+), not \texttt{filippo.io/mlkem}.} The earlier external library was the v1 alpha intent; by the time v1.1 shipped, ML-KEM had landed in the Go stdlib and the dependency was eliminated.
 \end{itemize}
 
-The v1 alpha language set (Python, C, Go, Rust) is the minimum that exercises the spec across a readable reference (Python), a canonical ABI (C), a stdlib-heavy ecosystem (Go), and the strongest constant-time toolchain (Rust). C++, TypeScript, Java, and CPython ext joined in v1.1; see Appendix F for the release timeline.
+The v1 alpha language set (Python, C, Go, Rust) is the minimum that exercises the spec across a readable reference (Python), a C ABI (C), a stdlib-heavy ecosystem (Go), and the strongest constant-time toolchain (Rust). C++, TypeScript, Java, and CPython ext joined in v1.1; see Appendix F for the release timeline.
 
 \subsection{Private-key interchange form: the seed}
 \label{sec:key-interchange}

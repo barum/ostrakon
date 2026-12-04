@@ -133,7 +133,7 @@ public class OstrakonSealTest {
 
     static void testSuite0x06HybridRejected() {
         // TSEAL-00044 (TP-030): the Java port has no hybrid support yet
-        // (TSEAL-00033 backlog). The normative contract is that non-hybrid
+        // (TSEAL-00033 not planned; Java is conformance-only). The normative contract is that non-hybrid
         // languages MUST reject suite 0x06 as UnknownSuite — never the
         // structural BadKey, never the auth-class DecryptionError. In this
         // port peekHeader() owns suite validation and decrypt() runs it

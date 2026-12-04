@@ -5,6 +5,9 @@ variants). Per the authority order in [../CLAUDE.md](../CLAUDE.md), [ostrakon_id
 **canonical ABI** (field offsets, error codes, function signatures); the Python reference at
 [../python/ostrakon_id.py](../python/ostrakon_id.py) is the readable canonical source for semantics.
 
+**Support status:** **Tier 1** port for OstrakonID. Tier, checked platforms, minimum toolchain and review status are in the
+[support table](../../SECURITY.md#support-table) (the single source of truth).
+
 Randomness comes from the shared OS-CSPRNG wrapper in [../../common/c/random.c](../../common/c/random.c)
 (`getrandom`/`getentropy`/`BCryptGenRandom`/`/dev/urandom` — no userspace PRNG fallback, per the umbrella
 security invariants). No other dependencies.

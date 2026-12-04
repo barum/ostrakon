@@ -1,10 +1,14 @@
 # ostrakon-seal/typescript
 
-TypeScript reference implementation of OstrakonSeal v1 (suites `0x01`/`0x02`; hybrid `0x06` is
-v1.4 backlog, TSEAL-00032 — until it lands this port rejects `0x06` as `UnknownSuite`).
+TypeScript reference implementation of OstrakonSeal v1 (suites `0x01`/`0x02` and hybrid `0x06`, TSEAL-00032;
+hybrid is verified by an in-suite KAT test against the frozen `hybrid_*.json` vectors — there is no TypeScript
+seal conformance runner).
+
+**Support status:** **Conformance-only** port for OstrakonSeal. Tier, checked platforms, minimum toolchain and review status are in the
+[support table](../../SECURITY.md#support-table) (the single source of truth).
 
 Authoritative spec: [../latex/](../latex/) and the built `../latex/OstrakonSeal_Whitepaper.pdf`.
-Authority order: whitepaper → `../python/ostrakon_seal.py` → `../c/ostrakon_seal.h` → this module.
+Authority order: whitepaper → `../python/ostrakon_seal.py` → the other Tier 1 ports (Go, Rust) → this module.
 
 Dependencies: [`@noble/post-quantum`](https://github.com/paulmillr/noble-post-quantum) for
 ML-KEM-1024, `@noble/ciphers` for AES-256-GCM + ChaCha20-Poly1305, `@noble/hashes` for
@@ -43,7 +47,7 @@ distinguishing oracle).
 |-------|------|-------------|
 | `OstrakonSealError` | base | Base class for every error below; also raised directly for malformed arguments (bad seed/key sizes). |
 | `UnknownVariant` | structural | Header variant byte is not `0x04`. |
-| `UnknownSuite` | structural | Suite byte is not an allocated suite (`0x01`, `0x02`). Includes hybrid `0x06` until the TSEAL-00032 port lands. |
+| `UnknownSuite` | structural | Suite byte is not an allocated suite (`0x01`, `0x02`, `0x06`). |
 | `InvalidLength` | structural | Truncated envelope, oversized AD/plaintext, header length fields out of range, timestamp overflow. |
 | `BadKeyError` | structural | Suite/key consistency failure (whitepaper §2, §9 — `BAD_KEY`): `encrypt()` given a recipient public key whose `suite` tag does not match the requested suite, or `decrypt()` given a private key whose `suite` tag does not match the envelope header's suite. Checked **before any KEM/AEAD work**. Intentionally **not** a `DecryptionError` subclass — the check reads only the public suite byte, never secret-correlated bytes, so distinguishing it is safe. |
 | `DecryptionError` | authentication | Every auth-class failure: bad AEAD tag, bad UtC commit tag, bad KEM ciphertext, AD mismatch, derived-nonce mismatch. One class, one code path, constant-time across causes. Never split this. |

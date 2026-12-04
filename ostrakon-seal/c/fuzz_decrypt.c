@@ -2,7 +2,7 @@
  * fuzz_decrypt.c — libFuzzer harness for the OstrakonSeal C reference
  * (TESS-00016 / TP-096).
  *
- * The C reference is the canonical ABI and does manual offset arithmetic
+ * The C port does manual offset arithmetic
  * over the attacker-controlled KEM_CT_LEN / AD_LEN header fields, so this
  * is the highest-value fuzz surface in the repo. The harness drives:
  *

@@ -24,8 +24,10 @@ When implementations disagree, fix the outlier — never bend the spec to match 
 
 1. Project whitepaper (LaTeX under `<project>/latex/`)
 2. Python reference (`<project>/python/<project>.py`)
-3. C header (`<project>/c/<project>.h`) — canonical ABI, offsets, error codes
-4. Everything else (Go, Rust, TypeScript, C++, Java, CPython ext)
+3. C header (`<project>/c/<project>.h`) — canonical ABI, offsets, error codes **for OstrakonID and
+   OstrakonHash only** (C is Tier 1 there). For OstrakonSeal, C is conformance-only and
+   `ostrakon_seal.h` has no authority over the Tier 1 ports; OstrakonMark has no C port.
+4. Everything else — Tier 1 ports first (see the [support table](SECURITY.md#support-table))
 
 ## Branch, commit, and PR conventions
 

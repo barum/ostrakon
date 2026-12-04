@@ -926,7 +926,7 @@ public final class OstrakonSeal {
         private int counter;
 
         /** @throws UnknownSuite for a suite this port does not implement
-         *          (including hybrid 0x06 until TSEAL-00033 lands). */
+         *          (including hybrid 0x06; TSEAL-00033 is not planned). */
         public SenderContext(byte suite) {
             checkSuite(suite);
             this.suite = suite;

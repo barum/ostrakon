@@ -3,6 +3,9 @@
 TypeScript port of the OstrakonID 41-byte sortable identifier (variants `0x01` Standard / `0x02` HLC).
 See [../README.md](../README.md) for the format and [../CLAUDE.md](../CLAUDE.md) for invariants.
 
+**Support status:** **Conformance-only** port for OstrakonID. Tier, checked platforms, minimum toolchain and review status are in the
+[support table](../../SECURITY.md#support-table) (the single source of truth).
+
 ## Build and test
 
 ```bash
