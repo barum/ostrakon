@@ -1,7 +1,7 @@
 ---
 name: ostrakon-security
 description: This skill should be used when the user wants to "do a security review", "audit ostrakon for vulnerabilities", "check CSPRNG usage", "review variant byte handling", "audit HLC drift handling", "check for timing side-channels", "review supply-chain dependencies", "review FFI boundaries", "audit Crockford decode for malleability", "assess post-quantum claims", "audit OstrakonSeal", "review the UtC commitment construction", "audit the hybrid suite 0x06", "review ML-KEM-1024 library choices", or any security-focused review, threat-model question, or hardening request that spans OstrakonID, OstrakonHash, and/or OstrakonSeal in the ostrakon monorepo.
-version: 1.3.0
+version: 1.4.0
 created: 2026-05-20T00:00:00Z
 updated: 2026-12-04T18:00:00Z
 ---
@@ -64,7 +64,7 @@ A 66-char Crockford string decodes to 330 bits; only 328 are wire bits. Top 2 mu
 
 ### 5. Constant-time discipline
 
-Today no field is secret-correlated, but check that no equality comparison short-circuits on per-byte mismatch when comparing values that *will* become secret-correlated under a future keyed-variant proposal. Flag any `memcmp`-style early-exit in code paths that might be reused for MAC/keyed variants.
+OstrakonMark (`0x05`, experimental) is the family's first keyed variant. Its KMAC256 check tag and binding tag are secret-correlated and MUST be compared in constant time in every port. Known gap: `split_word` / `splitWord` compare the check tag with `==` / `===` today, and no port has a `verify_binding` API. Remediation T4.5 fixes both, so flag any new variable-time tag comparison (see [ostrakon-mark-impl](../ostrakon-mark-impl/SKILL.md)). OstrakonID/OstrakonHash/OstrakonSeal wire fields are not secret-correlated, but check that no equality comparison short-circuits on per-byte mismatch in code paths that might be reused for MAC/keyed variants. Also flag any `memcmp`-style early exit.
 
 ### 6. Supply-chain hygiene
 

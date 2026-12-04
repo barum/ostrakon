@@ -8,7 +8,7 @@
     "url": "git+https://github.com/barum/ostrakon.git",
     "directory": "ostrakon-mark/typescript"
   },
-  "private": false,
+  "private": true,
   "type": "module",
   "engines": {
     "node": ">=22.0.0"

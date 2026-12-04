@@ -1,0 +1,128 @@
+# ostrakon-mark — CLAUDE.md
+
+Project-specific guidance for OstrakonMark, the keyed compact forensic mark (variant byte `0x05`).
+The repo-wide umbrella file is at [../CLAUDE.md](../CLAUDE.md). Ticket prefix: `TMARK-NNNNN`.
+
+## Status: experimental, pre-1.0, conditionally admitted
+
+OstrakonMark (formerly TesseraMark) entered `main` on 2026-10-23 as `298f8dd` without going through the
+repository's process. It is admitted **conditionally** by
+[../docs/decisions/2026-12-04-tesseramark-admission.md](../docs/decisions/2026-12-04-tesseramark-admission.md)
+and is brought under the process by Phase 4 of the
+[remediation plan](../docs/remediation-plan-2026-12-04.md) (T4.1–T4.11). Until the Phase 4 exit
+(T4.11) the following hold. Do not weaken any of them in a PR that is not the exit PR:
+
+- **Not evidence.** The accusation probability in [SPEC.md](SPEC.md) §5.2 is invalid
+  (`mark-design-0`). The session-independent whitening in §4.4 lets anyone who has observed one cycle
+  stamp a victim's mark onto other content (`mark-design-1`). A decoded mark MUST NOT be used as the
+  basis of an accusation. The experimental banners on `SPEC.md` and `README.md` stay until spec
+  v0.2 is accepted and one external reviewer has read the accusation analysis.
+- **Pre-1.0 wire and vectors.** No consumer has issued marks, so the wire and
+  `conformance/vectors/` may still change before v0.2 is accepted. This is a time-boxed exception to
+  the umbrella append-only vector rule, and it applies to this directory only. From T4.7 the vectors
+  are frozen (append-only) like every other project's.
+- **Unpublishable.** [rust/Cargo.toml](rust/Cargo.toml) has `publish = false` and
+  [typescript/package.json](typescript/package.json) has `"private": true`. There is no Python
+  package (no `pyproject.toml`), and none is added before the exit. No git tag, crates.io/npm/PyPI
+  release, mirror or "1.0" label. Owner items D1 (IP record), D2 (name clearance: the trademark
+  search for "Ostrakon" is outstanding) and D3 (publisher), plus counsel's export determination, are
+  further preconditions for any publication.
+- **Decode model is decided (D7 = option A).** v0.2 uses per-session patterns from a published
+  Tardos-family code. Decoding is **only** by scoring candidates, with the false-match bound
+  `min(1, N · P[Bin(L_cov, 1/2) ≥ j])` (floor `N/2^L`) over independent segments, never repeated
+  cycles. There is **no keyless direct decode** and no session-independent locator layer. Do not
+  build new features on §5.1 direct decode or the §4.4 whitening: both are removed in v0.2 (T4.3).
+- **Port set is decided (D12).** Python is the complete reference. Rust and Go are Tier 1 (Go is
+  T4.10, not written yet). TypeScript is conformance-only: it must pass the vectors but does not
+  receive new features first.
+
+## Authority order
+
+1. [SPEC.md](SPEC.md). It is the normative text until the whitepaper exists. `latex/` and
+   `OstrakonMark_Whitepaper.pdf` are T4.9, not written yet.
+2. [python/ostrakon_mark.py](python/ostrakon_mark.py), the reference. **Known gap (T4.6):** it has no
+   FF1 mode and no `false_match_probability`, and it imports the re-vendored
+   [python/keccak.py](python/keccak.py) instead of `hashlib`. `ff1.json` is generated from Rust
+   ([rust/examples/gen_ff1_vectors.rs](rust/examples/gen_ff1_vectors.rs)). Until T4.6 lands, Rust is
+   the only source for those two features. Do not treat this as a precedent.
+3. [rust/](rust/) (Tier 1), then [typescript/](typescript/) (conformance-only).
+
+There is no C header. Never resolve a cross-language disagreement by changing the spec to match an
+outlier.
+
+## Hard invariants (current v0 wire)
+
+- **Variant byte `0x05`**, in the 16-byte **record** only (`ATAG(6) ‖ VARIANT(1) ‖ PROFILE(1) ‖
+  CODE(8, big-endian)`, variant at offset 6 like the rest of the family). The embedded channel word
+  never carries a variant byte. The record decoder rejects every other variant (`UNKNOWN_VARIANT`),
+  and OstrakonID, OstrakonHash and OstrakonSeal decoders reject `0x05`.
+- **Profiles** TM24 `0x01`, TM32 `0x02` (default), TM40 `0x03`, TM48 `0x04`, TM64 `0x05`. `0x00` and
+  `0xFF` are permanently reserved. `0x06`–`0x0F` are reserved for coded and collusion-resistant
+  profiles, and `0x10`–`0xFE` are reserved-future. Unknown profile → `UNKNOWN_PROFILE`. Code bits
+  above `n` must be zero (`NONCANONICAL`).
+- **Single keyed primitive: KMAC256** (NIST SP 800-185). Keys shorter than 32 bytes are rejected
+  (`SHORT_KEY`). The optional FF1 mode (SP 800-38G, AES-256, radix 2) is the only other primitive.
+  FF3/FF3-1 MUST NOT be used.
+- **Frozen wire labels.** The customization strings `"TesseraMark v1"`, `"TesseraMark v1 asset key"`,
+  `"TesseraMark v1 subkey"` and `"TesseraMark v1 asset tag"` feed KMAC/SHAKE. They keep the pre-rename
+  name on purpose (see the umbrella CLAUDE.md "Name" section). Code lines carry the comment
+  `frozen wire label (pre-rename name kept on purpose)`. Do not "fix" them.
+- **Constant-time comparison of keyed tags.** OstrakonMark is the family's first keyed variant, so
+  umbrella security invariant 2 applies in full. The check tag and the binding tag are
+  secret-correlated and MUST be compared in constant time. **Known gap (T4.5):** every port compares
+  the check tag with `==` / `===` (`split_word` / `splitWord`). No port has a `verify_binding` API,
+  so binding-tag comparison is left to the caller. New code MUST NOT add more variable-time tag
+  comparisons.
+- **Keys never leave the server.** Only codes are embedded. The binding tag is stored server-side
+  and is never embedded.
+- **Error codes** are the 13 in SPEC §10. Errors MUST NOT reveal which check failed beyond those codes.
+
+## Dependencies (umbrella security invariant 7)
+
+| Port | KMAC256 / cSHAKE / SHAKE | FF1 AES-256 | Other |
+|------|--------------------------|-------------|-------|
+| Python | re-vendored [python/keccak.py](python/keccak.py) today; moves to stdlib `hashlib` SHAKE/cSHAKE in T4.6 | not implemented (T4.6) | none |
+| Rust | RustCrypto `sha3` 0.10 (cSHAKE256; later releases removed cSHAKE) | RustCrypto `aes` 0.9 | `zeroize` 1 |
+| TypeScript | own Keccak in [typescript/keccak.ts](typescript/keccak.ts) (no third-party dependency) | `node:crypto` `aes-256-ecb` | none at runtime |
+| Go (T4.10) | stdlib cSHAKE256 | stdlib `crypto/aes` | no new dependency |
+
+No new third-party crypto dependency without a `sec(...)` PR that updates umbrella invariant 7.
+
+## Build and test
+
+From the repo root (Python via the project venv; see the umbrella CLAUDE.md for machine setup):
+
+| Port | Test |
+|------|------|
+| Rust | `cargo test -p ostrakon-mark` |
+| TypeScript | `cd ostrakon-mark/typescript && npm ci && npm test` |
+| Python | `cd ostrakon-mark/python && python3 -B -m unittest test_ostrakon_mark` (slow: about 4 CPU-minutes of statistical tests) |
+
+Vector generation (pre-1.0, so regeneration may rewrite until T4.7 freezes them):
+
+- `cd ostrakon-mark/python && python3 -B gen_vectors.py` writes `context.json`, `allocate.json` and
+  `invalid.json`.
+- `cargo run -p ostrakon-mark --example gen_ff1_vectors` prints `ff1.json` (Rust-generated until
+  T4.6).
+- `python3 ostrakon-mark/python/analysis.py` prints the SPEC §9 profile table. Its `P_fa` and
+  timing figures are under review in T4.3.
+
+**Not in the harness yet.** `tools/conformance/run.sh` does not read
+`ostrakon-mark/conformance/vectors/`, and no workflow builds or tests this project. That is T4.8.
+Until then, run all three suites above for any change here.
+
+## Files to keep aligned
+
+- [SPEC.md](SPEC.md), [RATIONALE.md](RATIONALE.md), [README.md](README.md)
+- [python/ostrakon_mark.py](python/ostrakon_mark.py), [python/gen_vectors.py](python/gen_vectors.py), [python/analysis.py](python/analysis.py)
+- [rust/src/](rust/src/) (`mark.rs`, `kmac.rs`, `ff1.rs`, `record.rs`, `profile.rs`, `error.rs`), [rust/tests/vectors.rs](rust/tests/vectors.rs)
+- [typescript/ostrakon_mark.ts](typescript/ostrakon_mark.ts), [typescript/ff1.ts](typescript/ff1.ts), [typescript/keccak.ts](typescript/keccak.ts)
+- [conformance/vectors/](conformance/vectors/)
+- Skill: [../.claude/skills/ostrakon-mark-impl/SKILL.md](../.claude/skills/ostrakon-mark-impl/SKILL.md)
+
+## Documentation
+
+Release notes go in [docs/release-notes/](docs/release-notes/CHANGELOG.md), one file per change, with
+the umbrella template (Summary, Wire/API changes, Migration guidance, Test plan, Rollback, and
+Security considerations for `sec(...)` changes). Any change to a primitive, a tag comparison, the
+accusation math or the record is `sec(TMARK-…)`.

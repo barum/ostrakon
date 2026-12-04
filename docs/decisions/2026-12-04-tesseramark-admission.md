@@ -106,3 +106,10 @@ TesseraMark remains *conditionally admitted* until every item below is done. T4.
 - D12 (TesseraMark port set) is still open. The plan's recommended default is Python (complete
   reference), Rust and Go Tier 1, with TypeScript conformance-only. This record does not adopt it.
   T4.10 (Go port) stays blocked on D12 until the owner records a decision.
+
+## Amendments
+
+- **2026-12-04 (TMARK-00003):** D12 is decided. The owner accepted the default: Python is the
+  complete reference, Rust and Go are Tier 1, and TypeScript is conformance-only. T4.10 is unblocked.
+  T4.1 and T4.2 landed in TMARK-00003. The crate is `publish = false`, the npm package is
+  `"private": true`, and the experimental banners are on `ostrakon-mark/SPEC.md` and `README.md`.

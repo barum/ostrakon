@@ -106,6 +106,12 @@ OstrakonHash makes no post-quantum claim.
 
 ### [ostrakon-mark/](ostrakon-mark/) — Keyed Compact Forensic Mark
 
+> **Experimental (v0, pre-1.0).** The accusation probability in its spec (§5.2) is invalid; a
+> decoded mark **MUST NOT** be used as the basis of an accusation. The wire may still change, the
+> packages are unpublishable, and the project is not yet in the conformance harness or CI. It is
+> being redesigned under remediation Phase 4
+> ([admission record](docs/decisions/2026-12-04-tesseramark-admission.md)).
+
 A short (24–64 bit) **keyed code** for low-bandwidth forensic channels (A/B segment watermarks,
 audio, image, text marks). It is a keyed permutation (12-round KMAC256 Feistel by default, FF1
 per SP 800-38G as an optional FIPS mode) of a per-asset allocation index, so codes are unique per
@@ -115,7 +121,9 @@ appears only in the 16-byte storage record, never in the embedded word.
 
 - Spec: [ostrakon-mark/SPEC.md](ostrakon-mark/SPEC.md) · Rationale: [ostrakon-mark/RATIONALE.md](ostrakon-mark/RATIONALE.md)
 - Implementations: Rust (`ostrakon-mark/rust`), TypeScript (`ostrakon-mark/typescript`), Python reference (`ostrakon-mark/python`)
-- Vectors: [ostrakon-mark/conformance/vectors/](ostrakon-mark/conformance/vectors/)
+- Vectors: [ostrakon-mark/conformance/vectors/](ostrakon-mark/conformance/vectors/) (pre-1.0, not yet frozen)
+- Project CLAUDE.md: [ostrakon-mark/CLAUDE.md](ostrakon-mark/CLAUDE.md)
+- Release notes index: [ostrakon-mark/docs/release-notes/CHANGELOG.md](ostrakon-mark/docs/release-notes/CHANGELOG.md)
 
 ### [ostrakon-seal/](ostrakon-seal/) — Post-Quantum Encryption Envelope
 
@@ -219,6 +227,7 @@ See each project's CLAUDE.md for the canonical command per language:
 - [ostrakon-id/CLAUDE.md](ostrakon-id/CLAUDE.md)
 - [ostrakon-hash/CLAUDE.md](ostrakon-hash/CLAUDE.md)
 - [ostrakon-seal/CLAUDE.md](ostrakon-seal/CLAUDE.md)
+- [ostrakon-mark/CLAUDE.md](ostrakon-mark/CLAUDE.md) (Rust, TypeScript, Python; not in the harness yet)
 
 ## Contributing
 
