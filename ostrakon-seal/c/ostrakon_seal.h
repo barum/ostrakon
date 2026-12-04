@@ -147,6 +147,11 @@ typedef enum {
  * raw arrays + the project's `ostrakon_seal_priv_t`/`ostrakon_seal_pub_t` typedefs as
  * thin structs to give callers a typed surface and let the library zeroize
  * private keys explicitly.
+ *
+ * The private-key structs hold the EXPANDED key and are the in-memory form
+ * only. The interchange form is the seed (TSEAL-00056): fill these structs
+ * with ostrakon_seal_keypair_from_seed() / ostrakon_seal_keypair_hybrid_from_seed(),
+ * never by copying stored expanded bytes into `sk`.
  */
 typedef struct {
     uint8_t suite;
@@ -212,6 +217,55 @@ typedef struct {
 int ostrakon_seal_generate_keypair(uint8_t suite,
                              ostrakon_seal_priv_t *priv,
                              ostrakon_seal_pub_t  *pub);
+
+/* ===========================================================================
+ * Seed-only key interchange (TSEAL-00056)
+ *
+ * The seed is the ONLY private-key interchange form: 64 bytes (FIPS 203
+ * d || z) for suites 0x01/0x02, 96 bytes (d || z || X25519 scalar) for the
+ * hybrid suite 0x06. Store, back up, wrap and transmit the seed; never the
+ * expanded `sk` bytes of ostrakon_seal_priv_t / ostrakon_seal_priv_hybrid_t.
+ * Those structs are the IN-MEMORY form only (their layout is the unchanged
+ * v1.0 ABI). Keys from ostrakon_seal_generate_keypair*() have no exportable
+ * seed; to make a key you will persist, call ostrakon_seal_generate_seed()
+ * and then ostrakon_seal_keypair_from_seed().
+ *
+ * An expanded-only key (3168 B, or 3200 B hybrid) handed to a seed entry is
+ * OSTRAKON_SEAL_E_BAD_KEY. The only way to load one is the explicitly named
+ * *_from_expanded_legacy() entries, kept for decrypting envelopes sealed to
+ * keys that were issued before this release.
+ * =========================================================================== */
+
+/* Fill `seed` with a fresh seed from the OS CSPRNG. `seed_len` MUST be 64
+ * for suites 0x01/0x02 and 96 for suite 0x06. Returns OSTRAKON_SEAL_OK,
+ * OSTRAKON_SEAL_E_UNKNOWN_SUITE, OSTRAKON_SEAL_E_BAD_KEY (wrong seed_len),
+ * or OSTRAKON_SEAL_E_RNG. */
+int ostrakon_seal_generate_seed(uint8_t suite, uint8_t *seed, size_t seed_len);
+
+/* Deterministically derive the suite 0x01/0x02 keypair from a 64-byte seed
+ * (FIPS 203 ML-KEM.KeyGen_internal(d, z)). The same seed yields the same
+ * keypair in every port. `pub` may be NULL. Returns OSTRAKON_SEAL_OK,
+ * OSTRAKON_SEAL_E_UNKNOWN_SUITE (any suite other than 0x01/0x02 — hybrid
+ * keys use ostrakon_seal_keypair_hybrid_from_seed()), OSTRAKON_SEAL_E_BAD_KEY
+ * when seed_len != 64 (including a 3168-byte expanded key), or
+ * OSTRAKON_SEAL_E_INTERNAL. */
+int ostrakon_seal_keypair_from_seed(uint8_t suite,
+                                    const uint8_t *seed, size_t seed_len,
+                                    ostrakon_seal_priv_t *priv,
+                                    ostrakon_seal_pub_t  *pub);
+
+/* LEGACY: load an expanded 3168-byte ML-KEM-1024 decapsulation key. Exists
+ * only to decrypt envelopes sealed to keys issued before TSEAL-00056; such
+ * keys have no seed, cannot be converted to one, and should be re-issued.
+ * Checks the FIPS 203 §7.3 hash check (H(ek) stored in the key) and that
+ * OpenSSL accepts the key. `pub` (may be NULL) receives the embedded ek.
+ * Returns OSTRAKON_SEAL_OK, OSTRAKON_SEAL_E_UNKNOWN_SUITE,
+ * OSTRAKON_SEAL_E_BAD_KEY (wrong length or failed check), or
+ * OSTRAKON_SEAL_E_INTERNAL. */
+int ostrakon_seal_priv_from_expanded_legacy(uint8_t suite,
+                                            const uint8_t *sk, size_t sk_len,
+                                            ostrakon_seal_priv_t *priv,
+                                            ostrakon_seal_pub_t  *pub);
 
 /* ----- Encrypt -----
  *
@@ -403,6 +457,22 @@ int ostrakon_seal_generate_keypair_hybrid_from_seed(
         const uint8_t seed[OSTRAKON_SEAL_HYBRID_SEED_BYTES],
         ostrakon_seal_priv_hybrid_t *priv,
         ostrakon_seal_pub_hybrid_t  *pub);
+
+/* Length-checked form of the hybrid seed entry (TSEAL-00056): the 96-byte
+ * seed is the hybrid interchange form. `seed_len` != 96 (including a
+ * 3200-byte expanded hybrid key) is OSTRAKON_SEAL_E_BAD_KEY. `pub` may be
+ * NULL. */
+int ostrakon_seal_keypair_hybrid_from_seed(const uint8_t *seed, size_t seed_len,
+                                           ostrakon_seal_priv_hybrid_t *priv,
+                                           ostrakon_seal_pub_hybrid_t  *pub);
+
+/* LEGACY: load an expanded 3200-byte hybrid key (ML-KEM-1024 sk || X25519
+ * scalar) issued before TSEAL-00056. Same checks as
+ * ostrakon_seal_priv_from_expanded_legacy() on the ML-KEM half; `pub` (may be
+ * NULL) receives ek || X25519(scalar). */
+int ostrakon_seal_priv_hybrid_from_expanded_legacy(const uint8_t *sk, size_t sk_len,
+                                                   ostrakon_seal_priv_hybrid_t *priv,
+                                                   ostrakon_seal_pub_hybrid_t  *pub);
 
 /* ----- Hybrid encrypt -----
  *

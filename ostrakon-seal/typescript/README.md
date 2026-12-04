@@ -20,6 +20,19 @@ npm test        # tsc && node --test dist/test_ostrakon_seal.js
 
 The test suite consumes the shared KAT vectors under `../conformance/vectors/`.
 
+## Keys (TSEAL-00056)
+
+The seed is the private key and its only interchange form: 64 bytes for suites `0x01`/`0x02`,
+96 bytes for `0x06`. `privateKeyToBytes(priv)` exports it; `privateKeyFromBytes(seed, suite)`
+(or `generateKeypairFromSeed`) imports it. Any other length — including an expanded 3168 / 3200-byte
+key — throws `BadKeyError`. `privateKeyFromExpandedLegacy(sk, suite)` is the explicit entry for
+expanded keys issued before TSEAL-00056 (FIPS 203 hash check enforced); such a key has an empty
+`seed`, cannot be exported, and should be re-issued. `PrivateKey.bytes` is the in-memory expanded
+form, never an interchange form.
+`decrypt()` and `privateKeyToBytes()` accept only keys minted by these functions (they are frozen
+and registered with a private copy of their key material); a hand-built or copied
+`{ seed, bytes, suite }` object throws `BadKeyError`.
+
 ## Error taxonomy
 
 All errors extend `OstrakonSealError`. Structural errors are distinguishable; every

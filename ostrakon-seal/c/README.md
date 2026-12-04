@@ -80,6 +80,33 @@ cc app.c $(pkg-config --cflags --libs ostrakon-seal) -lcrypto
 | `test_ostrakon_seal.c` | Self-contained tests + KAT consumption |
 | `Makefile` | Build orchestration with OpenSSL auto-detection |
 
+## Keys: the seed is the interchange form (TSEAL-00056)
+
+Persist, back up and transmit the **seed** — 64 bytes (FIPS 203 `d || z`) for suites `0x01`/`0x02`,
+96 bytes (`d || z || X25519 scalar`) for `0x06` — never the `sk` bytes of `ostrakon_seal_priv_t` /
+`ostrakon_seal_priv_hybrid_t`. Those structs are the in-memory form (ABI unchanged).
+
+```c
+uint8_t seed[OSTRAKON_SEAL_MLKEM1024_SEED_BYTES];
+ostrakon_seal_priv_t priv;
+ostrakon_seal_pub_t  pub;
+ostrakon_seal_generate_seed(OSTRAKON_SEAL_SUITE_MLKEM1024_AESGCM, seed, sizeof(seed));   /* OS CSPRNG */
+ostrakon_seal_keypair_from_seed(OSTRAKON_SEAL_SUITE_MLKEM1024_AESGCM, seed, sizeof(seed), &priv, &pub);
+```
+
+| Function | Notes |
+|----------|-------|
+| `ostrakon_seal_generate_seed(suite, seed, len)` | Fresh 64 / 96-byte seed from the OS CSPRNG |
+| `ostrakon_seal_keypair_from_seed(suite, seed, len, priv, pub)` | Suites `0x01`/`0x02`; `len != 64` (including a 3168-byte expanded key) is `OSTRAKON_SEAL_E_BAD_KEY` |
+| `ostrakon_seal_keypair_hybrid_from_seed(seed, len, priv, pub)` | Suite `0x06`; `len != 96` is `OSTRAKON_SEAL_E_BAD_KEY` |
+| `ostrakon_seal_priv_from_expanded_legacy(suite, sk, len, priv, pub)` | **Legacy only:** loads a 3168-byte key issued before TSEAL-00056 (FIPS 203 hash check enforced) to decrypt old envelopes |
+| `ostrakon_seal_priv_hybrid_from_expanded_legacy(sk, len, priv, pub)` | Legacy 3200-byte hybrid key |
+
+`ostrakon_seal_generate_keypair()` / `ostrakon_seal_generate_keypair_hybrid()` remain for
+ephemeral keys; they expose no seed, so a key you will persist must come from
+`ostrakon_seal_generate_seed()`. The seed-only PKCS#8 mapping (86 bytes = 22-byte prefix ‖ seed) is
+documented in whitepaper §5 and `../conformance/vectors/key_interchange.json`.
+
 ## ML-KEM-1024 source: OpenSSL, not mlkem-native
 
 PQCK-00001 (the project CLAUDE.md) originally named `mlkem-native` as the C source. PQCK-00005 takes OpenSSL 3.5+ instead. Rationale:

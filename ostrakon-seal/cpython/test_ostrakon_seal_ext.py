@@ -44,7 +44,8 @@ def main():
     # --- keygen ------------------------------------------------------------
     try:
         sk, pk = tseal.generate_keypair()
-        fails += assert_eq(len(sk), tseal.MLKEM1024_SK_BYTES, "keygen_sk_size")
+        # TSEAL-00056: the private key this binding hands out is the 64-byte seed.
+        fails += assert_eq(len(sk), tseal.MLKEM1024_SEED_BYTES, "keygen_sk_is_seed")
         fails += assert_eq(len(pk), tseal.MLKEM1024_PK_BYTES, "keygen_pk_size")
     except Exception as e:
         print(f"FAIL keygen: {type(e).__name__}: {e}"); fails += 1
@@ -99,7 +100,7 @@ def main():
     skh = pkh = env_h = None
     try:
         skh, pkh = tseal.generate_keypair_hybrid()
-        fails += assert_eq(len(skh), tseal.HYBRID_SK_BYTES, "hybrid_keygen_sk_size")
+        fails += assert_eq(len(skh), tseal.HYBRID_SEED_BYTES, "hybrid_keygen_sk_is_seed")
         fails += assert_eq(len(pkh), tseal.HYBRID_PK_BYTES, "hybrid_keygen_pk_size")
 
         # Hybrid roundtrip (suite 0x06).
@@ -239,7 +240,7 @@ def main():
         print(f"FAIL kat:decrypt.json load: {type(e).__name__}: {e}"); fails += 1
         decrypt_recs = []
     for r in decrypt_recs:
-        sk_b = _h(r["private_key_hex"])
+        sk_b = _h(r["private_key_seed_hex"])
         env_b = _h(r["envelope_hex"])
         ad_b = _h(r.get("expected_ad_hex", ""))
         want = _h(r["expected_plaintext_hex"])
@@ -252,23 +253,82 @@ def main():
         except Exception as e:
             print(f"FAIL kat:{r['name']}: {type(e).__name__}: {e}"); fails += 1
 
+    # --- seed-only key interchange (TSEAL-00056) -------------------------------
+    # Expanded keys are refused by default (BadKey); legacy_expanded=True is the
+    # explicit entry for keys issued before TSEAL-00056.
+    try:
+        r0 = decrypt_recs[0]
+        env_b = _h(r0["envelope_hex"])
+        ad_b = _h(r0.get("expected_ad_hex", ""))
+        want = _h(r0["expected_plaintext_hex"])
+        fails += assert_raises(lambda: tseal.decrypt(env_b, _h(r0["private_key_hex"]), expected_ad=ad_b),
+                               tseal.BadKey, "expanded_key_rejected_by_default")
+        fails += assert_eq(tseal.decrypt(env_b, _h(r0["private_key_hex"]), expected_ad=ad_b,
+                                         legacy_expanded=True), want, "legacy_expanded_entry")
+        fails += assert_raises(lambda: tseal.decrypt(env_b, _h(r0["private_key_seed_hex"]),
+                                                     expected_ad=ad_b, legacy_expanded=True),
+                               tseal.BadKey, "legacy_entry_rejects_seed")
+        fails += assert_raises(lambda: tseal.decrypt(env_b, b"\x00" * 63, expected_ad=ad_b),
+                               tseal.BadKey, "short_seed_rejected")
+        fails += assert_raises(lambda: tseal.keypair_from_seed(_h(r0["private_key_hex"])),
+                               tseal.BadKey, "keypair_from_seed_rejects_expanded")
+    except Exception as e:
+        print(f"FAIL seed_only: {type(e).__name__}: {e}"); fails += 1
+
+    # key_interchange.json: the same record semantics as the C/Go/Rust/Python
+    # conformance runners (this binding has no ostrakon-seal runner).
+    try:
+        ki_recs = json.loads((VEC / "key_interchange.json").read_text())
+    except Exception as e:
+        print(f"FAIL kat-ki:key_interchange.json load: {type(e).__name__}: {e}"); fails += 1
+        ki_recs = []
+    for r in ki_recs:
+        name = f"kat-ki:{r['name']}"
+        suite = r.get("suite", tseal.SUITE_MLKEM1024_AESGCM)
+        op = r["op"]
+        try:
+            if op == "keypair_from_seed":
+                _, pk_b = tseal.keypair_from_seed(_h(r["private_key_seed_hex"]), suite)
+                fails += assert_eq(pk_b, _h(r["expected_public_key_hex"]), name)
+            elif op == "decrypt":
+                got = tseal.decrypt(_h(r["envelope_hex"]), _h(r["private_key_seed_hex"]),
+                                    expected_ad=_h(r["expected_ad_hex"]))
+                fails += assert_eq(got, _h(r["expected_plaintext_hex"]), name)
+            elif op == "private_key_import_should_fail":
+                fails += assert_raises(lambda r=r, suite=suite:
+                                       tseal.keypair_from_seed(_h(r["private_key_hex"]), suite),
+                                       tseal.BadKey, name)
+            elif op == "keypair_import_should_fail":
+                _, pk_b = tseal.keypair_from_seed(_h(r["private_key_seed_hex"]), suite)
+                fails += assert_eq(pk_b != _h(r["public_key_hex"]), True, name)
+            elif op == "pkcs8_seed_only":
+                seed = _h(r["private_key_seed_hex"])
+                prefix = _h(r["pkcs8_prefix_hex"])
+                der = _h(r["pkcs8_hex"])
+                _, pk_b = tseal.keypair_from_seed(der[len(prefix):], suite)
+                fails += assert_eq((len(prefix), len(der), der == prefix + seed, pk_b),
+                                   (22, 86, True, _h(r["expected_public_key_hex"])), name)
+            else:
+                print(f"FAIL {name}: unknown op {op}"); fails += 1
+        except Exception as e:
+            print(f"FAIL {name}: {type(e).__name__}: {e}"); fails += 1
+
     # --- KyberSlash regression KAT (kyberslash_regression.json) ----------------
     # A single suite-0x01 (pure ML-KEM-1024 + AES-256-GCM + UtC) record whose
     # envelope has ML-KEM ciphertext byte 768 corrupted. Decapsulation yields the
     # wrong shared secret -> the derived AEAD key is wrong -> AEAD auth fails. The
     # ext MUST raise the single auth-class DecryptionError (NOT BadKey, NOT
     # UnknownSuite — this is a genuine decapsulation failure, error_kind
-    # DECRYPT_FAILED). The ext exposes no suite-0x01 from-seed keygen (only the
-    # hybrid generate_keypair_hybrid_from_seed), so the suite-0x01 secret key is
-    # rebuilt from the record's expanded private_key_hex — exactly the public-API
-    # idiom the decrypt.json / ad_binding.json KAT loops above use.
+    # DECRYPT_FAILED). The secret key is the record's 64-byte seed
+    # (TSEAL-00056: the seed is the only private-key form decrypt() accepts by
+    # default) — the same idiom as the decrypt.json / ad_binding.json loops.
     try:
         ks_recs = json.loads((VEC / "kyberslash_regression.json").read_text())
     except Exception as e:
         print(f"FAIL kat-ks:kyberslash_regression.json load: {type(e).__name__}: {e}"); fails += 1
         ks_recs = []
     for r in ks_recs:
-        sk_b = _h(r["private_key_hex"])
+        sk_b = _h(r["private_key_seed_hex"])
         env_b = _h(r["envelope_hex"])
         ad_b = _h(r.get("expected_ad_hex", ""))
         fails += assert_raises(lambda env_b=env_b, sk_b=sk_b, ad_b=ad_b:
@@ -281,7 +341,7 @@ def main():
         print(f"FAIL kat-ab:ad_binding.json load: {type(e).__name__}: {e}"); fails += 1
         ab_recs = []
     for r in ab_recs:
-        sk_b = _h(r["private_key_hex"])
+        sk_b = _h(r["private_key_seed_hex"])
         env_b = _h(r["envelope_hex"])
         ad_b = _h(r["expected_ad_hex"])
         if r["op"] == "decrypt":
@@ -337,7 +397,7 @@ def main():
         print(f"FAIL kat-h:hybrid_decrypt.json load: {type(e).__name__}: {e}"); fails += 1
         h_dec_recs = []
     for r in h_dec_recs:
-        sk_b = _h(r["private_key_hex"])
+        sk_b = _h(r["private_key_seed_hex"])
         env_b = _h(r["envelope_hex"])
         ad_b = _h(r.get("expected_ad_hex", ""))
         want = _h(r["expected_plaintext_hex"])
@@ -361,7 +421,7 @@ def main():
         print(f"FAIL kat-hab:hybrid_ad_binding.json load: {type(e).__name__}: {e}"); fails += 1
         h_ab_recs = []
     for r in h_ab_recs:
-        sk_b = _h(r["private_key_hex"])
+        sk_b = _h(r["private_key_seed_hex"])
         env_b = _h(r["envelope_hex"])
         ad_b = _h(r["expected_ad_hex"])
         if r["op"] == "decrypt":

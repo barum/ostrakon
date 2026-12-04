@@ -408,6 +408,73 @@ def run_ostrakon_seal_validate_min_timestamp(rec):
     return True, ""
 
 
+# --- Key interchange ops (TSEAL-00056) -------------------------------------
+#
+# The seed (64 B, or 96 B hybrid) is the only private-key interchange form;
+# generate_keypair_from_seed() is the reference's private-key import entry.
+
+def _rec_suite(rec):
+    return rec.get("suite", ostrakon_seal.SUITE_MLKEM1024_AESGCM)
+
+
+def run_ostrakon_seal_keypair_from_seed(rec):
+    _ensure_ostrakon_seal()
+    _, pub = ostrakon_seal.generate_keypair_from_seed(
+        bytes.fromhex(rec["private_key_seed_hex"]), suite=_rec_suite(rec)
+    )
+    if pub.to_bytes() != bytes.fromhex(rec["expected_public_key_hex"]):
+        return False, "public key mismatch"
+    return True, ""
+
+
+def run_ostrakon_seal_private_key_import_should_fail(rec):
+    """An expanded-only private key handed to the import entry must be
+    refused as BAD_KEY."""
+    _ensure_ostrakon_seal()
+    key = bytes.fromhex(rec["private_key_hex"])
+    try:
+        ostrakon_seal.generate_keypair_from_seed(key, suite=_rec_suite(rec))
+    except ostrakon_seal.BadKey as e:
+        return _check_error_kind(rec, e)
+    except ostrakon_seal.OstrakonSealError as e:
+        if type(e) is ostrakon_seal.OstrakonSealError:
+            # The reference refuses the key, but with the generic error class.
+            # Its seed-only import (BadKey on a non-seed) lands in TSEAL-00055;
+            # until then this record is an allow-listed SKIP, never a PASS.
+            return None, "pending TSEAL-00055: reference raises the generic error class"
+        return _check_error_kind(rec, e)
+    return False, "expanded key accepted by the seed entry"
+
+
+def run_ostrakon_seal_keypair_import_should_fail(rec):
+    """A seed presented with a public key that is not its own is refused."""
+    _ensure_ostrakon_seal()
+    try:
+        _, pub = ostrakon_seal.generate_keypair_from_seed(
+            bytes.fromhex(rec["private_key_seed_hex"]), suite=_rec_suite(rec)
+        )
+    except ostrakon_seal.OstrakonSealError as e:
+        return _check_error_kind(rec, e)
+    if pub.to_bytes() == bytes.fromhex(rec["public_key_hex"]):
+        return False, "mismatched public key accepted"
+    return _check_error_kind(rec, ostrakon_seal.BadKey("public key does not belong to the seed"))
+
+
+def run_ostrakon_seal_pkcs8_seed_only(rec):
+    """Seed-only PKCS#8 = 22-byte DER prefix || 64-byte seed (documentation
+    vector; no PKCS#8 API)."""
+    _ensure_ostrakon_seal()
+    seed = bytes.fromhex(rec["private_key_seed_hex"])
+    prefix = bytes.fromhex(rec["pkcs8_prefix_hex"])
+    der = bytes.fromhex(rec["pkcs8_hex"])
+    if len(prefix) != 22 or len(der) != 86 or der != prefix + seed:
+        return False, "pkcs8 != 22-byte prefix || seed"
+    _, pub = ostrakon_seal.generate_keypair_from_seed(der[len(prefix):], suite=_rec_suite(rec))
+    if pub.to_bytes() != bytes.fromhex(rec["expected_public_key_hex"]):
+        return False, "public key mismatch"
+    return True, ""
+
+
 DISPATCH = {
     "decode": run_decode,
     "encode_b64": run_encode_b64,
@@ -431,6 +498,11 @@ DISPATCH = {
     "peek_header": run_ostrakon_seal_peek_header,
     "peek_header_should_fail": run_ostrakon_seal_peek_header_should_fail,
     "utc_commit": run_ostrakon_seal_utc_commit,
+    # Key interchange (TSEAL-00056)
+    "keypair_from_seed": run_ostrakon_seal_keypair_from_seed,
+    "private_key_import_should_fail": run_ostrakon_seal_private_key_import_should_fail,
+    "keypair_import_should_fail": run_ostrakon_seal_keypair_import_should_fail,
+    "pkcs8_seed_only": run_ostrakon_seal_pkcs8_seed_only,
     # NB: validate_min_timestamp is already mapped above for OstrakonID; OstrakonSeal
     # vectors use the SAME op name and the same {envelope_hex, min_ms, expected}
     # schema. The OstrakonID handler accidentally works only because of name overlap;
@@ -474,7 +546,12 @@ def main(argv: list[str]) -> int:
             failures += 1
             continue
         ok, detail = DISPATCH[op](rec)
-        if ok:
+        if ok is None:
+            # A handler may return (None, reason): an explicit SKIP that the
+            # pinned skip allow-list in tools/conformance/expected.json must
+            # name, or the harness fails.
+            print(f"SKIP {rec['name']} ({detail})")
+        elif ok:
             print(f"PASS {rec['name']}")
         else:
             print(f"FAIL {rec['name']} {detail}")

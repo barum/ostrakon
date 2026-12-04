@@ -16,6 +16,7 @@
 \item \texttt{hybrid\_ad\_binding.json} (4 records) --- hybrid AD-binding positive and negative cases.
 \item \texttt{hybrid\_peek\_header.json} (1 record) --- hybrid header parse.
 \item \texttt{kyberslash\_regression.json} (1 record) --- KyberSlash-class ML-KEM decaps negative KAT (append-only; functional \texttt{DecryptionError} rejection only --- timing flatness is \texttt{timing-histogram.py}'s job, \cref{sec:failure-modes}).
+\item \texttt{key\_interchange.json} (8 records, TSEAL-00056) --- the seed as the only private-key interchange form (\cref{sec:key-interchange}): seed $\to$ public key for suites \code{0x01}, \code{0x02} and \code{0x06}; one suite-\code{0x01} envelope that carries only the seed and that every port must open; must-reject (\texttt{BAD\_KEY}) records for an expanded-only private key (3\,168 and 3\,200 bytes) and for a seed paired with a public key it does not derive; and the 86-byte seed-only PKCS\#8 encoding (22-byte prefix $\|$ seed).
 \end{itemize}
 
 One vector file is \emph{planned} (backlog) and is \emph{not} part of the shipped vector set:

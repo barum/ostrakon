@@ -308,11 +308,10 @@ int main() {
     // suite=0x01 pure ML-KEM-1024 + AES-256-GCM + UtC). Its envelope is a valid
     // suite-0x01 envelope whose ML-KEM ciphertext byte 768 has been flipped, so
     // decapsulation yields the wrong shared secret -> AEAD auth fails. The
-    // suite-0x01 secret key is rebuilt from the record's private_key_hex (the
-    // expanded 3168-byte ML-KEM-1024 sk) exactly as the C/Go/Rust/Python
-    // conformance runners do for suite-0x01 decrypt records — pure ML-KEM-1024
-    // exposes no public from-seed keygen (only the hybrid 0x06 suite does), so
-    // private_key_hex is the canonical reconstruction path. The full decrypt()
+    // suite-0x01 secret key is rebuilt from the record's 64-byte
+    // private_key_seed_hex through PrivateKey::from_seed (TSEAL-00056: the
+    // seed is the only private-key interchange form), exactly as the
+    // C/Go/Rust/Python conformance runners do. The full decrypt()
     // MUST raise the single auth-class DecryptionError (DECRYPT_FAILED), never
     // BadKey (the suite tag matches the header) and never UnknownSuite.
     {
@@ -322,15 +321,15 @@ int main() {
                         "../conformance/vectors/kyberslash_regression.json\n");
             ++g_fail;
         } else {
-            auto sk  = unhex(first_str_field(json, "private_key_hex"));
+            auto sk  = unhex(first_str_field(json, "private_key_seed_hex"));
             auto env = unhex(first_str_field(json, "envelope_hex"));
             auto expected_ad = unhex(first_str_field(json, "expected_ad_hex"));
-            if (sk.size() != kMLKem1024SKBytes || env.empty()) {
+            if (sk.size() != kMLKem1024SeedBytes || env.empty()) {
                 std::printf("FAIL kat_kyberslash_regression: malformed record "
                             "(sk=%zu env=%zu)\n", sk.size(), env.size());
                 ++g_fail;
             } else {
-                auto priv = PrivateKey::from_bytes(sk, kSuiteMLKEM1024AESGCM);
+                auto priv = PrivateKey::from_seed(sk, kSuiteMLKEM1024AESGCM);
                 bool threw = false;
                 try {
                     (void)decrypt(env, priv, expected_ad);
@@ -474,7 +473,7 @@ int main() {
         // correct key bytes; decrypt_hybrid must reject on the priv.suite check.
         auto sk_bytes = std::vector<std::uint8_t>(
             priv.c_ptr()->sk, priv.c_ptr()->sk + kHybridSKBytes);
-        auto mis = HybridPrivateKey::from_bytes(sk_bytes);
+        auto mis = HybridPrivateKey::from_expanded_legacy(sk_bytes);
         mis.c_ptr()->suite = 0x01;  // header is 0x06 -> mismatch
         bool dec_badkey = false;
         try { (void)decrypt_hybrid(env, mis, {}); }
@@ -513,20 +512,20 @@ int main() {
             bool all_ok = true;
             std::string nm, op, sk_hex, env_hex, ad_hex, pt_hex;
             while (next_str_field(json, "name", pos, nm)) {
-                if (!next_str_field(json, "private_key_hex", pos, sk_hex)) break;
+                if (!next_str_field(json, "private_key_seed_hex", pos, sk_hex)) break;
                 if (!next_str_field(json, "envelope_hex", pos, env_hex)) break;
                 if (!next_str_field(json, "expected_ad_hex", pos, ad_hex)) break;
                 if (!next_str_field(json, "expected_plaintext_hex", pos, pt_hex)) break;
 
-                if (sk_hex.size() != kHybridSKBytes * 2) {
-                    std::printf("FAIL kat-h:%s bad sk len\n", nm.c_str());
+                if (sk_hex.size() != kHybridSeedBytes * 2) {
+                    std::printf("FAIL kat-h:%s bad seed len\n", nm.c_str());
                     all_ok = false; ++g_fail; continue;
                 }
                 auto sk  = unhex(sk_hex);
                 auto env = unhex(env_hex);
                 auto expected_ad = ad_hex.empty() ? std::vector<std::uint8_t>{} : unhex(ad_hex);
                 auto expected_pt = pt_hex.empty() ? std::vector<std::uint8_t>{} : unhex(pt_hex);
-                auto priv = HybridPrivateKey::from_bytes(sk);
+                auto priv = HybridPrivateKey::from_seed(sk);
                 bool ok = false;
                 try {
                     auto got = decrypt_hybrid(env, priv, expected_ad);
@@ -567,19 +566,19 @@ int main() {
             std::string nm, op, sk_hex, env_hex, ad_hex;
             while (next_str_field(json, "name", pos, nm)) {
                 if (!next_str_field(json, "op", pos, op)) break;
-                if (!next_str_field(json, "private_key_hex", pos, sk_hex)) break;
+                if (!next_str_field(json, "private_key_seed_hex", pos, sk_hex)) break;
                 if (!next_str_field(json, "envelope_hex", pos, env_hex)) break;
                 if (!next_str_field(json, "expected_ad_hex", pos, ad_hex)) break;
                 bool expect_fail = (op == "decrypt_should_fail");
 
-                if (sk_hex.size() != kHybridSKBytes * 2) {
-                    std::printf("FAIL kat-h-ad:%s bad sk len\n", nm.c_str());
+                if (sk_hex.size() != kHybridSeedBytes * 2) {
+                    std::printf("FAIL kat-h-ad:%s bad seed len\n", nm.c_str());
                     all_ok = false; ++g_fail; continue;
                 }
                 auto sk  = unhex(sk_hex);
                 auto env = unhex(env_hex);
                 auto ad  = ad_hex.empty() ? std::vector<std::uint8_t>{} : unhex(ad_hex);
-                auto priv = HybridPrivateKey::from_bytes(sk);
+                auto priv = HybridPrivateKey::from_seed(sk);
 
                 bool ok = false;
                 if (expect_fail) {
@@ -611,6 +610,107 @@ int main() {
             }
             EXPECT(all_ok && records == 4 && positives == 2 && negatives == 2,
                    "kat_hybrid_ad_binding_json_byte_identical (2 pos + 2 neg)");
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Seed-only key interchange (TSEAL-00056). The C++ port has no ostrakon-seal
+    // conformance runner, so key_interchange.json is consumed here, record by
+    // record, with the same semantics as the C/Go/Rust/Python runners.
+    {
+        // Determinism + round trip through generate_seed / from_seed.
+        auto seed = generate_seed(kSuiteMLKEM1024ChaCha);
+        auto [p1, q1] = generate_keypair_from_seed(seed, kSuiteMLKEM1024ChaCha);
+        auto p2 = PrivateKey::from_bytes(seed, kSuiteMLKEM1024ChaCha);
+        auto env = encrypt({'k', 'i'}, q1, kSuiteMLKEM1024ChaCha);
+        auto got = decrypt(env, p2, {});
+        bool same_sk = std::memcmp(p1.c_ptr()->sk, p2.c_ptr()->sk, kMLKem1024SKBytes) == 0;
+        EXPECT(seed.size() == kMLKem1024SeedBytes && same_sk
+               && got == std::vector<std::uint8_t>({'k', 'i'}), "seed_keypair_roundtrip");
+
+        // The in-memory expanded key is NOT an import form: BadKey from the
+        // default entry, accepted only through from_expanded_legacy().
+        std::vector<std::uint8_t> expanded(p1.c_ptr()->sk, p1.c_ptr()->sk + kMLKem1024SKBytes);
+        bool bad = false;
+        try { (void)PrivateKey::from_bytes(expanded, kSuiteMLKEM1024ChaCha); }
+        catch (const BadKey&) { bad = true; }
+        catch (...) {}
+        auto legacy = PrivateKey::from_expanded_legacy(expanded, kSuiteMLKEM1024ChaCha);
+        EXPECT(bad && decrypt(env, legacy, {}) == got, "expanded_import_bad_key_legacy_ok");
+    }
+    {
+        std::string json = slurp("../conformance/vectors/key_interchange.json");
+        if (json.empty()) {
+            std::printf("FAIL kat_key_interchange: cannot read "
+                        "../conformance/vectors/key_interchange.json\n");
+            ++g_fail;
+        } else {
+            // Split into records at each "name" key (no nested string fields).
+            std::vector<std::string> recs;
+            const std::string nk = "\"name\": \"";
+            std::size_t at = json.find(nk);
+            while (at != std::string::npos) {
+                std::size_t next = json.find(nk, at + nk.size());
+                recs.push_back(json.substr(at, next == std::string::npos ? std::string::npos : next - at));
+                at = next;
+            }
+            auto suite_of = [](const std::string& r) -> std::uint8_t {
+                std::size_t p = r.find("\"suite\": ");
+                return p == std::string::npos ? kSuiteMLKEM1024AESGCM
+                    : static_cast<std::uint8_t>(std::stoi(r.substr(p + 9)));
+            };
+            // Public key the seed entry derives (throws on a non-seed).
+            auto pub_from_seed = [](std::uint8_t suite, const std::vector<std::uint8_t>& seed) {
+                if (suite == kSuiteHybridX25519MLKEM1024AESGCM) {
+                    auto pair = generate_keypair_hybrid_from_seed(seed);
+                    return pair.second.to_bytes();
+                }
+                auto pair = generate_keypair_from_seed(seed, suite);
+                return pair.second.to_bytes();
+            };
+            int passed = 0;
+            for (const auto& r : recs) {
+                std::string nm = first_str_field(r, "name");
+                std::string op = first_str_field(r, "op");
+                std::uint8_t suite = suite_of(r);
+                bool ok = false;
+                try {
+                    if (op == "keypair_from_seed") {
+                        ok = pub_from_seed(suite, unhex(first_str_field(r, "private_key_seed_hex")))
+                             == unhex(first_str_field(r, "expected_public_key_hex"));
+                    } else if (op == "decrypt") {
+                        auto priv = PrivateKey::from_seed(unhex(first_str_field(r, "private_key_seed_hex")), suite);
+                        ok = decrypt(unhex(first_str_field(r, "envelope_hex")), priv,
+                                     unhex(first_str_field(r, "expected_ad_hex")))
+                             == unhex(first_str_field(r, "expected_plaintext_hex"));
+                    } else if (op == "private_key_import_should_fail") {
+                        auto key = unhex(first_str_field(r, "private_key_hex"));
+                        try {
+                            if (suite == kSuiteHybridX25519MLKEM1024AESGCM) (void)HybridPrivateKey::from_bytes(key);
+                            else (void)PrivateKey::from_bytes(key, suite);
+                        } catch (const BadKey&) { ok = true; }
+                    } else if (op == "keypair_import_should_fail") {
+                        ok = pub_from_seed(suite, unhex(first_str_field(r, "private_key_seed_hex")))
+                             != unhex(first_str_field(r, "public_key_hex"));
+                    } else if (op == "pkcs8_seed_only") {
+                        auto seed = unhex(first_str_field(r, "private_key_seed_hex"));
+                        auto prefix = unhex(first_str_field(r, "pkcs8_prefix_hex"));
+                        auto der = unhex(first_str_field(r, "pkcs8_hex"));
+                        auto joined = prefix;
+                        joined.insert(joined.end(), seed.begin(), seed.end());
+                        ok = prefix.size() == 22 && der.size() == 86 && der == joined
+                             && pub_from_seed(suite, std::vector<std::uint8_t>(der.begin() + 22, der.end()))
+                                == unhex(first_str_field(r, "expected_public_key_hex"));
+                    }
+                } catch (const std::exception& e) {
+                    std::printf("FAIL kat-ki:%s threw %s\n", nm.c_str(), e.what());
+                    ok = false;
+                }
+                if (ok) ++passed;
+                else { std::printf("FAIL kat-ki:%s (op=%s)\n", nm.c_str(), op.c_str()); ++g_fail; }
+            }
+            EXPECT(!recs.empty() && passed == static_cast<int>(recs.size()),
+                   "kat_key_interchange_json (all records)");
         }
     }
 

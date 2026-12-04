@@ -58,6 +58,16 @@ struct Record {
     #[serde(default)]
     private_key_seed_hex: Option<String>,
     #[serde(default)]
+    private_key_hex: Option<String>,
+    #[serde(default)]
+    public_key_hex: Option<String>,
+    #[serde(default)]
+    expected_public_key_hex: Option<String>,
+    #[serde(default)]
+    pkcs8_prefix_hex: Option<String>,
+    #[serde(default)]
+    pkcs8_hex: Option<String>,
+    #[serde(default)]
     envelope_hex: Option<String>,
     #[serde(default)]
     header_hex: Option<String>,
@@ -189,6 +199,67 @@ fn bool_outcome(ok: bool, what: &str) -> Outcome {
     }
 }
 
+// --- Key interchange ops (TSEAL-00056) -------------------------------------
+//
+// The seed (64 B, or 96 B hybrid) is the only private-key interchange form;
+// generate_keypair_from_seed is this port's private-key import entry.
+
+fn suite_of(r: &Record) -> u8 {
+    r.suite.unwrap_or(SUITE_MLKEM1024_AESGCM)
+}
+
+fn run_keypair_from_seed(r: &Record) -> Outcome {
+    match generate_keypair_from_seed(&unhex(&r.private_key_seed_hex), suite_of(r)) {
+        Ok((_, pk)) if pk.to_bytes() == unhex(&r.expected_public_key_hex) => Outcome::Pass,
+        Ok(_) => Outcome::Fail("public key mismatch".to_string()),
+        Err(e) => Outcome::Fail(format!("keypair from seed: {}", e)),
+    }
+}
+
+/// An expanded-only private key handed to the import entry must be BadKey.
+fn run_private_key_import_should_fail(r: &Record) -> Outcome {
+    let key = unhex(&r.private_key_hex);
+    if key.is_empty() {
+        return Outcome::Fail("missing private_key_hex".to_string());
+    }
+    match generate_keypair_from_seed(&key, suite_of(r)) {
+        Ok(_) => Outcome::Fail("expanded key accepted by the seed entry".to_string()),
+        Err(e) => check_error_kind(r, &e),
+    }
+}
+
+/// A seed presented with a public key that is not its own must be refused.
+fn run_keypair_import_should_fail(r: &Record) -> Outcome {
+    match generate_keypair_from_seed(&unhex(&r.private_key_seed_hex), suite_of(r)) {
+        Ok((_, pk)) => {
+            if pk.to_bytes() == unhex(&r.public_key_hex) {
+                Outcome::Fail("mismatched public key accepted".to_string())
+            } else {
+                check_error_kind(r, &Error::BadKey("public key does not belong to the seed"))
+            }
+        }
+        Err(e) => check_error_kind(r, &e),
+    }
+}
+
+/// Seed-only PKCS#8 = 22-byte DER prefix || 64-byte seed (documentation
+/// vector; no PKCS#8 API).
+fn run_pkcs8_seed_only(r: &Record) -> Outcome {
+    let seed = unhex(&r.private_key_seed_hex);
+    let prefix = unhex(&r.pkcs8_prefix_hex);
+    let der = unhex(&r.pkcs8_hex);
+    let mut joined = prefix.clone();
+    joined.extend_from_slice(&seed);
+    if prefix.len() != 22 || der.len() != 86 || der != joined {
+        return Outcome::Fail("pkcs8 != 22-byte prefix || seed".to_string());
+    }
+    match generate_keypair_from_seed(&der[prefix.len()..], suite_of(r)) {
+        Ok((_, pk)) if pk.to_bytes() == unhex(&r.expected_public_key_hex) => Outcome::Pass,
+        Ok(_) => Outcome::Fail("public key mismatch".to_string()),
+        Err(e) => Outcome::Fail(format!("keypair from pkcs8 seed: {}", e)),
+    }
+}
+
 fn dispatch(r: &Record) -> Outcome {
     match r.op.as_str() {
         "decrypt" => run_decrypt(r, false),
@@ -214,6 +285,10 @@ fn dispatch(r: &Record) -> Outcome {
                 Outcome::Skip("OstrakonID-shape validate_min_timestamp")
             }
         }
+        "keypair_from_seed" => run_keypair_from_seed(r),
+        "private_key_import_should_fail" => run_private_key_import_should_fail(r),
+        "keypair_import_should_fail" => run_keypair_import_should_fail(r),
+        "pkcs8_seed_only" => run_pkcs8_seed_only(r),
         _ => Outcome::Skip("unsupported op"),
     }
 }

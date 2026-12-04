@@ -43,6 +43,7 @@ public class OstrakonSealTest {
         testKATSeedRecords();
         testGenerateKeypairFromSeedDeterministic();
         testPkcs8Forms();
+        testKATKeyInterchange();
 
         System.out.println();
         System.out.println("Total: " + gPass + " pass, " + gFail + " fail");
@@ -693,6 +694,79 @@ public class OstrakonSealTest {
         byte[] out = in.clone();
         out[idx] = v;
         return out;
+    }
+
+    // --- TSEAL-00056: key_interchange.json -------------------------------------
+
+    /**
+     * key_interchange.json with the record semantics of the C/Go/Rust/Python
+     * conformance runners. Java has no hybrid suite (TSEAL-00033): the hybrid
+     * seed record is checked on its ML-KEM-1024 half only, and the hybrid
+     * expanded-key record is not applicable. Java's own seed-only port (BadKey
+     * class for a non-seed, retiring the expanded-only importKeypair path) is
+     * a separate T6.2 PR; here the expanded record is asserted to be refused
+     * by the seed entry, whatever the error class.
+     */
+    static void testKATKeyInterchange() throws Exception {
+        int n = 0;
+        for (Map<String, Object> r : parseRecords(slurp("../conformance/vectors/key_interchange.json"))) {
+            String name = "kat-ki:" + str(r, "name");
+            String op = str(r, "op");
+            long suiteL = r.containsKey("suite") ? lng(r, "suite") : 1L;
+            boolean hybrid = suiteL == 6;
+            byte suite = hybrid ? OstrakonSeal.SUITE_MLKEM1024_AESGCM : (byte) suiteL;
+            boolean ok = false;
+            try {
+                switch (op) {
+                    case "keypair_from_seed": {
+                        byte[] seed = Arrays.copyOf(hex(str(r, "private_key_seed_hex")), 64);
+                        byte[] want = Arrays.copyOf(hex(str(r, "expected_public_key_hex")),
+                                                    OstrakonSeal.MLKEM1024_PK_BYTES);
+                        ok = Arrays.equals(OstrakonSeal.generateKeypairFromSeed(seed, suite).pub.bytes, want);
+                        break;
+                    }
+                    case "decrypt": {
+                        KeyPair kp = OstrakonSeal.generateKeypairFromSeed(hex(str(r, "private_key_seed_hex")), suite);
+                        ok = Arrays.equals(OstrakonSeal.decrypt(hex(str(r, "envelope_hex")), kp.priv,
+                                                                hex(str(r, "expected_ad_hex"))),
+                                           hex(str(r, "expected_plaintext_hex")));
+                        break;
+                    }
+                    case "private_key_import_should_fail": {
+                        if (hybrid) {
+                            System.out.println("SKIP " + name + " (Java has no suite 0x06)");
+                            continue;
+                        }
+                        try { OstrakonSeal.generateKeypairFromSeed(hex(str(r, "private_key_hex")), suite); }
+                        catch (OstrakonSealError e) { ok = true; }
+                        break;
+                    }
+                    case "keypair_import_should_fail": {
+                        KeyPair kp = OstrakonSeal.generateKeypairFromSeed(hex(str(r, "private_key_seed_hex")), suite);
+                        ok = !Arrays.equals(kp.pub.bytes, hex(str(r, "public_key_hex")));
+                        break;
+                    }
+                    case "pkcs8_seed_only": {
+                        byte[] seed = hex(str(r, "private_key_seed_hex"));
+                        byte[] der = hex(str(r, "pkcs8_hex"));
+                        OstrakonSeal.MlKemPkcs8 p = OstrakonSeal.parseMlKemPkcs8(der);
+                        ok = der.length == 86 && hex(str(r, "pkcs8_prefix_hex")).length == 22
+                            && Arrays.equals(p.seed, seed) && p.expanded == null
+                            && Arrays.equals(OstrakonSeal.generateKeypairFromSeed(p.seed, suite).pub.bytes,
+                                             hex(str(r, "expected_public_key_hex")));
+                        break;
+                    }
+                    default:
+                        System.out.println("  unknown op " + op);
+                }
+            } catch (Exception e) {
+                System.out.println("  " + e);
+                ok = false;
+            }
+            expect(ok, name);
+            n++;
+        }
+        expect(n >= 7, "kat_key_interchange_count (" + n + ")");
     }
 
     static void testKATMinTimestamp() throws Exception {

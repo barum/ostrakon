@@ -3,7 +3,7 @@ name: ostrakon-seal-impl
 description: This skill should be used when the user wants to "add an OstrakonSeal feature", "port OstrakonSeal across languages", "change the OstrakonSeal wire format", "add an OstrakonSeal suite", "modify ML-KEM-1024 binding", "port the hybrid suite 0x06 to a new language", "update OstrakonSeal encoders/decoders", "regenerate OstrakonSeal benchmarks", "fix an OstrakonSeal cross-language mismatch", "audit OstrakonSeal invariants", "add an AEAD construction to OstrakonSeal", "implement the plugin protocol", "extend the ostrakon-seal CLI", "review the side-channel disclaimer", or any request that touches the OstrakonSeal 16-byte header, variant byte 0x04, suite bytes (0x01 / 0x02 / 0x06), ML-KEM-1024 + AES-256-GCM + UtC commit construction, X25519 hybrid combiner, plugin protocol, .tseal-key-v1.1 keyfile format, or polyglot reference implementations under ostrakon-seal/.
 version: 1.3.0
 created: 2026-05-20T00:00:00Z
-updated: 2026-12-04T15:00:00Z
+updated: 2026-12-04T18:00:00Z
 ---
 
 # ostrakon-seal-impl — Working on the OstrakonSeal reference implementations
@@ -50,7 +50,8 @@ Never resolve a cross-language disagreement by changing the spec to match an out
 10. **OS CSPRNG only** for ML-KEM internal randomness AND for the X25519 ephemeral in hybrid. No userspace PRNG.
 11. **No "Kyber" naming** in public APIs. Use `ML-KEM-1024`. Hybrid surface uses `X25519` and `ML-KEM-1024` only; never "Curve25519" or "ECDH" in user-facing names.
 12. **Length limits**: `KEM_CT_LEN ≤ 4096` (1568 for non-hybrid, 1600 for hybrid), `AD_LEN ≤ 65536`, plaintext ≤ 2^32 bytes (4 GiB) inclusive. In C, compare lengths against the `uint64_t` `OSTRAKON_SEAL_MAX_PLAINTEXT` and never narrow a `size_t` length to `int` for an OpenSSL call — chunk it (TSEAL-00051).
-13. **Polyglot hybrid coverage gate.** Hybrid `0x06` is a polyglot KAT contract: as of v1.3 the contract covers Python ↔ Rust ↔ Go. Languages without hybrid MUST reject `0x06` as `UNKNOWN_SUITE` and skip `hybrid_*.json` KAT files per [tools/conformance/run.sh:hybrid_supported()](../../../tools/conformance/run.sh).
+13. **The seed is the only private-key interchange form (TSEAL-00056).** 64 B (FIPS 203 `d || z`) for `0x01`/`0x02`, 96 B for `0x06`. Default private-key import entries accept only the seed; an expanded key (3168 / 3200 B) is `BadKey` there and loads only through an explicitly named legacy entry (FIPS 203 hash check enforced). The expanded struct/bytes are the in-memory form. Pinned by `key_interchange.json`; the seed-only PKCS#8 is 22-byte prefix ‖ seed (86 B), documented, no API.
+14. **Polyglot hybrid coverage gate.** Hybrid `0x06` is a polyglot KAT contract: as of v1.3 the contract covers Python ↔ Rust ↔ Go. Languages without hybrid MUST reject `0x06` as `UNKNOWN_SUITE` and skip `hybrid_*.json` KAT files per [tools/conformance/run.sh:hybrid_supported()](../../../tools/conformance/run.sh).
 
 A change that affects any of these is a **spec change**. See "Spec change workflow" below.
 

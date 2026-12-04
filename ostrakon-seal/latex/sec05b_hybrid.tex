@@ -28,9 +28,9 @@ $K_{\mathrm{session}}$ replaces \code{ss\_mlkem} as the IKM for the HKDF schedul
 \textbf{Object} & \textbf{Size (bytes)} & \textbf{Composition} \\
 \midrule
 Hybrid public key  & 1\,600 & ML-KEM-1024 \code{pk} (1568) $\,\|\,$ X25519 \code{pk} (32) \\
-Hybrid private key & 3\,200 & ML-KEM-1024 \code{sk} (3168) $\,\|\,$ X25519 scalar (32) \\
+Hybrid expanded private key (in memory only) & 3\,200 & ML-KEM-1024 \code{sk} (3168) $\,\|\,$ X25519 scalar (32) \\
 Hybrid \code{KEM\_CT} & 1\,600 & ML-KEM-1024 \code{ct} (1568) $\,\|\,$ X25519 ephemeral \code{pk} (32) \\
-Hybrid seed (KAT reproducibility) & 96 & FIPS 203 $(d \,\|\, z)$ (64) $\,\|\,$ X25519 scalar (32) \\
+Hybrid seed (private-key interchange form, \cref{sec:key-interchange}) & 96 & FIPS 203 $(d \,\|\, z)$ (64) $\,\|\,$ X25519 scalar (32) \\
 \bottomrule
 \end{tabular}
 \end{center}

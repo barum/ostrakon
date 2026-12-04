@@ -730,6 +730,168 @@ static void test_kat_hybrid_decrypt(void) {
 }
 
 /* ---------------------------------------------------------------------------
+ * Seed-only key interchange (TSEAL-00056)
+ * ------------------------------------------------------------------------- */
+
+static void test_seed_keypair_determinism(void) {
+    const char *name = "seed_keypair_determinism";
+    uint8_t seed[OSTRAKON_SEAL_MLKEM1024_SEED_BYTES];
+    ostrakon_seal_priv_t p1 = {0}, p2 = {0};
+    ostrakon_seal_pub_t  q1 = {0}, q2 = {0};
+    ASSERT_OK(ostrakon_seal_generate_seed(OSTRAKON_SEAL_SUITE_MLKEM1024_CHACHA, seed, sizeof(seed)), name);
+    ASSERT_OK(ostrakon_seal_keypair_from_seed(OSTRAKON_SEAL_SUITE_MLKEM1024_CHACHA, seed, sizeof(seed), &p1, &q1), name);
+    ASSERT_OK(ostrakon_seal_keypair_from_seed(OSTRAKON_SEAL_SUITE_MLKEM1024_CHACHA, seed, sizeof(seed), &p2, &q2), name);
+    ASSERT_EQ(p1.suite, OSTRAKON_SEAL_SUITE_MLKEM1024_CHACHA, name);
+    ASSERT_EQ(q1.suite, OSTRAKON_SEAL_SUITE_MLKEM1024_CHACHA, name);
+    ASSERT_BYTES_EQ(q1.pk, q2.pk, sizeof(q1.pk), name);
+    ASSERT_BYTES_EQ(p1.sk, p2.sk, sizeof(p1.sk), name);
+    {
+        const uint8_t pt[] = "seed is the interchange form";
+        size_t pt_len = sizeof(pt) - 1;
+        uint8_t env[4096]; size_t env_len = sizeof(env);
+        ASSERT_OK(ostrakon_seal_encrypt(pt, pt_len, &q1, OSTRAKON_SEAL_SUITE_MLKEM1024_CHACHA,
+                                        NULL, 0, UINT64_MAX, 0, env, sizeof(env), &env_len), name);
+        uint8_t out[256]; size_t out_len = sizeof(out);
+        ASSERT_OK(ostrakon_seal_decrypt(env, env_len, &p2, NULL, 0, out, sizeof(out), &out_len), name);
+        ASSERT_EQ(out_len, pt_len, name);
+        ASSERT_BYTES_EQ(out, pt, pt_len, name);
+    }
+    PASS(name);
+done:
+    ostrakon_seal_zeroize_priv(&p1);
+    ostrakon_seal_zeroize_priv(&p2);
+}
+
+static void test_seed_entry_rejects_non_seed(void) {
+    const char *name = "seed_entry_rejects_expanded_and_bad_lengths";
+    static uint8_t buf[OSTRAKON_SEAL_HYBRID_SK_BYTES];
+    ostrakon_seal_priv_t p = {0};
+    ostrakon_seal_pub_t  q = {0};
+    ostrakon_seal_priv_hybrid_t ph = {0};
+    memset(buf, 0x5a, sizeof(buf));
+    /* An expanded 3168-byte key is not a seed: BAD_KEY, never silently
+     * accepted. Same for any other non-64 length. */
+    ASSERT_RC(ostrakon_seal_keypair_from_seed(OSTRAKON_SEAL_SUITE_MLKEM1024_AESGCM, buf,
+                                              OSTRAKON_SEAL_MLKEM1024_SK_BYTES, &p, &q),
+              OSTRAKON_SEAL_E_BAD_KEY, name);
+    ASSERT_RC(ostrakon_seal_keypair_from_seed(OSTRAKON_SEAL_SUITE_MLKEM1024_AESGCM, buf, 63, &p, &q),
+              OSTRAKON_SEAL_E_BAD_KEY, name);
+    ASSERT_RC(ostrakon_seal_keypair_from_seed(OSTRAKON_SEAL_SUITE_MLKEM1024_AESGCM, buf, 96, &p, &q),
+              OSTRAKON_SEAL_E_BAD_KEY, name);
+    /* Hybrid keys live in their own structs and entry. */
+    ASSERT_RC(ostrakon_seal_keypair_from_seed(OSTRAKON_SEAL_SUITE_HYBRID_X25519_MLKEM1024_AESGCM,
+                                              buf, 64, &p, &q),
+              OSTRAKON_SEAL_E_UNKNOWN_SUITE, name);
+    ASSERT_RC(ostrakon_seal_keypair_hybrid_from_seed(buf, OSTRAKON_SEAL_HYBRID_SK_BYTES, &ph, NULL),
+              OSTRAKON_SEAL_E_BAD_KEY, name);
+    ASSERT_RC(ostrakon_seal_keypair_hybrid_from_seed(buf, 64, &ph, NULL),
+              OSTRAKON_SEAL_E_BAD_KEY, name);
+    ASSERT_RC(ostrakon_seal_generate_seed(OSTRAKON_SEAL_SUITE_MLKEM1024_AESGCM, buf, 96),
+              OSTRAKON_SEAL_E_BAD_KEY, name);
+    ASSERT_RC(ostrakon_seal_generate_seed(0x03, buf, 64), OSTRAKON_SEAL_E_UNKNOWN_SUITE, name);
+    PASS(name);
+done:
+    ostrakon_seal_zeroize_priv(&p);
+    ostrakon_seal_zeroize_priv_hybrid(&ph);
+}
+
+static void test_legacy_expanded_entry(void) {
+    const char *name = "legacy_expanded_entry";
+    uint8_t seed[OSTRAKON_SEAL_MLKEM1024_SEED_BYTES];
+    for (size_t i = 0; i < sizeof(seed); i++) seed[i] = (uint8_t)(i * 7 + 1);
+    ostrakon_seal_priv_t p = {0}, lp = {0};
+    ostrakon_seal_pub_t  q = {0}, lq = {0};
+    static uint8_t sk[OSTRAKON_SEAL_MLKEM1024_SK_BYTES];
+    ASSERT_OK(ostrakon_seal_keypair_from_seed(OSTRAKON_SEAL_SUITE_MLKEM1024_AESGCM, seed, sizeof(seed), &p, &q), name);
+    memcpy(sk, p.sk, sizeof(sk));
+    ASSERT_OK(ostrakon_seal_priv_from_expanded_legacy(OSTRAKON_SEAL_SUITE_MLKEM1024_AESGCM, sk, sizeof(sk), &lp, &lq), name);
+    ASSERT_BYTES_EQ(lp.sk, p.sk, sizeof(sk), name);
+    ASSERT_BYTES_EQ(lq.pk, q.pk, sizeof(q.pk), name);
+    ASSERT_RC(ostrakon_seal_priv_from_expanded_legacy(OSTRAKON_SEAL_SUITE_MLKEM1024_AESGCM, sk, 64, &lp, NULL),
+              OSTRAKON_SEAL_E_BAD_KEY, name);
+    /* Corrupt the stored H(ek) (offset 1536 + 1568): FIPS 203 hash check fails. */
+    sk[1536 + 1568] ^= 0x01;
+    ASSERT_RC(ostrakon_seal_priv_from_expanded_legacy(OSTRAKON_SEAL_SUITE_MLKEM1024_AESGCM, sk, sizeof(sk), &lp, NULL),
+              OSTRAKON_SEAL_E_BAD_KEY, name);
+    sk[1536 + 1568] ^= 0x01;
+    /* Non-canonical dk_pke (first coefficient 4095 >= q), H(ek) intact:
+     * the same key must be refused in every port (seal-kem-input-validation-8). */
+    {
+        uint8_t b0 = sk[0], b1 = sk[1];
+        sk[0] = 0xff; sk[1] |= 0x0f;
+        int nrc = ostrakon_seal_priv_from_expanded_legacy(OSTRAKON_SEAL_SUITE_MLKEM1024_AESGCM, sk, sizeof(sk), &lp, NULL);
+        sk[0] = b0; sk[1] = b1;
+        ASSERT_RC(nrc, OSTRAKON_SEAL_E_BAD_KEY, name);
+    }
+    /* Corrupt ek instead: H(ek) no longer matches either. */
+    sk[1536] ^= 0x80;
+    ASSERT_RC(ostrakon_seal_priv_from_expanded_legacy(OSTRAKON_SEAL_SUITE_MLKEM1024_AESGCM, sk, sizeof(sk), &lp, NULL),
+              OSTRAKON_SEAL_E_BAD_KEY, name);
+    {
+        /* Hybrid legacy entry: ML-KEM sk || X25519 scalar. */
+        uint8_t hseed[OSTRAKON_SEAL_HYBRID_SEED_BYTES];
+        for (size_t i = 0; i < sizeof(hseed); i++) hseed[i] = (uint8_t)(i * 5 + 3);
+        ostrakon_seal_priv_hybrid_t hp = {0}, hlp = {0};
+        ostrakon_seal_pub_hybrid_t  hq = {0}, hlq = {0};
+        int rc1 = ostrakon_seal_keypair_hybrid_from_seed(hseed, sizeof(hseed), &hp, &hq);
+        int rc2 = rc1 == OSTRAKON_SEAL_OK
+            ? ostrakon_seal_priv_hybrid_from_expanded_legacy(hp.sk, sizeof(hp.sk), &hlp, &hlq)
+            : rc1;
+        int same = rc2 == OSTRAKON_SEAL_OK
+            && memcmp(hlq.pk, hq.pk, sizeof(hq.pk)) == 0
+            && memcmp(hlp.sk, hp.sk, sizeof(hp.sk)) == 0;
+        int rc3 = ostrakon_seal_priv_hybrid_from_expanded_legacy(hseed, sizeof(hseed), &hlp, NULL);
+        ostrakon_seal_zeroize_priv_hybrid(&hp);
+        ostrakon_seal_zeroize_priv_hybrid(&hlp);
+        ASSERT_OK(rc1, name);
+        ASSERT_OK(rc2, name);
+        ASSERT_EQ(same, 1, name);
+        ASSERT_RC(rc3, OSTRAKON_SEAL_E_BAD_KEY, name);
+    }
+    PASS(name);
+done:
+    ostrakon_seal_zeroize_priv(&p);
+    ostrakon_seal_zeroize_priv(&lp);
+}
+
+/* key_interchange.json, first record: seed -> public key (suite 0x01). */
+static void test_kat_key_interchange_seed_to_pk(void) {
+    const char *name = "kat_key_interchange_seed_to_public_key";
+    const char *path = "../conformance/vectors/key_interchange.json";
+    size_t buf_len = 0;
+    char *buf = read_file(path, &buf_len);
+    if (!buf) {
+        fprintf(stderr, "FAIL %s: cannot read %s\n", name, path);
+        g_fail++;
+        return;
+    }
+    size_t pos = 0;
+    const char *seed_p, *pk_p;
+    size_t seed_l, pk_l;
+    uint8_t seed[OSTRAKON_SEAL_MLKEM1024_SEED_BYTES];
+    static uint8_t want_pk[OSTRAKON_SEAL_MLKEM1024_PK_BYTES];
+    size_t seed_len = sizeof(seed), pk_len = sizeof(want_pk);
+    ostrakon_seal_priv_t p = {0};
+    ostrakon_seal_pub_t  q = {0};
+    if (find_str_field(buf, buf_len, "private_key_seed_hex", &pos, &seed_p, &seed_l) != 0
+        || find_str_field(buf, buf_len, "expected_public_key_hex", &pos, &pk_p, &pk_l) != 0
+        || hex_decode(seed_p, seed_l, seed, &seed_len) != 0
+        || hex_decode(pk_p, pk_l, want_pk, &pk_len) != 0
+        || seed_len != sizeof(seed) || pk_len != sizeof(want_pk)) {
+        fprintf(stderr, "FAIL %s: malformed first record\n", name);
+        g_fail++;
+        free(buf);
+        return;
+    }
+    free(buf);
+    ASSERT_OK(ostrakon_seal_keypair_from_seed(OSTRAKON_SEAL_SUITE_MLKEM1024_AESGCM, seed, seed_len, &p, &q), name);
+    ASSERT_BYTES_EQ(q.pk, want_pk, sizeof(want_pk), name);
+    PASS(name);
+done:
+    ostrakon_seal_zeroize_priv(&p);
+}
+
+/* ---------------------------------------------------------------------------
  * KAT-vector consumption: read decrypt.json from the conformance dir and
  * verify each record decrypts byte-identical to the expected plaintext.
  * ------------------------------------------------------------------------- */
@@ -1301,6 +1463,10 @@ int main(void) {
     test_hybrid_x25519_tamper();
     test_hybrid_from_seed_determinism();
     test_kat_hybrid_decrypt();
+    test_seed_keypair_determinism();
+    test_seed_entry_rejects_non_seed();
+    test_legacy_expanded_entry();
+    test_kat_key_interchange_seed_to_pk();
     test_kat_decrypt();
     test_kat_ad_binding();
     test_kat_peek_ad();

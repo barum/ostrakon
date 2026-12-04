@@ -38,6 +38,20 @@ CPython ext & wraps the C reference (OpenSSL 3.5+ \texttt{EVP\_KEM})    & inheri
 
 The v1 alpha language set (Python, C, Go, Rust) is the minimum that exercises the spec across a readable reference (Python), a canonical ABI (C), a stdlib-heavy ecosystem (Go), and the strongest constant-time toolchain (Rust). C++, TypeScript, Java, and CPython ext joined in v1.1; see Appendix F for the release timeline.
 
+\subsection{Private-key interchange form: the seed}
+\label{sec:key-interchange}
+
+The FIPS 203 keypair seed $(d \,\|\, z)$ (64 bytes) is the \emph{only} private-key interchange form for suites \code{0x01} and \code{0x02}; for the hybrid suite \code{0x06} it is the 96-byte seed $(d \,\|\, z \,\|\, \text{X25519 scalar})$ (\cref{sec:hybrid}). Every port derives the same keypair from the same seed (\code{ML-KEM.KeyGen\_internal}), so the seed moves between ports and between a library and a key store without loss. The 3\,168-byte expanded decapsulation key (3\,200 bytes for \code{0x06}) is an in-memory form only: some runtimes cannot import it (Go \texttt{crypto/mlkem}), some cannot export it (seed-only JDK providers), and a seed cannot be recovered from it. A conforming port therefore:
+
+\begin{itemize}
+\item stores and exports the seed, and imports a private key only from a seed;
+\item rejects an expanded-only private key given to its default import entry with the \texttt{BadKey} class (structural, not authentication-class);
+\item rejects a seed presented together with a public key that the seed does not derive (\texttt{BadKey}); a runtime that cannot re-derive the public key checks the pair by encapsulating to the claimed public key and decapsulating with the seed's key;
+\item may keep one explicitly named \emph{legacy} entry that loads an expanded key, enforcing the FIPS 203 hash check ($\mathrm{SHA3\text{-}256}(ek)$ equals the stored $H(ek)$), only to decrypt envelopes sealed to keys issued before TSEAL-00056. Such keys cannot be converted to seeds and should be re-issued.
+\end{itemize}
+
+For key stores that speak PKCS\#8, the seed-only ML-KEM-1024 \texttt{PrivateKeyInfo} is 86 bytes: the fixed 22-byte DER prefix \code{30 54 02 01 00 30 0b 06 09 60 86 48 01 65 03 04 04 03 04 42 80 40} (version 0, \texttt{id-alg-ml-kem-1024}, \code{[0]} seed of length 64) followed by the 64-byte seed. \pqcrypt{} ships no PKCS\#8 API; the mapping is documented by one record of \texttt{key\_interchange.json} (\cref{sec:conformance}). The key-interchange rules involve no wire change: envelopes are unchanged.
+
 \subsection{The ``Kyber'' naming ban}
 
 ML-KEM (FIPS 203, August 2024) is wire-incompatible with the Kyber-r3 specification it descends from. \pqcrypt{}'s public APIs MUST NOT expose the token ``Kyber'' even where the upstream library uses it. Rename at the binding layer (e.g., \texttt{kyber-py.ML\_KEM\_1024} $\to$ \texttt{ostrakon\_seal.MLKem1024}). The same discipline applies to the hybrid suite's classical half: only ``X25519'' appears in user-facing identifiers, never ``Curve25519'' or ``ECDH.''

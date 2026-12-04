@@ -12,6 +12,7 @@ import { join } from "node:path";
 
 import {
     encrypt, decrypt, generateKeypair, generateKeypairFromSeed,
+    privateKeyFromBytes, privateKeyToBytes, privateKeyFromExpandedLegacy, publicKeyFromBytes,
     peekAd, peekHeader, validate, validateMinTimestamp, envelopeSize, envelopeSizeForSuite,
     setNowMsForTesting, SenderContext,
     UnknownVariant, UnknownSuite, InvalidLength, DecryptionError, BadKeyError,
@@ -321,6 +322,112 @@ test("BadKeyError is distinguishable, not auth-class", () => {
     const e = new BadKeyError("probe");
     assert.ok(!(e instanceof DecryptionError));
     assert.ok(e instanceof OstrakonSealError);
+});
+
+// --- Seed-only key interchange (TSEAL-00056)
+
+test("private key export/import is the seed", () => {
+    const { priv, pub } = generateKeypair(SUITE_MLKEM1024_CHACHA);
+    const seed = privateKeyToBytes(priv);
+    assert.equal(seed.length, MLKEM1024_SEED_BYTES);
+    const back = privateKeyFromBytes(seed, SUITE_MLKEM1024_CHACHA);
+    const env = encrypt(new TextEncoder().encode("seed"), pub, SUITE_MLKEM1024_CHACHA, new Uint8Array(0));
+    assert.deepEqual(decrypt(env, back, new Uint8Array(0)), new TextEncoder().encode("seed"));
+    const h = generateKeypair(SUITE_HYBRID_X25519_MLKEM1024_AESGCM);
+    assert.equal(privateKeyToBytes(h.priv).length, HYBRID_SEED_BYTES);
+});
+
+test("expanded key: BadKey by default, explicit legacy entry decrypts", () => {
+    const { priv, pub } = generateKeypair(SUITE_MLKEM1024_AESGCM);
+    assert.throws(() => privateKeyFromBytes(priv.bytes, SUITE_MLKEM1024_AESGCM), BadKeyError);
+    assert.throws(() => generateKeypairFromSeed(new Uint8Array(63)), BadKeyError);
+    const legacy = privateKeyFromExpandedLegacy(priv.bytes, SUITE_MLKEM1024_AESGCM);
+    const env = encrypt(new Uint8Array([1, 2, 3]), pub, SUITE_MLKEM1024_AESGCM, new Uint8Array(0));
+    assert.deepEqual(decrypt(env, legacy, new Uint8Array(0)), new Uint8Array([1, 2, 3]));
+    assert.throws(() => privateKeyToBytes(legacy), BadKeyError, "legacy key has no seed to export");
+    const bad = new Uint8Array(priv.bytes);
+    bad[1536 + 1568] ^= 1; // stored H(ek)
+    assert.throws(() => privateKeyFromExpandedLegacy(bad, SUITE_MLKEM1024_AESGCM), BadKeyError);
+    assert.throws(() => privateKeyFromExpandedLegacy(priv.seed, SUITE_MLKEM1024_AESGCM), BadKeyError);
+    const nonCanon = new Uint8Array(priv.bytes);
+    nonCanon[0] = 0xff; nonCanon[1] = nonCanon[1]! | 0x0f; // first dk_pke coefficient = 4095 >= q
+    assert.throws(() => privateKeyFromExpandedLegacy(nonCanon, SUITE_MLKEM1024_AESGCM), BadKeyError);
+    const h = generateKeypair(SUITE_HYBRID_X25519_MLKEM1024_AESGCM);
+    assert.throws(() => privateKeyFromBytes(h.priv.bytes, SUITE_HYBRID_X25519_MLKEM1024_AESGCM), BadKeyError);
+    const hl = privateKeyFromExpandedLegacy(h.priv.bytes, SUITE_HYBRID_X25519_MLKEM1024_AESGCM);
+    const henv = encrypt(new Uint8Array([9]), h.pub, SUITE_HYBRID_X25519_MLKEM1024_AESGCM, new Uint8Array(0));
+    assert.deepEqual(decrypt(henv, hl, new Uint8Array(0)), new Uint8Array([9]));
+});
+
+test("decrypt refuses a hand-built PrivateKey (only the seed or legacy entry mints keys)", () => {
+    // Reviewer repro on PR #34: an expanded-only key handed straight to
+    // decrypt() must be BadKey, not a successful decrypt.
+    const recs = loadVectors("key_interchange.json");
+    const envRec = recs.find((r: any) => r.name === "seed_only_envelope_aesgcm");
+    const expRec = recs.find((r: any) => r.name === "expanded_only_private_key_rejected");
+    assert.ok(envRec && expRec);
+    const env = hex(envRec.envelope_hex);
+    const ad = hex(envRec.expected_ad_hex);
+    const forged = { seed: new Uint8Array(0), bytes: hex(expRec.private_key_hex), suite: SUITE_MLKEM1024_AESGCM };
+    assert.throws(() => decrypt(env, forged, ad), BadKeyError);
+    assert.throws(() => privateKeyToBytes(forged), BadKeyError);
+    // Seed and bytes that disagree: still hand-built, still refused.
+    const real = privateKeyFromBytes(hex(envRec.private_key_seed_hex), SUITE_MLKEM1024_AESGCM);
+    assert.deepEqual(decrypt(env, real, ad), hex(envRec.expected_plaintext_hex));
+    const other = generateKeypair(SUITE_MLKEM1024_AESGCM).priv;
+    const mixed = { seed: real.seed, bytes: other.bytes, suite: SUITE_MLKEM1024_AESGCM };
+    assert.throws(() => decrypt(env, mixed, ad), BadKeyError);
+    // Minted keys are frozen; decrypt never reads the public bytes field.
+    assert.ok(Object.isFrozen(real));
+    real.bytes.fill(0);
+    assert.deepEqual(decrypt(env, real, ad), hex(envRec.expected_plaintext_hex));
+});
+
+// key_interchange.json — same record semantics as the C/Go/Rust/Python
+// conformance runners (TypeScript has no ostrakon-seal runner yet).
+test("KAT key_interchange.json", () => {
+    const recs = loadVectors("key_interchange.json");
+    assert.ok(recs.length > 0);
+    for (const r of recs) {
+        const suite: number = r.suite ?? SUITE_MLKEM1024_AESGCM;
+        switch (r.op) {
+            case "keypair_from_seed": {
+                const { pub } = generateKeypairFromSeed(hex(r.private_key_seed_hex), suite);
+                assert.deepEqual(pub.bytes, hex(r.expected_public_key_hex), r.name);
+                break;
+            }
+            case "decrypt": {
+                const priv = privateKeyFromBytes(hex(r.private_key_seed_hex), suite);
+                assert.deepEqual(decrypt(hex(r.envelope_hex), priv, hex(r.expected_ad_hex)),
+                                 hex(r.expected_plaintext_hex), r.name);
+                break;
+            }
+            case "private_key_import_should_fail":
+                assert.equal(r.error_kind, "BAD_KEY");
+                assert.throws(() => privateKeyFromBytes(hex(r.private_key_hex), suite), BadKeyError, r.name);
+                break;
+            case "keypair_import_should_fail": {
+                const { pub } = generateKeypairFromSeed(hex(r.private_key_seed_hex), suite);
+                const claimed = publicKeyFromBytes(hex(r.public_key_hex), suite);
+                assert.notDeepEqual(pub.bytes, claimed.bytes, r.name);
+                break;
+            }
+            case "pkcs8_seed_only": {
+                const seed = hex(r.private_key_seed_hex);
+                const prefix = hex(r.pkcs8_prefix_hex);
+                const der = hex(r.pkcs8_hex);
+                assert.equal(prefix.length, 22);
+                assert.equal(der.length, 86);
+                assert.deepEqual(der.subarray(0, 22), prefix);
+                assert.deepEqual(der.subarray(22), seed);
+                const { pub } = generateKeypairFromSeed(der.subarray(22), suite);
+                assert.deepEqual(pub.bytes, hex(r.expected_public_key_hex), r.name);
+                break;
+            }
+            default:
+                assert.fail(`${r.name}: unknown op ${r.op}`);
+        }
+    }
 });
 
 // --- KAT consumption (cross-language byte-identity gate)
