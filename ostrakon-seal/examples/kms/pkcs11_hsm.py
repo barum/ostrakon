@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+
 """A PKCS#11 HSM as an ML-KEM-1024 custodian (TSEAL-00081). EXAMPLE CODE.
 
 PKCS#11 3.2 adds ML-KEM (`CKM_ML_KEM`) and `C_DecapsulateKey`, which turns a

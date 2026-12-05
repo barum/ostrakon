@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+
 """Report which TLS group a custodian endpoint negotiates (TSEAL-00081, TPQ.3).
 
 EXAMPLE / OPT-IN CHECK. Never run in CI: it opens a TLS handshake to the hosts

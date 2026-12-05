@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+
 """Tests for the KMS/HSM decapsulator examples (TSEAL-00081, TPQ.3).
 
 Every test runs against a local fake custodian on 127.0.0.1 with a throwaway

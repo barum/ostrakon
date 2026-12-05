@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+
 """Google Cloud KMS as an ML-KEM-1024 custodian (TSEAL-00081). EXAMPLE CODE.
 
 Uses the Cloud KMS REST method `cryptoKeyVersions.decapsulate` on an

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+
 """AWS KMS as the P-384 custodian of a v2 profile 0x02 identity (TSEAL-00081).
 EXAMPLE CODE.
 

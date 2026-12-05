@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+
 """Post-quantum channel check for remote custodians (TSEAL-00081, TPQ.3).
 
 EXAMPLE CODE, not part of the OstrakonSeal library. A remote decapsulator

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+
 """Decapsulator identities for the OstrakonSeal v2 draft (SPEC-v2.md 14,
 TSEAL-00081, remediation V2.9).
 
