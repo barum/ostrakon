@@ -110,7 +110,14 @@ epoch seed after `NOT_AFTER` plus a grace period ([../docs/forward-secrecy.md](.
   DeriveKeyPair, so the module expands the seed as Go's `crypto/hpke` does (SHAKE-256 over the seed: 64
   bytes for ML-KEM-1024, then 48-byte P-384 scalar candidates until one is in [1, n-1]); tests check it
   against the draft-ietf-hpke-pq vector and byte for byte against Go for several hundred seeds.
-- Not implemented: random-access opening.
+- Random-access opening (TSEAL-00099, SPEC-v2 §11 "Random access"): `open_random_access(src,
+  identities, expected_ad)` (bytes or a seekable binary file) runs opening steps 1-7, verifies the
+  final chunk and locates the message; `RandomAccessReader.read_at(offset, length)` verifies only the
+  chunks the range touches (clamped to the message end). It never reports a signer and takes no
+  `trusted_signers` / `require_signer` / `recipient_kid`: a signed envelope read this way has no
+  sender authentication and no forwarding detection. Padding in chunks it never reads is not checked.
+  After a failed read the reader is spent and the envelope must be treated as invalid. Tests:
+  `test_ostrakon_seal_v2_random_access.py`.
 - Decapsulator identities (TSEAL-00081, V2.9): `Identity.from_decapsulator(public_key, decapsulate,
   exchange=None)` opens and rewraps with a custodian (KMS, HSM) holding the key; profile `0x02` takes
   an ML-KEM-1024 `decapsulate` and a P-384 `exchange`. Any custodian failure is `CustodyError`

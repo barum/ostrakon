@@ -20,10 +20,12 @@
 > conformance vectors generated from the Python reference are in
 > [conformance/vectors-v2-draft/](conformance/vectors-v2-draft/) (V2.3, TSEAL-00070); the
 > Python, Go and Rust runners consume them (TSEAL-00073). The Java port
-> ([java/src/v2/](java/src/v2/), V2.13, TSEAL-00096) implements profile `0x01` like the Rust port,
-> adds decapsulator identities, and passes those vectors in its own test suite (it has no seal
-> runner). **No implementation does random-access opening** (section 11,
-> "Random access"): all three open the payload front to back. Where an implementation and
+> ([java/src/v2/](java/src/v2/), V2.13, TSEAL-00096) implements profile `0x01`, adds decapsulator
+> identities, and passes those vectors in its own test suite (it has no seal runner). Random-access
+> opening (section 11, "Random access") is implemented in Python, Go and Rust since TSEAL-00099
+> (Python `open_random_access`, Go `OpenRandomAccess`, Rust `open_random_access`), with range-open
+> draft vectors in `conformance/vectors-v2-draft/range.json`; the Java port opens the payload front
+> to back. Where an implementation and
 > this text disagree, this text wins until the freeze; after the freeze the rule in
 > [CLAUDE.md](CLAUDE.md) (whitepaper, then Python) applies, and the whitepaper chapter is generated
 > from this file.
@@ -553,9 +555,51 @@ binding) has verified; on failure it removes the temporary file. When `SIGNED` i
 opener holds back the last 53 829 bytes (or, if `PADDED`, the exact trailer, whose position the
 length prefix gives) until the end.
 
-**Random access.** An opener that reads chunk `i` without reading the whole payload MUST first
-complete steps 1–7, then verify the final chunk (which fixes the payload length), then chunk `i`. A
-random-access reader cannot verify the signer trailer and MUST NOT report a signer.
+**Random access.** An opener that reads part of the message without reading the whole payload
+needs the total envelope length `E` (a seekable source of known size) and proceeds as follows
+(TSEAL-00099 made this paragraph precise; see the change log).
+
+1. Complete steps 1–7 (structure, stanza, header MAC, AD, payload commitment) exactly as above.
+2. **Fix the payload length from `E`.** Let `C = E − len(HEADER) − 56` (the chunk bytes),
+   `k = ⌊C / 16 400⌋` and `r = C mod 16 400`. If `r < 16` (no room for a final chunk: an empty
+   chunk area, a cut at a chunk boundary, or a cut inside the last tag) or `k ≥ 2^38`:
+   `DecryptionError`. The final chunk is chunk `k`, `r` bytes long; verify it (nonce `k`) **before
+   releasing any plaintext**. `len(P) = 16 384·k + r − 16`. Because the final chunk must be short
+   and is bound to its index by the nonce, truncation and extension of the payload fail here.
+3. **Locate the message in `P`** (section 9).
+   - If `PADDED`: `len(P) < 8` is `DecryptionError`. Verify chunk 0 and read `LEN` from `P[0:8]`;
+     `8 + LEN > len(P)` or `len(P) ≠ padme(8 + LEN)`: `DecryptionError`. `BODY = P[8 : 8 + LEN]`.
+     The padding bytes in every chunk the reader decrypts (chunk 0 and the final chunk at least) MUST
+     be zero (`DecryptionError` otherwise). Padding bytes in chunks the reader never decrypts are not
+     checked; they are authenticated as written by the holder of the file key, so only a
+     non-conforming sender can make them non-zero, and a full open (step 9) would reject that
+     envelope.
+   - Otherwise `BODY = P`.
+   - If `SIGNED`: `len(BODY) < 4 725` is `SignerError`. Verify the chunks holding the trailer's `N`
+     field (`BODY[len(BODY) − 4 629 : len(BODY) − 4 627]`) and read it; `N ∉ [1, 1 024]` or
+     `len(BODY) < 4 677 + 48·N`: `SignerError`. `M = BODY` without its last `4 677 + 48·N` bytes.
+     This is the structural part of section 9.3 step 1 only.
+   - Otherwise `M = BODY`.
+4. **Read a range of `M`.** Map it to `P` offsets, verify and decrypt every chunk the range touches
+   (chunk `i` with nonce `i`; the final chunk with its length from step 2), and release only bytes of
+   chunks whose tag verified. A range past the end of `M` is clamped to it. Any failure is
+   `DecryptionError` (a source that became shorter than `E` included); after one, the reader SHOULD
+   refuse every later read, and the caller MUST treat the envelope as invalid.
+
+What random access does **not** give, and the rules that follow from it:
+
+- **No signer.** A random-access reader does not verify the signature, the recipient binding or the
+  order of the recipient kids (section 9.3 steps 2–4), and MUST NOT report a signer, verified or
+  not. A random-access API MUST NOT accept `trusted_signers`, `require_signer` or a supplied
+  recipient kid, so a caller cannot believe they were honoured. A signed envelope read this way
+  gives no sender authentication and no forwarding detection: it is equivalent to an unsigned one.
+  Callers that need either MUST use a full open.
+- **No completeness.** Each released byte is authenticated (header MAC, commitment, its chunk tag
+  under the committed key, its position through the nonce, the payload length through the final
+  chunk); bytes never read are not checked. In particular non-zero padding in an unread chunk and a
+  malformed trailer signature go unnoticed.
+- **Same error classes and precedence** as a full open (section 15), with `SignerError` only for the
+  trailer structure above.
 
 **Uniform failure.** Steps 4–8 produce a single error class, `DecryptionError`, for every
 authentication failure. An implementation MUST NOT expose which step failed through error type,
@@ -683,7 +727,7 @@ decapsulator contract (TSEAL-00059, whitepaper §11) to v2 without changing it.
 | `NoMatchingRecipient` | Tagged envelope: no stanza tag matches any identity | No (public tags and public keys only) |
 | `CustodyError` | A decapsulator failed or returned a reply that is not 32 bytes, for a candidate that passed the public point check of section 11 step 4 | No (transport/authorisation); retryable |
 | `DecryptionError` | Every authentication failure: no candidate stanza opens; header MAC; AD mismatch; payload commitment; chunk tag; truncation; trailing data; padding framing | Yes — one class, one message |
-| `SignerError` | Signed-envelope failures after the whole payload authenticated (section 9.3), or `require_signer` unmet | No (the plaintext is already authenticated) |
+| `SignerError` | Signed-envelope failures after the whole payload authenticated (section 9.3), or `require_signer` unmet; for a random-access reader, a malformed trailer recipient count read from authenticated chunks (section 11) | No (the plaintext is already authenticated) |
 
 **Precedence.** An opener reports the first failing step in the order of section 11:
 `InvalidFormat` → `BadKey` → `NoMatchingRecipient` → `CustodyError` → `DecryptionError` →
@@ -896,6 +940,12 @@ paid review scoped to this file and V2.11).
   `n + q_r` challenge-derived stanzas (`q_r` counts the stanzas `Rewrap` emits for a challenge file
   key), the `u` honest keys and the number of challenges, and does not quantify it. Compute the
   bound from HPKE multi-user results, for KEM `0x0042` and for `0x0051`.
+- **Q19 — Random access and the signer trailer.** A random-access reader (section 11) releases
+  authenticated chunks of a signed envelope without verifying the signature or the recipient binding,
+  so it has no forwarding detection; it reports no signer and refuses signer options. Should random
+  access instead be refused for `SIGNED` envelopes, or should the format carry a per-chunk or
+  header-side commitment to the signed message so a reader can verify the signer without reading the
+  whole payload? Likewise, is leaving padding in unread chunks unchecked acceptable?
 
 ## 23. References
 
@@ -914,6 +964,30 @@ paid review scoped to this file and V2.11).
 - [docs/remediation-plan-2026-12-04.md](../docs/remediation-plan-2026-12-04.md), Phase 3A.
 
 ## 24. Change log
+
+**TSEAL-00099 (2026-12-05), random-access opening (section 11).** No byte of the format changes.
+The draft-00 paragraph said only "complete steps 1–7, verify the final chunk, then chunk `i`" and
+"MUST NOT report a signer". Implementing it in Python, Go and Rust exposed four gaps, now specified:
+
+1. **Where the final chunk is.** The payload has no length field, so the reader derives the final
+   chunk's index and length from the envelope length (`k = ⌊C / 16 400⌋`, `r = C mod 16 400`,
+   `r < 16` is truncation). This is what makes "verify the final chunk" reject truncation and
+   extension.
+2. **Padding.** A reader must verify chunk 0 for the length prefix and apply the Padmé length rule
+   before releasing anything; it checks the padding bytes of every chunk it decrypts. Padding in
+   chunks it never reads is not checked (authenticated as written by the file-key holder; a full
+   open rejects it). Draft-00 did not say how a range of `M` maps onto `P` at all.
+3. **Signed envelopes.** `M` excludes the trailer, whose length depends on `N`, stored at the end of
+   `BODY`. The reader reads `N` (structure checks of section 9.3 step 1 only, `SignerError`), never
+   the signature or recipient binding. A random-access API MUST NOT accept `trusted_signers`,
+   `require_signer` or a supplied recipient kid (a caller could otherwise believe they were
+   honoured); a signed envelope read this way is equivalent to an unsigned one (no forwarding
+   detection). Open question Q19 asks whether this is the right trade.
+4. **Failure after release.** A failed read makes the reader refuse further reads (SHOULD), and the
+   caller MUST treat the envelope as invalid; a source that shrank is `DecryptionError`.
+
+The draft vectors gain `range.json` (`v2_open_range`, `v2_open_range_should_fail`), consumed by the
+Python, Go and Rust runners.
 
 **TSEAL-00081 (2026-12-05), decapsulator identities in the Python reference (V2.9, TPQ.3).** No byte
 of the format changes. Python implements section 14 (`Identity.from_decapsulator`; profile `0x02`

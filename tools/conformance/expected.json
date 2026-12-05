@@ -43,6 +43,13 @@
           "doc"
         ]
       },
+      "ostrakon-seal/conformance/vectors-v2-draft/range.json": {
+        "pass": 24,
+        "skip": 1,
+        "skip_ids": [
+          "doc"
+        ]
+      },
       "ostrakon-seal/conformance/vectors-v2-draft/rewrap.json": {
         "pass": 14,
         "skip": 1,
@@ -115,6 +122,13 @@
           "doc"
         ]
       },
+      "ostrakon-seal/conformance/vectors-v2-draft/range.json": {
+        "pass": 24,
+        "skip": 1,
+        "skip_ids": [
+          "doc"
+        ]
+      },
       "ostrakon-seal/conformance/vectors-v2-draft/rewrap.json": {
         "pass": 14,
         "skip": 1,
@@ -182,6 +196,13 @@
       },
       "ostrakon-seal/conformance/vectors-v2-draft/padme.json": {
         "pass": 16,
+        "skip": 1,
+        "skip_ids": [
+          "doc"
+        ]
+      },
+      "ostrakon-seal/conformance/vectors-v2-draft/range.json": {
+        "pass": 24,
         "skip": 1,
         "skip_ids": [
           "doc"

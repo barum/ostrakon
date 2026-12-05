@@ -47,10 +47,10 @@ What this module implements (SPEC-v2.md section in brackets):
   library's HKDF and AES-256-GCM (as the Rust port does), calling the
   custodian once per candidate stanza. Every custodian exception and every
   reply of the wrong type or length is `CustodyError`.
-
-What it does NOT implement yet (each is a later remediation task):
-
-* random-access opening [11, "Random access"].
+* random-access opening [11, "Random access"] (TSEAL-00099):
+  `open_random_access` runs opening steps 1-7, verifies the final chunk and
+  locates the message; `RandomAccessReader.read_at` verifies only the chunks
+  a byte range touches. No signer is ever reported on this path.
 
 All primitives come from `cryptography` >= 51 (HPKE, ML-KEM-1024, P-384,
 ML-DSA-87, AES-256-GCM, HKDF) and the standard library (SHA-384/512, HMAC).
@@ -95,6 +95,7 @@ __all__ = [
     "EPOCH_BUNDLE_VERSION", "EPOCH_PERIOD", "EPOCH_OVERLAP", "DEFAULT_EPOCH_MAX_LIFETIME",
     "seal_stream", "open_stream", "rewrap_stream", "open_file",
     "seal", "open_envelope", "rewrap", "inspect",
+    "RandomAccessReader", "open_random_access",
 ]
 
 # ---------------------------------------------------------------------------
@@ -1537,6 +1538,180 @@ def open_file(src_path: Union[str, os.PathLike], dst_path: Union[str, os.PathLik
         except FileNotFoundError:
             pass
         raise
+
+
+# ---------------------------------------------------------------------------
+# Random-access opening (SPEC-v2.md 11, "Random access"; TSEAL-00099)
+# ---------------------------------------------------------------------------
+
+
+class RandomAccessReader:
+    """A message opened for random access (SPEC-v2.md 11, "Random access").
+
+    Built by `open_random_access`, which has already run opening steps 1-7
+    (header MAC, AD, payload commitment), verified the final chunk (which
+    fixes the payload length) and located the message inside the payload
+    plaintext (padding prefix, signer trailer length). `read_at` then verifies
+    and decrypts only the chunks a byte range touches.
+
+    What it does NOT check, by design (SPEC-v2.md 11):
+
+    * the signer trailer: no signature, no recipient binding and no kid order
+      is verified, and no signer is reported (`signed` only says the flag is
+      set). A caller that needs sender authentication or forwarding
+      detection must use `open_stream` / `open_envelope` / `open_file`;
+    * padding bytes in chunks it never decrypts (a full open would reject an
+      envelope whose sender wrote non-zero padding; random access rejects it
+      only when a read touches such a chunk).
+
+    After any failed read the reader is spent: every later read raises
+    `DecryptionError` as well, and the caller must treat the envelope as
+    invalid. Bytes already returned came from chunks whose tags verified.
+    """
+
+    def __init__(self, src: BinaryIO, h: _Header, my_kid: bytes, aead: AESGCM, base: int,
+                 chunks_start: int, n_chunks: int, final_len: int, p_len: int) -> None:
+        self._src = src
+        self._aead = aead
+        self._base = base
+        self._chunks_start = chunks_start
+        self._n_chunks = n_chunks
+        self._final_len = final_len          # sealed length of the final chunk
+        self._p_len = p_len
+        self._pad_start: Optional[int] = None
+        self._msg_start = 0
+        self._failed = False
+        self.profile = h.profile
+        self.flags = h.flags
+        self.ts_ms = h.ts_ms
+        self.ad = h.ad
+        self.nrecip = h.nrecip
+        self.recipient_kid = my_kid
+        self.signed = bool(h.flags & FLAG_SIGNED)
+        self.message_length = 0
+
+    def _chunk(self, i: int) -> bytes:
+        """Verify and decrypt chunk i; padding bytes in it must be zero."""
+        n = self._final_len if i == self._n_chunks - 1 else _SEALED_CHUNK
+        self._src.seek(self._chunks_start + i * _SEALED_CHUNK)
+        buf = _read_exact(self._src, n)
+        if len(buf) != n:
+            raise DecryptionError()          # the source shrank since it was opened
+        try:
+            pt = self._aead.decrypt(_chunk_nonce(self._base, i), buf, None)
+        except InvalidTag:
+            raise DecryptionError() from None
+        if self._pad_start is not None:
+            lo = max(self._pad_start - i * CHUNK_SIZE, 0)
+            if lo < len(pt) and pt[lo:].count(0) != len(pt) - lo:
+                raise DecryptionError()
+        return pt
+
+    def _read_p(self, start: int, end: int) -> bytes:
+        """Payload plaintext bytes [start, end), every touched chunk verified."""
+        if start >= end:
+            return b""
+        out = []
+        for i in range(start // CHUNK_SIZE, (end - 1) // CHUNK_SIZE + 1):
+            pt = self._chunk(i)
+            base = i * CHUNK_SIZE
+            out.append(pt[max(start - base, 0): min(end - base, len(pt))])
+        return b"".join(out)
+
+    def read_at(self, offset: int, length: int) -> bytes:
+        """Return message bytes [offset, offset + length), clamped to the
+        message end (an offset at or past the end returns b"")."""
+        if offset < 0 or length < 0:
+            raise InvalidFormat("offset and length must be non-negative")
+        if self._failed:
+            raise DecryptionError()
+        start = min(offset, self.message_length)
+        end = min(offset + length, self.message_length)
+        try:
+            return self._read_p(self._msg_start + start, self._msg_start + end)
+        except DecryptionError:
+            self._failed = True
+            raise
+
+
+def open_random_access(src: Union[bytes, bytearray, memoryview, BinaryIO], identities,
+                       expected_ad: bytes, *,
+                       max_anonymous_stanzas: int = MAX_RECIPIENTS) -> RandomAccessReader:
+    """Open an envelope for random access (SPEC-v2.md 11, "Random access").
+
+    `src` is the whole envelope as bytes or a seekable binary file object
+    (its size is taken by seeking to the end, and it must stay unchanged and
+    open while the reader is used). Before returning, this runs opening steps
+    1-7 (structure, stanza, header MAC, AD, payload commitment), verifies the
+    final chunk at the position the envelope length gives (which fixes the
+    payload length and rejects truncation and extension), and locates the
+    message: with FLAGS.PADDED the length prefix in chunk 0 (and the Padme
+    length rule) is verified; with FLAGS.SIGNED the trailer's recipient count
+    is read from the end of the body so the message length excludes the
+    trailer (a malformed count is SignerError). The signature itself is NOT
+    verified and no signer is reported; see RandomAccessReader.
+
+    Errors: as `open_stream` steps 1-8 (InvalidFormat, BadKey,
+    NoMatchingRecipient, CustodyError, DecryptionError), plus SignerError for
+    a malformed trailer length. There is no trusted_signers, require_signer or
+    recipient_kid option: random access cannot honour them.
+    """
+    if isinstance(src, (bytes, bytearray, memoryview)):
+        src = io.BytesIO(bytes(src))
+    total = src.seek(0, io.SEEK_END)
+    src.seek(0)
+    h, file_key, ident = _open_header(src, _as_identities(identities), max_anonymous_stanzas)  # 1-5
+    expected_ad = bytes(expected_ad)
+    if len(expected_ad) != len(h.ad) or not hmac.compare_digest(h.ad, expected_ad):   # step 6
+        raise DecryptionError()
+    head = _read_exact(src, SALT_LEN + COMMITMENT_LEN)                                # step 7
+    if len(head) != SALT_LEN + COMMITMENT_LEN:
+        raise DecryptionError()
+    key, base, commitment = _cobblestone_keys(file_key, head[:SALT_LEN],
+                                              _payload_context(h.prefix, h.ad))
+    del file_key
+    if not hmac.compare_digest(head[SALT_LEN:], commitment):
+        raise DecryptionError()
+    chunks_start = h.length + SALT_LEN + COMMITMENT_LEN
+    c_len = total - chunks_start
+    full, final_len = divmod(c_len, _SEALED_CHUNK)
+    if final_len < AEAD_TAG_LEN or full >= MAX_CHUNKS:
+        # No valid final chunk: empty payload, a cut at a chunk boundary, or
+        # a cut inside the final tag.
+        raise DecryptionError()
+    p_len = full * CHUNK_SIZE + final_len - AEAD_TAG_LEN
+    r = RandomAccessReader(src, h, ident.recipient_kid, AESGCM(key), base, chunks_start,
+                           full + 1, final_len, p_len)
+    final = r._chunk(full)                                   # the final chunk, first
+    body_start, body_len = 0, p_len
+    if h.flags & FLAG_PADDED:
+        if p_len < 8:
+            raise DecryptionError()
+        first = final if full == 0 else r._chunk(0)
+        blen = int.from_bytes(first[:8], "big")
+        if blen > p_len - 8 or p_len != padme(8 + blen):
+            raise DecryptionError()
+        body_start, body_len = 8, blen
+        r._pad_start = 8 + blen
+        for i, pt in ((0, first), (full, final)):           # padding in chunks already read
+            lo = max(r._pad_start - i * CHUNK_SIZE, 0)
+            if lo < len(pt) and pt[lo:].count(0) != len(pt) - lo:
+                raise DecryptionError()
+    msg_len = body_len
+    if r.signed:
+        if body_len < TRAILER_MIN_LEN:
+            raise SignerError("signer trailer too short")
+        n_at = body_start + body_len - MLDSA87_SIG_LEN - 2
+        n = int.from_bytes(r._read_p(n_at, n_at + 2), "big")
+        if not 1 <= n <= MAX_RECIPIENTS:
+            raise SignerError("signer trailer recipient count outside 1..1 024")
+        tlen = TRAILER_FIXED_LEN + KEY_ID_LEN * n
+        if body_len < tlen:
+            raise SignerError("signer trailer too short")
+        msg_len = body_len - tlen
+    r._msg_start = body_start
+    r.message_length = msg_len
+    return r
 
 
 # ---------------------------------------------------------------------------

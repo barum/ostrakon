@@ -40,7 +40,8 @@
 //     NewEpochIdentityFromSeed binds an epoch seed to its verified bundle so
 //     the opener's recipient kid is the bundle's IDENTITY_KID (issue I7).
 //
-// What it does NOT implement yet: random-access opening [11, "Random access"].
+// Random-access opening [11, "Random access"] (TSEAL-00099) is in
+// random_access.go: OpenRandomAccess and RandomAccessReader.
 //
 // Every primitive comes from the Go standard library (crypto/hpke,
 // crypto/mlkem, crypto/ecdh for the P-384 half of profile 0x02, crypto/mldsa,

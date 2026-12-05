@@ -48,7 +48,11 @@
 //!   [`P384KeyExchange`]; at most one call of each per candidate stanza; a
 //!   failing custodian is [`Error::CustodyFailed`].
 //!
-//! What it does NOT implement yet: random-access opening [11].
+//! Random-access opening [11, "Random access"] (TSEAL-00099) lives in
+//! `random_access.rs`: [`open_random_access`] runs opening steps 1-7,
+//! verifies the final chunk and locates the message;
+//! [`RandomAccessReader::read_at`] verifies only the chunks a range touches.
+//! No signer is ever reported on this path.
 //!
 //! No `unsafe` (the crate forbids it). Randomness (file key, payload salt,
 //! encapsulation randomness, stanza order, hedged-signature randomness) comes
@@ -77,13 +81,17 @@ pub use crate::Decapsulator;
 
 mod epoch;
 mod hpke;
+mod random_access;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod wycheproof_tests;
 #[cfg(test)]
 mod signed_kat_tests;
+#[cfg(test)]
+mod random_access_tests;
 
+pub use random_access::{RandomAccessOptions, RandomAccessReader, open_random_access};
 pub use epoch::{
     DEFAULT_EPOCH_MAX_LIFETIME, EPOCH_BUNDLE_VERSION, EPOCH_HEAD_LEN, EPOCH_OVERLAP, EPOCH_PERIOD,
     EpochBundle, EpochPolicy, epoch_recipient, issue_epoch_key, verify_epoch_bundle,

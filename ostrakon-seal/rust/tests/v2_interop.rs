@@ -76,6 +76,14 @@ fn python_sealed_envelopes_open_in_rust() {
         assert_eq!(res.signer, want, "{name}");
         assert_eq!(res.recipient_kid, opener.key_id(), "{name}");
         assert_eq!(res.ad, ad, "{name}");
+        // Random access (TSEAL-00099) agrees with the full open.
+        let mut ra = v2::open_random_access(std::io::Cursor::new(env.clone()), &[opener], &ad,
+                                            &v2::RandomAccessOptions::default())
+            .unwrap_or_else(|e| panic!("{name}: random access: {e}"));
+        assert_eq!(ra.message_length(), msg.len() as u64, "{name}");
+        assert_eq!(ra.read_at(0, msg.len() + 1).unwrap(), msg, "{name}");
+        let mid = msg.len() / 2;
+        assert_eq!(ra.read_at(mid as u64, 17_000).unwrap(), msg[mid..(mid + 17_000).min(msg.len())], "{name}");
         if !c["original"].is_null() {
             let orig = unhx(&c["original"]);
             let h_old = v2::inspect(&orig, &[]).unwrap().header_length;

@@ -575,6 +575,9 @@ fn dispatch(r: &Value) -> V2Outcome {
         "v2_epoch_open" => done(run_epoch_open(r)),
         "v2_epoch_open_should_fail" => want_kind(r, epoch_open_call(r), "opened"),
         "v2_epoch_rewrap_then_open" => done(run_epoch_rewrap_then_open(r)),
+        // Random access (SPEC-v2.md 11; TSEAL-00099).
+        "v2_open_range" => done(run_open_range(r)),
+        "v2_open_range_should_fail" => run_open_range_should_fail(r),
         op => V2Outcome::Fail(format!("unknown op {op:?}")),
     }
 }
@@ -754,4 +757,74 @@ pub fn seal_matrix(records: &[Value]) -> usize {
         }
     }
     fails
+}
+
+// ---------------------------------------------------------------------------
+// Random-access opening (SPEC-v2.md 11; TSEAL-00099). Same records and
+// pass/fail rules as tools/conformance/python/seal_v2_range_ops.py, through
+// the public API (open_random_access, RandomAccessReader). Range inputs sit
+// under each record's "range" object.
+// ---------------------------------------------------------------------------
+
+type RaReader = v2::RandomAccessReader<std::io::Cursor<Vec<u8>>>;
+
+fn open_ra(r: &Value) -> Result<RaReader, Error> {
+    let ids = identities(r, "identities")?;
+    v2::open_random_access(
+        std::io::Cursor::new(h(r, "envelope_hex")),
+        &refs(&ids),
+        &h(r, "expected_ad_hex"),
+        &v2::RandomAccessOptions::default(),
+    )
+}
+
+fn range_reads(ra: &mut RaReader, rng: &Value) -> R<()> {
+    for rd in list(rng, "reads") {
+        let (off, len) = (u(rd, "offset"), u(rd, "length") as usize);
+        let got = ra.read_at(off, len).map_err(lib("read_at"))?;
+        if !plaintext_matches(&got, rd) {
+            return Err(Stop::Fail(format!(
+                "read {off}+{len}: plaintext differs ({} bytes)",
+                got.len()
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn run_open_range(r: &Value) -> R<()> {
+    let mut ra = open_ra(r).map_err(lib("open_random_access"))?;
+    let got = json!({
+        "message_length": ra.message_length(), "signed": ra.signed(), "profile": ra.profile(),
+        "flags": ra.flags(), "nrecip": ra.nrecip(), "recipient_kid_hex": hex::encode(ra.recipient_kid()),
+    });
+    let d = diff(&got, &r["expected"]);
+    if !d.is_empty() {
+        return Err(Stop::Fail(d));
+    }
+    range_reads(&mut ra, &r["range"])
+}
+
+fn run_open_range_should_fail(r: &Value) -> V2Outcome {
+    let rng = &r["range"];
+    let Some(fr) = rng.get("fail_read") else {
+        return want_kind(r, open_ra(r), "opened");
+    };
+    let res = (|| -> R<V2Outcome> {
+        let mut ra = open_ra(r).map_err(lib("open_random_access"))?;
+        range_reads(&mut ra, rng)?;
+        let read = ra.read_at(u(fr, "offset"), u(fr, "length") as usize);
+        let out = want_kind(r, read, "read succeeded");
+        if !matches!(out, V2Outcome::Pass) {
+            return Ok(out);
+        }
+        if !matches!(ra.read_at(0, 1), Err(Error::DecryptionError)) {
+            return Err(Stop::Fail("reader not spent after a failed read".into()));
+        }
+        Ok(V2Outcome::Pass)
+    })();
+    match res {
+        Ok(o) => o,
+        Err(s) => s.into(),
+    }
 }
