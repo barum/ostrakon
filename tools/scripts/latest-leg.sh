@@ -6,8 +6,8 @@
 #
 # The merge gate builds from the lockfiles (reproducible). This leg answers the
 # other question — "does today's newest release still work?" — so a breaking
-# upstream release is seen the day it ships instead of when Dependabot's PR
-# lands. It runs non-blocking in the `latest` job of conformance.yml, on the
+# upstream release is seen when this leg runs instead of at the next manual
+# refresh. It runs non-blocking in the `latest` job of conformance.yml, on the
 # newest toolchains that job installs.
 #
 # It never touches the working tree: it copies the tracked files into a private

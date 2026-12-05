@@ -6,27 +6,27 @@ Status: in force from TESS-00065 (2026-12-05). Remediation plan tasks T10.4 and 
 
 Owner rule (2026-12-04): every dependency, toolchain, runner image and CI action is kept on its
 newest stable release, major versions included. Builds stay reproducible: lockfiles and exact pins
-stay committed, and "latest" is delivered by refreshing them continuously, never by building from
+stay committed, and "latest" is delivered by refreshing them by hand, never by building from
 unlocked ranges in the gate.
 
 Root `CLAUDE.md` security invariant 7 names one pinned source per cryptographic primitive per
 language. **Moving any of those pins is a `sec(...)` change**: the PR updates the invariant-7 list in
 root `CLAUDE.md` and carries a release-notes entry with a "Security considerations" section. That
-holds whether the PR is written by hand or opened by Dependabot (the `crypto` groups below).
+holds for every refresh PR, routine batch or single pin.
 
 ## What is locked, and where
 
 | Ecosystem | Lockfile(s) the gate builds from | Updated by |
 |-----------|----------------------------------|------------|
-| Rust | `Cargo.lock` (workspace: every project crate and `tools/conformance/rust`), `*/rust/fuzz/Cargo.lock` | Dependabot `cargo` |
-| Go | `go.sum` per module listed in `go.work` | Dependabot `gomod` |
-| TypeScript | `package-lock.json` per package (`npm ci`) | Dependabot `npm` |
-| Python (gate) | `tools/check/python/requirements-ci-lock.txt` (hash-pinned: seal runtime and generator, OstrakonMark runtime, pytest/hypothesis, setuptools) | Dependabot `pip` |
-| Python (scanner) | `tools/check/python/requirements-audit-lock.txt` (pip-audit, kept apart from the environment under test) | Dependabot `pip` |
-| Python (seal workflows, releases) | `ostrakon-seal/python/requirements-lock.txt` | Dependabot `pip` |
-| Java | none needed: no third-party runtime dependency; Maven build plugins pinned by exact version in each `pom.xml` | Dependabot `maven` |
+| Rust | `Cargo.lock` (workspace: every project crate and `tools/conformance/rust`), `*/rust/fuzz/Cargo.lock` | by hand; reported by `check-latest.sh` |
+| Go | `go.sum` per module listed in `go.work` | by hand; reported by `check-latest.sh` |
+| TypeScript | `package-lock.json` per package (`npm ci`) | by hand; reported by `check-latest.sh` |
+| Python (gate) | `tools/check/python/requirements-ci-lock.txt` (hash-pinned: seal runtime and generator, OstrakonMark runtime, pytest/hypothesis, setuptools) | by hand; reported by `check-latest.sh` |
+| Python (scanner) | `tools/check/python/requirements-audit-lock.txt` (pip-audit, kept apart from the environment under test) | by hand; reported by `check-latest.sh` |
+| Python (seal workflows, releases) | `ostrakon-seal/python/requirements-lock.txt` | by hand; reported by `check-latest.sh` |
+| Java | none needed: no third-party runtime dependency; Maven build plugins pinned by exact version in each `pom.xml` | by hand; reported by `check-latest.sh` |
 | C / C++ | OpenSSL release built from source by `.github/actions/setup-openssl` (version + SHA-256 in the action) | by hand; reported by `check-latest.sh` |
-| GitHub Actions | every `uses:` pinned by full commit SHA with a `# vX.Y.Z` comment | Dependabot `github-actions` |
+| GitHub Actions | every `uses:` pinned by full commit SHA with a `# vX.Y.Z` comment | by hand; reported by `check-latest.sh` |
 | Toolchains | `python-version` / `go-version` / `node-version` / `java-version` in the workflows, the `go` directive in `go.work`, actionlint in `conformance.yml` | by hand; reported by `check-latest.sh`, exercised at newest by the `latest` job |
 
 The per-crate `ostrakon-{id,hash,seal}/rust/Cargo.lock` and `tools/conformance/rust/Cargo.lock`
@@ -34,9 +34,8 @@ are not used by any build inside the workspace (Cargo resolves members through t
 `Cargo.lock`); they record a standalone resolution for each crate. They are scanned for advisories
 like every other lockfile.
 
-Regenerating a Python lock (public PyPI only; review the diff as a dependency change). Dependabot
-updates the pins and hashes of these files in place; when it cannot (a new transitive dependency,
-say), regenerate by hand. `validator:pins` fails if a package is pinned to different versions in two
+Regenerating a Python lock (public PyPI only; review the diff as a dependency change). A refresh
+regenerates the lock with the command below, which updates the pins and hashes. `validator:pins` fails if a package is pinned to different versions in two
 locks, so the gate lock and the seal lock move together:
 
 ```bash
@@ -47,15 +46,14 @@ uv pip compile requirements-ci.in --universal --python-version 3.11 \
 
 ## Automation
 
-- **Dependabot** ([`.github/dependabot.yml`](../.github/dependabot.yml)) opens daily version-update
-  PRs for cargo, gomod, npm, pip, maven and github-actions, one grouped PR per ecosystem, plus a
-  separate `crypto` group in each ecosystem that has them (cargo, gomod, npm, pip) for the invariant-7 sources. A 3-day cooldown applies to
-  version updates (not to security updates). Every update PR runs the `verdict` gate; nothing
-  auto-merges. Dependabot titles cannot carry the repo's `<type>(<TICKET>) - ...` form, so
-  maintainers retitle on squash merge (`chore(...)`, or `sec(...)` for a crypto group).
-- **`sha3` (Rust)** is excluded from Dependabot minor/major proposals: `sha3` 0.12 moved SHAKE into
-  the separate `shake` crate and 0.11+ removed cSHAKE (OstrakonMark's KMAC256 needs it). Moving it
-  is a code change and a `sec(...)` PR. `check-latest.sh` keeps reporting it.
+- **Refreshes are manual** (TESS-00082; Dependabot was removed). Dependencies, actions and
+  toolchains are refreshed by hand, in batches, when the owner asks or when a task touches a
+  dependency. `check-latest.sh` and the `latest` job (below) show what is stale. A refresh PR runs
+  the `verdict` gate like any other; one that moves an invariant-7 source is titled `sec(...)`,
+  any other `chore(...)`. GitHub vulnerability alerts stay on: they are passive and open no PRs.
+- **`sha3` (Rust)** minor/major moves are not part of a routine refresh: `sha3` 0.12 moved SHAKE
+  into the separate `shake` crate and 0.11+ removed cSHAKE (OstrakonMark's KMAC256 needs it). Moving
+  it is a code change and a `sec(...)` PR. `check-latest.sh` keeps reporting it.
 - **`latest` job** (`conformance.yml`, non-blocking): `tools/scripts/check-latest.sh` prints current
   vs latest for every manifest pin, lock, toolchain and action; `tools/scripts/latest-leg.sh`
   copies the tree to a scratch directory, ignores the lockfiles (`cargo update`, fresh

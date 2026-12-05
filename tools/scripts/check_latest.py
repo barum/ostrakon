@@ -5,9 +5,9 @@
 
 TESS-00065 / remediation T10.4a. Owner rule (2026-12-04): every dependency,
 toolchain, runner image and CI action stays on its newest stable release, with
-lockfiles and exact pins kept so builds are reproducible. Dependabot
-(.github/dependabot.yml) delivers the refreshes; this script is the report that
-shows whether they landed.
+lockfiles and exact pins kept so builds are reproducible. Refreshes are made
+by hand in batches (TESS-00082); this script is the report that shows what is
+stale.
 
 Modes:
   (default)      network report: one row per entry, status ok / outdated /
