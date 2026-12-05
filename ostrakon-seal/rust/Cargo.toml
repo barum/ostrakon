@@ -31,6 +31,11 @@ hkdf = "0.13"
 # ostrakon-id/rust. Routes to getentropy/getrandom(2)/BCryptGenRandom.
 getrandom = "=0.4.3"
 zeroize = "1"
+# OstrakonSeal v2 draft signer trailer (SPEC-v2.md 9.3): ML-DSA-87, pinned
+# exactly (owner decision D14) and re-reviewed at every bump. No default
+# features (no rand_core): hedged-signing randomness comes from getrandom
+# above; `alloc` boxes the large ML-DSA-87 key material, `zeroize` erases it.
+ml-dsa = { version = "=0.1.2", default-features = false, features = ["alloc", "zeroize"] }
 
 [dev-dependencies]
 # Integration tests (tests/*.rs) need the clock hook: enable it on this
@@ -41,6 +46,10 @@ ostrakon-seal = { path = ".", features = ["test-hooks"] }
 hex = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Inflates Wycheproof's zlib-compressed chunked-encryption ciphertexts in the
+# v2 Wycheproof tests only (src/v2/wycheproof_tests.rs). Pure Rust,
+# forbid(unsafe_code); not in the library's dependency graph.
+miniz_oxide = "=0.9.1"
 
 [features]
 # Test hooks (clock override) for the conformance runner and this crate's

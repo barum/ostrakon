@@ -39,6 +39,10 @@ mod encrypt_kat_tests;
 mod commitment_tests;
 pub use key_id::{KEY_ID_BYTES, KEY_ID_HINT_BYTES, key_id};
 
+/// OstrakonSeal v2 DRAFT (variant 0x06, SPEC-v2.md; TSEAL-00069). Not frozen;
+/// do not seal data you need to keep with it.
+pub mod v2;
+
 // ---------------------------------------------------------------------------
 // Constants (must match python/ostrakon_seal.py and c/ostrakon_seal.h byte-for-byte).
 // ---------------------------------------------------------------------------

@@ -582,7 +582,7 @@ These are the boundary of the argument; nothing above should be read as covering
 - **Commitment of a payload detached from its header** beyond chunked-encryption's 128 bits (§7).
 - **Payload distinguishing advantage below upstream's estimates** (≈ 2^-33 at 4 PiB, §5).
 - **Attested or time-bound release; a trusted `TS`.**
-- **Side channels beyond software timing**, and constant-time behaviour of any v2 code (the Python draft reference `python/ostrakon_seal_v2.py` is not verified constant-time; the Go draft port `go/v2/`, TSEAL-00068, follows the constant-time rule unmeasured).
+- **Side channels beyond software timing**, and constant-time behaviour of any v2 code (no v2 implementation is verified constant-time: the Python draft reference `python/ostrakon_seal_v2.py` is not, the Go draft port `go/v2/`, TSEAL-00068, follows the constant-time rule unmeasured, and neither is the Rust draft port `rust/src/v2/`, TSEAL-00069).
 - **Security of reusing one ML-KEM key across v1 and v2** or across profiles (§9).
 - **CNSA 2.0 compliance or FIPS validation** (SPEC-v2 §3.1).
 - **Any property of the primitives themselves** beyond A1–A13, which this argument assumes.

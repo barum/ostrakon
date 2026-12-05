@@ -919,7 +919,7 @@ class TestWycheproofHPKE:
 
     @pytest.mark.parametrize("rec", HPKE_ENCAP, ids=lambda r: f"tc{r[0]}")
     def test_recipient_key(self, rec):
-        tc, result, flags, pk = rec
+        tc, result, flags, pk = rec[:4]  # the encap rows also carry ikmE/info/aad/pt/enc/ct (Rust SealBase)
         if result == "valid":
             r = v.RecipientPublicKey.from_bytes(1, pk)
             # A valid key can be sealed to (the all-zero key included).
@@ -996,3 +996,27 @@ class TestSealKAT:
         assert mn == rec["message_length"] > 1 << 32
         assert mh == rec["expected_message_sha512"]
         assert en == rec["expected_envelope_length"] and eh == rec["expected_envelope_sha512"]
+
+
+# ---------------------------------------------------------------------------
+# Interop with the Rust port (TSEAL-00069)
+# ---------------------------------------------------------------------------
+
+
+RUST_INTEROP = REPO / "ostrakon-seal" / "rust" / "tests" / "v2_interop.py"
+RUST_FIXTURE = REPO / "ostrakon-seal" / "rust" / "tests" / "data" / "v2_interop_rust.json"
+
+
+class TestRustInterop:
+    def test_rust_sealed_envelopes_open(self):
+        # Envelopes sealed by ostrakon-seal/rust (examples/v2_interop.rs),
+        # opened here with keys derived from the same labels; also checks key
+        # ids, rewrap payload identity, tag matching and the error classes of
+        # tampered copies. Live round trip: bash ostrakon-seal/rust/tests/v2_interop.sh
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("v2_interop", RUST_INTEROP)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        assert '"sealed_by": "rust"' in RUST_FIXTURE.read_text(encoding="ascii")
+        assert mod.check(RUST_FIXTURE) >= 21

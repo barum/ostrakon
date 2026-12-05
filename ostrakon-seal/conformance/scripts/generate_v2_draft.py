@@ -931,7 +931,7 @@ def _upstream_rows(fname: str) -> list:
 def gen_upstream_hpke() -> list:
     recs = []
     src = f"{WYCHEPROOF}:testvectors_v1/hpke_mlkem1024_encap_test.json"
-    for tc, result, flags, pkhex in _upstream_rows("wycheproof-hpke-mlkem1024-encap.txt"):
+    for tc, result, flags, pkhex, *_ in _upstream_rows("wycheproof-hpke-mlkem1024-encap.txt"):
         data = bytes.fromhex(pkhex) if pkhex != "-" else b""
         base = {"name": f"wycheproof_hpke_encap_tc{tc}", "source": src, "tc_id": int(tc), "flags": flags,
                 "profile": 1, "public_key_hex": data.hex()}

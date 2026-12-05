@@ -11,8 +11,8 @@ behaviour of the OstrakonSeal ports against vectors written by someone else.
 
 [manifest.json](manifest.json) holds, for every upstream file, the repository, commit, path and
 SHA-256 of the whole file, and for every derived file in [data/](data/) the subset rule, the
-line format, the record count and its SHA-256. The upstream files total about 6 MB and are not
-committed; the subsets total about 340 KB, plus the 43 KB local rate-boundary file.
+line format, the record count and its SHA-256. The upstream files total about 6.5 MB and are not
+committed; the subsets total about 570 KB, plus the 43 KB local rate-boundary file.
 
 ## Subset rules
 
@@ -26,9 +26,9 @@ committed; the subsets total about 340 KB, plus the 43 KB local rate-boundary fi
 | `wycheproof-mlkem-1024-encaps-invalid.txt` | first 4 CCTV `ModulusOverflow`, first 4 "Public key not reduced", first "too short", first "too long" | OstrakonSeal `encrypt_should_fail` (`BAD_KEY`) |
 | `wycheproof-mlkem-1024-invalid-dk.txt` | records flagged `IncorrectDecapsulationKeyLength` or `InvalidDecapsulationKey`; only the dk | OstrakonSeal `private_key_import_should_fail` (`BAD_KEY`) |
 | `wycheproof-x25519-low-order.txt` | the distinct public values of the `ZeroSharedSecret` records | OstrakonSeal hybrid `encrypt_should_fail` (`BAD_KEY`) and `decrypt_should_fail` (`DECRYPT_FAILED`) |
-| `wycheproof-c2sp-chunked-aes-256-gcm.txt` | every record (Cobblestone-256, c2sp.org/chunked-encryption@v1); `ct` kept in Wycheproof's zlib-compressed form | OstrakonSeal v2 draft payload layer (`ostrakon-seal/python/test_ostrakon_seal_v2.py`, TSEAL-00065) |
-| `wycheproof-hpke-mlkem1024-decrypt.txt` | every single-shot base-mode Open record of `hpke_mlkem1024_decrypt_test.json` (KEM `0x0042`, KDF `0x0002`, AEAD `0x0002` — OstrakonSeal v2 profile `0x01`); `ikmE` and `pkRm` dropped | OstrakonSeal v2 draft HPKE layer (`test_ostrakon_seal_v2.py::TestWycheproofHPKE`, TSEAL-00070): every record through an RFC 9180 key schedule over the library's ML-KEM-1024, the empty-`aad` record through the reference's own single-shot call |
-| `wycheproof-hpke-mlkem1024-encap.txt` | every record of `hpke_mlkem1024_encap_test.json`; only `pkRm` kept | OstrakonSeal v2 draft `upstream_hpke.json` (`v2_recipient_key` / `v2_recipient_key_should_fail`, `BAD_KEY`) and `TestWycheproofHPKE` |
+| `wycheproof-c2sp-chunked-aes-256-gcm.txt` | every record (Cobblestone-256, c2sp.org/chunked-encryption@v1); `ct` kept in Wycheproof's zlib-compressed form | OstrakonSeal v2 draft payload layer (`ostrakon-seal/python/test_ostrakon_seal_v2.py`, TSEAL-00065; `ostrakon-seal/rust/src/v2/wycheproof_tests.rs`, TSEAL-00069) |
+| `wycheproof-hpke-mlkem1024-decrypt.txt` | every record (KEM `0x0042` ML-KEM-1024, HKDF-SHA384, AES-256-GCM: v2 profile `0x01`, base mode, single-shot Open); `pkRm` and `ikmE` dropped | OstrakonSeal v2 draft HPKE layer: Python `test_ostrakon_seal_v2.py::TestWycheproofHPKE` (TSEAL-00070) and Rust `OpenBase` (`ostrakon-seal/rust/src/v2/wycheproof_tests.rs`, TSEAL-00069) |
+| `wycheproof-hpke-mlkem1024-encap.txt` | every record (same suite): valid keys with `ikmE` and the expected `enc`/`ct`, modulus-overflow and wrong-length keys | OstrakonSeal v2 draft `upstream_hpke.json` (`v2_recipient_key` / `v2_recipient_key_should_fail`, `BAD_KEY`; reads `pkRm` only) and `TestWycheproofHPKE` (TSEAL-00070); Rust HPKE `SealBase` (byte-exact through a private derandomised seam) and recipient-key `BadKey` (TSEAL-00069) |
 
 `hpke_mlkem1024_sequence_test.json` is not pinned: v2 opens exactly one message per HPKE context.
 

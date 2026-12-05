@@ -14,11 +14,12 @@ of the upstream file:
 
 manifest.json records every pin, the subset rule of every output file and the
 output's SHA-256. Consumers: common/c (make kat), common/java (make test),
-the OstrakonSeal generator (upstream_import.json) and the OstrakonSeal v2
+the OstrakonSeal generator (upstream_import.json), the OstrakonSeal v2
 draft: the Python reference's payload and HPKE layers
 (ostrakon-seal/python/test_ostrakon_seal_v2.py) and the draft vector
 generator (ostrakon-seal/conformance/scripts/generate_v2_draft.py,
-upstream_hpke.json).
+upstream_hpke.json), and the OstrakonSeal v2 Rust port's HPKE and payload
+layers (ostrakon-seal/rust/src/v2/wycheproof_tests.rs).
 
 Modes:
   (default) / --verify  offline: every data file matches its manifest SHA-256,
@@ -229,37 +230,42 @@ def rule_c2sp_chunked_aes_256_gcm(doc: dict) -> list[str]:
     return lines
 
 
-def _hpke_group_check(g: dict) -> None:
-    # OstrakonSeal v2 profile 0x01 is exactly this HPKE suite (SPEC-v2.md 3.1).
-    if (g.get("kemId"), g.get("kdfId"), g.get("aeadId")) != (0x0042, 0x0002, 0x0002):
-        raise SystemExit("unexpected HPKE test group (want ML-KEM-1024, HKDF-SHA384, AES-256-GCM)")
+def _hpke_mlkem1024_group(doc: dict) -> dict:
+    groups = doc["testGroups"]
+    if len(groups) != 1:
+        raise SystemExit(f"expected one HPKE test group, found {len(groups)}")
+    g = groups[0]
+    if (g.get("kemId"), g.get("kdfId"), g.get("aeadId")) != (0x42, 2, 2):
+        raise SystemExit("unexpected HPKE suite (want ML-KEM-1024, HKDF-SHA384, AES-256-GCM)")
+    return g
 
 
 def rule_hpke_mlkem1024_decrypt(doc: dict) -> list[str]:
-    # Every single-shot base-mode Open record (valid, invalid, acceptable),
-    # ikmE and pkRm dropped (no port takes encapsulation randomness; the
-    # public key follows from the seed skRm).
+    # Every single-shot base-mode Open record of KEM 0x0042 ML-KEM-1024 with
+    # HKDF-SHA384 and AES-256-GCM (OstrakonSeal v2 profile 0x01). pkRm and
+    # ikmE are dropped: Open needs only the 64-byte seed skRm.
     lines = []
-    for g in doc["testGroups"]:
-        _hpke_group_check(g)
-        for t in g["tests"]:
-            flags = ",".join(t.get("flags", [])) or "-"
-            lines.append(
-                f"{t['tcId']} {t['result']} {flags} {hx(t['skRm'])} {hx(t['info'])} "
-                f"{hx(t['aad'])} {hx(t['enc'])} {hx(t['ct'])} {hx(t['pt'])}"
-            )
+    for t in _hpke_mlkem1024_group(doc)["tests"]:
+        flags = ",".join(t.get("flags", [])) or "-"
+        lines.append(
+            f"{t['tcId']} {t['result']} {flags} {hx(t['skRm'])} {hx(t['info'])} "
+            f"{hx(t['aad'])} {hx(t['enc'])} {hx(t['ct'])} {hx(t.get('pt', ''))}"
+        )
     return lines
 
 
 def rule_hpke_mlkem1024_encap(doc: dict) -> list[str]:
-    # Every encapsulation-key validation record; only the key is kept (the
-    # valid cases' enc/ct need ikmE, which no port accepts).
+    # Every SetupBaseS record of the same suite: valid keys with ikmE (the
+    # ML-KEM encapsulation randomness) and the expected enc/ct, invalid keys
+    # (modulus overflow, wrong length) that must be refused.
     lines = []
-    for g in doc["testGroups"]:
-        _hpke_group_check(g)
-        for t in g["tests"]:
-            flags = ",".join(t.get("flags", [])) or "-"
-            lines.append(f"{t['tcId']} {t['result']} {flags} {hx(t['pkRm'])}")
+    for t in _hpke_mlkem1024_group(doc)["tests"]:
+        flags = ",".join(t.get("flags", [])) or "-"
+        lines.append(
+            f"{t['tcId']} {t['result']} {flags} {hx(t['pkRm'])} {hx(t.get('ikmE', ''))} "
+            f"{hx(t.get('info', ''))} {hx(t.get('aad', ''))} {hx(t.get('pt', ''))} "
+            f"{hx(t.get('enc', ''))} {hx(t.get('ct', ''))}"
+        )
     return lines
 
 

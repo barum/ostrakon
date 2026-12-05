@@ -40,6 +40,10 @@ Cargo workspace; the shared `[profile.release]` lives in the root `Cargo.toml`.
 - `sha2 = "0.11"` — SHA-384 for the key identifier helper only (TSEAL-00058).
 - `hmac = "0.13"`, `hkdf = "0.13"` — HMAC-SHA3-256 and HKDF over SHA3-256.
 - `x25519-dalek = "3"` — X25519 for hybrid suite `0x06`.
+- `ml-dsa = "=0.1.2"` — ML-DSA-87 for the v2 draft signer trailer only (exact pin, no default features,
+  TSEAL-00069). `sha2` also serves the v2 HKDF-SHA-384/512 and HMAC-SHA-512.
+- Dev only: `miniz_oxide = "=0.9.1"` inflates Wycheproof's zlib-compressed chunked-encryption ciphertexts
+  in the v2 Wycheproof tests.
 
 `#![forbid(unsafe_code)]` at the crate root. OS CSPRNG via `getrandom::fill` (getentropy / getrandom(2) / BCryptGenRandom per platform, TSEAL-00041; no direct `/dev/urandom` read); no userspace PRNG fallback per the umbrella security invariants.
 
@@ -64,6 +68,26 @@ The Rust port consumes the 64-byte FIPS 203 seed (d || z) from KAT vectors via `
 ## Decapsulator interface (TSEAL-00059)
 
 `decrypt_with(env, &dk, suite, ad)` opens a suite `0x01`/`0x02` envelope through any `Decapsulator` (`fn decapsulate(&self, kem_ct: &[u8]) -> Result<Vec<u8>, Box<dyn Error + Send + Sync>>`; matching closures implement it). A failing custodian returns `Error::CustodyFailed`, distinct from `Error::DecryptFailed` and `Error::BadKey`. Adding that variant to the exhaustive `Error` enum breaks downstream exhaustive `match`es. See [../docs/kms-decapsulator.md](../docs/kms-decapsulator.md).
+
+## OstrakonSeal v2 DRAFT (`ostrakon_seal::v2`, TSEAL-00069)
+
+**Draft — do not seal data you need to keep.** `ostrakon_seal::v2` ports [../SPEC-v2.md](../SPEC-v2.md)
+(variant `0x06`, registry status *draft*) and mirrors the Python reference
+[../python/ostrakon_seal_v2.py](../python/ostrakon_seal_v2.py): `seal_stream` / `seal`, `open_stream` /
+`open` / `open_file`, `rewrap_stream` / `rewrap`, `inspect`, `RecipientPublicKey`, `Identity` (64-byte
+seed only), `SignerKey` / `SignerPublicKey` (ML-DSA-87), `SealOptions`, `OpenOptions`.
+
+- Profile `0x01` only: HPKE KEM `0x0042` ML-KEM-1024 + HKDF-SHA384 + AES-256-GCM, with the RFC 9180 key
+  schedule written over `ml-kem`, `hkdf`, `sha2` and `aes-gcm` ([src/v2/hpke.rs](src/v2/hpke.rs)).
+  **Profile `0x02` (MLKEM1024-P384) is deferred in Rust**: such envelopes parse and `inspect` works,
+  sealing is `Error::Unsupported`, opening is `Error::BadKey`.
+- Not yet: epoch bundles (V2.8), decapsulator identities (V2.9), random-access opening.
+- Wycheproof: `src/v2/wycheproof_tests.rs` replays `hpke_mlkem1024_decrypt` / `_encap` and the
+  Cobblestone-256 file from [../../tools/upstream-vectors/](../../tools/upstream-vectors/).
+- Interop with Python: `tests/v2_interop.rs` opens `tests/data/v2_interop_python.json`;
+  `cargo run --release --example v2_interop -- OUT.json` seals the same cases for
+  `python/test_ostrakon_seal_v2.py::TestRustInterop`; `bash tests/v2_interop.sh [--update]` runs a fresh
+  round trip both ways.
 
 ## Authority
 
