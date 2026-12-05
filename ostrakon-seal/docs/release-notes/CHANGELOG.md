@@ -2,6 +2,8 @@
 
 Reverse-chronological. One entry per PR (or per logical change shipped together).
 
+- 2026-12-05 — [TSEAL-00066 — OstrakonSeal v2 composition argument (`docs/v2-security-argument.md`, remediation V2.11): assumptions, marked proof/sketch/cited/heuristic steps for confidentiality, commitment and recipient consistency, integrity, downgrade, sender authentication, forward secrecy; non-claims; effect of open questions Q1–Q17; spec issues I1–I7 for the review (sec)](2026-12-05-tseal-00066-v2-security-argument.md)
+
 - 2026-12-04 — [TESS-00054 — Sender context never stalls: normative sender TS/CTR rule (whitepaper §3), `ClockRangeError` for readings outside [0, 2^48), `lead_ms()`; Python reference (cross-project entry) (sec)](../../../docs/release-notes/2026-12-04-tess-00054-generators-never-stall.md)
 - 2026-12-04 — [TSEAL-00061 — OstrakonSeal v2: decision record (D10, D13, D14, D15; TP-125/126/127/130 closed) and draft normative spec SPEC-v2.md (HPKE-PQ stanzas, header MAC, chunked payload, ML-DSA-87 trailer, epoch keys, decapsulator recipients); variant 0x06 stays draft; no code or vectors (sec)](2026-12-04-tseal-00061-v2-spec.md)
 - 2026-12-04 — [TSEAL-00062 — Plugin protocol, `.tseal-key-v1.1` keyfile and Python CLI deleted (owner decision D5); argon2-cffi dropped; whitepaper §11 storage guidance: keep the seed in a KMS, HSM or secret manager (sec)](2026-12-04-tseal-00062-delete-plugin-cli.md)

@@ -680,7 +680,9 @@ be a sender.
 
 ## 20. Composition argument (skeleton)
 
-Remediation task V2.11 writes the argument in `docs/v2-security-argument.md`. Its structure:
+Remediation task V2.11 writes the argument in
+[docs/v2-security-argument.md](docs/v2-security-argument.md) (TSEAL-00066, non-normative, every step
+marked proof, sketch, cited or heuristic). Its structure:
 
 1. **Confidentiality.** Hybrid argument over the `NRECIP` stanzas: replace each HPKE wrap of
    `file_key` by a wrap of an independent random key (one HPKE IND-CCA2 hop per stanza; the
