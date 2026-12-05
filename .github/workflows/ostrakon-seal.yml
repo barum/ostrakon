@@ -214,6 +214,11 @@ jobs:
           "$HOME/pyssl/bin/python3" -m pip install --disable-pip-version-check \
             --require-hashes -r ostrakon-seal/python/requirements-lock.txt
       - name: Probe the documented KMS endpoints
+        env:
+          # The Python here links the OpenSSL built from source, which has no CA store of its
+          # own; point it at the runner's bundle (first dispatch failed every handshake on
+          # certificate verification, TSEAL-00100).
+          SSL_CERT_FILE: /etc/ssl/certs/ca-certificates.crt
         run: |
           set -euo pipefail
           mapfile -t hosts < <(sed -e 's/#.*//' -e 's/[[:space:]]//g' ostrakon-seal/examples/kms/endpoints.txt | grep -v '^$')
