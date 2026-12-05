@@ -12,7 +12,7 @@ Cross-project tooling that exercises more than one `ostrakon` project from a sin
 - `tools/check/all.sh` — the merge verdict (TESS-00040): lint, the `tools/scripts/` validators, every port's unit suite and the full conformance harness. `.github/workflows/conformance.yml` runs it, and its `verdict` job is the one required check. `tools/check/known_red.txt` lists checks allowed to be red (ticket + expiry); `tools/check/selftest.sh` plants faults that must each turn `all.sh` red.
 - Supply chain (TESS-00065, policy in [../docs/supply-chain.md](../docs/supply-chain.md)): `tools/scripts/check-advisories.sh` scans every committed lockfile with pip-audit, cargo audit, govulncheck and npm audit (`all.sh advisories`, blocking CI job `advisories`; accepted advisories in `tools/check/advisory-ignores.txt` with ticket and expiry). `tools/scripts/check-latest.sh` reports current vs latest for every manifest pin, lock, toolchain and action (exemptions in `tools/check/latest-exemptions.txt`); its offline `--check-pins` mode is `validator:pins` (every action pinned by full SHA, Python locks agree). `tools/scripts/latest-leg.sh` runs the unit suites and harness against the newest releases with the locks ignored (non-blocking CI job `latest`). `tools/check/python/requirements-ci-lock.txt` is the hash-pinned Python environment every gate job installs; `requirements-audit-lock.txt` pins the scanner.
 - `tools/ct/memcheck.sh` — constant-time evidence for the OstrakonSeal C decrypt path (TSEAL-00064): Valgrind Memcheck with the decapsulated secrets marked undefined, calibrated by two planted leaks that must be reported, then callgrind instruction counts across failure classes (≤ 0.5 %). Needs Valgrind, so it is not in `all.sh`; the manual `ct-evidence` job in `.github/workflows/ostrakon-seal.yml` runs it, and `make -C ostrakon-seal/c ct` runs it locally.
-- `tools/conformance/<lang>/` — one conformance runner per language. Reads vectors from `ostrakon-id/conformance/vectors/` and `ostrakon-hash/conformance/vectors/`, links against both libraries, and reports PASS/FAIL per record.
+- `tools/conformance/<lang>/` — one conformance runner per language. Reads vectors from `ostrakon-id/conformance/vectors/` and `ostrakon-hash/conformance/vectors/`, links against both libraries, and reports `ok`/`err <CLASS>`/`unsupported` per record; `tools/conformance/judge.py` decides PASS/FAIL (TESS-00061, TESS-00068). The C, C++ and Java runners read pre-parsed lines from `judge.py feed` instead of JSON.
 - `tools/scripts/check-pq-invariant.sh` — guard for security invariant 9 (post-quantum safety): classical public-key APIs only in the files and tokens listed in `tools/scripts/pq-invariant-allowlist.txt` (today OstrakonSeal hybrid suite `0x06`), no symmetric key shorter than 32 bytes. `--self-test` proves it can fail; `tools/check/all.sh` runs it as `validator:pq-invariant`.
 - `tools/upstream-vectors/` — pinned subsets of NIST ACVP (SHA3-256, SHAKE-256) and Wycheproof (HMAC-SHA3-256, ML-KEM-1024 key generation and key import, X25519 low-order points), each pinned by upstream commit and SHA-256 in `manifest.json` (TESS-00053). `extract.py --verify` re-checks them offline (`validator:upstream-vectors` in `tools/check/all.sh`). Consumed by `common/c` (`make kat`), `common/java` (`make test`) and the OstrakonSeal generator (`upstream_import.json`). See [upstream-vectors/README.md](upstream-vectors/README.md).
 - `tools/invariants/` — canary mutants for the Tier 1 ports (TESS-00052): `canaries.toml` lists one anchored mutant per (project, port, security invariant) with the tests/vectors that must kill it and what a kill does not show; `run_canaries.py` applies each in a scratch copy (`all.sh canaries`, CI job `canaries`; `--check` is `validator:canary-manifest`). `check_csprng_apis.py` bans userspace PRNG APIs in every port (`validator:csprng-apis`). See [invariants/README.md](invariants/README.md).
@@ -26,10 +26,11 @@ The runner is a test harness, not a library. Splitting it per project would forc
 
 Each language's runner has its own build file under `tools/conformance/<lang>/`:
 
-```
-cd tools/conformance/c && make
-./conformance_runner ../../../ostrakon-id/conformance/vectors/decode.json
-./conformance_runner ../../../ostrakon-hash/conformance/vectors/tessera_hash_decode.json
+```bash
+make -C tools/conformance/c
+v=ostrakon-id/conformance/vectors/decode.json
+python3 tools/conformance/judge.py feed "$v" | tools/conformance/c/conformance_runner - |
+    python3 tools/conformance/judge.py records "$v"
 ```
 
 The CI workflow at `.github/workflows/conformance.yml` runs every language's runner against every vector file from both projects.

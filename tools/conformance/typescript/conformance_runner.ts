@@ -1,17 +1,37 @@
-// TypeScript conformance runner. Usage: tsx conformance_runner.ts <vectors.json>
+// TypeScript conformance runner for OstrakonID and OstrakonHash (report-only).
+//
+//   node dist/conformance_runner.js X.json | python3 tools/conformance/judge.py records X.json
+//
+// TESS-00068 (remediation T7.1): for every record the runner hands the input
+// to the library and prints exactly one report line:
+//
+//   <name> ok <value>...         the library returned
+//   <name> err <CLASS> [detail]  the library refused (closed enum)
+//   <name> unsupported <why>     the runner cannot execute the record
+//
+// It never compares against the vector: tools/conformance/judge.py owns the
+// expected values, the error classes and the verdict. A missing or mistyped
+// input key is `err HARNESS` (a FAIL), never a skipped comparison, and every
+// binary input goes to the library's decode() whatever its length
+// (harness-core-6). Exit status: 0 once the file is read and parsed, 2 on a
+// usage, read or JSON error.
 import * as fs from "node:fs";
 import {
   SIZE_BYTES, VARIANT_HLC,
   encodeBase64URL, decodeBase64URL,
   encodeCrockford, decodeCrockford,
   decode, HLCGenerator, HLCDriftError,
+  InvalidEncodingError, UnknownVariantError,
   validateMinTimestamp,
 } from "ostrakon-id";
 import {
+  SIZE_BYTES as HASH_SIZE_BYTES,
   hashOnly,
   decode as hashDecode, verify as hashVerify,
   encodeBase64URL as hashEncodeBase64URL, decodeBase64URL as hashDecodeBase64URL,
   encodeCrockford as hashEncodeCrockford, decodeCrockford as hashDecodeCrockford,
+  InvalidEncodingError as HashInvalidEncodingError,
+  UnknownVariantError as HashUnknownVariantError,
 } from "ostrakon-hash";
 // The clock hook is not exported from "ostrakon-id" (TESS-00062). Load the
 // package's internal clock module (dist/clock.js, next to the entry point) by
@@ -28,278 +48,158 @@ const { setStateForTesting } = (await import(
   new URL("./testhooks.js", import.meta.resolve("ostrakon-id")).href
 )) as typeof IdTestHooks;
 
-interface Record {
-  name: string;
-  op: string;
-  input_hex?: string;
-  input_str?: string;
-  input_kind?: string;
-  expected_hex?: string;
-  expected_str?: string;
-  expected?: any;
-  start?: { l_old: number; c_old: number };
-  physical_time_ms?: number;
-  observe?: { l_msg: number; c_msg: number } | null;
-  expects_error?: string;
-  expected_tail_hex?: string;
-  content_hex?: string;
+type Rec = { [key: string]: unknown };
+
+/** A problem with the vector record itself; reported as err HARNESS. */
+class HarnessError extends Error {}
+
+function field(r: Rec, key: string): unknown {
+  if (!Object.prototype.hasOwnProperty.call(r, key)) throw new HarnessError(`no ${key}`);
+  return r[key];
 }
 
-function hexToBytes(h: string): Uint8Array {
-  const out = new Uint8Array(h.length / 2);
-  for (let i = 0; i < out.length; i++) {
-    out[i] = parseInt(h.substr(2 * i, 2), 16);
+function str(r: Rec, key: string): string {
+  const v = field(r, key);
+  if (typeof v !== "string") throw new HarnessError(`${key} is not a string`);
+  return v;
+}
+
+function int(obj: Rec, key: string, where: string): number {
+  const v = field(obj, key);
+  if (typeof v !== "number" || !Number.isSafeInteger(v)) {
+    throw new HarnessError(`${where}${key} is not an integer`);
   }
+  return v;
+}
+
+function obj(r: Rec, key: string): Rec {
+  const v = field(r, key);
+  if (v === null || typeof v !== "object" || Array.isArray(v)) {
+    throw new HarnessError(`${key} is not an object`);
+  }
+  return v as Rec;
+}
+
+// Bad hex in a vector is err HARNESS, never a library rejection.
+function hex(r: Rec, key: string): Uint8Array {
+  const h = str(r, key);
+  if (h.length % 2 !== 0 || !/^[0-9a-fA-F]*$/.test(h)) throw new HarnessError(`${key}: bad hex`);
+  const out = new Uint8Array(h.length / 2);
+  for (let i = 0; i < out.length; i++) out[i] = parseInt(h.slice(2 * i, 2 * i + 2), 16);
   return out;
 }
 
-function bytesToHex(b: Uint8Array): string {
-  return Array.from(b).map(x => x.toString(16).padStart(2, "0")).join("");
+function fixed(r: Rec, n: number): Uint8Array {
+  const b = hex(r, "input_hex");
+  if (b.length !== n) throw new HarnessError(`input is ${b.length} bytes, the encoder takes ${n}`);
+  return b;
 }
 
-type Result = { ok: true } | { ok: false; detail: string };
+const toHex = (b: Uint8Array): string => Buffer.from(b).toString("hex");
 
-function runDecode(r: Record): Result {
-  const raw = hexToBytes(r.input_hex!);
-  try {
-    const d = decode(raw);
-    const exp = r.expected;
-    if (d.variant !== exp.variant) return { ok: false, detail: `variant got=${d.variant} want=${exp.variant}` };
-    if (d.timestampMs !== exp.timestamp_ms) return { ok: false, detail: `ts got=${d.timestampMs} want=${exp.timestamp_ms}` };
-    if (d.counter !== exp.counter) return { ok: false, detail: `counter got=${d.counter} want=${exp.counter}` };
-    const gotRand = bytesToHex(d.random);
-    if (gotRand !== exp.random_hex) return { ok: false, detail: `random got=${gotRand} want=${exp.random_hex}` };
-    return { ok: true };
-  } catch (e) {
-    return { ok: false, detail: `error: ${(e as Error).message}` };
+function reportDecode(r: Rec): string {
+  const d = decode(hex(r, "input_hex"));
+  return `ok ${d.variant} ${d.timestampMs} ${d.counter} ${toHex(d.random)}`;
+}
+
+// A reject record goes to the one entry point its input_kind names; a text
+// decoder is never chained into decode() (harness-core-7).
+function reportReject(
+  r: Rec,
+  bin: (b: Uint8Array) => unknown,
+  b64: (s: string) => Uint8Array,
+  b32: (s: string) => Uint8Array,
+): string {
+  const kind = str(r, "input_kind");
+  if (kind === "binary_hex") {
+    bin(hex(r, "input_hex"));
+    return "ok accepted";
   }
+  if (kind === "b64") return `ok ${toHex(b64(str(r, "input_str")))}`;
+  if (kind === "crockford") return `ok ${toHex(b32(str(r, "input_str")))}`;
+  throw new HarnessError(`unknown input_kind ${kind}`);
 }
 
-function runEncodeB64(r: Record): Result {
-  const raw = hexToBytes(r.input_hex!);
-  const s = encodeBase64URL(raw);
-  if (s !== r.expected_str) return { ok: false, detail: `got=${s} want=${r.expected_str}` };
-  return { ok: true };
-}
-
-function runDecodeB64(r: Record): Result {
-  try {
-    const raw = decodeBase64URL(r.input_str!);
-    const got = bytesToHex(raw);
-    if (got !== r.expected_hex) return { ok: false, detail: `got=${got} want=${r.expected_hex}` };
-    return { ok: true };
-  } catch (e) {
-    return { ok: false, detail: `error: ${(e as Error).message}` };
+// One HLC step from (start, clock, observation); the judge checks variant
+// 0x02, l and c, or the HLC_DRIFT refusal.
+function reportHLC(r: Rec): string {
+  const start = obj(r, "start");
+  const lOld = int(start, "l_old", "start.");
+  const cOld = int(start, "c_old", "start.");
+  const pt = int(r, "physical_time_ms", "");
+  const observe = field(r, "observe");
+  let peer: Uint8Array | undefined;
+  if (observe !== null) {
+    const o = obj(r, "observe");
+    const lMsg = int(o, "l_msg", "observe.");
+    const cMsg = int(o, "c_msg", "observe.");
+    peer = new Uint8Array(SIZE_BYTES);
+    peer[0] = Math.floor(lMsg / 0x10000000000) & 0xff;
+    peer[1] = Math.floor(lMsg / 0x100000000) & 0xff;
+    peer[2] = (lMsg >>> 24) & 0xff;
+    peer[3] = (lMsg >>> 16) & 0xff;
+    peer[4] = (lMsg >>> 8) & 0xff;
+    peer[5] = lMsg & 0xff;
+    peer[6] = VARIANT_HLC;
+    peer[7] = (cMsg >>> 8) & 0xff;
+    peer[8] = cMsg & 0xff;
   }
-}
-
-function runEncodeCrockford(r: Record): Result {
-  const raw = hexToBytes(r.input_hex!);
-  const s = encodeCrockford(raw);
-  if (s !== r.expected_str) return { ok: false, detail: `got=${s} want=${r.expected_str}` };
-  return { ok: true };
-}
-
-function runDecodeCrockford(r: Record): Result {
-  try {
-    const raw = decodeCrockford(r.input_str!);
-    const got = bytesToHex(raw);
-    if (got !== r.expected_hex) return { ok: false, detail: `got=${got} want=${r.expected_hex}` };
-    return { ok: true };
-  } catch (e) {
-    return { ok: false, detail: `error: ${(e as Error).message}` };
-  }
-}
-
-function runValidateInvalid(r: Record): Result {
-  try {
-    if (r.input_kind === "binary_hex") {
-      // The library decides length and variant (TESS-00058): no runner-side
-      // pre-check may turn a wrong-length record into a PASS.
-      decode(hexToBytes(r.input_hex!));
-    } else if (r.input_kind === "b64") {
-      decodeBase64URL(r.input_str!);
-    } else if (r.input_kind === "crockford") {
-      decodeCrockford(r.input_str!);
-    } else {
-      return { ok: false, detail: `unknown input_kind ${r.input_kind}` };
-    }
-    return { ok: false, detail: "expected error, got success" };
-  } catch {
-    return { ok: true };
-  }
-}
-
-// Two record shapes share this op (hlc_overflow.json and hlc_drift.json,
-// TESS-00009 / TP-043): records with "expected" assert the resulting
-// (l_new, c_new); records with "expects_error": "HLC_DRIFT" assert that
-// generation throws HLCDriftError and produces no output — success is a FAIL.
-function runHLCOverflow(r: Record): Result {
   const g = new HLCGenerator();
-  setStateForTesting(g, r.start!.l_old, r.start!.c_old);
-  setNowMsForTesting(r.physical_time_ms!);
-  let raw: Uint8Array;
+  setStateForTesting(g, lOld, cOld);
+  setNowMsForTesting(pt);
   try {
-    if (r.observe == null) {
-      raw = g.newId();
-    } else {
-      const peer = new Uint8Array(SIZE_BYTES);
-      const lMsg = r.observe.l_msg;
-      const cMsg = r.observe.c_msg;
-      peer[0] = Math.floor(lMsg / 0x10000000000) & 0xff;
-      peer[1] = Math.floor(lMsg / 0x100000000) & 0xff;
-      peer[2] = (lMsg >>> 24) & 0xff;
-      peer[3] = (lMsg >>> 16) & 0xff;
-      peer[4] = (lMsg >>> 8) & 0xff;
-      peer[5] = lMsg & 0xff;
-      peer[6] = VARIANT_HLC;
-      peer[7] = (cMsg >>> 8) & 0xff;
-      peer[8] = cMsg & 0xff;
-      raw = g.newId(peer);
-    }
-  } catch (e) {
+    return `ok ${toHex(peer === undefined ? g.newId() : g.newId(peer))}`;
+  } finally {
     setNowMsForTesting(null);
-    if (e instanceof HLCDriftError) {
-      if (r.expects_error === "HLC_DRIFT") return { ok: true };
-      return { ok: false, detail: "threw HLCDriftError unexpectedly" };
-    }
-    return { ok: false, detail: `error: ${(e as Error).message}` };
   }
-  setNowMsForTesting(null);
-  if (r.expects_error != null) {
-    if (r.expects_error !== "HLC_DRIFT") {
-      return { ok: false, detail: `unsupported expects_error ${r.expects_error}` };
-    }
-    return { ok: false, detail: "expected HLC_DRIFT error, got success" };
-  }
-  const d = decode(raw);
-  // TID-00026: an HLC generator emits variant 0x02, never 0x01.
-  if (d.variant !== VARIANT_HLC) {
-    return { ok: false, detail: `HLC output variant 0x${d.variant.toString(16).padStart(2, "0")}, want 0x02` };
-  }
-  if (d.timestampMs !== r.expected.l_new || d.counter !== r.expected.c_new) {
-    return {
-      ok: false,
-      detail: `got=(l=${d.timestampMs}, c=${d.counter}) want=(l=${r.expected.l_new}, c=${r.expected.c_new})`,
-    };
-  }
-  return { ok: true };
 }
 
-function runValidateMinTimestamp(r: Record): Result {
-  const raw = hexToBytes(r.input_hex!);
-  const got = validateMinTimestamp(raw);
-  const want = (r as any).expected as boolean;
-  if (got !== want) return { ok: false, detail: `got=${got} want=${want}` };
-  return { ok: true };
+function reportHashDecode(r: Rec): string {
+  const d = hashDecode(hex(r, "input_hex"));
+  return `ok ${d.variant} ${d.timestampMs} ${d.counter} ${toHex(d.tail)}`;
 }
 
-function runOstrakonHashHashOnly(r: Record): Result {
-  const content = hexToBytes(r.input_hex!);
-  const tail = hashOnly(content);
-  const got = bytesToHex(tail);
-  if (got !== r.expected_tail_hex) return { ok: false, detail: `got=${got} want=${r.expected_tail_hex}` };
-  return { ok: true };
+const OPS: { [op: string]: (r: Rec) => string } = {
+  decode: reportDecode,
+  encode_b64: (r) => `ok ${encodeBase64URL(fixed(r, SIZE_BYTES))}`,
+  decode_b64: (r) => `ok ${toHex(decodeBase64URL(str(r, "input_str")))}`,
+  encode_crockford: (r) => `ok ${encodeCrockford(fixed(r, SIZE_BYTES))}`,
+  decode_crockford: (r) => `ok ${toHex(decodeCrockford(str(r, "input_str")))}`,
+  validate_invalid: (r) => reportReject(r, decode, decodeBase64URL, decodeCrockford),
+  hlc_overflow: reportHLC,
+  validate_min_timestamp: (r) => `ok ${validateMinTimestamp(fixed(r, SIZE_BYTES))}`,
+  tessera_hash_hash_only: (r) => `ok ${toHex(hashOnly(hex(r, "input_hex")))}`,
+  tessera_hash_decode: reportHashDecode,
+  tessera_hash_encode_b64: (r) => `ok ${hashEncodeBase64URL(fixed(r, HASH_SIZE_BYTES))}`,
+  tessera_hash_decode_b64: (r) => `ok ${toHex(hashDecodeBase64URL(str(r, "input_str")))}`,
+  tessera_hash_encode_crockford: (r) => `ok ${hashEncodeCrockford(fixed(r, HASH_SIZE_BYTES))}`,
+  tessera_hash_decode_crockford: (r) => `ok ${toHex(hashDecodeCrockford(str(r, "input_str")))}`,
+  tessera_hash_validate_invalid: (r) =>
+    reportReject(r, hashDecode, hashDecodeBase64URL, hashDecodeCrockford),
+  tessera_hash_verify: (r) => `ok ${hashVerify(hex(r, "input_hex"), hex(r, "content_hex"))}`,
+};
+
+const flat = (s: string): string => s.replace(/[\r\n]+/g, " ");
+
+function errorClass(e: unknown): string {
+  if (e instanceof HarnessError) return `HARNESS ${flat(e.message)}`;
+  if (e instanceof HLCDriftError) return "HLC_DRIFT";
+  if (e instanceof InvalidEncodingError || e instanceof HashInvalidEncodingError) return "INVALID_ENCODING";
+  if (e instanceof UnknownVariantError || e instanceof HashUnknownVariantError) return "UNKNOWN_VARIANT";
+  const name = e instanceof Error ? e.constructor.name : typeof e;
+  return `UNMAPPED ${name}: ${flat(String(e instanceof Error ? e.message : e))}`;
 }
 
-function runOstrakonHashDecode(r: Record): Result {
-  const raw = hexToBytes(r.input_hex!);
+function report(r: Rec): string {
+  if (r.name === "doc") return "unsupported doc pseudo-record";
+  if (typeof r.op !== "string") return "unsupported no op field";
+  const fn = OPS[r.op];
+  if (fn === undefined) return `unsupported unknown op ${r.op}`;
   try {
-    const d = hashDecode(raw);
-    const exp = r.expected;
-    if (d.variant !== exp.variant) return { ok: false, detail: "variant" };
-    if (d.timestampMs !== exp.timestamp_ms) return { ok: false, detail: `ts got=${d.timestampMs} want=${exp.timestamp_ms}` };
-    if (d.counter !== exp.counter) return { ok: false, detail: "counter" };
-    const gotTail = bytesToHex(d.tail);
-    if (gotTail !== exp.tail_hex) return { ok: false, detail: `tail got=${gotTail} want=${exp.tail_hex}` };
-    return { ok: true };
+    return fn(r);
   } catch (e) {
-    return { ok: false, detail: `error: ${(e as Error).message}` };
+    return `err ${errorClass(e)}`;
   }
-}
-
-function runOstrakonHashEncodeB64(r: Record): Result {
-  const raw = hexToBytes(r.input_hex!);
-  const s = hashEncodeBase64URL(raw);
-  if (s !== r.expected_str) return { ok: false, detail: `got=${s} want=${r.expected_str}` };
-  return { ok: true };
-}
-
-function runOstrakonHashDecodeB64(r: Record): Result {
-  try {
-    const raw = hashDecodeBase64URL(r.input_str!);
-    const got = bytesToHex(raw);
-    if (got !== r.expected_hex) return { ok: false, detail: `got=${got} want=${r.expected_hex}` };
-    return { ok: true };
-  } catch (e) {
-    return { ok: false, detail: `error: ${(e as Error).message}` };
-  }
-}
-
-function runOstrakonHashEncodeCrockford(r: Record): Result {
-  const raw = hexToBytes(r.input_hex!);
-  const s = hashEncodeCrockford(raw);
-  if (s !== r.expected_str) return { ok: false, detail: `got=${s} want=${r.expected_str}` };
-  return { ok: true };
-}
-
-function runOstrakonHashDecodeCrockford(r: Record): Result {
-  try {
-    const raw = hashDecodeCrockford(r.input_str!);
-    const got = bytesToHex(raw);
-    if (got !== r.expected_hex) return { ok: false, detail: `got=${got} want=${r.expected_hex}` };
-    return { ok: true };
-  } catch (e) {
-    return { ok: false, detail: `error: ${(e as Error).message}` };
-  }
-}
-
-function runOstrakonHashValidateInvalid(r: Record): Result {
-  try {
-    if (r.input_kind === "binary_hex") {
-      hashDecode(hexToBytes(r.input_hex!));
-    } else if (r.input_kind === "b64") {
-      hashDecodeBase64URL(r.input_str!);
-    } else if (r.input_kind === "crockford") {
-      hashDecodeCrockford(r.input_str!);
-    } else {
-      return { ok: false, detail: `unknown input_kind ${r.input_kind}` };
-    }
-    return { ok: false, detail: "expected error, got success" };
-  } catch {
-    return { ok: true };
-  }
-}
-
-function runOstrakonHashVerify(r: Record): Result {
-  const raw = hexToBytes(r.input_hex!);
-  const content = hexToBytes(r.content_hex!);
-  const got = hashVerify(raw, content);
-  const want = r.expected as boolean;
-  if (got !== want) return { ok: false, detail: `got=${got} want=${want}` };
-  return { ok: true };
-}
-
-function dispatch(r: Record): Result {
-  switch (r.op) {
-    case "decode": return runDecode(r);
-    case "encode_b64": return runEncodeB64(r);
-    case "decode_b64": return runDecodeB64(r);
-    case "encode_crockford": return runEncodeCrockford(r);
-    case "decode_crockford": return runDecodeCrockford(r);
-    case "validate_invalid": return runValidateInvalid(r);
-    case "hlc_overflow": return runHLCOverflow(r);
-    case "validate_min_timestamp": return runValidateMinTimestamp(r);
-    case "tessera_hash_hash_only": return runOstrakonHashHashOnly(r);
-    case "tessera_hash_decode": return runOstrakonHashDecode(r);
-    case "tessera_hash_encode_b64": return runOstrakonHashEncodeB64(r);
-    case "tessera_hash_decode_b64": return runOstrakonHashDecodeB64(r);
-    case "tessera_hash_encode_crockford": return runOstrakonHashEncodeCrockford(r);
-    case "tessera_hash_decode_crockford": return runOstrakonHashDecodeCrockford(r);
-    case "tessera_hash_validate_invalid": return runOstrakonHashValidateInvalid(r);
-    case "tessera_hash_verify": return runOstrakonHashVerify(r);
-  }
-  return { ok: false, detail: `unknown op ${r.op}` };
 }
 
 function main(argv: string[]): number {
@@ -307,24 +207,24 @@ function main(argv: string[]): number {
     console.error("usage: conformance_runner <vectors.json>");
     return 2;
   }
-  const records: Record[] = JSON.parse(fs.readFileSync(argv[0], "utf8"));
-  let failures = 0;
-  for (const r of records) {
-    // 'doc' pseudo-records are documentation, not executable tests. Emit an
-    // explicit SKIP line so the harness can reconcile record counts (TP-021).
-    if (r.name === "doc") {
-      console.log(`SKIP ${r.name} (doc pseudo-record)`);
-      continue;
-    }
-    const result = dispatch(r);
-    if (result.ok) {
-      console.log(`PASS ${r.name}`);
-    } else {
-      console.log(`FAIL ${r.name} ${result.detail}`);
-      failures++;
-    }
+  let records: unknown;
+  try {
+    records = JSON.parse(fs.readFileSync(argv[0], "utf8"));
+  } catch (e) {
+    console.error(String(e));
+    return 2;
   }
-  return failures > 0 ? 1 : 0;
+  if (!Array.isArray(records)) {
+    console.error(`${argv[0]}: not a JSON array`);
+    return 2;
+  }
+  const lines: string[] = [];
+  for (const rec of records as Rec[]) {
+    const name = typeof rec?.name === "string" && rec.name !== "" ? rec.name : "?";
+    lines.push(`${name} ${report(rec)}`);
+  }
+  process.stdout.write(lines.join("\n") + "\n");
+  return 0;
 }
 
-process.exit(main(process.argv.slice(2)));
+process.exitCode = main(process.argv.slice(2));

@@ -256,6 +256,38 @@ def main():
     check(a != b and a == expected_hash_at(b"x", 5, 1) and b == expected_hash_at(b"x", 6, 1),
           "consecutive hash_at calls return their own results")
 
+    # TESS-00068: OstrakonHash decode failures raise the typed classes, not
+    # the bare OstrakonIdError base, so the conformance judge can tell an
+    # encoding error from an unknown variant.
+    def raises_exactly(exc, fn, *args):
+        try:
+            fn(*args)
+        except Exception as e:  # noqa: BLE001
+            return type(e) is exc
+        return False
+
+    good = ostrakon_id_ext.ostrakon_hash_hash_at(b"classes", 1700000000000, 0)
+    wrong = good[:6] + b"\x01" + good[7:]
+    ie, uv = ostrakon_id_ext.InvalidEncodingError, ostrakon_id_ext.UnknownVariantError
+    check(raises_exactly(uv, ostrakon_id_ext.ostrakon_hash_validate, wrong),
+          "ostrakon_hash_validate wrong variant -> UnknownVariantError")
+    check(raises_exactly(ie, ostrakon_id_ext.ostrakon_hash_validate, good[:72]),
+          "ostrakon_hash_validate 72 bytes -> InvalidEncodingError")
+    check(raises_exactly(uv, ostrakon_id_ext.ostrakon_hash_decode_b64,
+                         ostrakon_id_ext.ostrakon_hash_encode_b64(wrong)),
+          "ostrakon_hash_decode_b64 wrong variant -> UnknownVariantError")
+    check(raises_exactly(uv, ostrakon_id_ext.ostrakon_hash_decode_b32,
+                         ostrakon_id_ext.ostrakon_hash_encode_b32(wrong)),
+          "ostrakon_hash_decode_b32 wrong variant -> UnknownVariantError")
+    check(raises_exactly(ie, ostrakon_id_ext.ostrakon_hash_decode_b64, "!" * 98),
+          "ostrakon_hash_decode_b64 bad character -> InvalidEncodingError")
+    check(raises_exactly(ie, ostrakon_id_ext.ostrakon_hash_decode_b64, "A" * 97),
+          "ostrakon_hash_decode_b64 97 chars -> InvalidEncodingError")
+    check(raises_exactly(ie, ostrakon_id_ext.ostrakon_hash_decode_b32, "U" * 117),
+          "ostrakon_hash_decode_b32 bad character -> InvalidEncodingError")
+    check(raises_exactly(ie, ostrakon_id_ext.ostrakon_hash_encode_b64, good[:72]),
+          "ostrakon_hash_encode_b64 72 bytes -> InvalidEncodingError")
+
     # TESS-00062: the .so exports only PyInit_* (-fvisibility=hidden). The C
     # library symbols, including the test clock hooks and the CSPRNG, must
     # not be reachable through the dynamic symbol table.

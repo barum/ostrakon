@@ -2,6 +2,7 @@
 
 Reverse-chronological. One entry per PR (or per logical change shipped together).
 
+- 2026-12-05 — [TESS-00068 — CPython extension: `ostrakon_hash_*` functions raise `InvalidEncodingError` / `UnknownVariantError` instead of the bare `OstrakonIdError`; conformance runners report and `judge.py` decides (cross-project entry) (fix)](../../../docs/release-notes/2026-12-05-tess-00068-judge-rest.md)
 - 2026-12-05 — [TID-00034 — C++, TypeScript and Java Standard generators never stall: one clock read, `last_ts + 1` on exhaustion, `ClockRangeError`, `lead_ms()`/`leadMs()`; C++ pre-1970 clock no longer wraps (sec)](2026-12-05-tid-00034-never-stall-rest.md)
 - 2026-12-05 — [TID-00033 — Java contract: typed decode errors, HLC drift bound 0 = default, `bytesNoCopy()` package-private, no caller-supplied `SecureRandom` (fix)](2026-12-05-tid-00033-java-contract.md)
 - 2026-12-05 — [TID-00032 — HLC rules: observed variant must be 0x02, C HLC generator locked, Rust default HLC process-wide, `HLC_MAX_DRIFT_MS` exported, D6 boundary documented (sec)](2026-12-05-tid-00032-hlc-rules.md)

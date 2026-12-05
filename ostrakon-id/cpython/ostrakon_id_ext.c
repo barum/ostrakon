@@ -93,6 +93,25 @@ static int raise_status(ostrakon_id_status_t s, const char *prefix) {
     return -1;
 }
 
+/* OstrakonHash statuses map onto the same typed classes (TESS-00068): the
+ * conformance judge's closed enum, and the Python reference, distinguish an
+ * encoding error from an unknown variant, so the ext must too. A wrong
+ * length, a bad character and non-zero pad bits are InvalidEncodingError;
+ * a variant other than 0x03 is UnknownVariantError; anything else stays the
+ * OstrakonIdError base. */
+static void raise_hash_status(ostrakon_hash_status_t s, const char *prefix) {
+    const char *msg;
+    PyObject *exc;
+    switch (s) {
+        case OSTRAKON_HASH_E_INVALID_LEN:  msg = "invalid length";        exc = InvalidEncodingError; break;
+        case OSTRAKON_HASH_E_INVALID_CHAR: msg = "invalid character";     exc = InvalidEncodingError; break;
+        case OSTRAKON_HASH_E_PADDING_BITS: msg = "non-zero padding bits"; exc = InvalidEncodingError; break;
+        case OSTRAKON_HASH_E_UNKNOWN_VAR:  msg = "unknown variant byte";  exc = UnknownVariantError;  break;
+        default:                           msg = "failed";                exc = OstrakonIdError;      break;
+    }
+    PyErr_Format(exc, "%s: %s", prefix, msg);
+}
+
 /* new() -> bytes --------------------------------------------------------- */
 static PyObject *py_new(PyObject *self, PyObject *args) {
     (void)self; (void)args;
@@ -362,7 +381,7 @@ static PyObject *py_ostrakon_hash_encode_b64(PyObject *self, PyObject *arg) {
     if (PyObject_GetBuffer(arg, &buf, PyBUF_SIMPLE) < 0) return NULL;
     if (buf.len != OSTRAKON_HASH_SIZE_BYTES) {
         PyBuffer_Release(&buf);
-        PyErr_SetString(OstrakonIdError, "OstrakonHash must be 73 bytes");
+        PyErr_SetString(InvalidEncodingError, "OstrakonHash must be 73 bytes");
         return NULL;
     }
     char out[OSTRAKON_HASH_ENCODED_LEN_B64];
@@ -379,13 +398,13 @@ static PyObject *py_ostrakon_hash_decode_b64(PyObject *self, PyObject *arg) {
     const char *s = PyUnicode_AsUTF8AndSize(arg, &len);
     if (!s) return NULL;
     if (len != OSTRAKON_HASH_ENCODED_LEN_B64) {
-        PyErr_SetString(OstrakonIdError, "Base64URL OstrakonHash must be 98 chars");
+        PyErr_SetString(InvalidEncodingError, "Base64URL OstrakonHash must be 98 chars");
         return NULL;
     }
     uint8_t out[OSTRAKON_HASH_SIZE_BYTES];
     ostrakon_hash_status_t st = ostrakon_hash_decode_b64url(s, out);
     if (st != OSTRAKON_HASH_OK) {
-        PyErr_SetString(OstrakonIdError, "OstrakonHash decode_b64 failed");
+        raise_hash_status(st, "ostrakon_hash_decode_b64");
         return NULL;
     }
     return PyBytes_FromStringAndSize((const char *)out, OSTRAKON_HASH_SIZE_BYTES);
@@ -398,7 +417,7 @@ static PyObject *py_ostrakon_hash_encode_b32(PyObject *self, PyObject *arg) {
     if (PyObject_GetBuffer(arg, &buf, PyBUF_SIMPLE) < 0) return NULL;
     if (buf.len != OSTRAKON_HASH_SIZE_BYTES) {
         PyBuffer_Release(&buf);
-        PyErr_SetString(OstrakonIdError, "OstrakonHash must be 73 bytes");
+        PyErr_SetString(InvalidEncodingError, "OstrakonHash must be 73 bytes");
         return NULL;
     }
     char out[OSTRAKON_HASH_ENCODED_LEN_B32];
@@ -415,13 +434,13 @@ static PyObject *py_ostrakon_hash_decode_b32(PyObject *self, PyObject *arg) {
     const char *s = PyUnicode_AsUTF8AndSize(arg, &len);
     if (!s) return NULL;
     if (len != OSTRAKON_HASH_ENCODED_LEN_B32) {
-        PyErr_SetString(OstrakonIdError, "Crockford OstrakonHash must be 117 chars");
+        PyErr_SetString(InvalidEncodingError, "Crockford OstrakonHash must be 117 chars");
         return NULL;
     }
     uint8_t out[OSTRAKON_HASH_SIZE_BYTES];
     ostrakon_hash_status_t st = ostrakon_hash_decode_crockford(s, out);
     if (st != OSTRAKON_HASH_OK) {
-        PyErr_SetString(OstrakonIdError, "OstrakonHash decode_b32 failed");
+        raise_hash_status(st, "ostrakon_hash_decode_b32");
         return NULL;
     }
     return PyBytes_FromStringAndSize((const char *)out, OSTRAKON_HASH_SIZE_BYTES);
@@ -454,7 +473,7 @@ static PyObject *py_ostrakon_hash_validate(PyObject *self, PyObject *arg) {
         : OSTRAKON_HASH_E_INVALID_LEN;
     PyBuffer_Release(&buf);
     if (st != OSTRAKON_HASH_OK) {
-        PyErr_SetString(OstrakonIdError, "OstrakonHash validate failed");
+        raise_hash_status(st, "ostrakon_hash_validate");
         return NULL;
     }
     Py_RETURN_NONE;

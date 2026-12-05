@@ -19,10 +19,11 @@
 #
 # Portable bash 3.2 compatible — no associative arrays.
 #
-# Each runner emits exactly one PASS/FAIL/SKIP line per JSON record ('doc'
-# pseudo-records and unexecutable records emit SKIP) -- or, for the judged
-# languages (judged_lang below), one report line per record that judge.py
-# turns into PASS/FAIL/SKIP (TESS-00061). The harness checks every
+# Each OstrakonID/OstrakonHash runner emits one report line per JSON record
+# that judge.py turns into PASS/FAIL/SKIP (TESS-00061, TESS-00068; the C, C++
+# and Java runners read pre-parsed lines from `judge.py feed` instead of the
+# JSON file); each seal runner emits exactly one PASS/FAIL/SKIP line per
+# record ('doc' pseudo-records and unexecutable records emit SKIP). The harness checks every
 # runner invocation's exit code AND reconciles PASS+FAIL+SKIP against the
 # file's record count, so a crashed, missing, or silently-undercounting
 # runner turns the run red instead of contributing 0/0 (TESS-00007 / TP-020).
@@ -261,18 +262,29 @@ hybrid_supported() {
     esac
 }
 
-# Languages whose OstrakonID/OstrakonHash runner only REPORTS (TESS-00061,
-# remediation T7.1): one `<name> ok <value>... | err <CLASS> | unsupported
-# <why>` line per record, never a verdict. Their output is piped through
-# judge.py, which owns the expected values and the closed error enum and turns
-# each report into PASS/FAIL/SKIP. The other runners still judge themselves
-# until their port of the report protocol lands; seal runners keep their own
-# path (seal_encrypt_judge.py for `encrypt` records), and so do the v2 DRAFT
-# ops below (their runner prints PASS/FAIL itself; never piped to judge.py).
+# Languages whose OstrakonID/OstrakonHash runner only REPORTS (remediation
+# T7.1: Python, Go, Rust in TESS-00061; C, C++, TypeScript, Java, CPython in
+# TESS-00068): one `<name> ok <value>... | err <CLASS> | unsupported <why>`
+# line per record, never a verdict. Their output is piped through judge.py,
+# which owns the expected values and the closed error enum and turns each
+# report into PASS/FAIL/SKIP. Seal runners keep their own path
+# (seal_encrypt_judge.py for `encrypt` records), and so do the v2 DRAFT ops
+# below (their runner prints PASS/FAIL itself; never piped to judge.py).
 judged_lang() {
     case "$1" in
-        python|go|rust) return 0 ;;
-        *)              return 1 ;;
+        python|c|cpp|go|rust|typescript|java|cpython) return 0 ;;
+        *)                                            return 1 ;;
+    esac
+}
+
+# Judged languages whose OstrakonID/OstrakonHash runner reads no JSON
+# (TESS-00068, harness-core-12): `judge.py feed` parses the vector with
+# Python's json module and pipes one pre-parsed input line per record into
+# the runner, which is invoked with `-` (stdin) instead of the vector path.
+fed_lang() {
+    case "$1" in
+        c|cpp|java) return 0 ;;
+        *)          return 1 ;;
     esac
 }
 
@@ -333,15 +345,24 @@ for lang in $LANGS; do
                     if ! hybrid_supported "$lang"; then continue; fi
                     ;;
             esac
-            out=$($this_cmd "$v" 2>&1)
+            id_hash=0
+            if [ "$vdir" != "$OSTRAKON_SEAL_VEC_DIR" ] && [ "$vdir" != "$OSTRAKON_SEAL_V2_DRAFT_DIR" ] \
+                    && [ "$vdir" != "$OSTRAKON_MARK_VEC_DIR" ]; then
+                id_hash=1
+            fi
+            if [ "$id_hash" = "1" ] && fed_lang "$lang"; then
+                # pipefail: a failing feed or runner makes rc nonzero.
+                out=$(python3 "$HERE/judge.py" feed "$v" | $this_cmd - 2>&1)
+            else
+                out=$($this_cmd "$v" 2>&1)
+            fi
             rc=$?
             if [ "$vdir" = "$OSTRAKON_MARK_VEC_DIR" ]; then
                 # Every mark runner reports; the mark judge decides (TMARK-00015).
                 out=$(printf '%s\n' "$out" | python3 "$HERE/judge.py" mark-records "$v" 2>&1)
                 jrc=$?
                 [ "$rc" -eq 0 ] && rc=$jrc
-            elif [ "$vdir" != "$OSTRAKON_SEAL_VEC_DIR" ] && [ "$vdir" != "$OSTRAKON_SEAL_V2_DRAFT_DIR" ] \
-                    && judged_lang "$lang"; then
+            elif [ "$id_hash" = "1" ] && judged_lang "$lang"; then
                 out=$(printf '%s\n' "$out" | python3 "$HERE/judge.py" records "$v" 2>&1)
                 jrc=$?
                 [ "$rc" -eq 0 ] && rc=$jrc

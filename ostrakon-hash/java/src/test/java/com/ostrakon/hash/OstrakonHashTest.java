@@ -36,6 +36,7 @@ public class OstrakonHashTest {
         run("base64url_roundtrip_98",         OstrakonHashTest::testB64Roundtrip);
         run("crockford_roundtrip_117",        OstrakonHashTest::testCrockfordRoundtrip);
         run("verify_content",                 OstrakonHashTest::testVerifyContent);
+        run("error_classes",                  OstrakonHashTest::testErrorClasses);
 
         System.out.printf("%n%d passed, %d failed%n", passed, failed);
         System.exit(failed == 0 ? 0 : 1);
@@ -383,6 +384,41 @@ public class OstrakonHashTest {
         assertTrue(h.equals(OstrakonHashCodec.decodeCrockford(s)), "crockford roundtrip mismatch");
         assertTrue(h.equals(OstrakonHashCodec.decodeCrockford(s.toLowerCase())),
             "crockford decode must be case-insensitive");
+    }
+
+    // ---- Error classes (TESS-00068) ----
+
+    private static void assertThrowsExactly(Runnable r, Class<? extends Throwable> want, String msg) {
+        try {
+            r.run();
+        } catch (Throwable t) {
+            if (t.getClass() == want) return;
+            throw new AssertionError(msg + ": got " + t.getClass().getName());
+        }
+        throw new AssertionError(msg + ": nothing thrown");
+    }
+
+    private static void testErrorClasses() {
+        final byte[] c = content("classes");
+        final byte[] wrongVariant = rawWithVariant((byte) 0x01);
+        assertThrowsExactly(() -> new OstrakonHash(wrongVariant),
+            OstrakonHash.UnknownVariantError.class, "binary wrong variant");
+        assertThrowsExactly(() -> OstrakonHashCodec.decodeBase64Url(OstrakonHashCodec.encodeBase64Url(wrongVariant)),
+            OstrakonHash.UnknownVariantError.class, "Base64URL wrong variant");
+        assertThrowsExactly(() -> new OstrakonHash(new byte[72]),
+            OstrakonHash.InvalidEncodingError.class, "72 bytes");
+        assertThrowsExactly(() -> OstrakonHashCodec.decodeBase64Url("A".repeat(97)),
+            OstrakonHash.InvalidEncodingError.class, "Base64URL 97 chars");
+        assertThrowsExactly(() -> OstrakonHashCodec.decodeBase64Url("!".repeat(98)),
+            OstrakonHash.InvalidEncodingError.class, "Base64URL bad character");
+        assertThrowsExactly(() -> OstrakonHashCodec.decodeCrockford("U".repeat(117)),
+            OstrakonHash.InvalidEncodingError.class, "Crockford bad character");
+        // A range error is a plain IllegalArgumentException, never an
+        // OstrakonHashError (Python raises ValueError there).
+        assertThrowsExactly(() -> OstrakonHash.hashAt(c, 1L << 48, 0),
+            IllegalArgumentException.class, "hashAt timestamp 2^48");
+        assertThrowsExactly(() -> OstrakonHash.hashAt(c, 0L, 0x10000),
+            IllegalArgumentException.class, "hashAt counter 0x10000");
     }
 
     private static void testVerifyContent() {
