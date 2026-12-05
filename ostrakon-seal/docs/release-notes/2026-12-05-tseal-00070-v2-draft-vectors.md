@@ -26,6 +26,10 @@ Date: 2026-12-05 · Type: `sec` · Branch: `feat/tseal-00070-v2-vectors` · Reme
   `v2_*` ops (`tools/conformance/python/seal_v2_ops.py`), all on the public API of
   `ostrakon_seal_v2.py`, and resolves the new `envelope_segments` form (slices of another record's
   envelope plus hex literals) that keeps the tamper matrix small.
+  The conformance judge (TESS-00061) applies only to the OstrakonID/OstrakonHash runners; seal
+  runners keep their own PASS/FAIL path, and so do the v2 draft ops: `run.sh` never pipes
+  `vectors-v2-draft/` output through `judge.py` (only v1 `encrypt` records go through
+  `seal_encrypt_judge.py`). When the v2 ops move to the report protocol, they join `judged_lang()`.
 - **Byte-exact sealing KATs via private seams only.** `cryptography` has no derandomised HPKE entry, so
   `unit/seal_kat.json` (not harness input) fixes the file key, salt and stanza order, records the
   stanzas and the ML-DSA-87 signature, and pins every other byte of the envelope. It is replayed by
@@ -56,7 +60,8 @@ used by `seal_stream` and `rewrap_stream`; behaviour is unchanged (they wrap `os
 
 ## Migration guidance
 
-None for users. Go and Rust v2 ports (V2.4, V2.5) join by implementing the `v2_*` ops and the
+None for users. The Go v2 port (V2.4, TSEAL-00068) has merged but its runner has no `v2_*` ops yet;
+Go and the Rust v2 port (V2.5) join by implementing the `v2_*` ops and the
 `envelope_segments` resolution in their seal runners, adding their language to
 `v2_draft_supported()` in `run.sh`, and re-pinning with `OSTRAKON_CONFORMANCE_UPDATE_EXPECTED=1`.
 Regenerating the draft vectors (`generate_v2_draft.py --write`) re-seals every envelope (fresh HPKE
