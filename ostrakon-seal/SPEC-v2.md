@@ -43,6 +43,13 @@
 > or kept open for the review (I6, as Q18); see the [change log](#24-change-log). No byte of the
 > format changes; one error class changes (an invalid P-384 point is never `CustodyError`,
 > section 14).
+>
+> Revision `draft-00` + TSEAL-00102 fixes (2026-12-05): findings of an **internal AI adversarial
+> review** (not the external review; record in
+> [docs/reviews/2026-12-05-v2-internal-ai-review.md](../docs/reviews/2026-12-05-v2-internal-ai-review.md))
+> are applied: a tagged-mode opener bound, one meaning for the anonymous bound, opener-side epoch
+> checks and `SEQ` rules, recipient binding only for verified trailers, and wording fixes; see the
+> [change log](#24-change-log). No byte of the format changes.
 
 ## Contents
 
@@ -318,8 +325,17 @@ With `FLAGS.ANONYMOUS` set, the sender MUST write `TAG = 0x00000000` in every st
 MUST reject an envelope with the flag set and any non-zero tag (`InvalidFormat`). Recipients then
 trial-open every stanza. This costs one decapsulation per stanza per identity, and for a
 decapsulator recipient one remote call per stanza (section 14). An opener MAY refuse anonymous
-envelopes with more stanzas than a configured bound, with `InvalidFormat`; the bound MUST be
-documented.
+envelopes with more stanzas than a configured bound, with `InvalidFormat` (section 11 step 1); the
+bound MUST be documented. Every port names this bound `max_anonymous_stanzas` (in its own spelling)
+and gives it one meaning (TSEAL-00102):
+
+- **absent** (not configured): the default, 1 024, the format maximum;
+- **`n` ≥ 1**: an anonymous envelope with `NRECIP > n` is refused, so each identity is tried
+  against at most `n` stanzas;
+- **0**: every anonymous envelope is refused.
+
+A language whose zero value cannot mean "absent" (Go struct fields, C structs initialised to zero)
+represents "absent" by a nil pointer, never by 0.
 
 ### 6.4 Stanza order and duplicates
 
@@ -327,6 +343,26 @@ A sender SHOULD place stanzas in a uniformly random order (drawn from the CSPRNG
 position does not reveal the order in which the caller listed recipients. A sender MUST reject a
 recipient list that contains the same public key twice (`BadKey`). A decoder cannot detect
 duplicate recipients and does not try.
+
+### 6.5 Tagged-mode opener bound
+
+The tag depends only on `HPKE_ENC` and the recipient public key, both public, so anyone holding
+`pkR` can write up to 1 024 stanzas whose tags all match `pkR`. Without a bound an opener would
+attempt every one; for a decapsulator recipient that is up to 1 024 custodian calls per identity
+for one envelope.
+
+An opener of a tagged envelope (`ANONYMOUS` clear) MUST attempt, for each identity, at most
+`MAX_TAGGED_CANDIDATES = 4` tag-matching stanzas: the first four, in stanza order, whose tag matches
+that identity (section 11 step 3). Further tag-matching stanzas of that identity are not attempted:
+no decapsulation, no custodian call, no HPKE open. If none of the attempted candidates opens, the
+open ends with `DecryptionError`, exactly as when no candidate opens. The bound is a constant of the
+format, not a setting.
+
+Honest failure is negligible. An honest sender writes one stanza per recipient key (duplicates are
+refused, section 6.4), so an identity's own stanza is missed only if at least four **other**
+stanzas, written for other keys, precede it and false-match its tag. Each false-matches with
+probability `2^-32`, independently, so with at most 1 023 other stanzas the probability is at most
+`C(1 023, 4) · 2^-128 < 2^-91`.
 
 ## 7. Header MAC (key commitment)
 
@@ -415,8 +451,12 @@ padme(L):  if L ≤ 2: return L
 Padmé leaks `O(log log L)` bits of the length and costs at most about 12 % overhead. Padding needs
 the body length before the first chunk is written, so a sender can pad only a source of known
 length; an implementation MUST reject `pad = true` for a source of unknown length rather than buffer
-it. On opening, an envelope with `PADDED` set MUST satisfy: `len(P) ≥ 8`, `8 + LEN ≤ len(P)`,
-`len(P) = padme(8 + LEN)`, and every padding byte zero; otherwise `DecryptionError`.
+it. On opening, an envelope with `PADDED` set MUST satisfy: `len(P) ≥ 8`, `LEN ≤ len(P) − 8`
+(written this way so that no implementation computes `8 + LEN`, which overflows a 64-bit integer
+for a hostile `LEN`), `len(P) = padme(8 + LEN)` (evaluated only once the previous check has passed,
+so `8 + LEN ≤ len(P)` cannot overflow), and every padding byte zero; otherwise `DecryptionError`.
+A sender computes `padme` with checked arithmetic and refuses, with `InvalidFormat`, a body length
+whose padded size would exceed the payload limit (section 16).
 
 ### 9.3 Signer trailer (FLAGS bit 0)
 
@@ -453,8 +493,12 @@ On opening an envelope with `SIGNED` set, after the last chunk has verified:
    before the trailer is `M`.
 2. Look `SIGNER_KID` up in the caller's `trusted_signers` (kid → ML-DSA-87 public key). If found,
    verify `SIG` over `SIGMSG`; failure is `SignerError` (whether or not a signer was required).
-3. Recipient binding: the opener's **recipient kid** MUST appear in `RECIPIENT_KIDS`; otherwise
-   `SignerError`. The recipient kid is determined as follows:
+3. Recipient binding, **only if step 2 found the signer and its signature verified**: the opener's
+   **recipient kid** MUST appear in `RECIPIENT_KIDS`; otherwise `SignerError`. For a signer kid not
+   in `trusted_signers` this step is skipped: the trailer is unauthenticated (anyone who can seal can
+   write any recipient list under any signer kid), so a binding failure there proves nothing, and
+   the result is reported as **unverified** (step 4), never as `SignerError` from binding
+   (TSEAL-00102). The recipient kid is determined as follows:
    - **Direct open:** the kid of the recipient key that opened the stanza (section 5).
    - **Epoch key:** the `IDENTITY_KID` of the verified epoch bundle that published the epoch key
      (section 13). It is derived from the bundle the opener holds, never supplied per envelope.
@@ -464,8 +508,11 @@ On opening an envelope with `SIGNED` set, after the last chunk has verified:
      re-wrapped an envelope it had itself opened on one of the two paths above. An opener MUST NOT
      take it from anything received with the envelope, from its sender, or from the decrypted
      trailer (every listed kid is visible there, so such a kid always passes). An API that accepts a
-     supplied kid MUST document it as trusted input and SHOULD apply it only to the one identity it
-     belongs to.
+     supplied kid MUST document it as trusted input and MUST apply it only to the one identity it
+     belongs to: when a kid is supplied, the caller MUST pass exactly one identity, and an opener
+     refuses a supplied kid together with zero or several identities with `InvalidFormat`, before
+     any secret is used (TSEAL-00102; before, this was a SHOULD and the kid applied to whichever
+     identity opened). A supplied kid MUST be 48 bytes (`InvalidFormat` otherwise).
 4. If `require_signer` is set, an unsigned envelope or a signer kid not in `trusted_signers` is
    `SignerError`. Otherwise an unknown signer kid is reported as **unverified**, never as
    authenticated.
@@ -502,7 +549,19 @@ optional signer (ML-DSA-87 seed) with its list of recipient kids.
 1. Reject an unknown profile (`InvalidFormat`), a recipient key of another profile or of the wrong
    length, or a key that fails the FIPS 203 encapsulation-key check (`BadKey`), duplicate recipients
    (`BadKey`), an invalid or expired epoch bundle (`BadKey`, section 13), `AD` too long or
-   `NRECIP ∉ [1, 1 024]` (`InvalidFormat`).
+   `NRECIP ∉ [1, 1 024]` (`InvalidFormat`). For an epoch recipient the validity window is checked
+   **again here**, at sealing time, from the `NOT_BEFORE` and `NOT_AFTER` the recipient object
+   carries from its verified bundle: a recipient object kept past `NOT_AFTER` is `BadKey` even
+   though its bundle verified when the object was made (TSEAL-00102). This check reads the real
+   clock at sealing (and re-wrapping) time. A `now` that the caller gave to bundle verification
+   (section 13) applies to that verification only: it MUST NOT be stored in the recipient object or
+   reused at sealing time. An implementation MAY fix the sealing clock for tests only through a
+   private test seam that is not part of its public API. A recipient key that did not
+   come from a verified bundle cannot be an epoch recipient (section 13). A declared message length
+   `L` (a known-length source, required for `pad`) with `L > (2^38 − 1) · 16 384`, or for which the
+   payload plaintext length (`L + trailer`, or `padme(8 + L + trailer)` if `pad`, section 9) overflows
+   or exceeds `(2^38 − 1) · 16 384`, is `InvalidFormat`, checked with overflow-safe arithmetic before
+   anything is written.
 2. `file_key = CSPRNG(32)`.
 3. Build `FIXED`.
 4. For each recipient in a random order: build the stanza (section 6); set `TAG` to zero if
@@ -517,25 +576,32 @@ optional signer (ML-DSA-87 seed) with its list of recipient kids.
 
 Inputs: the envelope as a stream; one or more identities; the expected `AD`; optional
 `trusted_signers`, `require_signer`, and, for an archive key only, the original recipient kid from
-the opener's own archive record (trusted input, section 9.3 step 3).
+the opener's own archive record (trusted input, section 9.3 step 3; with exactly one identity, and
+not with an epoch identity, section 13: `InvalidFormat` otherwise, before step 1); the optional
+anonymous bound `max_anonymous_stanzas` (section 6.3).
 
 1. **Parse.** Read `FIXED`. `VAR ≠ 0x06`, unknown `PROFILE`, a reserved `FLAGS` bit set,
-   `AD_LEN > 65 536`, `NRECIP ∉ [1, 1 024]`: `InvalidFormat`. Read the stanzas, `HEADER_MAC` and
+   `AD_LEN > 65 536`, `NRECIP ∉ [1, 1 024]`, or `ANONYMOUS` with `NRECIP` above the opener's
+   anonymous bound (section 6.3): `InvalidFormat`. Read the stanzas, `HEADER_MAC` and
    `AD`; a short read anywhere in the header: `InvalidFormat`. `ANONYMOUS` with a non-zero tag:
    `InvalidFormat`. No secret has been used yet.
 2. **Profile.** Keep the identities whose profile equals `PROFILE`. None: `BadKey`.
 3. **Find candidates.** Without `ANONYMOUS`: for each kept identity and each stanza compute the
    expected tag (section 6.2) and collect the (identity, stanza) pairs whose tag matches. No pair:
-   `NoMatchingRecipient` (decided from public data only). With `ANONYMOUS`: every (identity,
-   stanza) pair is a candidate. In both cases candidates are ordered by stanza position first and,
-   within one stanza, by the order in which the caller supplied the identities.
+   `NoMatchingRecipient` (decided from public data only). Then keep, for each identity, only its
+   first `MAX_TAGGED_CANDIDATES = 4` pairs in stanza order (section 6.5); the dropped pairs are never
+   attempted. With `ANONYMOUS`: every (identity, stanza) pair is a candidate (the anonymous bound of
+   step 1 already limits them to `max_anonymous_stanzas` per identity). In both cases candidates are
+   ordered by stanza position first and, within one stanza, by the order in which the caller
+   supplied the identities.
 4. **Open.** Try the candidates in order with `HPKE.OpenBase(skR or decapsulator, HPKE_ENC, info,
    aad = "", HPKE_CT)`, stopping at the first that opens. For profile `0x02` the opener MUST first
    check that the P-384 half of `HPKE_ENC` (its last 97 bytes) is a SEC 1 uncompressed point on the
    curve; an invalid point makes that candidate fail, decided from public bytes, with no KEM step and
    no custodian call. A decapsulator failure on a candidate that passed this check: `CustodyError`
    (stop; it may be retried). A result that is not 32 bytes cannot occur for a conforming HPKE and is
-   `DecryptionError`. No candidate opens: `DecryptionError`.
+   `DecryptionError`. No candidate opens (including when the tag-matching stanzas beyond the bound
+   of step 3 were not attempted): `DecryptionError`.
 5. **Header MAC.** Compute `HEADER_MAC` from the recovered file key; `CT-EQ` against the envelope's;
    mismatch: `DecryptionError`. The header MAC is checked only for the first stanza that opened: an
    opener MUST NOT go on to try further stanzas after a MAC failure.
@@ -544,7 +610,10 @@ the opener's own archive record (trusted input, section 9.3 step 3).
 7. **Payload.** Read `SALT ‖ COMMITMENT` (a short read here and anywhere later is truncation:
    `DecryptionError`), derive the payload keys, `CT-EQ` the commitment; mismatch: `DecryptionError`.
 8. **Chunks.** Decrypt each chunk; any tag failure, truncation (section 8), or more than 2^38 chunks:
-   `DecryptionError`. Bytes after the final chunk: `DecryptionError`.
+   `DecryptionError`. Bytes after the final chunk: `DecryptionError`. A streaming opener that has
+   read a short (final) chunk MUST check for end of input (one more byte read returns nothing)
+   **before** it releases that chunk's plaintext to the caller, so an envelope with trailing data
+   releases nothing from its final chunk.
 9. **Plaintext framing.** Remove padding (section 9.2) and, if `SIGNED`, process the trailer
    (section 9.3). Padding errors: `DecryptionError`. Trailer errors: `SignerError`.
 
@@ -553,9 +622,12 @@ verified, and never before steps 5–7 have succeeded. A failure at a later chun
 everything released so far; an API that streams plaintext to the caller MUST say so in its
 documentation and MUST report the failure. The default file API MUST write to a temporary name and
 rename to the destination only after the final chunk (and, if `SIGNED`, the signature and recipient
-binding) has verified; on failure it removes the temporary file. When `SIGNED` is set, a streaming
-opener holds back the last 53 829 bytes (or, if `PADDED`, the exact trailer, whose position the
-length prefix gives) until the end.
+binding) has verified; on failure it removes the temporary file. The temporary file MUST be created
+exclusively (it must not exist; a symbolic link is not followed), readable and writable by its owner
+only (mode `0600` on POSIX systems), and written through the one handle that created it; it SHOULD
+be flushed to stable storage before the rename (TSEAL-00102). When `SIGNED` is set, a streaming opener
+holds back the last 53 829 bytes of `BODY` (that is, after the padding prefix and before any
+padding; `4 677 + 48 · 1 024`, the largest trailer) until the end.
 
 **Random access.** An opener that reads part of the message without reading the whole payload
 needs the total envelope length `E` (a seekable source of known size) and proceeds as follows
@@ -584,7 +656,10 @@ needs the total envelope length `E` (a seekable source of known size) and procee
    - Otherwise `M = BODY`.
 4. **Read a range of `M`.** Map it to `P` offsets, verify and decrypt every chunk the range touches
    (chunk `i` with nonce `i`; the final chunk with its length from step 2), and release only bytes of
-   chunks whose tag verified. A range past the end of `M` is clamped to it. Any failure is
+   chunks whose tag verified. A range past the end of `M` is clamped to it. A port MAY bound the
+   length of a single read (it MUST document the bound); a request above the bound is refused with
+   `InvalidFormat` before any chunk is read, never silently truncated, and does not spend the
+   reader. (Rust bounds one read at 16 MiB, TSEAL-00102.) Any failure is
    `DecryptionError` (a source that became shorter than `E` included); after one, the reader SHOULD
    refuse every later read, and the caller MUST treat the envelope as invalid.
 
@@ -604,11 +679,19 @@ What random access does **not** give, and the rules that follow from it:
   trailer structure above.
 
 **Uniform failure.** Steps 4–8 produce a single error class, `DecryptionError`, for every
-authentication failure. An implementation MUST NOT expose which step failed through error type,
-message, or any observable other than timing that depends only on public lengths. Like v1 since
-TSEAL-00064, v2 does **not** require a synthetic-key verification on failure paths: every check after step 4
-depends on a file key the attacker does not know, and the secret-dependent comparisons (steps 5–7)
-are constant-time (open question Q7).
+authentication failure, with one message that does not name the failing check; an implementation
+MUST NOT split it into sub-classes. **Which step failed may be observable** (for example through
+timing, or through how much of the input was read): except with negligible probability it is a
+function of public data — the envelope bytes, the challenge envelopes the attacker has seen, and the
+caller's inputs — and so reveals nothing an attacker could not compute itself
+([docs/v2-security-argument.md](docs/v2-security-argument.md) §6, claim C2). What MUST NOT be
+observable is any secret-dependent difference **within** a step: the secret-dependent comparisons
+(header MAC, `AD`, payload commitment) use `CT-EQ`, and ML-KEM decapsulation and the AEAD tag checks
+are the primitives' own constant-time operations. No dummy work is required: like v1 since
+TSEAL-00064, v2 performs no synthetic-key verification and no padding of failure paths to equal
+time (open question Q7). (Before TSEAL-00102 this paragraph said an implementation must not expose
+the failing step through "any observable other than timing that depends only on public lengths",
+which no port did or could do; the restatement matches the security argument.)
 
 ## 12. Re-wrapping
 
@@ -663,12 +746,50 @@ epoch seed leaves nothing from which it can be recomputed.
 An epoch identity used to open (section 11) carries the `IDENTITY_KID` of the verified bundle that
 published its public key; that is its recipient kid for section 9.3 step 3.
 
-A sender sealing to a bundle MUST verify, with an identity public key the caller has **pinned**: the
-signature; `BVER = 0x01`; the profile equals the envelope's; `IDENTITY_KID` matches the pinned key;
-`NOT_BEFORE ≤ now < NOT_AFTER`; `NOT_AFTER − NOT_BEFORE ≤` a configured maximum lifetime (default
-8 days: a 7-day epoch plus 1 day overlap with the next). Any failure is `BadKey`; the sender MUST NOT
-fall back to another key. A sender SHOULD remember the highest `SEQ` seen per identity and refuse a
-lower one.
+**Opener side (TSEAL-00102).** An implementation MUST build an epoch identity only from the epoch
+seed (or a decapsulator, section 14) **together with** the bundle that published its public key, and
+MUST verify, against an identity public key the opener has itself **pinned** (its own identity key):
+the bundle signature; `BVER = 0x01`; the bundle's `PROFILE` equals the epoch key's profile;
+`IDENTITY_KID` is the kid of the pinned key; and the public key the seed derives (for a decapsulator,
+the public key given with it) equals `EPOCH_PK` byte for byte. Any failure is `BadKey`. The validity
+window is **not** checked on this side: the recipient opens until it destroys the seed at
+`NOT_AFTER` plus its grace period. A decapsulator identity whose public key is an epoch key carries
+the epoch flag and the bundle's `IDENTITY_KID` exactly as a seed-based epoch identity does (recipient
+kid derived from the bundle; a supplied kid refused, below).
+
+**Sender side.** A sender sealing to a bundle MUST verify, with an identity public key the caller has
+**pinned**: the signature; `BVER = 0x01`; the profile equals the envelope's; `IDENTITY_KID` matches
+the pinned key; `NOT_BEFORE ≤ now < NOT_AFTER`; `NOT_AFTER − NOT_BEFORE ≤` a configured maximum
+lifetime (default 8 days: a 7-day epoch plus 1 day overlap with the next). Any failure is `BadKey`;
+the sender MUST NOT fall back to another key. The recipient object that verification returns is the
+**only** way to seal to an epoch key: it carries `NOT_BEFORE` and `NOT_AFTER`, and sealing checks
+the window again (section 10 step 1). An implementation MUST NOT expose the `EPOCH_PK` of a parsed
+but unverified bundle as a value its sealing functions accept.
+
+**Rollback (`SEQ`).** `SEQ` is scoped per **(identity, profile)**: an identity numbers the bundles
+of each profile on its own, and a sender compares `SEQ` only between bundles with the same
+`IDENTITY_KID` and `PROFILE`. A sender SHOULD remember, per (identity, profile), the bundle with the
+highest `SEQ` it has accepted, and then MUST refuse with `BadKey`:
+
+- a bundle with a lower `SEQ` (a rollback), and
+- a bundle with an **equal** `SEQ` whose **signed part** (`EPOCH_BUNDLE[0 : len − 4 627]`, every
+  byte except `BSIG`) differs from the remembered bundle's (an identity that signs two different
+  bundles under one `SEQ` is equivocating, or its key is in other hands).
+
+An equal `SEQ` with an identical signed part is the same bundle and is accepted, whatever its `BSIG`:
+ML-DSA-87 signing is hedged, so an honest identity that re-signs identical content gets a different
+signature, and that is not equivocation. Ports offer this as an
+optional "previous bundle" input next to the numeric `SEQ` floor; a previous bundle for another
+(identity, profile) is a caller error (`InvalidFormat`).
+
+**Rollback window without memory.** A sender that remembers nothing (a fresh process, a stateless
+client) cannot detect rollback: an attacker who captured an older bundle can serve it until that
+bundle's `NOT_AFTER`, and sealing to it is accepted. The window is therefore up to the configured
+maximum lifetime (8 days by default) after the older bundle's `NOT_BEFORE`. Within it the attacker
+gains only that envelopes are sealed to an epoch key the recipient still holds (or has already
+destroyed, in which case the envelope cannot be opened); the attacker learns nothing unless it also
+holds that epoch's seed. Deployments that care SHOULD persist the per-(identity, profile) state or
+shorten the maximum lifetime.
 
 The recipient, on receipt, re-wraps (section 12) each envelope to an archive key (or a KMS key) and
 destroys the epoch seed at `NOT_AFTER` plus a grace period. Envelopes captured in transit then cannot
@@ -697,8 +818,13 @@ decapsulator contract (TSEAL-00059, whitepaper §11) to v2 without changing it.
   in, 32-byte shared secret out, implicit rejection, never an error for a well-formed ciphertext.
 - For profile `0x02` the custodian must implement the MLKEM1024-P384 `Decap` of draft-ietf-hpke-pq
   (both halves, including the P-384 private key). A raw ML-KEM custodian is not sufficient.
-- Every custodian error, and every reply that is not 32 bytes, is `CustodyError` (retryable), never
-  `DecryptionError`. The opener calls a custodian only for a candidate whose `HPKE_ENC` passed the
+- Expected reply lengths, per custodian function: the ML-KEM-1024 `Decaps` custodian (both
+  profiles) returns the **32-byte** shared secret; the profile-`0x02` P-384 key-agreement custodian
+  (Go `ecdh.KeyExchanger`, Python `exchange`, Rust `P384KeyExchange`) returns the **48-byte**
+  x-coordinate of the shared point. The opener combines the two locally into the 32-byte KEM shared
+  secret (draft-ietf-hpke-pq).
+- Every custodian error, and every reply whose length is not the one listed above for that function,
+  is `CustodyError` (retryable), never `DecryptionError`. The opener calls a custodian only for a candidate whose `HPKE_ENC` passed the
   public profile-`0x02` point check of section 11 step 4, so an attacker-chosen invalid P-384 point
   is an ordinary failed candidate (`DecryptionError` if no other candidate opens), the class a local
   key gives, and never a retryable `CustodyError`. Profile `0x01` needs no such check: ML-KEM
@@ -710,8 +836,20 @@ decapsulator contract (TSEAL-00059, whitepaper §11) to v2 without changing it.
   only (TSEAL-00081), and for profile `0x02` computes the draft-ietf-hpke-pq combiner
   `SHA3-256(ss_PQ ‖ ss_T ‖ ct_T ‖ ek_T ‖ "MLKEM1024-P384")` over an ML-KEM-1024 custodian and a P-384
   key-agreement custodian, the split Go's `crypto/hpke` uses.
-- Tags mean at most one remote call per tag-matching stanza; anonymous envelopes cost one call per
-  stanza (section 6.3). Rate-limit at the custodian.
+- **Calls per open.** Tags are public: anyone with `pkR` can make every stanza of an envelope match
+  it (section 6.5). The bound is therefore not "one call per tag-matching stanza" but: per identity,
+  at most `MAX_TAGGED_CANDIDATES = 4` candidate stanzas in a tagged envelope (section 6.5) and at
+  most `max_anonymous_stanzas` (default 1 024, section 6.3) in an anonymous one, each costing one
+  `Decaps` call (and, for profile `0x02`, one key-agreement call). Opening stops at the first
+  candidate that opens or at the first `CustodyError`. A deployment whose custodian is billed or
+  rate-limited per call SHOULD configure a low anonymous bound (or 0, refusing anonymous envelopes)
+  and SHOULD also rate-limit at the custodian.
+- **The public key is trusted input.** A decapsulator identity is built from a public key the caller
+  supplies; the library cannot check that the custodian holds the matching private key. A wrong
+  public key makes every open fail (`DecryptionError` or `NoMatchingRecipient`) and makes the
+  identity's derived recipient kid wrong. An implementation SHOULD document this and SHOULD recommend a
+  one-time self-test when a decapsulator identity is configured: seal a random message to the public
+  key and open it through the custodian.
 - Back ends (AWS KMS, Google Cloud KMS, PKCS#11) are examples outside the library. A remote back end
   MUST verify that the channel to the custodian negotiated a hybrid or pure post-quantum key exchange
   and fail closed with `CustodyError` otherwise: the shared secret crosses that channel, so a
@@ -724,12 +862,12 @@ decapsulator contract (TSEAL-00059, whitepaper §11) to v2 without changing it.
 
 | Class | When | Secret-dependent? |
 |-------|------|-------------------|
-| `InvalidFormat` | Header structure or limits (section 11 step 1); unknown profile; anonymous-bound exceeded; invalid sealing arguments | No |
-| `BadKey` | No identity of the envelope's profile; on sealing: wrong-profile, malformed or duplicate recipient key, invalid or expired epoch bundle | No |
+| `InvalidFormat` | Header structure or limits (section 11 step 1); unknown profile; anonymous-bound exceeded; invalid sealing arguments (including a declared length beyond the payload limit, section 10 step 1); a supplied recipient kid that is not 48 bytes, or supplied with an epoch identity or with other than exactly one identity (section 9.3 step 3); a previous epoch bundle for another (identity, profile) (section 13); a random-access read longer than the port's documented bound (section 11) | No |
+| `BadKey` | No identity of the envelope's profile; on sealing: wrong-profile, malformed or duplicate recipient key, invalid or expired epoch bundle (also when the window has passed by sealing time), epoch rollback or equal-`SEQ` equivocation (section 13); building an epoch identity from a bundle that fails the opener-side checks of section 13 | No |
 | `NoMatchingRecipient` | Tagged envelope: no stanza tag matches any identity | No (public tags and public keys only) |
-| `CustodyError` | A decapsulator failed or returned a reply that is not 32 bytes, for a candidate that passed the public point check of section 11 step 4 | No (transport/authorisation); retryable |
+| `CustodyError` | A decapsulator failed or returned a reply of the wrong length (32 bytes for ML-KEM-1024, 48 for the P-384 exchange, section 14), for a candidate that passed the public point check of section 11 step 4 | No (transport/authorisation); retryable |
 | `DecryptionError` | Every authentication failure: no candidate stanza opens; header MAC; AD mismatch; payload commitment; chunk tag; truncation; trailing data; padding framing | Yes — one class, one message |
-| `SignerError` | Signed-envelope failures after the whole payload authenticated (section 9.3), or `require_signer` unmet; for a random-access reader, a malformed trailer recipient count read from authenticated chunks (section 11) | No (the plaintext is already authenticated) |
+| `SignerError` | Signed-envelope failures after the whole payload authenticated (section 9.3: trailer structure; a trusted signer's signature that does not verify; recipient binding, only after that signature verified), or `require_signer` unmet; for a random-access reader, a malformed trailer recipient count read from authenticated chunks (section 11) | No (the plaintext is already authenticated) |
 
 **Precedence.** An opener reports the first failing step in the order of section 11:
 `InvalidFormat` → `BadKey` → `NoMatchingRecipient` → `CustodyError` → `DecryptionError` →
@@ -806,6 +944,17 @@ be a sender.
   holds both the archive key and the archived copy (a re-wrap keeps the file key and the payload).
 - **Recipient binding when the recipient kid is supplied by the caller** from anything but its own
   archive record (section 9.3 step 3).
+- **Recipient binding for an unverified trailer** (a signer kid not in `trusted_signers`): the
+  binding check is skipped and the result is reported as unverified (section 9.3 step 3).
+- **That an epoch bundle's `EPOCH_PK` belongs to the identity that signed it** (unknown-key share).
+  An identity key signs whatever `EPOCH_PK` it is given: identity `X` can publish a bundle whose
+  `EPOCH_PK` is identity `Y`'s epoch key, and a sender that pins `X` then seals to `Y`'s key while
+  believing it addresses `X`. The bundle proves only that `X` vouches for the key. `Y` can open such
+  an envelope; `X` cannot, unless it also holds the seed. For an envelope **signed by a signer `Y`
+  trusts** this is caught: the trailer lists `X`'s `IDENTITY_KID`, and `Y`'s epoch identity, built
+  from `Y`'s own bundle (section 13, opener side), derives `Y`'s kid, so `Y`'s open fails recipient
+  binding (`SignerError`, section 9.3). Unsigned envelopes, and envelopes whose signer `Y` does not
+  trust, carry no such check; they have no sender authentication either.
 - **A payload distinguishing advantage below the data-dependent bound** of section 16.
 - **Traffic-analysis resistance** beyond Padmé padding and anonymous tags (section 19).
 - **Attested or time-bound release**; trusted `TS`.
@@ -927,12 +1076,19 @@ paid review scoped to this file and V2.11).
 - **Q12 — Recipient-count leak.** `NRECIP` is visible. Should the format allow decoy stanzas (random
   bytes with random tags) under `ANONYMOUS`?
 - **Q13 — Epoch bundles.** Clock-skew tolerance, the default maximum lifetime, and rollback
-  protection through `SEQ`: are they enough, and should a bundle carry its own revocation pointer?
+  protection through `SEQ` (scoped per identity and profile, an equal `SEQ` with a different signed
+  part refused as equivocation while a re-signature of identical content is accepted, and a
+  rollback window of up to the maximum lifetime for a sender without memory, section 13): are they
+  enough, and should a bundle carry its own revocation pointer?
 - **Q14 — `TS` field.** Keep the 48-bit timestamp (family convention, offset 0) or drop it for
   metadata privacy?
-- **Q15 — Denial of service.** Up to 1 024 tag computations per identity is cheap; anonymous mode
-  costs up to 1 024 decapsulations. Is an implementation-defined bound enough, or should the format
-  cap anonymous envelopes lower?
+- **Q15 — Denial of service.** Up to 1 024 tag computations per identity is cheap. Tags are public,
+  so before TSEAL-00102 anyone with `pkR` could make all 1 024 stanzas match and force 1 024
+  decapsulations (custodian calls) per identity; the format now caps tagged mode at
+  `MAX_TAGGED_CANDIDATES = 4` attempts per identity (section 6.5). Anonymous mode still costs up to
+  `max_anonymous_stanzas` (default 1 024) decapsulations per identity. Is 4 the right tagged bound,
+  is an implementation-configured anonymous bound enough, or should the format cap anonymous
+  envelopes lower?
 - **Q16 — Chunked-encryption stability.** c2sp.org/chunked-encryption is pinned at `@v1`. What is the
   upstream freeze status, and should the payload layer carry Wycheproof vectors for Cobblestone-256?
 - **Q17 — Decapsulator profile 0x01.** Confirm that the HPKE `Decap` for KEM `0x0042` returns the
@@ -955,8 +1111,14 @@ paid review scoped to this file and V2.11).
 - RFC 9180 — Hybrid Public Key Encryption.
 - draft-ietf-hpke-pq (revision -05 at the time of writing) — post-quantum and hybrid KEMs for HPKE
   (KEM `0x0042` ML-KEM-1024, `0x0051` MLKEM1024-P384).
-- draft-irtf-cfrg-hybrid-kems and draft-irtf-cfrg-concrete-hybrid-kems — the hybrid KEM framework
-  and its security analysis.
+- draft-irtf-cfrg-hybrid-kems (revision -12) and draft-irtf-cfrg-concrete-hybrid-kems (revision -04,
+  2026-07-06, the latest on 2026-12-05) — the hybrid KEM framework and its security analysis.
+  Checked on 2026-12-05 against -04 §4.3 and Appendix B: the MLKEM1024-P384 label is
+  `"MLKEM1024-P384"`, `Nseed = 32`, and keys and ciphertexts are concatenated in (PQ, T) order, as
+  section 3.2 and the ports use. The SHA3-256 combiner input order and the SHAKE-256 seed split are
+  defined in draft-irtf-cfrg-hybrid-kems, which was not re-read; they are pinned instead by the
+  draft-ietf-hpke-pq MLKEM1024-P384 test vector that the Python, Go and Rust ports replay.
+  draft-ietf-hpke-pq-05 itself cites concrete-hybrid-kems -03.
 - c2sp.org/chunked-encryption@v1 — Cobblestone-256 payload encryption.
 - FIPS 203 (ML-KEM), FIPS 204 (ML-DSA), FIPS 180-4 (SHA-2), FIPS 198-1 (HMAC), RFC 5869 (HKDF),
   NIST SP 800-38D (GCM).
@@ -966,6 +1128,61 @@ paid review scoped to this file and V2.11).
 - [docs/remediation-plan-2026-12-04.md](../docs/remediation-plan-2026-12-04.md), Phase 3A.
 
 ## 24. Change log
+
+**TSEAL-00102 (2026-12-05), fixes from an internal AI adversarial review.** The review was done by AI
+agent sessions inside this project; it is **not** the external review of V2.11/V2.12, and nothing
+here closes a freeze gate. Record: [docs/reviews/2026-12-05-v2-internal-ai-review.md](../docs/reviews/2026-12-05-v2-internal-ai-review.md).
+No byte of the format changes. Opener and sealer behaviour changes as follows:
+
+1. **Tagged-mode opener bound (new section 6.5; sections 11 step 3, 14, Q15).** The tag depends
+   only on `HPKE_ENC` and the public key, so anyone holding `pkR` could make all 1 024 stanzas match
+   it and force 1 024 decapsulations (1 024 custodian calls) per identity. An opener now attempts at
+   most `MAX_TAGGED_CANDIDATES = 4` tag-matching stanzas per identity, the first four in stanza
+   order; if none of them opens the result is `DecryptionError`. Honest failure is below `2^-91`.
+   Section 14's "at most one remote call per tag-matching stanza" is replaced by the actual bound.
+2. **Anonymous bound, one meaning (section 6.3).** `max_anonymous_stanzas` absent means 1 024; `n`
+   refuses anonymous envelopes with `NRECIP > n`; 0 refuses every anonymous envelope. Go and C, whose
+   zero value used to mean 1 024, now take a pointer (nil: default).
+3. **Uniform failure restated (section 11).** One error class and one message; which step failed
+   may be observable because it is a function of public data except with negligible probability
+   (security argument §6, C2); no dummy work. The old wording ("no observable other than timing that
+   depends only on public lengths") asked for something no port did.
+4. **Opener-side epoch identity (section 13).** Normative MUSTs for building an epoch identity:
+   bundle signature, `BVER`, profile and `IDENTITY_KID` against the opener's own pinned identity key,
+   and the seed's public key equal to `EPOCH_PK`; any failure `BadKey`. A decapsulator identity over
+   an epoch key carries the epoch flag and `IDENTITY_KID`.
+5. **Epoch rollback (section 13, section 18, Q13).** `SEQ` is scoped per (identity, profile); an
+   equal `SEQ` whose signed part (every byte except `BSIG`) differs is refused (`BadKey`), while an
+   honest re-signature of identical content under the same `SEQ` is accepted (ML-DSA-87 signing is
+   hedged); the rollback window of a sender
+   without memory (up to the maximum lifetime) is stated; ports take an optional previous bundle.
+   Section 18 states the unknown-key-share property of bundles and how signed envelopes catch it.
+6. **Epoch recipients only from verified bundles; window re-checked at sealing (sections 10 step 1,
+   13).** A parsed but unverified bundle's `EPOCH_PK` is not sealable in any port; the recipient
+   object carries only `NOT_BEFORE`/`NOT_AFTER`, and sealing and re-wrapping check them again
+   against the real clock. A `now` given to bundle verification is never stored in the recipient
+   and never reused at sealing time; ports fix the sealing clock only through a private,
+   non-exported test seam.
+7. **Recipient binding only for a verified trailer (section 9.3 step 3, section 15).** For a signer
+   kid not in `trusted_signers` the binding check is skipped and the result is "unverified"; it is
+   no longer `SignerError`. Draft vector `signer_forwarded_unlisted_untrusted` (and its
+   `signed_kat.json` counterpart `forwarded_unlisted_untrusted`) changes from `SIGNER_ERROR` to an
+   "unverified" open and is renamed `signer_forwarded_unlisted_untrusted_unverified`
+   (`forwarded_unlisted_untrusted_unverified`) so the name says what it expects.
+8. **Supplied recipient kid needs exactly one identity (section 9.3 step 3, section 11 inputs).** The
+   SHOULD became a MUST: a supplied kid with zero or several identities is `InvalidFormat`.
+9. **Declared lengths and Padmé (sections 9.2, 10 step 1).** The padding check is written
+   `LEN ≤ len(P) − 8`; `padme` uses checked arithmetic; a declared length beyond the payload limit is
+   `InvalidFormat` before anything is written.
+10. **Streaming end-of-input check (section 11 step 8)** before the final chunk's plaintext is
+    released; a random-access port MAY bound a single read and refuses a larger request with
+    `InvalidFormat` rather than truncating it (section 11, "Random access"); **file API temporary file** (section 11, "Release of plaintext"): created exclusively,
+    mode `0600`, written through one handle, flushed before rename.
+11. **Wording (sections 11, 14, 23).** The hold-back is "the last 53 829 bytes of `BODY`"; section 14
+    gives the reply length per custodian function (32 bytes for ML-KEM-1024, 48 for the P-384
+    x-coordinate), calls a decapsulator identity's public key trusted input and recommends a one-time
+    self-test; section 23 pins draft-irtf-cfrg-concrete-hybrid-kems -04 after checking label, order
+    and seed size.
 
 **TSEAL-00099 (2026-12-05), random-access opening (section 11).** No byte of the format changes.
 The draft-00 paragraph said only "complete steps 1–7, verify the final chunk, then chunk `i`" and

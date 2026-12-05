@@ -124,8 +124,24 @@ fn trusted(r: &Value) -> Result<Vec<SignerPublicKey>, Error> {
 }
 
 fn kid_opt(r: &Value) -> Option<[u8; KEY_ID_LEN]> {
+    // A kid that is not 48 bytes is not expressible in the Rust API
+    // ([u8; 48]); `open_kid_inexpressible` SKIPs such a record first.
     r.get("recipient_kid_hex")
         .map(|_| h(r, "recipient_kid_hex").try_into().expect("kid length"))
+}
+
+/// A record whose supplied recipient kid is not 48 bytes: the Rust type
+/// system refuses it at compile time, so there is no library call to report.
+fn open_kid_inexpressible(r: &Value) -> bool {
+    r.get("recipient_kid_hex").is_some() && s(r, "recipient_kid_hex").len() != 2 * KEY_ID_LEN
+}
+
+/// `max_anonymous_stanzas` (SPEC-v2.md 6.3): absent -> the default (1 024);
+/// present, 0 included -> that value.
+fn max_anon(r: &Value) -> usize {
+    r.get("max_anonymous_stanzas")
+        .and_then(Value::as_u64)
+        .map_or(MAX_RECIPIENTS, |n| usize::try_from(n).unwrap_or(usize::MAX))
 }
 
 fn open_options<'a>(r: &Value, trusted: &'a [&'a SignerPublicKey]) -> OpenOptions<'a> {
@@ -136,10 +152,7 @@ fn open_options<'a>(r: &Value, trusted: &'a [&'a SignerPublicKey]) -> OpenOption
             .and_then(Value::as_bool)
             .unwrap_or(false),
         recipient_kid: kid_opt(r),
-        max_anonymous_stanzas: r
-            .get("max_anonymous_stanzas")
-            .and_then(Value::as_u64)
-            .map_or(MAX_RECIPIENTS, |n| n as usize),
+        max_anonymous_stanzas: max_anon(r),
     }
 }
 
@@ -532,7 +545,7 @@ fn run_recipient_key(r: &Value) -> R<()> {
 }
 
 fn run_padme(r: &Value) -> R<()> {
-    let (got, want) = (v2::padme(u(r, "length")), u(r, "expected"));
+    let (got, want) = (v2::padme(u(r, "length")).unwrap_or(u64::MAX), u(r, "expected"));
     if got == want {
         Ok(())
     } else {
@@ -549,6 +562,11 @@ fn done(res: R<()>) -> V2Outcome {
 
 fn dispatch(r: &Value) -> V2Outcome {
     match s(r, "op") {
+        "v2_open" | "v2_open_should_fail" | "v2_epoch_open" | "v2_epoch_open_should_fail"
+            if open_kid_inexpressible(r) =>
+        {
+            V2Outcome::Skip("recipient kid of the wrong length is not expressible: the Rust API types it [u8; 48]".into())
+        }
         "v2_open" => done(run_open(r)),
         "v2_open_should_fail" => done(run_open_should_fail(r)),
         "v2_inspect" => done(run_inspect(r)),
@@ -601,11 +619,14 @@ fn epoch_recipient_call(r: &Value) -> Result<RecipientPublicKey, Error> {
     let ep = &r["epoch"];
     let pins = epoch_pinned(ep)?;
     let pr = refs(&pins);
+    // TSEAL-00102: an optional previous bundle for the SEQ rules.
+    let previous = ep.get("previous_bundle_hex").map(|_| h(ep, "previous_bundle_hex"));
     let policy = EpochPolicy {
         pinned: &pr,
         now_unix: Some(u(ep, "now")),
         max_lifetime: ep.get("max_lifetime").and_then(Value::as_u64).unwrap_or(DEFAULT_EPOCH_MAX_LIFETIME),
         min_seq: u(ep, "min_seq"),
+        previous: previous.as_deref(),
     };
     v2::epoch_recipient(&h(ep, "bundle_hex"), profile(r), &policy)
 }
@@ -625,6 +646,11 @@ fn run_epoch_recipient(r: &Value) -> R<()> {
         "epoch_public_key_hex": hex::encode(rk.to_bytes()),
         "epoch_key_id_hex": hex::encode(rk.key_id()),
     });
+    // The parsed (unverified) bundle exposes EPOCH_PK only as bytes
+    // (TSEAL-00102); they must equal the verified recipient key.
+    if b.epoch_public_key_bytes() != rk.to_bytes() {
+        return Err(Stop::Fail("parsed EPOCH_PK differs from the verified recipient key".into()));
+    }
     let d = diff(&got, &r["expected"]);
     if d.is_empty() { Ok(()) } else { Err(Stop::Fail(d)) }
 }
@@ -774,7 +800,7 @@ fn open_ra(r: &Value) -> Result<RaReader, Error> {
         std::io::Cursor::new(h(r, "envelope_hex")),
         &refs(&ids),
         &h(r, "expected_ad_hex"),
-        &v2::RandomAccessOptions::default(),
+        &v2::RandomAccessOptions { max_anonymous_stanzas: max_anon(r) },
     )
 }
 

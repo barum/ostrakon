@@ -97,7 +97,14 @@ def gen(out: Path) -> None:
     identity_key = v.SignerKey.from_seed(seed("I", 32))
     epoch, bundle = v.issue_epoch_key(identity_key, v.PROFILE_MLKEM1024, seq=1, not_before=EPOCH_NOT_BEFORE)
     r = v.epoch_recipient(bundle.to_bytes(), identity_key.public_key, v.PROFILE_MLKEM1024, now=EPOCH_NOW)
-    epoch_env = v.seal(pattern(700), [r], EPOCH_AD, v.PROFILE_MLKEM1024, signer=signer)
+    # Sealing re-checks the epoch window against the clock (TSEAL-00102); the
+    # fixture's window is fixed in the past, so use the module-private seam.
+    saved = v._epoch_now_unix
+    v._epoch_now_unix = lambda: EPOCH_NOW
+    try:
+        epoch_env = v.seal(pattern(700), [r], EPOCH_AD, v.PROFILE_MLKEM1024, signer=signer)
+    finally:
+        v._epoch_now_unix = saved
     doc = {
         "doc": DOC,
         "sealed_by": "python",

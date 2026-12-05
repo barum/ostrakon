@@ -85,22 +85,49 @@ API: `seal_stream(src, dst, recipients, ad, profile, *, signer=None, pad=False, 
 Keys: `Identity.generate(profile)` / `Identity.from_seed(0x01, seed64)`, `SignerKey` (32-byte ML-DSA-87 seed),
 `RecipientPublicKey.from_bytes(profile, data)`, `SignerPublicKey.from_bytes(data)`.
 Epoch keys (SPEC-v2 §13, TSEAL-00078): `issue_epoch_key(identity_key, profile, *, seq, not_before=None, lifetime=8 days)`
-returns `(epoch_identity, EpochBundle)` with a fresh CSPRNG epoch seed; `epoch_recipient(bundle, pinned, profile, *, now=None, max_lifetime=8 days, min_seq=0)`
+returns `(epoch_identity, EpochBundle)` with a fresh CSPRNG epoch seed; `epoch_recipient(bundle, pinned, profile, *, now=None, max_lifetime=8 days, min_seq=0, previous=None)`
 verifies a bundle against pinned identity keys and returns the key to seal to (expired, unpinned or badly
 signed bundles are `BadKey`); `Identity.from_epoch_seed(seed, bundle, pinned)` rebuilds the epoch identity,
 whose `recipient_kid` is the bundle's identity kid. Re-wrap on receipt to an archive key and destroy the
 epoch seed after `NOT_AFTER` plus a grace period ([../docs/forward-secrecy.md](../docs/forward-secrecy.md)).
 
+Changes from an internal AI adversarial review of the v2 draft (TSEAL-00102; not the external review):
+
+- Tagged envelopes: per identity only the first `MAX_TAGGED_CANDIDATES = 4` tag-matching stanzas (in
+  stanza order) are attempted; if none opens, `DecryptionError` (SPEC-v2 §6.5). Applies to
+  `open_stream`, `open_file`, `open_envelope`, `rewrap` and `open_random_access`.
+- Signed envelopes: recipient binding is checked only when the signer is in `trusted_signers` and the
+  signature verified; an unknown signer's trailer is reported `"unverified"` without a binding check
+  (SPEC-v2 §9.3 step 3).
+- Epoch keys: `epoch_recipient(..., previous=)` takes the last bundle you accepted for that (identity,
+  profile): a lower `SEQ`, or an equal `SEQ` whose signed part (every byte but `BSIG`) differs, is
+  `BadKey`; the same signed part under a different `BSIG` (a hedged re-signature) is accepted; a bundle
+  of another identity or profile is `InvalidFormat`. The returned key stores only `NOT_BEFORE` and
+  `NOT_AFTER`, and every seal or rewrap to it checks the window again against the real clock (`BadKey`
+  after `NOT_AFTER`, nothing written); a `now=` given to `epoch_recipient` applies to that verification
+  only (tests use the module-private seam `_epoch_now_unix`). `EpochBundle.epoch_public_key_bytes` is raw bytes: a
+  parsed, unverified bundle offers no sealable key. `Identity.from_epoch_decapsulator(bundle, pinned,
+  decapsulate, exchange=None)` builds a decapsulator identity over an epoch key with the same
+  opener-side checks as `from_epoch_seed`.
+- Sealing refuses a declared `length` whose payload (with trailer and padding) exceeds
+  (2^38 − 1) · 16 384 bytes, with `InvalidFormat`, before writing anything.
+- `open_file`'s temporary file is created exclusively with mode `0600` (`tempfile.mkstemp`) and fsync'ed
+  before the rename; the result keeps mode `0600`.
+- A streaming open checks for end of input before it releases the final chunk.
+
 - `open_stream` writes each chunk's plaintext once it verifies; a later failure invalidates what was
   written (the caller must discard it). Signed envelopes hold back the last 53 829 bytes until the
   signature verifies. Use `open_file` or `open_envelope` to never see unauthenticated output.
-- Anonymous envelopes: this opener refuses more than `max_anonymous_stanzas` stanzas (default 1 024,
-  the format maximum) with `InvalidFormat`.
+- Anonymous envelopes (SPEC-v2 §6.3): `max_anonymous_stanzas` None (or absent) is the default 1 024,
+  the format maximum; `n` ≥ 1 refuses an anonymous envelope with more than `n` stanzas and 0 refuses
+  every anonymous envelope, both with `InvalidFormat`; a negative value is `InvalidFormat`, a
+  non-integer `TypeError`.
 - `recipient_kid` is **trusted input** (SPEC-v2 §9.3 step 3, TSEAL-00072): supply it only from your own
   archive record, written when you re-wrapped an envelope you opened yourself (record
-  `identity.recipient_kid`), never from anything received with the envelope; pass only the one
-  identity it belongs to. It is refused (`InvalidFormat`) together with an epoch identity, whose kid
-  is derived from its bundle, and when it is not 48 bytes.
+  `identity.recipient_kid`), never from anything received with the envelope. Pass exactly the one
+  identity it belongs to (TSEAL-00102: zero or several identities are `InvalidFormat`). It is refused
+  (`InvalidFormat`) together with an epoch identity, whose kid is derived from its bundle, and when it
+  is not 48 bytes; a value that is not `bytes`, `bytearray` or `memoryview` is `TypeError`.
 - Profile `0x02`: an invalid P-384 point in a stanza is a failed candidate, checked from public bytes
   before the KEM step (SPEC-v2 §11 step 4).
 - Payload limit: the format's 2^38 chunks; no lower limit. The payload's distinguishing advantage is
@@ -116,12 +143,15 @@ epoch seed after `NOT_AFTER` plus a grace period ([../docs/forward-secrecy.md](.
   chunks the range touches (clamped to the message end). It never reports a signer and takes no
   `trusted_signers` / `require_signer` / `recipient_kid`: a signed envelope read this way has no
   sender authentication and no forwarding detection. Padding in chunks it never reads is not checked.
-  After a failed read the reader is spent and the envelope must be treated as invalid. Tests:
-  `test_ostrakon_seal_v2_random_access.py`.
+  After a failed read the reader is spent and the envelope must be treated as invalid. `read_at` is
+  serialised by a lock (TSEAL-00102), and the reader's `recipient_kid` is reported only: no recipient
+  binding happens on this path. Tests: `test_ostrakon_seal_v2_random_access.py`.
 - Decapsulator identities (TSEAL-00081, V2.9): `Identity.from_decapsulator(public_key, decapsulate,
   exchange=None)` opens and rewraps with a custodian (KMS, HSM) holding the key; profile `0x02` takes
-  an ML-KEM-1024 `decapsulate` and a P-384 `exchange`. Any custodian failure is `CustodyError`
-  (retryable). Example back ends that refuse a non-post-quantum TLS channel:
+  an ML-KEM-1024 `decapsulate` (32-byte reply) and a P-384 `exchange` (48-byte x-coordinate reply). Any
+  custodian failure or reply of the wrong length is `CustodyError` (retryable). The public key is
+  trusted input: run a one-time self-test (seal to it, open through the custodian) when you configure
+  the identity. Example back ends that refuse a non-post-quantum TLS channel:
   [../examples/kms/](../examples/kms/), [../docs/kms-decapsulator.md](../docs/kms-decapsulator.md).
 - Not verified constant-time (Python); secret comparisons use `hmac.compare_digest`.
 

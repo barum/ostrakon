@@ -339,8 +339,9 @@ fn build() -> Vec<Value> {
     assert_eq!(payload_plaintext(&fwd, keys.id("C"), AD), p1);
     b.fail("forwarded_unlisted_trusted", "B forwards M and S's trailer (listing A, B) to C, not listed; S \
            trusted: SignerError", &fwd, &["C"], AD, Opts { trusted: vec![s], ..Default::default() }, "SIGNER_ERROR");
-    b.fail("forwarded_unlisted_untrusted", "same forward, nothing trusted: recipient binding is checked even \
-           for an unverified signer", &fwd, &["C"], AD, Opts::default(), "SIGNER_ERROR");
+    b.ok("forwarded_unlisted_untrusted_unverified", "same forward, nothing trusted: the trailer is unauthenticated, so \
+         recipient binding is skipped and the open is reported unverified (SPEC-v2.md 9.3 step 3, TSEAL-00102)",
+         &fwd, &["C"], AD, &m, Opts::default(), "unverified", None);
     b.fail("forwarded_unlisted_require_signer", "same forward, S trusted, require_signer", &fwd, &["C"], AD,
            Opts { trusted: vec![s], require: true, ..Default::default() }, "SIGNER_ERROR");
     let mut kids3 = vec![ka, kb, kc];

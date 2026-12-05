@@ -32,4 +32,7 @@ can be.
 
 The agent-written internal reviews of the OstrakonSeal v1 Go and Rust ports
 ([../../ostrakon-seal/docs/reviews/](../../ostrakon-seal/docs/reviews/2026-12-05-go.md), task T9.8)
-are not external reviews and do not count toward either gate.
+are not external reviews and do not count toward either gate. Neither does the internal AI
+adversarial review of the OstrakonSeal v2 draft,
+[2026-12-05-v2-internal-ai-review.md](2026-12-05-v2-internal-ai-review.md) (TSEAL-00102): it was done
+by AI agent sessions inside the project, and its findings were fixed in the same PR.

@@ -13,15 +13,22 @@ use zeroize::Zeroize;
 use super::{
     AEAD_TAG_LEN, CHUNK_SIZE, COMMITMENT_LEN, Error, FLAG_PADDED, FLAG_SIGNED, Identity, KEY_ID_LEN, MAX_CHUNKS,
     MAX_RECIPIENTS, MLDSA87_SIG_LEN, SALT_LEN, SEALED_CHUNK, TRAILER_FIXED_LEN, TRAILER_MIN_LEN, aes, chunk_nonce,
-    cobblestone_keys, ct_eq, open_header, padme, payload_context, read_up_to,
+    cobblestone_keys, ct_eq, invalid, open_header, padme, payload_context, read_up_to,
 };
+
+/// The most bytes one [`RandomAccessReader::read_at`] call may request
+/// (16 MiB; TSEAL-00102, review B12): a larger `len` is refused with
+/// `InvalidFormat` before any chunk is read (the reader stays usable), so one
+/// call never allocates more than this.
+pub const MAX_RANDOM_ACCESS_READ: usize = 1 << 24;
 
 /// Options of [`open_random_access`]. There is deliberately no
 /// `trusted_signers`, `require_signer` or `recipient_kid`: a random-access
 /// reader cannot honour them (SPEC-v2.md 11).
 pub struct RandomAccessOptions {
-    /// This opener's documented bound for ANONYMOUS envelopes (default
-    /// 1 024, the format maximum).
+    /// `max_anonymous_stanzas` (SPEC-v2.md 6.3), as
+    /// [`super::OpenOptions::max_anonymous_stanzas`]: default 1 024 (the
+    /// format maximum), `0` refuses every anonymous envelope.
     pub max_anonymous_stanzas: usize,
 }
 
@@ -120,8 +127,11 @@ impl<R: Read + Seek> RandomAccessReader<R> {
     }
 
     /// Payload plaintext bytes `[start, end)`, every touched chunk verified.
+    /// Callers keep `end - start` at most [`MAX_RANDOM_ACCESS_READ`].
     fn read_p(&mut self, start: u64, end: u64) -> Result<Vec<u8>, Error> {
-        let mut out = Vec::with_capacity(end.saturating_sub(start) as usize);
+        // No truncating `as usize` (32-bit targets): every length is checked.
+        let cap = usize::try_from(end.saturating_sub(start)).map_err(|_| invalid("range too large"))?;
+        let mut out = Vec::with_capacity(cap);
         if start >= end {
             return Ok(out);
         }
@@ -129,8 +139,9 @@ impl<R: Read + Seek> RandomAccessReader<R> {
         for i in start / cs..=(end - 1) / cs {
             let mut pt = self.chunk(i)?;
             let base = i * cs;
-            let lo = start.saturating_sub(base) as usize;
-            let hi = ((end - base) as usize).min(pt.len());
+            // Both bounds are within this chunk (< CHUNK_SIZE), so they fit.
+            let lo = usize::try_from(start.saturating_sub(base).min(pt.len() as u64)).map_err(|_| invalid("range"))?;
+            let hi = usize::try_from((end - base).min(pt.len() as u64)).map_err(|_| invalid("range"))?;
             out.extend_from_slice(&pt[lo..hi]);
             pt.zeroize();
         }
@@ -139,12 +150,18 @@ impl<R: Read + Seek> RandomAccessReader<R> {
 
     /// Message bytes `[offset, offset + len)`, clamped to the end of the
     /// message (an offset at or past the end returns an empty vector).
+    /// `len` above [`MAX_RANDOM_ACCESS_READ`] is `InvalidFormat`, refused
+    /// before any chunk is read; it does not spend the reader.
     pub fn read_at(&mut self, offset: u64, len: usize) -> Result<Vec<u8>, Error> {
         if self.failed {
             return Err(Error::DecryptionError);
         }
+        if len > MAX_RANDOM_ACCESS_READ {
+            return Err(invalid(format!("read_at length above the {MAX_RANDOM_ACCESS_READ}-byte cap")));
+        }
+        let len = len as u64;
         let start = offset.min(self.msg_len);
-        let end = offset.saturating_add(len as u64).min(self.msg_len);
+        let end = offset.saturating_add(len).min(self.msg_len);
         let r = self.read_p(self.msg_start + start, self.msg_start + end);
         if matches!(r, Err(Error::DecryptionError)) {
             self.failed = true;
@@ -221,7 +238,7 @@ pub fn open_random_access<R: Read + Seek>(
             let mut b = [0u8; 8];
             b.copy_from_slice(&first[..8]);
             let blen = u64::from_be_bytes(b);
-            let ok = blen <= p_len - 8 && p_len == padme(8 + blen)
+            let ok = blen <= p_len - 8 && padme(8 + blen) == Some(p_len)
                 && padding_zero(&first, 0, 8 + blen) && padding_zero(&final_pt, full, 8 + blen);
             first.zeroize();
             if ok { Ok(blen) } else { Err(Error::DecryptionError) }

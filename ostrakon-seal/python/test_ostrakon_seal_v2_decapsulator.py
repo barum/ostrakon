@@ -10,6 +10,7 @@ DecryptionError or BadKey; an invalid P-384 point never reaches a custodian.
 """
 from __future__ import annotations
 
+import io
 import os
 from pathlib import Path
 
@@ -236,3 +237,127 @@ def test_key_schedule_wycheproof(rec):
         assert got == pt
     else:
         assert got is None
+
+
+# ---------------------------------------------------------------------------
+# TSEAL-00102 (internal AI adversarial review of the v2 draft; not the
+# external review): epoch decapsulator identities (review B10) and the
+# tagged-mode bound on custodian calls (SPEC-v2.md 6.5, 14).
+# ---------------------------------------------------------------------------
+
+NB = 1_764_892_800
+
+
+@pytest.fixture
+def epoch_clock(monkeypatch):
+    """The test bundles' window (from NB, 2025-12-05) is in the past and
+    sealing re-checks it against the real clock: move the module-private
+    seal-time clock into the window (TSEAL-00102 round 2)."""
+    monkeypatch.setattr(v, "_epoch_now_unix", lambda: NB + 3600)
+
+
+def _epoch_p01(identity_key):
+    seed = os.urandom(64)
+    epoch = v.Identity.from_seed(v.PROFILE_MLKEM1024, seed)
+    bundle = v._sign_epoch_bundle(identity_key, epoch.public_key, NB, NB + 86_400, 1)
+    dec = Custodian(mlkem.MLKEM1024PrivateKey.from_seed_bytes(seed).decapsulate)
+    return bundle, dec
+
+
+class TestEpochDecapsulator:
+    def test_from_epoch_decapsulator(self, epoch_clock):
+        I, T = v.SignerKey.generate(), v.SignerKey.generate()
+        bundle, dec = _epoch_p01(I)
+        ident = v.Identity.from_epoch_decapsulator(bundle.to_bytes(), I.public_key, dec)
+        assert ident.is_decapsulator
+        assert ident.epoch_identity_kid == ident.recipient_kid == v.key_id(I.public_key)
+        r = v.epoch_recipient(bundle, I.public_key, 1, now=NB)
+        env = v.seal(b"epoch msg", [r], AD, signer=T)
+        pt, res = v.open_envelope(env, ident, AD, trusted_signers=[T.public_key])
+        assert pt == b"epoch msg" and res.signer == "verified" and res.recipient_kid == v.key_id(I.public_key)
+        # A supplied kid is refused for it, before any custodian call.
+        dec.calls = 0
+        with pytest.raises(v.InvalidFormat):
+            v.open_envelope(env, ident, AD, recipient_kid=v.key_id(I.public_key))
+        assert dec.calls == 0
+
+    def test_from_epoch_decapsulator_rejects(self):
+        I, J = v.SignerKey.generate(), v.SignerKey.generate()
+        bundle, dec = _epoch_p01(I)
+        raw = bundle.to_bytes()
+        for bad, pinned in ((raw, J.public_key),                               # unpinned identity
+                            (raw[:-1] + bytes([raw[-1] ^ 1]), I.public_key),   # signature
+                            (b"\x02" + raw[1:], I.public_key),                  # BVER
+                            (raw[:-1], I.public_key)):                          # structure
+            with pytest.raises(v.BadKey):
+                v.Identity.from_epoch_decapsulator(bad, pinned, dec)
+        with pytest.raises(v.BadKey):                                           # profile 0x01 key, no exchange
+            v.Identity.from_epoch_decapsulator(raw, I.public_key, dec, dec)
+
+    def test_from_decapsulator_keeps_epoch_kid(self, epoch_clock):
+        # A key from epoch_recipient (verified against a pinned key) keeps
+        # its IDENTITY_KID; a plain key of the same bytes does not.
+        I = v.SignerKey.generate()
+        bundle, dec = _epoch_p01(I)
+        r = v.epoch_recipient(bundle, I.public_key, 1, now=NB)
+        ident = v.Identity.from_decapsulator(r, dec)
+        assert ident.recipient_kid == v.key_id(I.public_key)
+        env = v.seal(b"m", [r], AD)
+        with pytest.raises(v.InvalidFormat):
+            v.open_envelope(env, ident, AD, recipient_kid=v.key_id(I.public_key))
+        plain = v.Identity.from_decapsulator(v.RecipientPublicKey(1, r.to_bytes()), dec)
+        assert plain.epoch_identity_kid is None
+
+
+class TestCustodianCallBound:
+    def _env(self, pk, n_bad):
+        """n_bad stanzas whose tags match pk but whose HPKE_CT is corrupted,
+        then the real stanza."""
+        n = n_bad + 1
+        fixed = v._fixed(0, 1, 0, len(AD), n)
+        fk = os.urandom(32)
+        stanzas = [v._make_stanza(fk, pk, fixed, False) for _ in range(n)]
+        for k in range(n_bad):
+            s = bytearray(stanzas[k])
+            s[v.TAG_LEN + 1568 + 3] ^= 1
+            stanzas[k] = bytes(s)
+        out = fixed + b"".join(stanzas) + v._header_mac(fk, fixed, stanzas, AD) + AD
+        buf = io.BytesIO()
+        buf.write(out)
+        salt = os.urandom(24)
+        key, base, com = v._cobblestone_keys(fk, salt, v._payload_context(fixed[:14], AD))
+        buf.write(salt + com)
+        w = v._ChunkWriter(buf, key, base)
+        w.write(b"bounded")
+        w.finish()
+        return buf.getvalue()
+
+    def test_at_most_four_custodian_calls(self):
+        local, dec, ident = _p01()
+        env = self._env(local.public_key, 3)
+        assert _outcome(env, ident)[0] == "OK" and dec.calls == 4
+        dec.calls = 0
+        env = self._env(local.public_key, 4)
+        assert _outcome(env, ident)[0] == "DecryptionError" and dec.calls == 4
+        dec.calls = 0
+        env = self._env(local.public_key, 20)
+        assert _outcome(env, ident)[0] == "DecryptionError" and dec.calls == 4
+
+    def test_cap_counts_per_list_index(self):
+        # TSEAL-00102 round 2 (parity): the cap is per entry of the identity
+        # list, so the same object listed twice gets four attempts per entry.
+        local, dec, ident = _p01()
+        env = self._env(local.public_key, 4)
+        assert _outcome(env, [ident, ident])[0] == "DecryptionError" and dec.calls == 8
+
+    def test_reply_lengths(self):
+        # SPEC-v2.md 14: 32 bytes from decapsulate, 48 from the P-384 exchange.
+        pk, dec, exch, ident = _p02()
+        env = v.seal(b"m", [pk], AD, v.PROFILE_MLKEM1024_P384)
+        exch.reply = b"\x00" * 32
+        assert _outcome(env, ident)[0] == "CustodyError"
+        exch.reply = None
+        dec.reply = b"\x00" * 48
+        assert _outcome(env, ident)[0] == "CustodyError"
+        dec.reply = None
+        assert _outcome(env, ident)[0] == "OK"

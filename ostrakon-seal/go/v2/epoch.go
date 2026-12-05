@@ -38,6 +38,11 @@ const (
 
 // EpochBundle is a parsed epoch bundle. ParseEpochBundle checks structure
 // only; seal to an epoch key only through EpochRecipient, which verifies it.
+//
+// The epoch public key is deliberately not exposed as a *RecipientPublicKey
+// (TSEAL-00102, review B5; SPEC-v2.md 13): a parsed but unverified bundle
+// must not yield a value the sealing functions accept. EpochPublicKey
+// returns its raw bytes only.
 type EpochBundle struct {
 	Version     byte
 	Profile     byte
@@ -45,27 +50,52 @@ type EpochBundle struct {
 	NotBefore   uint64 // Unix seconds
 	NotAfter    uint64 // Unix seconds
 	Seq         uint64
-	EpochKey    *RecipientPublicKey
+	epochKey    *RecipientPublicKey
 	Signature   []byte
 }
 
+// A bundle obtained from ParseEpochBundle or IssueEpochKey always carries
+// its epoch key. A zero-value or struct-literal EpochBundle has none (the
+// field is unexported): EpochPublicKey and Bytes then return nil rather than
+// panic, and such a value is never accepted anywhere a bundle is verified,
+// since every verifying entry point takes the encoding and parses it.
+
+// EpochPublicKey returns EPOCH_PK as raw bytes (a copy), or nil for a bundle
+// that was not parsed or issued. It is NOT verified and not sealable: use
+// EpochRecipient to seal to an epoch key.
+func (b *EpochBundle) EpochPublicKey() []byte {
+	if b == nil || b.epochKey == nil {
+		return nil
+	}
+	return bytes.Clone(b.epochKey.raw)
+}
+
+// signedPart is the bundle without BSIG; nil without an epoch key.
 func (b *EpochBundle) signedPart() []byte {
-	out := make([]byte, 0, EpochHeadLen+len(b.EpochKey.raw))
+	if b == nil || b.epochKey == nil {
+		return nil
+	}
+	out := make([]byte, 0, EpochHeadLen+len(b.epochKey.raw))
 	out = append(out, b.Version, b.Profile)
 	out = append(out, b.IdentityKID...)
 	out = binary.BigEndian.AppendUint64(out, b.NotBefore)
 	out = binary.BigEndian.AppendUint64(out, b.NotAfter)
 	out = binary.BigEndian.AppendUint64(out, b.Seq)
-	return append(out, b.EpochKey.raw...)
+	return append(out, b.epochKey.raw...)
 }
 
 func (b *EpochBundle) signedMessage() []byte {
 	return append([]byte(epochLabel), b.signedPart()...)
 }
 
-// Bytes returns the bundle's encoding.
+// Bytes returns the bundle's encoding, or nil for a bundle that was not
+// parsed or issued (no epoch key).
 func (b *EpochBundle) Bytes() []byte {
-	return append(b.signedPart(), b.Signature...)
+	sp := b.signedPart()
+	if sp == nil {
+		return nil
+	}
+	return append(sp, b.Signature...)
 }
 
 // ParseEpochBundle parses an epoch bundle. Every failure is ErrBadKey
@@ -96,7 +126,7 @@ func ParseEpochBundle(data []byte) (*EpochBundle, error) {
 	if err != nil {
 		return nil, errf(ErrBadKey, "epoch bundle public key: %v", err)
 	}
-	b.EpochKey = pk
+	b.epochKey = pk
 	b.Signature = bytes.Clone(data[o+p.npk:])
 	return b, nil
 }
@@ -107,16 +137,34 @@ type EpochPolicy struct {
 	// IDENTITY_KID must be the kid of one of them and BSIG must verify
 	// under it. Required.
 	Pinned []*SignerPublicKey
-	// NowUnix, if non-nil, is the current time in Unix seconds; nil means
-	// time.Now().
+	// NowUnix, if non-nil, is the current time in Unix seconds for this
+	// verification only; nil means time.Now(). It is never stored in the
+	// returned recipient: sealing re-checks the window against the real
+	// clock (TSEAL-00102).
 	NowUnix *uint64
 	// MaxLifetime bounds NOT_AFTER - NOT_BEFORE in seconds; 0 means
 	// DefaultEpochMaxLifetime (8 days).
 	MaxLifetime uint64
 	// MinSeq refuses a bundle whose SEQ is lower: pass the highest SEQ seen
-	// for this identity (the SHOULD of SPEC-v2.md 13 against rollback).
-	// Remembering it is the caller's job.
+	// for this (identity, profile) (the SHOULD of SPEC-v2.md 13 against
+	// rollback). Remembering it is the caller's job.
 	MinSeq uint64
+	// Previous, if non-nil, is the encoding of the bundle with the highest
+	// SEQ this sender has accepted for the same (identity, profile)
+	// (SPEC-v2.md 13 "Rollback", TSEAL-00102). It must parse (else
+	// ErrBadKey; its signature is not re-checked: it came from the caller's
+	// own records) and carry the new bundle's IDENTITY_KID and PROFILE (else
+	// ErrInvalidFormat, a caller error). Then a new SEQ below Previous's is
+	// ErrBadKey (rollback); an equal SEQ whose signed part (every byte but
+	// the trailing 4 627-byte BSIG) differs is ErrBadKey (equivocation); an
+	// equal SEQ with the same signed part (even under a different, hedged
+	// BSIG) and a higher SEQ are accepted.
+	//
+	// SEQ is scoped per (identity, profile). A sender that remembers nothing
+	// (no Previous, MinSeq 0) cannot detect rollback: an older captured
+	// bundle can be served until its NOT_AFTER, up to the maximum lifetime
+	// (8 days by default). Persist the state, or shorten MaxLifetime.
+	Previous []byte
 }
 
 // verifyBundle runs the section 13 checks. checkWindow false skips the
@@ -161,9 +209,35 @@ func verifyBundle(data []byte, profile *byte, pinned []*SignerPublicKey, pol *Ep
 		return nil, errf(ErrBadKey, "epoch bundle lifetime exceeds the configured maximum")
 	}
 	if b.Seq < pol.MinSeq {
-		return nil, errf(ErrBadKey, "epoch bundle SEQ is below the highest seen for this identity")
+		return nil, errf(ErrBadKey, "epoch bundle SEQ is below the highest seen for this (identity, profile)")
+	}
+	if pol.Previous != nil {
+		if err := checkPrevious(b, pol.Previous); err != nil {
+			return nil, err
+		}
 	}
 	return b, nil
+}
+
+// checkPrevious applies the SEQ rules of SPEC-v2.md 13 ("Rollback") against
+// the previous bundle the sender accepted (TSEAL-00102).
+func checkPrevious(b *EpochBundle, previous []byte) error {
+	prev, err := ParseEpochBundle(previous)
+	if err != nil {
+		return errf(ErrBadKey, "previous epoch bundle: %v", err)
+	}
+	if !bytes.Equal(prev.IdentityKID, b.IdentityKID) || prev.Profile != b.Profile {
+		return errf(ErrInvalidFormat, "previous epoch bundle is for another (identity, profile)")
+	}
+	switch {
+	case b.Seq < prev.Seq:
+		return errf(ErrBadKey, "epoch bundle SEQ is below the highest seen for this (identity, profile)")
+	case b.Seq == prev.Seq && !bytes.Equal(b.signedPart(), prev.signedPart()):
+		// Only the signed part is compared: ML-DSA-87 signing is hedged, so
+		// an honest re-signature of the same content has a different BSIG.
+		return errf(ErrBadKey, "epoch bundle has the same SEQ as the previous bundle for this (identity, profile) but different signed content")
+	}
+	return nil
 }
 
 // VerifyEpochBundle verifies an epoch bundle as a sender must before sealing
@@ -184,14 +258,23 @@ func VerifyEpochBundle(bundle []byte, profile byte, pol *EpochPolicy) (*EpochBun
 // 9.3: the identity kid, so the list stays meaningful after the epoch key is
 // destroyed). Seal to an epoch key only through this call, so the bundle is
 // always verified first.
+//
+// The returned key carries the bundle's NOT_BEFORE and NOT_AFTER, and
+// SealStream (and RewrapStream) check NOT_BEFORE <= now < NOT_AFTER again
+// when the key is used, refusing with ErrBadKey before writing anything
+// (SPEC-v2.md 10 step 1, TSEAL-00102): a key kept past NOT_AFTER stops
+// being sealable. The key stores only NOT_BEFORE and NOT_AFTER: sealing
+// always reads the real clock, and a pol.NowUnix given here is used for this
+// verification only, never at sealing time.
 func EpochRecipient(bundle []byte, profile byte, pol *EpochPolicy) (*RecipientPublicKey, error) {
 	b, err := VerifyEpochBundle(bundle, profile, pol)
 	if err != nil {
 		return nil, err
 	}
-	r := *b.EpochKey
-	r.raw = bytes.Clone(b.EpochKey.raw)
+	r := *b.epochKey
+	r.raw = bytes.Clone(b.epochKey.raw)
 	r.epochKID = bytes.Clone(b.IdentityKID)
+	r.notBefore, r.notAfter = b.NotBefore, b.NotAfter
 	return &r, nil
 }
 
@@ -213,11 +296,44 @@ func NewEpochIdentityFromSeed(seed, bundle []byte, pinned []*SignerPublicKey) (*
 	if err != nil {
 		return nil, err
 	}
-	if !id.public.Equal(b.EpochKey) {
+	if !id.public.Equal(b.epochKey) {
 		return nil, errf(ErrBadKey, "epoch seed does not derive the bundle's epoch public key")
 	}
 	id.epochKID = bytes.Clone(b.IdentityKID)
 	return id, nil
+}
+
+// NewEpochDecapsulatorIdentity binds a decapsulator identity whose public key
+// is an epoch key to the bundle that published it (SPEC-v2.md 13 opener side
+// and 14; TSEAL-00102, review B10). dec comes from NewDecapsulatorIdentity or
+// NewHybridDecapsulatorIdentity. The checks are those of
+// NewEpochIdentityFromSeed: the bundle's signature, BVER and IDENTITY_KID
+// against pinned (the opener's own identity key), the bundle's PROFILE equal
+// to dec's profile, and dec's public key equal to EPOCH_PK byte for byte; any
+// failure is ErrBadKey. The validity window is not checked. The returned
+// identity carries the epoch flag: its RecipientKID is the bundle's
+// IDENTITY_KID, and OpenOptions.RecipientKID is refused with it
+// (ErrInvalidFormat), exactly as for a seed-based epoch identity.
+//
+// The library cannot tell that a plain decapsulator identity's key is an
+// epoch key: an epoch key held by a custodian MUST be wrapped with this call,
+// or signed opens would bind to the epoch key's own kid instead of the
+// identity kid the sender listed. dec itself is not modified.
+func NewEpochDecapsulatorIdentity(dec *Identity, bundle []byte, pinned []*SignerPublicKey) (*Identity, error) {
+	if dec == nil || !dec.IsDecapsulator() {
+		return nil, errf(ErrBadKey, "NewEpochDecapsulatorIdentity needs a decapsulator identity")
+	}
+	profile := dec.profile
+	b, err := verifyBundle(bundle, &profile, pinned, nil, false)
+	if err != nil {
+		return nil, err
+	}
+	if !dec.public.Equal(b.epochKey) {
+		return nil, errf(ErrBadKey, "decapsulator public key is not the bundle's epoch public key")
+	}
+	id := *dec
+	id.epochKID = bytes.Clone(b.IdentityKID)
+	return &id, nil
 }
 
 func signEpochBundle(identityKey *SignerKey, epochKey *RecipientPublicKey, notBefore, notAfter, seq uint64) (*EpochBundle, error) {
@@ -226,7 +342,7 @@ func signEpochBundle(identityKey *SignerKey, epochKey *RecipientPublicKey, notBe
 	}
 	b := &EpochBundle{
 		Version: EpochBundleVersion, Profile: epochKey.profile, IdentityKID: identityKey.PublicKey().KeyID(),
-		NotBefore: notBefore, NotAfter: notAfter, Seq: seq, EpochKey: epochKey,
+		NotBefore: notBefore, NotAfter: notAfter, Seq: seq, epochKey: epochKey,
 	}
 	sig, err := identityKey.sign(b.signedMessage())
 	if err != nil {

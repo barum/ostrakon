@@ -58,7 +58,7 @@ type v2Record struct {
 	TrustedSignersHex      []string        `json:"trusted_signers_hex"`
 	RequireSigner          bool            `json:"require_signer"`
 	RecipientKIDHex        string          `json:"recipient_kid_hex"`
-	MaxAnonymousStanzas    int             `json:"max_anonymous_stanzas"`
+	MaxAnonymousStanzas    *int            `json:"max_anonymous_stanzas"` // absent: nil, the default (TSEAL-00102)
 	MaxReleasedBytes       int             `json:"max_released_bytes"`
 	ErrorKind              string          `json:"error_kind"`
 	Expected               json.RawMessage `json:"expected"`
@@ -315,6 +315,16 @@ func v2InspectShouldFail(r *v2Record) (string, string) {
 	return v2WantKind(r, err, "parsed")
 }
 
+// v2Rewrap re-wraps through RewrapStream with the record's anonymous bound
+// (absent: nil, the default).
+func v2Rewrap(r *v2Record, env []byte, opener []*sealv2.Identity, pubs []*sealv2.RecipientPublicKey) ([]byte, error) {
+	var out bytes.Buffer
+	if err := sealv2.RewrapStream(&out, bytes.NewReader(env), opener, pubs, r.MaxAnonymousStanzas); err != nil {
+		return nil, err
+	}
+	return out.Bytes(), nil
+}
+
 func v2RewrapThenOpen(r *v2Record) (string, string) {
 	env := mustHex(r.EnvelopeHex)
 	ad := mustHex(r.ExpectedADHex)
@@ -337,7 +347,7 @@ func v2RewrapThenOpen(r *v2Record) (string, string) {
 	for _, id := range newIDs {
 		pubs = append(pubs, id.PublicKey())
 	}
-	wrapped, err := sealv2.Rewrap(env, opener, pubs)
+	wrapped, err := v2Rewrap(r, env, opener, pubs)
 	if err != nil {
 		return statusFail, "Rewrap: " + v2ErrorKind(err)
 	}
@@ -392,7 +402,7 @@ func v2RewrapShouldFail(r *v2Record) (string, string) {
 	if err == nil {
 		var pubs []*sealv2.RecipientPublicKey
 		if pubs, err = v2Recipients(r.NewRecipients); err == nil {
-			_, err = sealv2.Rewrap(mustHex(r.EnvelopeHex), opener, pubs)
+			_, err = v2Rewrap(r, mustHex(r.EnvelopeHex), opener, pubs)
 		}
 	}
 	return v2WantKind(r, err, "re-wrapped")
@@ -578,7 +588,11 @@ func v2Padme(r *v2Record) (string, string) {
 	if err := json.Unmarshal(r.Expected, &want); err != nil {
 		return statusFail, "expected: " + err.Error()
 	}
-	if got := sealv2.Padme(r.Length); got != want {
+	got, err := sealv2.Padme(r.Length)
+	if err != nil {
+		return statusFail, "Padme: " + v2ErrorKind(err)
+	}
+	if got != want {
 		return statusFail, fmt.Sprintf("got=%d want=%d", got, want)
 	}
 	return statusPass, ""

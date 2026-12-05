@@ -26,6 +26,15 @@ func policy(pinned *SignerKey, now uint64) *EpochPolicy {
 	return &EpochPolicy{Pinned: []*SignerPublicKey{pinned.PublicKey()}, NowUnix: u64(now)}
 }
 
+// epochClock sets the seal-time epoch clock seam (epochNowUnix) for one test;
+// the test bundles' windows lie in the past of the real clock.
+func epochClock(t *testing.T, now uint64) {
+	t.Helper()
+	old := epochNowUnix
+	epochNowUnix = func() uint64 { return now }
+	t.Cleanup(func() { epochNowUnix = old })
+}
+
 func mustSigner(t *testing.T) *SignerKey {
 	t.Helper()
 	s, err := GenerateSignerKey()
@@ -75,6 +84,7 @@ func TestEpochSeedsAreFresh(t *testing.T) {
 
 func TestEpochSealOpenRewrap(t *testing.T) {
 	f := ids(t)
+	epochClock(t, epochNB+3600)
 	S := mustSigner(t)
 	for _, prof := range []byte{ProfileMLKEM1024, ProfileMLKEM1024P384} {
 		e, b := issue(t, S, prof, 1)
@@ -133,6 +143,7 @@ func TestEpochSignedForEpochKeyKIDFails(t *testing.T) {
 	// The epoch path's kid is the identity kid: a trailer listing only the
 	// epoch key's own kid does not bind the epoch identity.
 	f := ids(t)
+	epochClock(t, epochNB)
 	S := mustSigner(t)
 	e, b := issue(t, S, ProfileMLKEM1024, 1)
 	r, err := EpochRecipient(b.Bytes(), ProfileMLKEM1024, policy(S, epochNB))
@@ -144,8 +155,14 @@ func TestEpochSignedForEpochKeyKIDFails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := Open(env, []*Identity{e}, testAD, nil); !errors.Is(err, ErrSigner) {
+	trusted := &OpenOptions{TrustedSigners: []*SignerPublicKey{f.signer.PublicKey()}}
+	if _, _, err := Open(env, []*Identity{e}, testAD, trusted); !errors.Is(err, ErrSigner) {
 		t.Fatalf("got %v", err)
+	}
+	// Unknown signer: binding is skipped, the open reports unverified
+	// (TSEAL-00102).
+	if _, r, err := Open(env, []*Identity{e}, testAD, nil); err != nil || r.Signer != SignerUnverified {
+		t.Fatalf("unknown signer: %v", err)
 	}
 }
 
@@ -154,7 +171,7 @@ func TestEpochBundleRejects(t *testing.T) {
 	_, b := issue(t, S, ProfileMLKEM1024, 5)
 	raw := b.Bytes()
 	flip := func(off int) []byte { c := bytes.Clone(raw); c[off] ^= 1; return c }
-	long, err := signEpochBundle(S, b.EpochKey, epochNB, epochNB+8*86_400+1, 5)
+	long, err := signEpochBundle(S, b.epochKey, epochNB, epochNB+8*86_400+1, 5)
 	if err != nil {
 		t.Fatal(err)
 	}

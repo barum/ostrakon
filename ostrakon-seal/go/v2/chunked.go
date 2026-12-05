@@ -128,7 +128,8 @@ func ioErr(err, short error) error {
 // chunk's plaintext to sink (the slice is reused; sink must copy what it
 // keeps). Every authentication failure, truncation and trailing data is
 // ErrDecrypt. The commitment is compared in constant time before any chunk is
-// decrypted; a chunk's plaintext reaches sink only after its tag verified.
+// decrypted; a chunk's plaintext reaches sink only after its tag verified,
+// and the final chunk's only after end of input was confirmed.
 func chunkedOpen(src io.Reader, sink func([]byte) error, inputKey, context []byte) error {
 	head := make([]byte, SaltLen+CommitmentLen)
 	if _, err := io.ReadFull(src, head); err != nil {
@@ -159,10 +160,10 @@ func chunkedOpen(src io.Reader, sink func([]byte) error, inputKey, context []byt
 		if err != nil {
 			return ErrDecrypt
 		}
-		if err := sink(pt); err != nil {
-			return err
-		}
 		if n < sealedChunk { // short chunk: the final one
+			// End of input is checked BEFORE the final chunk's plaintext
+			// reaches sink, so an envelope with trailing data releases
+			// nothing from it (SPEC-v2.md 11 step 8, TSEAL-00102).
 			var one [1]byte
 			k, err := io.ReadFull(src, one[:])
 			if k > 0 {
@@ -171,7 +172,10 @@ func chunkedOpen(src io.Reader, sink func([]byte) error, inputKey, context []byt
 			if err != nil && !errors.Is(err, io.EOF) {
 				return err
 			}
-			return nil
+			return sink(pt)
+		}
+		if err := sink(pt); err != nil {
+			return err
 		}
 	}
 }

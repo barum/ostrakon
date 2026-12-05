@@ -201,6 +201,33 @@ def test_arguments(keys):
     assert r.read_at(5, 3) == b"" and r.read_at(10**20, 3) == b""
     with pytest.raises(TypeError):
         v.open_random_access(v.seal(b"x", [A.public_key], AD), A, AD, trusted_signers=[])  # no signer options
+    with pytest.raises(TypeError):
+        v.open_random_access(v.seal(b"x", [A.public_key], AD), A, AD, recipient_kid=bytes(48))
+
+
+def test_concurrent_reads(keys):
+    # TSEAL-00102 (internal AI review B12): read_at serialises seek + read
+    # on the shared source, so concurrent readers see correct bytes.
+    import threading
+    A = keys["A"]
+    m = os.urandom(5 * CHUNK + 123)
+    r = v.open_random_access(v.seal(m, [A.public_key], AD), A, AD)
+    errors = []
+
+    def worker(seed):
+        rng = __import__("random").Random(seed)
+        for _ in range(60):
+            off = rng.randrange(len(m))
+            n = rng.randrange(1, 3 * CHUNK)
+            if r.read_at(off, n) != m[off: off + n]:
+                errors.append((off, n))
+
+    threads = [threading.Thread(target=worker, args=(s,)) for s in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert not errors
 
 
 def test_rust_sealed_envelopes():

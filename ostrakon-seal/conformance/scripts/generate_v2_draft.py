@@ -35,7 +35,11 @@ prefix so they never collide with v1 ops in the same runner):
                                                 splice, extension), equivocating sender,
                                                 profile/key mismatch, padding framing,
                                                 signer rejects (forwarded, stripped, swapped,
-                                                malformed trailer, require_signer)
+                                                malformed trailer, require_signer); since
+                                                TSEAL-00102 the tagged-mode bound (four
+                                                attempts per identity), the anonymous bound 0
+                                                and a supplied recipient kid with two
+                                                identities
   inspect.json           v2_inspect, v2_inspect_should_fail
   rewrap.json            v2_rewrap_then_open, v2_rewrap_should_fail
   seal.json              v2_seal_open (seal through the public API, then open),
@@ -46,7 +50,9 @@ prefix so they never collide with v1 ops in the same runner):
   upstream_hpke.json     v2_recipient_key, v2_recipient_key_should_fail from the pinned
                          Wycheproof hpke_mlkem1024_encap subset
   epoch.json             v2_epoch_recipient, v2_epoch_recipient_should_fail (expired,
-                         not yet valid, wrong-identity, tampered, rollback bundles),
+                         not yet valid, wrong-identity, tampered, rollback bundles;
+                         since TSEAL-00102 also epoch.previous_bundle_hex, the
+                         previous-bundle SEQ rules of SPEC-v2.md 13),
                          v2_epoch_identity_should_fail, v2_epoch_open,
                          v2_epoch_open_should_fail, v2_epoch_rewrap_then_open
                          (SPEC-v2.md 13, TSEAL-00078); epoch-specific inputs sit
@@ -181,14 +187,20 @@ def _set(env: bytes, off: int, data: bytes) -> bytes:
 
 
 def raw_envelope(payload_plaintext: bytes, recipients, ad: bytes = b"", flags: int = 0,
-                 profile: int = 1, file_keys=None, ts: int = TS) -> bytes:
+                 profile: int = 1, file_keys=None, ts: int = TS, corrupt=()) -> bytes:
     """Envelope with a caller-chosen payload plaintext (padding / trailer
     framing included by the caller), stanzas in the given order; `file_keys`
-    gives each recipient its own file key (an equivocating sender)."""
+    gives each recipient its own file key (an equivocating sender). The
+    stanzas at the indices in `corrupt` get one HPKE_CT bit flipped (tag
+    kept, so the tag still matches; the header MAC covers the flipped
+    bytes, so it stays valid)."""
     fixed = v._fixed(ts, profile, flags, len(ad), len(recipients))
     fks = file_keys or [os.urandom(32)] * len(recipients)
     stanzas = [v._make_stanza(fk, r, fixed, bool(flags & v.FLAG_ANONYMOUS))
                for fk, r in zip(fks, recipients)]
+    nenc = v._PROFILES[profile].nenc
+    for k in corrupt:
+        stanzas[k] = _flip(stanzas[k], v.TAG_LEN + nenc + 3)
     out = io.BytesIO()
     out.write(fixed + b"".join(stanzas) + v._header_mac(fks[0], fixed, stanzas, ad) + ad)
     salt = os.urandom(v.SALT_LEN)
@@ -351,6 +363,25 @@ def gen_open(keys: Keys, shared: dict) -> list:
                             "B re-encrypts the message and trailer (listing A and B) to B only: verified",
                             env, [B], AD, b"listed", trusted_signers=[S.public_key]))
 
+    # Forwarded to an unlisted recipient, signer not trusted: the trailer is
+    # unauthenticated, so recipient binding is skipped and the open reports
+    # "unverified" (SPEC-v2.md 9.3 step 3, TSEAL-00102). With S trusted the
+    # same envelope is SIGNER_ERROR (open_should_fail.json).
+    fwd = signed_raw(keys, b"m", [keys.kid("B")], [pk("C")])
+    shared["forwarded"] = fwd
+    recs.append(open_record("signer_forwarded_unlisted_untrusted_unverified",
+                            "B forwards M and the trailer (listing only B) to C; nothing trusted: binding "
+                            "skipped, reported unverified", fwd, [C], AD, b"m"))
+
+    # Tagged-mode opener bound (SPEC-v2.md 6.5, TSEAL-00102): three stanzas
+    # whose tags match A but whose HPKE_CT is corrupted, then A's real one
+    # (the fourth tag-matching stanza): A opens.
+    mt = msg(500, "tagged bound")
+    envt = raw_envelope(mt, [pk("A")] * 4, AD, corrupt=(0, 1, 2))
+    recs.append(open_record("tagged_bound_fourth_opens",
+                            "four stanzas whose tags match A, the first three with a corrupted HPKE_CT: "
+                            "the fourth is within MAX_TAGGED_CANDIDATES = 4 and opens", envt, [A], AD, mt))
+
     # Re-wrapped signed envelope opened through the archive-recorded kid.
     new = v.rewrap(envs, A, [pk("C")])
     recs.append(open_record("signed_after_rewrap_recipient_kid",
@@ -432,6 +463,8 @@ def fail_record(name: str, desc: str, env: bytes, identities, ad: bytes, kind: s
         rec["trusted_signers_hex"] = [p.to_bytes().hex() for p in kw["trusted_signers"]]
     if kw.get("require_signer"):
         rec["require_signer"] = True
+    if "recipient_kid" in kw:
+        rec["recipient_kid_hex"] = kw["recipient_kid"].hex()
     if "max_anonymous_stanzas" in kw:
         rec["max_anonymous_stanzas"] = kw["max_anonymous_stanzas"]
     rec["error_kind"] = kind
@@ -560,6 +593,8 @@ def gen_open_should_fail(keys: Keys, shared: dict) -> list:
     enva, _ = shared["anon3"]
     add("structural_anonymous_bound_exceeded", "ANONYMOUS with three stanzas, max_anonymous_stanzas = 2",
         enva, C, "INVALID_FORMAT", max_anonymous_stanzas=2)
+    add("anonymous_bound_zero", "ANONYMOUS envelope, max_anonymous_stanzas = 0 refuses every anonymous "
+        "envelope (SPEC-v2.md 6.3)", enva, C, "INVALID_FORMAT", max_anonymous_stanzas=0)
     add("structural_anonymous_nonzero_tag", "ANONYMOUS with a non-zero tag", _flip(enva, 16), A, "INVALID_FORMAT")
     add("structural_precedence_variant_before_bad_key",
         "variant byte wrong AND no identity of the profile: InvalidFormat wins",
@@ -581,6 +616,17 @@ def gen_open_should_fail(keys: Keys, shared: dict) -> list:
         "NO_MATCHING_RECIPIENT")
     add("anonymous_wrong_identity", "ANONYMOUS envelope, D holds no stanza: every trial fails", enva, D,
         "DECRYPT_FAILED")
+
+    # --- tagged-mode opener bound (SPEC-v2.md 6.5, TSEAL-00102) -----------
+    add("tagged_bound_fifth_not_attempted", "five stanzas whose tags match A, the first four with a "
+        "corrupted HPKE_CT, the fifth A's real one: only the first MAX_TAGGED_CANDIDATES = 4 are "
+        "attempted, so DECRYPT_FAILED", raw_envelope(msg(500, "tagged bound 5"), [pk("A")] * 5, AD,
+                                                     corrupt=(0, 1, 2, 3)), A, "DECRYPT_FAILED")
+
+    # --- supplied recipient kid (SPEC-v2.md 9.3 step 3, TSEAL-00102) ------
+    add("recipient_kid_two_identities", "a supplied recipient_kid with two identities [A, B]: "
+        "INVALID_FORMAT before any secret is used", shared["signed"][0], [A, B], "INVALID_FORMAT",
+        trusted_signers=[S.public_key], recipient_kid=keys.kid("A"))
 
     # --- equivocating sender ----------------------------------------------
     enve, _ = shared["equivocating"]
@@ -629,11 +675,12 @@ def gen_open_should_fail(keys: Keys, shared: dict) -> list:
     add("signer_swapped_message", "a co-recipient swaps the message under the original signature",
         signed_raw(keys, b"forged", [keys.kid("A")], [pk("A")], sig_m=b"original"), A, "SIGNER_ERROR", 0,
         trusted_signers=trusted)
-    fwd = signed_raw(keys, b"m", [keys.kid("B")], [pk("C")])
-    add("signer_forwarded_unlisted_trusted", "B forwards M and the trailer (listing only B) to C; S trusted",
-        fwd, C, "SIGNER_ERROR", 0, trusted_signers=trusted)
-    add("signer_forwarded_unlisted_untrusted", "forwarded to C, nothing trusted: still SignerError",
-        fwd, C, "SIGNER_ERROR", 0)
+    fwd = shared["forwarded"]
+    add("signer_forwarded_unlisted_trusted", "B forwards M and the trailer (listing only B) to C; S trusted: "
+        "the signature verifies, C is not listed", fwd, C, "SIGNER_ERROR", 0, trusted_signers=trusted)
+    add("signer_forwarded_unlisted_untrusted_require_signer", "forwarded to C, nothing trusted, "
+        "require_signer: SIGNER_ERROR (binding skipped, signer untrusted)", fwd, C, "SIGNER_ERROR", 0,
+        require_signer=True)
     rewrapped = v.rewrap(envs, A, [pk("C")])
     add("signer_rewrapped_without_recipient_kid", "SIGNED to A, B, re-wrapped to C; C opens without "
         "recipient_kid", rewrapped, C, "SIGNER_ERROR", len(ms), trusted_signers=trusted)
@@ -1173,6 +1220,22 @@ EPOCH_NB = TS // 1000                       # NOT_BEFORE of the vector bundles
 EPOCH_NOW = EPOCH_NB + 3600                 # a time inside every valid window
 
 
+class _epoch_clock:
+    """Swap the module-private seal-time clock `v._epoch_now_unix` (TSEAL-00102)
+    while sealing to the vector bundles, whose windows lie in the past."""
+
+    def __init__(self, now: int) -> None:
+        self._now = now
+
+    def __enter__(self):
+        self._saved = v._epoch_now_unix
+        v._epoch_now_unix = lambda: self._now
+        return self
+
+    def __exit__(self, *exc):
+        v._epoch_now_unix = self._saved
+
+
 def gen_epoch(keys: Keys) -> list:
     """Epoch bundles: verification (the sender's gate before sealing), the
     epoch identity (seed bound to its verified bundle, recipient kid derived
@@ -1218,12 +1281,54 @@ def gen_epoch(keys: Keys) -> list:
                      "epoch": epoch_obj(b.to_bytes(), pin_i, now),
                      "expected": {"identity_kid_hex": kidI.hex(), "not_before": b.not_before,
                                   "not_after": b.not_after, "seq": b.seq,
-                                  "epoch_public_key_hex": b.epoch_public_key.to_bytes().hex(),
+                                  "epoch_public_key_hex": b.epoch_public_key_bytes.hex(),
                                   "epoch_key_id_hex": v.key_id(r).hex()}})
     recs.append({"name": "recipient_p1_seq_floor_equal", "op": "v2_epoch_recipient",
                  "description": "SEQ equal to the sender's floor is accepted", "profile": 1,
                  "epoch": epoch_obj(raw1, pin_i, EPOCH_NOW, min_seq=5),
                  "expected": {"identity_kid_hex": kidI.hex(), "seq": 5}})
+
+    # Previous bundle (SPEC-v2.md 13 "Rollback (SEQ)", TSEAL-00102): the
+    # sender passes the last bundle it accepted for this (identity, profile).
+    b_seq4 = v._sign_epoch_bundle(I, e2.public_key, EPOCH_NB - day, EPOCH_NB + 6 * day, 4)
+    b_seq5_other = v._sign_epoch_bundle(I, e2.public_key, EPOCH_NB, EPOCH_NB + 7 * day, 5)
+    b_seq6 = v._sign_epoch_bundle(I, e2.public_key, EPOCH_NB, EPOCH_NB + 7 * day, 6)
+    # The same signed part signed again: ML-DSA-87 signing is hedged, so the
+    # BSIG differs (an honest re-signature). The bytes change on every
+    # regeneration; --check compares record names and runner outcomes only.
+    b1_resigned = v._sign_epoch_bundle(I, e1.public_key, b1.not_before, b1.not_after, b1.seq)
+    if b1_resigned.signed_part() != b1.signed_part() or b1_resigned.signature == b1.signature:
+        raise SystemExit("generator bug: re-signed bundle must keep the signed part and change BSIG")
+    for name, desc, prev in (
+        ("recipient_p1_previous_same_bytes", "previous bundle = the same bytes (equal SEQ, identical): accepted",
+         raw1),
+        ("recipient_p1_previous_same_signed_part_other_bsig", "previous bundle has the same signed part "
+         "(equal SEQ) under a different BSIG (hedged re-signature): accepted", b1_resigned.to_bytes()),
+        ("recipient_p1_previous_lower_seq", "previous bundle has SEQ 4, the new one SEQ 5: accepted",
+         b_seq4.to_bytes()),
+    ):
+        v.epoch_recipient(raw1, I.public_key, 1, now=EPOCH_NOW, previous=prev)
+        recs.append({"name": name, "op": "v2_epoch_recipient", "description": desc, "profile": 1,
+                     "epoch": epoch_obj(raw1, pin_i, EPOCH_NOW, previous_bundle_hex=prev.hex()),
+                     "expected": {"identity_kid_hex": kidI.hex(), "seq": 5}})
+    for name, desc, prev, kind in (
+        ("previous_equal_seq_different_bytes", "previous bundle has the same SEQ 5 but a different "
+         "signed part (other key and window; equivocation): BAD_KEY", b_seq5_other.to_bytes(), "BAD_KEY"),
+        ("previous_higher_seq", "previous bundle has SEQ 6, the new one SEQ 5 (rollback): BAD_KEY",
+         b_seq6.to_bytes(), "BAD_KEY"),
+        ("previous_other_identity", "previous bundle is J's, the new one I's (caller error): INVALID_FORMAT",
+         b_j.to_bytes(), "INVALID_FORMAT"),
+        ("previous_unparsable", "previous bundle truncated by one byte: BAD_KEY", raw1[:-1], "BAD_KEY"),
+    ):
+        try:
+            v.epoch_recipient(raw1, I.public_key, 1, now=EPOCH_NOW, previous=prev)
+            raise SystemExit(f"generator bug: epoch {name} accepted")
+        except v.SealV2Error as e:
+            if ERROR_KIND[type(e).__name__] != kind:
+                raise SystemExit(f"generator bug: epoch {name}: {type(e).__name__}") from None
+        recs.append({"name": name, "op": "v2_epoch_recipient_should_fail", "description": desc, "profile": 1,
+                     "epoch": epoch_obj(raw1, pin_i, EPOCH_NOW, previous_bundle_hex=prev.hex()),
+                     "error_kind": kind})
 
     # v2_epoch_recipient_should_fail: every failure is BAD_KEY (section 13).
     claimed = raw1[:2] + v.key_id(J.public_key) + raw1[50:]
@@ -1312,9 +1417,14 @@ def gen_epoch(keys: Keys) -> list:
         return rec
 
     m = msg(300, "epoch")
-    env_signed = v.seal(m, [ep1], AD, ts_ms=TS, signer=S)
-    env_plain = v.seal(m, [ep1, A.public_key], AD, ts_ms=TS)
-    env_epoch_kid = v.seal(m, [ep1], AD, ts_ms=TS, signer=S, signer_recipient_kids=[v.key_id(e1.public_key)])
+    # The bundle window lies in the past, and sealing re-checks it against
+    # the real clock (SPEC-v2.md 10 step 1); the generator alone moves that
+    # clock into the window through the module-private seam.
+    with _epoch_clock(EPOCH_NOW):
+        env_signed = v.seal(m, [ep1], AD, ts_ms=TS, signer=S)
+        env_plain = v.seal(m, [ep1, A.public_key], AD, ts_ms=TS)
+        env_epoch_kid = v.seal(m, [ep1], AD, ts_ms=TS, signer=S,
+                               signer_recipient_kids=[v.key_id(e1.public_key)])
     epoch_open("open_unsigned", "unsigned, epoch key plus a static recipient", env_plain)
     epoch_open("open_signed_lists_identity_kid",
                "signed by S; the trailer lists I's kid (default for an epoch recipient)", env_signed, trusted=True)

@@ -241,7 +241,7 @@
   ]
  },
  {
-  "description": "same forward, nothing trusted: recipient binding is checked even for an unverified signer",
+  "description": "same forward, nothing trusted: the trailer is unauthenticated, so recipient binding is skipped and the open is reported unverified (SPEC-v2.md 9.3 step 3, TSEAL-00102)",
   "envelope_segments": [
    {
     "end": 6875,
@@ -249,7 +249,17 @@
     "start": 0
    }
   ],
-  "error_kind": "SIGNER_ERROR",
+  "expected": {
+   "flags": 1,
+   "message_length": 300,
+   "nrecip": 1,
+   "plaintext_hex": "de6e1cfe7a56b510a25be621d299d1452b88d821a82940c823abf6bde19dbc4d8f1417aeda78a9eb1add5575eabd59c0f65d7ce2b6b669841c206f9027ca2df4618ff569a918210ce42f284b04dc64e9be249bf090f90911bee900ba9c6397e3e207ea0f07e75264e112a1d42df17cf2d85f6abe88c284e55c5c7e18c88768efa3c4a4ff5bfec26c4cb7eca8d1cb8c891bc45d9b12d9ff3a018d7d9811d0c873a195f1dd20dc1595d4e917daf65d1f69512ae193bea34760aa6b48ef81ce8f940b9fadb350f20a3b3dc411103bc24820513909bcfa3da14edd1c4e94fd611c9ac7de14ce3fe81a4724768e45c973a34f61aa27fd0e1d30651f299e2fca9f91c082fe2df85ba1e488932560c0b7137ad83b1f6ece510fcd3df5a55bb1beb6e6616215817bcbd4afbd410ba1c1",
+   "profile": 1,
+   "recipient_kid_hex": "1a8f8d6b11421b64b5663e02928ed54515421cb34c57c3f1aeba419a321ba9f30b0f9d7f66378084fbca96b38ef54587",
+   "signer": "unverified",
+   "signer_kid_hex": "a7c1aba0152480872206cea61a646d38bb5aaa8aff3e0ac4668f14bc53549b953f5b4411334fa8501f77d6fe5516fd82",
+   "ts_ms": 1764892800000
+  },
   "expected_ad_hex": "6f737472616b6f6e2d7365616c207632207369676e6564206b6174204144",
   "identities": [
    {
@@ -257,9 +267,8 @@
     "seed_hex": "7344d31113559f28a0a2ca14ab4dc8407d3c759f45670eeedca6eb457d86207e6faa3a6c871624f315ff0965a1e662dea7054577f729eb5e8872e4406a3d3f54"
    }
   ],
-  "max_released_bytes": 0,
-  "name": "forwarded_unlisted_untrusted",
-  "op": "v2_open_should_fail"
+  "name": "forwarded_unlisted_untrusted_unverified",
+  "op": "v2_open"
  },
  {
   "description": "same forward, S trusted, require_signer",

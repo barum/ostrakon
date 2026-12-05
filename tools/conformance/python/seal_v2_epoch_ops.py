@@ -7,8 +7,10 @@ Consumes ostrakon-seal/conformance/vectors-v2-draft/epoch.json through the
 PUBLIC API of ostrakon_seal_v2 only (epoch_recipient,
 Identity.from_epoch_seed, open_envelope, rewrap). Epoch-specific inputs sit
 under each record's "epoch" object: bundle_hex, pinned_hex (identity public
-keys), now (Unix seconds), optional max_lifetime / min_seq, seed_hex (the
-epoch seed) and archive (an identity spec).
+keys), now (Unix seconds), optional max_lifetime / min_seq /
+previous_bundle_hex (TSEAL-00102: the last bundle the sender accepted for
+this identity and profile), seed_hex (the epoch seed) and archive (an
+identity spec).
 """
 from __future__ import annotations
 
@@ -27,6 +29,8 @@ def _recipient_kwargs(ep) -> dict:
     for k in ("max_lifetime", "min_seq"):
         if k in ep:
             kw[k] = ep[k]
+    if "previous_bundle_hex" in ep:      # TSEAL-00102: SPEC-v2.md 13 rollback rules
+        kw["previous"] = _h(ep["previous_bundle_hex"])
     return kw
 
 

@@ -78,6 +78,17 @@ func pks(ids ...*Identity) []*RecipientPublicKey {
 
 func u64(v uint64) *uint64 { return &v }
 
+func intp(v int) *int { return &v }
+
+// pm is Padme for lengths that cannot overflow.
+func pm(l uint64) uint64 {
+	p, err := Padme(l)
+	if err != nil {
+		panic(err)
+	}
+	return p
+}
+
 // rawEnvelope builds an envelope from the package's private parts, in the
 // given stanza order and with a caller-chosen payload plaintext P (padding /
 // trailer framing included by the caller). fileKeys gives each recipient its
@@ -237,12 +248,12 @@ func TestKeyID(t *testing.T) {
 func TestPadme(t *testing.T) {
 	cases := map[uint64]uint64{0: 0, 1: 1, 2: 2, 3: 3, 4: 4, 5: 5, 8: 8, 9: 10, 100: 104, 1000: 1024, 1008: 1024}
 	for in, want := range cases {
-		if got := Padme(in); got != want {
+		if got := pm(in); got != want {
 			t.Errorf("Padme(%d) = %d, want %d", in, got, want)
 		}
 	}
 	for l := uint64(1); l < 1<<16; l += 37 {
-		p := Padme(l)
+		p := pm(l)
 		if p < l || p > l+l/8+2 {
 			t.Fatalf("Padme(%d) = %d out of range", l, p)
 		}
@@ -738,7 +749,7 @@ func TestAnonymous(t *testing.T) {
 	if pt, _, err := Open(env, []*Identity{f.C}, nil, nil); err != nil || string(pt) != "m" {
 		t.Fatal(err)
 	}
-	if o, _, _ := tryOpen(env, []*Identity{f.C}, nil, &OpenOptions{MaxAnonymousStanzas: 2}); o != "InvalidFormat" {
+	if o, _, _ := tryOpen(env, []*Identity{f.C}, nil, &OpenOptions{MaxAnonymousStanzas: intp(2)}); o != "InvalidFormat" {
 		t.Fatal("bound:", o)
 	}
 	other, _ := GenerateIdentity(1)
@@ -779,7 +790,7 @@ func TestOpenFileLeavesNothingOnFailure(t *testing.T) {
 
 func padded(body []byte, total uint64, padByte byte) []byte {
 	if total == 0 {
-		total = Padme(8 + uint64(len(body)))
+		total = pm(8 + uint64(len(body)))
 	}
 	out := binary.BigEndian.AppendUint64(nil, uint64(len(body)))
 	out = append(out, body...)
@@ -794,15 +805,15 @@ func TestPadding(t *testing.T) {
 		t.Fatal(err)
 	}
 	x := bytes.Repeat([]byte("x"), 1000)
-	if Padme(1008) <= 1008 {
+	if pm(1008) <= 1008 {
 		t.Fatal("test premise")
 	}
-	tooBig := cat(binary.BigEndian.AppendUint64(nil, 2000), x, make([]byte, Padme(1008)-1008))
+	tooBig := cat(binary.BigEndian.AppendUint64(nil, 2000), x, make([]byte, pm(1008)-1008))
 	for name, P := range map[string][]byte{
 		"short":       make([]byte, 7),
 		"len_too_big": tooBig,
 		"len_huge":    cat(binary.BigEndian.AppendUint64(nil, ^uint64(0)), x),
-		"not_padme":   padded(x, Padme(1008)+1, 0),
+		"not_padme":   padded(x, pm(1008)+1, 0),
 		"nonzero_pad": padded(x, 0, 1),
 	} {
 		env := rawEnvelope(t, P, pks(f.A), testAD, FlagPadded, 1, nil)
@@ -897,12 +908,19 @@ func TestSignerBinding(t *testing.T) {
 	if _, r, err := Open(env, []*Identity{f.A}, testAD, nil); err != nil || r.Signer != SignerUnverified {
 		t.Error("swapped unverified:", err)
 	}
-	// B forwards M and a trailer listing only B to C.
+	// B forwards M and a trailer listing only B to C. With the signer
+	// trusted, binding fails; with it unknown, binding is skipped and the
+	// result is unverified (SPEC-v2.md 9.3 step 3, TSEAL-00102), unless the
+	// signer is required.
 	env = signedRaw(t, []byte("m"), [][]byte{kB}, nil, pks(f.C), nil)
-	for _, o := range []*OpenOptions{trusted, nil} {
-		if oc, _, _ := tryOpen(env, []*Identity{f.C}, testAD, o); oc != "SignerError" {
-			t.Error("forwarded:", oc)
-		}
+	if oc, _, _ := tryOpen(env, []*Identity{f.C}, testAD, trusted); oc != "SignerError" {
+		t.Error("forwarded, trusted signer:", oc)
+	}
+	if _, r, err := Open(env, []*Identity{f.C}, testAD, nil); err != nil || r.Signer != SignerUnverified {
+		t.Error("forwarded, unknown signer:", err)
+	}
+	if oc, _, _ := tryOpen(env, []*Identity{f.C}, testAD, &OpenOptions{RequireSigner: true}); oc != "SignerError" {
+		t.Error("forwarded, unknown signer required:", oc)
 	}
 	// Re-encryption to a listed recipient is accepted.
 	env = signedRaw(t, []byte("m"), [][]byte{kA, kB}, nil, pks(f.B), nil)

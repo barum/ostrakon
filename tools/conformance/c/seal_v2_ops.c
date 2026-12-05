@@ -17,6 +17,10 @@
  * tools/conformance/expected.json ("_draft" section), so a new one fails the
  * harness.
  *
+ * TSEAL-00102: a record's `max_anonymous_stanzas` (0 included) is passed as
+ * a pointer to its value (absent: NULL, the default), and an epoch record's
+ * `epoch.previous_bundle_hex` as the policy's previous bundle.
+ *
  * The v2 files nest objects and arrays, so this file carries a small JSON
  * reader of its own (the v1 runner's string search is enough only for its
  * flat records).
@@ -452,8 +456,10 @@ static int signer_publics(json *o, const char *k, slist *out) {
 #define CRS(l)  ((const ostrakon_seal_v2_recipient *const *)(l).v)
 #define CSP(l)  ((const ostrakon_seal_v2_signer_public *const *)(l).v)
 
-/* seal_v2_ops._open_kwargs. `kid` must stay alive while the options are used. */
-static void open_options(json *r, const slist *trusted, bytes *kid, ostrakon_seal_v2_open_options *o) {
+/* seal_v2_ops._open_kwargs. `kid` and `*anon` must stay alive while the
+ * options are used. `max_anonymous_stanzas` absent: NULL (the default 1 024);
+ * present (0 included): a pointer to that value (SPEC-v2 6.3, TSEAL-00102). */
+static void open_options(json *r, const slist *trusted, bytes *kid, size_t *anon, ostrakon_seal_v2_open_options *o) {
     ostrakon_seal_v2_open_options_init(o);
     o->trusted_signers = CSP(*trusted);
     o->n_trusted_signers = trusted->n;
@@ -465,7 +471,10 @@ static void open_options(json *r, const slist *trusted, bytes *kid, ostrakon_sea
         o->recipient_kid = kid->p;
         o->recipient_kid_len = kid->n;
     }
-    if (jhas(r, "max_anonymous_stanzas")) o->max_anonymous_stanzas = (size_t)ju64(r, "max_anonymous_stanzas");
+    if (jhas(r, "max_anonymous_stanzas")) {
+        *anon = (size_t)ju64(r, "max_anonymous_stanzas");
+        o->max_anonymous_stanzas = anon;
+    }
 }
 
 /* Memory stream callbacks: the runner drives the streaming API, then checks
@@ -547,7 +556,8 @@ static result run_open(json *r) {
     if (rc) { out = lib("identity", rc); goto done0; }
     if ((rc = signer_publics(r, "trusted_signers_hex", &tr)) != 0) { out = lib("trusted signer", rc); goto done1; }
     ostrakon_seal_v2_open_options o;
-    open_options(r, &tr, &kid, &o);
+    size_t anon = 0;
+    open_options(r, &tr, &kid, &anon, &o);
     rd_t rd = { env.p, env.n, 0 };
     wr_t wr = { NULL, 0, 0 };
     ostrakon_seal_v2_open_result res;
@@ -588,7 +598,8 @@ static result run_open_should_fail(json *r) {
     if (rc) { out = lib("identity", rc); goto done; }
     if ((rc = signer_publics(r, "trusted_signers_hex", &tr)) != 0) { out = lib("trusted signer", rc); goto done; }
     ostrakon_seal_v2_open_options o;
-    open_options(r, &tr, &kid, &o);
+    size_t anon = 0;
+    open_options(r, &tr, &kid, &anon, &o);
     rd_t rd = { env.p, env.n, 0 };
     rc = ostrakon_seal_v2_open_stream(rd_fn, &rd, wr_fn, &wr, CIDS(ids), ids.n, ad.p, ad.n, &o, NULL);
     if (rc == OSTRAKON_SEAL_V2_OK) { out = fail("expected %s, opened %zu bytes", want, wr.n); goto done; }
@@ -706,7 +717,8 @@ static result run_rewrap_then_open(json *r) {
     }
     if ((rc = signer_publics(r, "trusted_signers_hex", &tr)) != 0) { out = lib("trusted signer", rc); goto done; }
     ostrakon_seal_v2_open_options o;
-    open_options(r, &tr, &kid, &o);
+    size_t anon = 0;
+    open_options(r, &tr, &kid, &anon, &o);
     for (size_t i = 0; i < new_ids.n; i++) {
         uint8_t *pt = NULL;
         size_t pl = 0;
@@ -1033,7 +1045,14 @@ static int epoch_recipient_call(json *r, ostrakon_seal_v2_recipient **out) {
     p.now_unix = ju64(ep, "now");
     if (jhas(ep, "max_lifetime")) p.max_lifetime = ju64(ep, "max_lifetime");
     if (jhas(ep, "min_seq")) p.min_seq = ju64(ep, "min_seq");
+    bytes prev = { NULL, 0 };
+    if (jhas(ep, "previous_bundle_hex")) {   /* SPEC-v2 13 rollback rule (TSEAL-00102) */
+        prev = jhex(ep, "previous_bundle_hex");
+        p.previous_bundle = prev.p;
+        p.previous_bundle_len = prev.n;
+    }
     rc = ostrakon_seal_v2_epoch_recipient(b.p, b.n, (uint8_t)ju64(r, "profile"), &p, out);
+    free(prev.p);
     free(b.p);
     slist_free(&pins);
     return rc;

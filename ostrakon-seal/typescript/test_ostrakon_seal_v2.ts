@@ -28,7 +28,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Readable } from "node:stream";
@@ -39,13 +39,14 @@ import * as v2 from "./ostrakon_seal_v2.js";
 import {
     Identity, RecipientPublicKey, SignerKey, SignerPublicKey, EpochBundle,
     seal, openEnvelope, openStream, openFile, rewrap, rewrapStream, sealStream, inspect, padme, keyId,
-    epochRecipient, issueEpochKey, envelopeSize,
+    epochRecipient, verifyEpochBundle, issueEpochKey, envelopeSize,
     SealV2Error, InvalidFormat, BadKey, NoMatchingRecipient, DecryptionError, SignerError, Unsupported,
     PROFILE_MLKEM1024, PROFILE_MLKEM1024_P384, MAX_RECIPIENTS, PREFIX_LEN, CHUNK_SIZE, TRAILER_MAX_LEN,
     type OpenOptions, type OpenResult, type SealOptions,
 } from "./ostrakon_seal_v2.js";
 // Internal primitive layer (not in the package exports), for Wycheproof.
 import { ChunkOpener, ChunkWriter, cobblestoneKeys, hpkeOpenBase } from "./ostrakon_seal_v2_core.js";
+import * as core from "./ostrakon_seal_v2_core.js";
 import { ml_kem1024 } from "@noble/post-quantum/ml-kem.js";
 
 const V2_DIR = "../conformance/vectors-v2-draft";
@@ -307,9 +308,11 @@ function epochPinned(ep: Rec): SignerPublicKey[] {
 }
 function epochRecipientCall(r: Rec): RecipientPublicKey {
     const ep = r.epoch;
-    return epochRecipient(unhex(ep.bundle_hex), epochPinned(ep), r.profile, {
+    const policy: v2.EpochPolicy = {
         now: ep.now ?? 0, maxLifetime: ep.max_lifetime ?? v2.DEFAULT_EPOCH_MAX_LIFETIME, minSeq: ep.min_seq ?? 0,
-    });
+    };
+    if (ep.previous_bundle_hex !== undefined) policy.previous = unhex(ep.previous_bundle_hex);
+    return epochRecipient(unhex(ep.bundle_hex), epochPinned(ep), r.profile, policy);
 }
 function epochIdentity(r: Rec): Identity {
     const ep = r.epoch;
@@ -655,6 +658,8 @@ test("openFile writes through a temporary name and renames only on success", asy
         const res = await openFile(join(dir, "good.tseal"), join(dir, "out.bin"), a, AD);
         assert.equal(res.messageLength, m.length);
         assert.equal(hx(readFileSync(join(dir, "out.bin"))), hx(m));
+        // TSEAL-00102 (B2): exclusive create with mode 0600, kept by the rename.
+        if (process.platform !== "win32") assert.equal(statSync(join(dir, "out.bin")).mode & 0o777, 0o600);
         // A failure at the last chunk leaves the destination untouched and no temporary file.
         const bad = env.slice();
         bad[bad.length - 1] ^= 1;
@@ -709,6 +714,292 @@ test("profile 0x02 keys parse and inspect, but are not sealable here", () => {
     assert.equal(hx(k.keyId()), rec.expected_hex);
     assert.throws(() => seal(new Uint8Array(1), k, AD, PROFILE_MLKEM1024_P384), Unsupported);
     assert.ok(MAX_RECIPIENTS === 1024);
+});
+
+// ---------------------------------------------------------------------------
+// 4b. TSEAL-00102: fixes from an internal AI adversarial review (not the
+//     external review of V2.11/V2.12)
+// ---------------------------------------------------------------------------
+
+/** Builds a profile 0x01 envelope by hand from the internal primitives, with
+ * a valid header MAC, so a test can shape stanzas and the payload plaintext
+ * P directly. `corrupt` lists stanza indices whose HPKE_CT gets one byte
+ * flipped (tag kept, so the stanza still tag-matches). */
+function handEnvelope(o: { pks: Uint8Array[]; corrupt?: number[]; flags?: number; ad?: Uint8Array; P: Uint8Array }): Uint8Array {
+    const ad = o.ad ?? AD;
+    const flags = o.flags ?? 0;
+    const fileKey = new Uint8Array(randomBytes(32));
+    const fixed = core.concat(core.beBytes(0, 6), Uint8Array.of(0x06, 0x01), core.beBytes(flags, 2),
+        core.beBytes(ad.length, 4), core.beBytes(o.pks.length, 2));
+    const stanzas = o.pks.map((pk, i) => {
+        const out = core.hpkeSealBase(pk, core.concat(core.WRAP_INFO, fixed), fileKey);
+        const tag = flags & v2.FLAG_ANONYMOUS ? new Uint8Array(4) : core.stanzaTag(pk, out.subarray(0, 1568));
+        if (o.corrupt?.includes(i)) out[1568 + 3] ^= 0x01;
+        return core.concat(tag, out);
+    });
+    const mac = core.headerMac(fileKey, fixed, stanzas, ad);
+    const salt = new Uint8Array(randomBytes(24));
+    const keys = core.cobblestoneKeys(fileKey, salt, core.payloadContext(fixed.subarray(0, PREFIX_LEN), ad));
+    const w = new ChunkWriter(keys.key, keys.baseNonce);
+    const body: Uint8Array[] = [];
+    w.write(o.P, body);
+    w.finish(body);
+    return core.concat(fixed, ...stanzas, mac, ad, salt, keys.commitment, ...body);
+}
+
+test("TSEAL-00102 tagged-mode bound: at most MAX_TAGGED_CANDIDATES stanzas per identity", async () => {
+    assert.equal(v2.MAX_TAGGED_CANDIDATES, 4);
+    const a = Identity.generate(), b = Identity.generate();
+    const pk = a.publicKey.toBytes();
+    const m = new TextEncoder().encode("bounded");
+    // Real stanza fourth: opens. Real stanza fifth: never attempted -> DecryptionError.
+    const fourth = handEnvelope({ pks: [pk, pk, pk, pk], corrupt: [0, 1, 2], P: m });
+    assert.equal(hx(openEnvelope(fourth, a, AD).message), hx(m));
+    const fifth = handEnvelope({ pks: [pk, pk, pk, pk, pk], corrupt: [0, 1, 2, 3], P: m });
+    assert.throws(() => openEnvelope(fifth, a, AD), DecryptionError);
+    await assert.rejects(openStream(Readable.from([fifth]), () => {}, a, AD), DecryptionError);
+    assert.throws(() => rewrap(fifth, a, b.publicKey), DecryptionError);       // every opener path
+    // The bound is per identity: B's matching stanzas do not use A's budget.
+    const pkB = b.publicKey.toBytes();
+    const mixed = handEnvelope({ pks: [pkB, pkB, pkB, pkB, pk], corrupt: [0, 1, 2, 3], P: m });
+    assert.equal(hx(openEnvelope(mixed, [b, a], AD).message), hx(m));
+    // Round 2 parity: the cap counts per position in the identity list, not
+    // per object. With [a, a] the candidates are s0/a#0, s0/a#1, s1/a#0,
+    // s1/a#1, s2/a#0, ...: counted per object (the old Map) the budget of 4
+    // would be spent after stanza 1 and the real stanza 2 never tried.
+    const third = handEnvelope({ pks: [pk, pk, pk], corrupt: [0, 1], P: m });
+    assert.equal(hx(openEnvelope(third, [a, a], AD).message), hx(m));
+    // ...and per entry the cap is still 4: a fifth matching stanza is never tried.
+    assert.throws(() => openEnvelope(fifth, [a, a], AD), DecryptionError);
+    // Anonymous envelopes are not tag-bounded (their own bound applies).
+    const anon = handEnvelope({ pks: [pk, pk, pk, pk, pk], corrupt: [0, 1, 2, 3], flags: v2.FLAG_ANONYMOUS, P: m });
+    assert.equal(hx(openEnvelope(anon, a, AD).message), hx(m));
+});
+
+test("TSEAL-00102 maxAnonymousStanzas: undefined = 1 024, n refuses NRECIP > n, 0 refuses all", () => {
+    const a = Identity.generate(), b = Identity.generate();
+    const m = new TextEncoder().encode("anon");
+    const anon = seal(m, [a.publicKey, b.publicKey], AD, PROFILE_MLKEM1024, { anonymous: true });
+    const tagged = seal(m, [a.publicKey, b.publicKey], AD);
+    assert.equal(hx(openEnvelope(anon, a, AD).message), hx(m));
+    assert.equal(hx(openEnvelope(anon, a, AD, { maxAnonymousStanzas: 2 }).message), hx(m));
+    assert.throws(() => openEnvelope(anon, a, AD, { maxAnonymousStanzas: 1 }), InvalidFormat);
+    assert.throws(() => openEnvelope(anon, a, AD, { maxAnonymousStanzas: 0 }), InvalidFormat);
+    assert.throws(() => rewrap(anon, a, b.publicKey, { maxAnonymousStanzas: 0 }), InvalidFormat);
+    assert.equal(hx(openEnvelope(tagged, a, AD, { maxAnonymousStanzas: 0 }).message), hx(m)); // tagged: unaffected
+    // Round 2 parity: negative is InvalidFormat (every port); non-integer stays TypeError.
+    for (const neg of [-1, -1024]) {
+        assert.throws(() => openEnvelope(anon, a, AD, { maxAnonymousStanzas: neg }), InvalidFormat);
+        assert.throws(() => rewrap(anon, a, b.publicKey, { maxAnonymousStanzas: neg }), InvalidFormat);
+    }
+    for (const bad of [1.5, Number.NaN, "2" as unknown as number]) {
+        assert.throws(() => openEnvelope(anon, a, AD, { maxAnonymousStanzas: bad }), TypeError);
+    }
+});
+
+test("TSEAL-00102 recipient binding only for a verified trailer", () => {
+    const a = Identity.generate();
+    const s = SignerKey.generate();
+    const m = new TextEncoder().encode("forwarded");
+    const other = Identity.generate().keyId();
+    // Signed for someone else's kid only, then delivered to `a` (a forward).
+    const env = seal(m, a.publicKey, AD, PROFILE_MLKEM1024, { signer: s, signerRecipientKids: [other] });
+    const unk = openEnvelope(env, a, AD);                                // signer unknown: binding skipped
+    assert.equal(unk.result.signer, "unverified");
+    assert.equal(hx(unk.result.signerKid), hx(s.keyId()));
+    assert.equal(hx(unk.message), hx(m));
+    assert.throws(() => openEnvelope(env, a, AD, { requireSigner: true }), SignerError);
+    assert.throws(() => openEnvelope(env, a, AD, { trustedSigners: [s.publicKey] }), SignerError); // verified: bound
+});
+
+test("TSEAL-00102 supplied recipientKid: 48 bytes, exactly one identity, not an epoch identity", () => {
+    const a = Identity.generate(), b = Identity.generate();
+    const env = seal(new TextEncoder().encode("k"), a.publicKey, AD);
+    const kid = a.keyId();
+    assert.throws(() => openEnvelope(env, [a, b], AD, { recipientKid: kid }), InvalidFormat);
+    assert.throws(() => openEnvelope(env, [], AD, { recipientKid: kid }), InvalidFormat);
+    assert.throws(() => openEnvelope(env, a, AD, { recipientKid: kid.subarray(0, 47) }), InvalidFormat);
+    assert.equal(hx(openEnvelope(env, [a], AD, { recipientKid: kid }).result.recipientKid), hx(kid));
+});
+
+test("TSEAL-00102 epoch bundles: parsed EPOCH_PK not sealable, previous bundle, window at sealing", () => {
+    const idKey = SignerKey.generate();
+    const now = Math.floor(Date.now() / 1000);
+    const e7 = issueEpochKey(idKey, PROFILE_MLKEM1024, { seq: 7, notBefore: now - 10 });
+    const wire = e7.bundle.toBytes();
+    const parsed = EpochBundle.fromBytes(wire);
+    // B5: a parsed bundle hands out bytes only; its constructor is closed.
+    assert.equal("epochPublicKey" in parsed, false);
+    assert.ok(parsed.epochPublicKeyBytes() instanceof Uint8Array);
+    assert.throws(() => seal(new Uint8Array(1), parsed.epochPublicKeyBytes() as unknown as RecipientPublicKey, AD),
+        (e) => e instanceof TypeError || e instanceof BadKey);
+    assert.throws(() => new (EpochBundle as any)(Symbol("x"), 1, 1, new Uint8Array(48), 0n, 1n, 0n, new Uint8Array(1568), new Uint8Array(0)), TypeError);
+    const pinned = [idKey.publicKey];
+    // Previous bundle (SEQ rules, per identity and profile).
+    const e6 = issueEpochKey(idKey, PROFILE_MLKEM1024, { seq: 6, notBefore: now - 10 });
+    const e7b = issueEpochKey(idKey, PROFILE_MLKEM1024, { seq: 7, notBefore: now - 10 });
+    const e8 = issueEpochKey(idKey, PROFILE_MLKEM1024, { seq: 8, notBefore: now - 10 });
+    const P = PROFILE_MLKEM1024;
+    epochRecipient(wire, pinned, P, { previous: wire });                              // same bytes: OK
+    epochRecipient(wire, pinned, P, { previous: e6.bundle });                         // higher SEQ: OK
+    // Equal SEQ, different signed part (another epoch key): BadKey, with the (identity, profile) wording.
+    assert.throws(() => epochRecipient(wire, pinned, P, { previous: e7b.bundle }),
+        (e) => e instanceof BadKey && /same SEQ as the previous bundle for this \(identity, profile\) but different signed content/.test((e as Error).message));
+    // Equal SEQ, same signed part, different BSIG (a hedged re-signature): accepted.
+    const resigned = core.concat(e7.bundle.signedPart(), new Uint8Array(randomBytes(v2.MLDSA87_SIG_LEN)));
+    epochRecipient(wire, pinned, P, { previous: resigned });
+    assert.throws(() => epochRecipient(wire, pinned, P, { previous: e8.bundle.toBytes() }),
+        (e) => e instanceof BadKey && /below the highest seen for this \(identity, profile\)/.test((e as Error).message)); // rollback
+    assert.throws(() => epochRecipient(wire, pinned, P, { minSeq: 8 }),
+        (e) => e instanceof BadKey && /below the highest seen for this \(identity, profile\)/.test((e as Error).message));
+    const otherId = issueEpochKey(SignerKey.generate(), P, { seq: 1, notBefore: now - 10 });
+    assert.throws(() => epochRecipient(wire, pinned, P, { previous: otherId.bundle }), InvalidFormat);
+    assert.throws(() => epochRecipient(wire, pinned, P, { previous: wire.subarray(1) }), BadKey); // unparsable
+    assert.throws(() => verifyEpochBundle(wire, pinned, P, { previous: e8.bundle }), BadKey);
+    // B11: the window is checked again at sealing, from the recipient object.
+    const r = epochRecipient(wire, pinned, P);
+    const m = new TextEncoder().encode("w");
+    assert.ok(seal(m, r, AD).length > 0);
+    const realNow = Date.now;
+    try {
+        Date.now = () => realNow() + 9 * 86_400_000;                                   // past NOT_AFTER
+        assert.throws(() => seal(m, r, AD), BadKey);
+        const opener = Identity.generate();
+        assert.throws(() => rewrap(seal(m, opener.publicKey, AD), opener, r), BadKey);
+    } finally {
+        Date.now = realNow;
+    }
+    // Round 2: a `now` given to epochRecipient() verifies the bundle only; it
+    // is not stored, and sealing reads the real clock (here past NOT_AFTER).
+    const old = issueEpochKey(idKey, P, { seq: 1, notBefore: 1_000 });
+    const rFixed = epochRecipient(old.bundle, pinned, P, { now: 1_005 });
+    assert.deepEqual(rFixed.epochWindow, { notBefore: 1_000n, notAfter: 1_000n + BigInt(v2.DEFAULT_EPOCH_MAX_LIFETIME) });
+    assert.throws(() => seal(m, rFixed, AD), BadKey);
+    const opener = Identity.generate();
+    assert.throws(() => rewrap(seal(m, opener.publicKey, AD), opener, rFixed), BadKey);
+    return (async () => {
+        let wrote = 0;
+        await assert.rejects(sealStream(Readable.from([m]), () => { wrote++; }, rFixed, AD), BadKey);
+        assert.equal(wrote, 0, "bytes written before the window check");
+        // Only the internal test seam (outside the package exports) moves the seal-time clock.
+        core.setEpochNowForTesting(1_005);
+        try {
+            const env = seal(m, rFixed, AD);
+            assert.equal(hx(openEnvelope(env, old.identity, AD).message), hx(m));
+            core.setEpochNowForTesting(1_000 + v2.DEFAULT_EPOCH_MAX_LIFETIME);          // == NOT_AFTER
+            assert.throws(() => seal(m, rFixed, AD), BadKey);
+            assert.throws(() => seal(m, r, AD), BadKey);                                // seam overrides the real clock
+        } finally {
+            core.setEpochNowForTesting(null);
+        }
+        assert.ok(seal(m, r, AD).length > 0);
+    })();
+});
+
+test("TSEAL-00102 fromEpochSeed re-parses the bundle and wipes its intermediate key", () => {
+    const idKey = SignerKey.generate();
+    const e = issueEpochKey(idKey, PROFILE_MLKEM1024, { seq: 1 });
+    const captured: Identity[] = [];
+    const orig = Identity.fromSeed;
+    try {
+        (Identity as any).fromSeed = (p: number, s: Uint8Array) => {
+            const id = orig.call(Identity, p, s);
+            captured.push(id);
+            return id;
+        };
+        const id = Identity.fromEpochSeed(e.identity.seed(), e.bundle, idKey.publicKey);
+        assert.equal(hx(id.recipientKid), hx(idKey.keyId()));
+        assert.equal(id.isEpoch, true);
+    } finally {
+        (Identity as any).fromSeed = orig;
+    }
+    assert.equal(captured.length, 1);
+    assert.ok(captured[0]!.seed().every((x) => x === 0), "throwaway identity not wiped");
+});
+
+test("TSEAL-00102 declared lengths: payload limit checked before anything is written", async () => {
+    const a = Identity.generate();
+    const s = SignerKey.generate();
+    const LIMIT = v2.MAX_PAYLOAD_PLAINTEXT;
+    assert.equal(LIMIT, (2 ** 38 - 1) * CHUNK_SIZE);
+    const cases: SealOptions[] = [
+        { length: LIMIT + 1 },                                   // L itself
+        { length: LIMIT, signer: s },                            // L + trailer
+        { length: LIMIT - 4_000_000_000, pad: true },            // padme(8 + L) beyond the limit
+        { length: Number.MAX_SAFE_INTEGER },
+    ];
+    for (const opts of cases) {
+        let wrote = 0;
+        await assert.rejects(sealStream(Readable.from([]), () => { wrote++; }, a.publicKey, AD, PROFILE_MLKEM1024, opts),
+            InvalidFormat, JSON.stringify({ ...opts, signer: undefined }));
+        assert.equal(wrote, 0, "bytes written before the length check");
+    }
+    // At the limit (unpadded, unsigned) the header is accepted.
+    let wrote = 0;
+    await assert.rejects(sealStream(Readable.from([new Uint8Array(1)]), () => { wrote++; }, a.publicKey, AD,
+        PROFILE_MLKEM1024, { length: LIMIT }), InvalidFormat);                    // source shorter than declared
+    assert.ok(wrote > 0);
+    // Opening: a hostile LEN = 2^64 - 1 in the padding prefix is DecryptionError, no overflow.
+    const P = core.concat(core.beBytes(2n ** 64n - 1n, 8), new Uint8Array(8));
+    const env = handEnvelope({ pks: [a.publicKey.toBytes()], flags: v2.FLAG_PADDED, P });
+    assert.throws(() => openEnvelope(env, a, AD), DecryptionError);
+    // padme stays exact (bigint) and refuses results beyond 2^53.
+    assert.throws(() => padme(Number.MAX_SAFE_INTEGER), RangeError);
+});
+
+test("TSEAL-00102 streaming: nothing of the final chunk is released before end of input", async () => {
+    const a = Identity.generate();
+    const m = randomBytes(CHUNK_SIZE + 100);
+    const env = seal(m, a.publicKey, AD);
+    for (const extra of [Uint8Array.of(0), new Uint8Array(17), new Uint8Array(16_400)]) {
+        const released: Uint8Array[] = [];
+        await assert.rejects(openStream(Readable.from([env, extra]), (b) => { released.push(b); }, a, AD), DecryptionError);
+        const n = cat(...released).length;
+        assert.ok(n <= CHUNK_SIZE, `released ${n} bytes, including the final chunk`);
+    }
+});
+
+test("TSEAL-00102 ChunkOpener and cobblestoneKeys wipe key material on every path", () => {
+    const key = new Uint8Array(randomBytes(32)), ctx = new Uint8Array(8);
+    const salt = new Uint8Array(randomBytes(24));
+    const k = core.cobblestoneKeys(key, salt, ctx);
+    // Detached copies (the OKM they came from is wiped).
+    assert.notEqual(k.key.buffer, k.commitment.buffer);
+    assert.notEqual(k.key.buffer, k.baseNonce.buffer);
+    const w = new ChunkWriter(core.copyBytes(k.key), k.baseNonce);
+    const sealed: Uint8Array[] = [];
+    w.write(randomBytes(CHUNK_SIZE + 5), sealed);
+    w.finish(sealed);
+    const good = core.concat(salt, k.commitment, ...sealed);
+    const zero = (o: ChunkOpener): boolean => {
+        const ks = (o as any).keys as core.CobblestoneKeys | null;
+        return (ks === null || (ks.key.every((x) => x === 0) && ks.baseNonce.every((x) => x === 0)))
+            && ((o as any).inputKey as Uint8Array).every((x) => x === 0);
+    };
+    const variants: [string, Uint8Array, boolean][] = [
+        ["success", good, true],
+        ["bad commitment", (() => { const b = good.slice(); b[30] ^= 1; return b; })(), false],
+        ["bad chunk tag", (() => { const b = good.slice(); b[100] ^= 1; return b; })(), false],
+        ["bad final chunk", (() => { const b = good.slice(); b[b.length - 1] ^= 1; return b; })(), false],
+        ["truncated", good.subarray(0, 40), false],
+    ];
+    for (const [what, data, ok] of variants) {
+        const o = new ChunkOpener(key, ctx, () => {});
+        let err: unknown;
+        try {
+            o.push(data);
+            o.end();
+        } catch (e) {
+            err = e;
+        }
+        assert.equal(err === undefined, ok, what);
+        assert.ok(zero(o), `${what}: key material left`);
+    }
+    // A throwing sink wipes too, and abort() spends the opener.
+    const o = new ChunkOpener(key, ctx, () => { throw new Error("sink"); });
+    assert.throws(() => o.push(good), /sink/);
+    assert.ok(zero(o));
+    assert.throws(() => o.end(), DecryptionError);
 });
 
 // ---------------------------------------------------------------------------

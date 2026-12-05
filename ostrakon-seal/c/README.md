@@ -160,11 +160,33 @@ ostrakon_seal_v2_identity_free(alice);
   serves profile `0x01` unchanged); `ostrakon_seal_v2_issue_epoch_key`,
   `ostrakon_seal_v2_epoch_recipient` and `ostrakon_seal_v2_identity_from_epoch_seed` implement epoch
   bundles. A supplied recipient kid (`ostrakon_seal_v2_open_options.recipient_kid`) is trusted input.
+- **TSEAL-00102** (fixes from an internal AI adversarial review of the v2 draft, not an external
+  review):
+  - in a tagged envelope each identity attempts at most `OSTRAKON_SEAL_V2_MAX_TAGGED_CANDIDATES` (4)
+    tag-matching stanzas, so a custodian is called at most 4 times (SPEC-v2 §6.5); the cap is
+    counted per position in the identity list (the same identity passed twice counts twice);
+  - `ostrakon_seal_v2_open_options.max_anonymous_stanzas` and the `_rewrap_stream` parameter are
+    `const size_t *`: `NULL` is the default 1 024, `0` refuses every anonymous envelope (§6.3);
+  - recipient binding is checked only for a signer in `trusted_signers` whose signature verified; an
+    unknown signer is reported unverified (§9.3 step 3);
+  - a supplied recipient kid needs exactly one identity (`INVALID_FORMAT` otherwise);
+  - `ostrakon_seal_v2_identity_from_epoch_decapsulator` builds a custodian identity over an epoch key,
+    verified against the bundle and the opener's pinned identity key, and
+    `ostrakon_seal_v2_identity_from_decapsulator` keeps the epoch kid of an `_epoch_recipient` key;
+  - an epoch recipient carries only `NOT_BEFORE` / `NOT_AFTER`, re-checked against the real clock at
+    every seal and rewrap (a `now_unix` given to the verification is not stored; only the
+    `OSTRAKON_SEAL_TEST_SEAMS` build can fix that clock, `ostrakon_seal_v2_test_set_epoch_now`);
+    `ostrakon_seal_v2_epoch_policy.previous_bundle` adds the per-(identity, profile) `SEQ` rollback rule
+    (§13; an equal `SEQ` compares the signed part only, so a re-signed identical bundle passes);
+  - a declared length whose payload would exceed `(2^38 - 1) x 16 384` bytes is `INVALID_FORMAT`
+    before anything is written; the final chunk is released only after end of input is confirmed;
+    counts that would overflow a size computation are `INVALID_ARG`; signature messages are wiped.
 - **Randomness:** secret draws from `RAND_priv_bytes`, salt and stanza order from `RAND_bytes`, KEM
   encapsulation and hedged signing inside OpenSSL. Derandomised entry points exist only in the
   `OSTRAKON_SEAL_TEST_SEAMS` build of the unit test.
 - **Not here:** profile `0x02` (envelopes parse; every `0x02` key is `UNSUPPORTED`), random-access
-  opening.
+  opening, a file API (callers that write plaintext to a file must apply SPEC-v2 §11 "Release of
+  plaintext" themselves: exclusive `0600` temporary file, rename only after success).
 - **Tests:** `make test` runs `test_ostrakon_seal_v2`; the C seal runner runs every draft vector
   (`v2_*` ops); `tools/conformance/seal_v2_matrix.py` cross-opens with Python, Go and Rust;
   `tools/ct/memcheck.sh` checks the open path with Memcheck.

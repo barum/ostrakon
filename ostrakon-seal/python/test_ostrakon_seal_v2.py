@@ -658,6 +658,219 @@ class TestPadding:
         env = raw_envelope(P, [ids["A"].public_key], AD, flags=v.FLAG_PADDED)
         assert try_open(env, ids["A"])[0] == "DecryptionError"
 
+    def test_hostile_length_prefix(self, ids):
+        # SPEC-v2.md 9.2 (TSEAL-00102): LEN = 2^64 - 1 must fail cleanly.
+        P = (2 ** 64 - 1).to_bytes(8, "big") + bytes(100)
+        env = raw_envelope(P, [ids["A"].public_key], AD, flags=v.FLAG_PADDED)
+        assert try_open(env, ids["A"])[0] == "DecryptionError"
+
+
+# ---------------------------------------------------------------------------
+# TSEAL-00102: fixes from an internal AI adversarial review of the v2 draft
+# (not the external review). Epoch and decapsulator fixes are tested in
+# test_ostrakon_seal_v2_epoch.py and test_ostrakon_seal_v2_decapsulator.py.
+# ---------------------------------------------------------------------------
+
+
+def bounded_envelope(pk, n_bad, extra=(), m=b"tagged bound"):
+    """n_bad stanzas whose tags match `pk` with a corrupted HPKE_CT, then the
+    real stanza for `pk`, then real stanzas for `extra` (one file key, valid
+    header MAC)."""
+    recips = [pk] * (n_bad + 1) + list(extra)
+    fixed = v._fixed(0, 1, 0, len(AD), len(recips))
+    fk = os.urandom(32)
+    stanzas = [v._make_stanza(fk, r, fixed, False) for r in recips]
+    for k in range(n_bad):
+        s = bytearray(stanzas[k])
+        s[v.TAG_LEN + 1568 + 3] ^= 1
+        stanzas[k] = bytes(s)
+    out = io.BytesIO()
+    out.write(fixed + b"".join(stanzas) + v._header_mac(fk, fixed, stanzas, AD) + AD)
+    salt = os.urandom(24)
+    key, base, com = v._cobblestone_keys(fk, salt, v._payload_context(fixed[:14], AD))
+    out.write(salt + com)
+    w = v._ChunkWriter(out, key, base)
+    w.write(m)
+    w.finish()
+    return out.getvalue()
+
+
+class TestTaggedBound:
+    """SPEC-v2.md 6.5: at most MAX_TAGGED_CANDIDATES tag-matching stanzas per identity."""
+
+    def test_constant(self):
+        assert v.MAX_TAGGED_CANDIDATES == 4
+
+    def test_fourth_opens_fifth_not_attempted(self, ids):
+        A = ids["A"]
+        assert v.open_envelope(bounded_envelope(A.public_key, 3), A, AD)[0] == b"tagged bound"
+        assert try_open(bounded_envelope(A.public_key, 4), A)[0] == "DecryptionError"
+
+    def test_bound_is_per_identity(self, ids):
+        A, B = ids["A"], ids["B"]
+        env = bounded_envelope(A.public_key, 4, extra=[B.public_key])
+        # A's four attempts fail and A's real stanza is skipped; B's own
+        # candidate is still attempted and opens.
+        assert v.open_envelope(env, [A, B], AD)[0] == b"tagged bound"
+        assert try_open(env, [A])[0] == "DecryptionError"
+
+    def test_every_opener_path(self, ids):
+        A = ids["A"]
+        env = bounded_envelope(A.public_key, 4)
+        with pytest.raises(v.DecryptionError):
+            v.rewrap(env, A, [ids["B"].public_key])
+        with pytest.raises(v.DecryptionError):
+            v.open_random_access(env, A, AD)
+        assert v.open_random_access(bounded_envelope(A.public_key, 3), A, AD).read_at(0, 100) == b"tagged bound"
+
+
+class TestAnonymousBound:
+    """SPEC-v2.md 6.3: one meaning for max_anonymous_stanzas."""
+
+    def test_values(self, ids):
+        env = v.seal(b"anon", [ids["A"].public_key, ids["B"].public_key], AD, anonymous=True)
+        for bound in (None, 2, 1024):
+            assert v.open_envelope(env, ids["B"], AD, max_anonymous_stanzas=bound)[0] == b"anon"
+        for bound in (1, 0):
+            assert try_open(env, ids["B"], max_anonymous_stanzas=bound)[0] == "InvalidFormat"
+        assert try_open(env, ids["B"], max_anonymous_stanzas=-1)[0] == "InvalidFormat"
+        for bad in ("3", 2.0, True):
+            with pytest.raises(TypeError):
+                v.open_envelope(env, ids["B"], AD, max_anonymous_stanzas=bad)
+        for fn in (lambda b: v.rewrap(env, ids["B"], [ids["C"].public_key], max_anonymous_stanzas=b),
+                   lambda b: v.open_random_access(env, ids["B"], AD, max_anonymous_stanzas=b)):
+            with pytest.raises(v.InvalidFormat):
+                fn(0)
+
+    def test_zero_leaves_tagged_envelopes_alone(self, ids):
+        env = v.seal(b"tagged", [ids["A"].public_key], AD)
+        assert v.open_envelope(env, ids["A"], AD, max_anonymous_stanzas=0)[0] == b"tagged"
+
+
+class TestSuppliedRecipientKid:
+    """SPEC-v2.md 9.3 step 3: a supplied kid is 48 bytes, bytes-like, and
+    goes with exactly one identity; checked before any secret is used."""
+
+    def test_rules(self, ids, signer):
+        A, B, C = ids["A"], ids["B"], ids["C"]
+        env = v.seal(b"m", [A.public_key, B.public_key], AD, signer=signer)
+        new = v.rewrap(env, A, [C.public_key])
+        kid = v.key_id(A.public_key)
+        tr = [signer.public_key]
+        for k in (kid, bytearray(kid), memoryview(kid)):
+            assert v.open_envelope(new, C, AD, trusted_signers=tr, recipient_kid=k)[1].signer == "verified"
+        assert try_open(new, [C, B], trusted_signers=tr, recipient_kid=kid)[0] == "InvalidFormat"
+        assert try_open(new, [], trusted_signers=tr, recipient_kid=kid)[0] == "InvalidFormat"
+        assert try_open(new, C, trusted_signers=tr, recipient_kid=kid[:47])[0] == "InvalidFormat"
+        with pytest.raises(TypeError):
+            v.open_envelope(new, C, AD, trusted_signers=tr, recipient_kid=kid.hex())
+        # Before step 1: even an unparsable envelope reports the kid error.
+        assert try_open(b"", [C, B], recipient_kid=kid)[0] == "InvalidFormat"
+        src = Counting(new)
+        with pytest.raises(v.InvalidFormat):
+            v.open_stream(src, io.BytesIO(), [C, B], AD, recipient_kid=kid)
+        assert src.maxpos == 0
+
+
+class TestEndOfInputBeforeFinalChunk:
+    """SPEC-v2.md 11 step 8 (review B3): trailing data releases nothing of
+    the final chunk."""
+
+    @pytest.mark.parametrize("n", [0, 5, CHUNK + 5])
+    def test_trailing_byte(self, ids, n):
+        m = os.urandom(n)
+        env = v.seal(m, [ids["A"].public_key], AD)
+        outcome, released, _, _ = try_open(env + b"\x00", ids["A"])
+        assert outcome == "DecryptionError"
+        assert released == m[: (n // CHUNK) * CHUNK]
+
+
+class TestDeclaredLength:
+    """SPEC-v2.md 10 step 1 (review B7): declared-length limits before any byte."""
+
+    def test_limits(self, ids, signer):
+        pk = ids["A"].public_key
+        limit = (v.MAX_CHUNKS - 1) * v.CHUNK_SIZE
+        for kw in ({"length": limit + 1}, {"length": limit, "signer": signer},
+                   {"length": limit - 8, "pad": True}, {"length": 2 ** 64}):
+            dst = io.BytesIO()
+            with pytest.raises(v.InvalidFormat):
+                v.seal_stream(io.BytesIO(b""), dst, pk, AD, **kw)
+            assert dst.getvalue() == b""
+        with pytest.raises(TypeError):
+            v.seal_stream(io.BytesIO(b""), io.BytesIO(), pk, AD, length=1.5)
+
+
+class TestOpenFileTempFile:
+    """SPEC-v2.md 11 "Release of plaintext" (review B2)."""
+
+    @pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")
+    def test_mode_0600_and_fsync_before_rename(self, ids, tmp_path, monkeypatch):
+        import stat
+        env = v.seal(b"file api", [ids["A"].public_key], AD)
+        src = tmp_path / "env.bin"
+        src.write_bytes(env)
+        dst = tmp_path / "out.bin"
+        events = []
+        real_fsync, real_replace = os.fsync, os.replace
+
+        def fsync(fd):
+            events.append(("fsync", stat.S_IMODE(os.fstat(fd).st_mode)))
+            return real_fsync(fd)
+
+        def replace(a, b):
+            events.append(("replace", stat.S_IMODE(os.stat(a).st_mode)))
+            return real_replace(a, b)
+
+        monkeypatch.setattr(v.os, "fsync", fsync)
+        monkeypatch.setattr(v.os, "replace", replace)
+        v.open_file(src, dst, ids["A"], AD)
+        assert events == [("fsync", 0o600), ("replace", 0o600)]
+        assert dst.read_bytes() == b"file api"
+        assert stat.S_IMODE(dst.stat().st_mode) == 0o600
+        assert sorted(p.name for p in tmp_path.iterdir()) == ["env.bin", "out.bin"]
+
+    def test_missing_source_leaks_no_descriptor(self, ids, tmp_path, monkeypatch):
+        # TSEAL-00102 round 2: the mkstemp descriptor is closed when the
+        # source cannot be opened, and the temporary file is removed.
+        import tempfile
+        made = []
+        real_mkstemp = tempfile.mkstemp
+
+        def mkstemp(*a, **kw):
+            fd, path = real_mkstemp(*a, **kw)
+            made.append(fd)
+            return fd, path
+
+        monkeypatch.setattr(v.tempfile, "mkstemp", mkstemp)
+        with pytest.raises(FileNotFoundError):
+            v.open_file(tmp_path / "missing.bin", tmp_path / "out.bin", ids["A"], AD)
+        assert len(made) == 1
+        with pytest.raises(OSError):
+            os.fstat(made[0])                      # closed (EBADF), not leaked
+        assert list(tmp_path.iterdir()) == []
+
+    @pytest.mark.skipif(os.name != "posix", reason="POSIX symbolic links")
+    def test_existing_link_at_temp_name_is_not_followed(self, ids, tmp_path, monkeypatch):
+        # mkstemp opens with O_CREAT | O_EXCL: a name that already exists
+        # (here a symbolic link to a victim file) is never opened.
+        import tempfile
+        env = v.seal(b"x", [ids["A"].public_key], AD)
+        (tmp_path / "env.bin").write_bytes(env)
+        victim = tmp_path / "victim"
+        victim.write_bytes(b"keep")
+        names = iter(["planted", "fresh"])
+        monkeypatch.setattr(tempfile, "_RandomNameSequence", lambda: names)
+        (tmp_path / ".out.bin.planted.partial").symlink_to(victim)
+        tempfile._name_sequence = None
+        try:
+            v.open_file(tmp_path / "env.bin", tmp_path / "out.bin", ids["A"], AD)
+        finally:
+            tempfile._name_sequence = None
+        assert next(names, None) is None          # the planted name was tried, then "fresh"
+        assert victim.read_bytes() == b"keep"
+        assert (tmp_path / "out.bin").read_bytes() == b"x"
+
 
 # ---------------------------------------------------------------------------
 # Signer trailer (SPEC-v2.md 9.3)
@@ -734,7 +947,11 @@ class TestSigner:
         env = self._signed_raw(ids, signer, b"m", [v.key_id(ids["B"].public_key)],
                                recipients=[ids["C"].public_key])
         assert try_open(env, ids["C"], trusted_signers=[signer.public_key])[0] == "SignerError"
-        assert try_open(env, ids["C"])[0] == "SignerError"
+        # TSEAL-00102 (SPEC-v2.md 9.3 step 3): without the signer key the
+        # trailer is unauthenticated, binding is skipped, result unverified.
+        outcome, pt, _, r = try_open(env, ids["C"])
+        assert outcome == "OK" and pt == b"m" and r.signer == "unverified"
+        assert try_open(env, ids["C"], require_signer=True)[0] == "SignerError"
 
     def test_reencrypt_to_listed_recipient_is_accepted(self, ids, signer):
         kids = [v.key_id(ids["A"].public_key), v.key_id(ids["B"].public_key)]

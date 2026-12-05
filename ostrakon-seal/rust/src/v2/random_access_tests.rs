@@ -70,7 +70,7 @@ fn raw_envelope(p: &[u8], recipients: &[&RecipientPublicKey], ad: &[u8], flags: 
 }
 
 fn padded(body: &[u8], pad_byte: u8) -> Vec<u8> {
-    let total = padme(8 + body.len() as u64) as usize;
+    let total = padme(8 + body.len() as u64).unwrap() as usize;
     let mut p = (body.len() as u64).to_be_bytes().to_vec();
     p.extend_from_slice(body);
     p.resize(total, pad_byte);

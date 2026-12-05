@@ -2,7 +2,7 @@
   "_draft": {
     "c": {
       "ostrakon-seal/conformance/vectors-v2-draft/epoch.json": {
-        "pass": 30,
+        "pass": 37,
         "skip": 2,
         "skip_ids": [
           "doc",
@@ -30,14 +30,14 @@
         ]
       },
       "ostrakon-seal/conformance/vectors-v2-draft/open.json": {
-        "pass": 28,
+        "pass": 30,
         "skip": 1,
         "skip_ids": [
           "doc"
         ]
       },
       "ostrakon-seal/conformance/vectors-v2-draft/open_should_fail.json": {
-        "pass": 97,
+        "pass": 100,
         "skip": 1,
         "skip_ids": [
           "doc"
@@ -115,7 +115,7 @@
     },
     "go": {
       "ostrakon-seal/conformance/vectors-v2-draft/epoch.json": {
-        "pass": 31,
+        "pass": 38,
         "skip": 1,
         "skip_ids": [
           "doc"
@@ -136,14 +136,14 @@
         ]
       },
       "ostrakon-seal/conformance/vectors-v2-draft/open.json": {
-        "pass": 28,
+        "pass": 30,
         "skip": 1,
         "skip_ids": [
           "doc"
         ]
       },
       "ostrakon-seal/conformance/vectors-v2-draft/open_should_fail.json": {
-        "pass": 97,
+        "pass": 100,
         "skip": 1,
         "skip_ids": [
           "doc"
@@ -194,7 +194,7 @@
     },
     "python": {
       "ostrakon-seal/conformance/vectors-v2-draft/epoch.json": {
-        "pass": 31,
+        "pass": 38,
         "skip": 1,
         "skip_ids": [
           "doc"
@@ -215,14 +215,14 @@
         ]
       },
       "ostrakon-seal/conformance/vectors-v2-draft/open.json": {
-        "pass": 28,
+        "pass": 30,
         "skip": 1,
         "skip_ids": [
           "doc"
         ]
       },
       "ostrakon-seal/conformance/vectors-v2-draft/open_should_fail.json": {
-        "pass": 97,
+        "pass": 100,
         "skip": 1,
         "skip_ids": [
           "doc"
@@ -273,7 +273,7 @@
     },
     "rust": {
       "ostrakon-seal/conformance/vectors-v2-draft/epoch.json": {
-        "pass": 31,
+        "pass": 38,
         "skip": 1,
         "skip_ids": [
           "doc"
@@ -294,14 +294,14 @@
         ]
       },
       "ostrakon-seal/conformance/vectors-v2-draft/open.json": {
-        "pass": 28,
+        "pass": 30,
         "skip": 1,
         "skip_ids": [
           "doc"
         ]
       },
       "ostrakon-seal/conformance/vectors-v2-draft/open_should_fail.json": {
-        "pass": 97,
+        "pass": 100,
         "skip": 1,
         "skip_ids": [
           "doc"
