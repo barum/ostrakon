@@ -4,22 +4,27 @@
 
 Remediation task T8.8; closes findings `seed_hash-7` and `seed_hash-8`.
 
-OstrakonHash errors now fall in two documented groups in every port:
+OstrakonHash errors now fall in two documented groups:
 
 1. **Decode rejections** use the closed enum the conformance judge checks (TESS-00061):
    `INVALID_ENCODING` (wrong length, bad alphabet, non-zero pad bits, non-ASCII text; a port's separate
    "invalid length" error maps here) or `UNKNOWN_VARIANT`.
-2. **`hash_at` out-of-range arguments** are one *range* class, never `InvalidEncoding`:
+2. **`hash_at` out-of-range arguments** are a *range* class, never `InvalidEncoding`, and distinct from the
+   decode errors in every port except Java and C++:
 
-   | Port | Range error |
-   |------|-------------|
-   | Python (reference) | `ValueError`; a non-`int` argument is `TypeError` |
-   | C | `OSTRAKON_HASH_E_RANGE` |
-   | Go | `ErrRange` |
-   | Rust | `OstrakonHashError::Range { timestamp_ms }` (new) |
-   | TypeScript | built-in `RangeError` (new) |
-   | Java (conformance-only) | `IllegalArgumentException` |
-   | C++ (conformance-only) | `OstrakonHashError` |
+   | Port | Range error | Distinct from decode errors? |
+   |------|-------------|------------------------------|
+   | Python (reference) | `ValueError`; a non-`int` argument is `TypeError` | yes |
+   | C | `OSTRAKON_HASH_E_RANGE` | yes |
+   | Go | `ErrRange` | yes |
+   | Rust | `OstrakonHashError::Range { timestamp_ms }` (new) | yes |
+   | TypeScript | built-in `RangeError` (new) | yes |
+   | Java (conformance-only) | `IllegalArgumentException` | **no** — every decode error is also `IllegalArgumentException` |
+   | C++ (conformance-only) | `OstrakonHashError` | **no** — every decode error is also `OstrakonHashError` |
+
+   **Known gap:** a Java or C++ caller cannot tell a range error from a decode error by type. The whitepaper
+   (`sec06`) and `ostrakon-hash/CLAUDE.md` state this gap; follow-up THASH-00016 gives both ports a distinct
+   range class. The two ports are conformance-only (D4), so this task does not change them.
 
    The generator's clock error (`ClockRangeError` / `ErrClockRange` / `OstrakonHashError::ClockRange` /
    `OSTRAKON_HASH_E_CLOCK_RANGE`, TESS-00054) stays a separate class.
@@ -30,8 +35,8 @@ What changed:
   `InvalidEncoding("timestamp_ms out of range")`, which the conformance judge would classify as a decode
   rejection. It now returns the new variant `OstrakonHashError::Range { timestamp_ms }`.
 - **Whitepaper** (`seed_hash-8`): `sec06` named a Go symbol that does not exist
-  (`ErrOstrakonHashRange`, renamed from `ErrTesseraHashRange`); it now names `ErrRange` and lists every
-  port's range class. `sec08` gains the error-class test item. The 2026-06-10 THASH-00005/00007 release notes
+  (`ErrOstrakonHashRange`, renamed from `ErrTesseraHashRange`); it now names `ErrRange`, lists the range
+  class of the ports that separate it, and states the Java/C++ gap with follow-up THASH-00016. `sec08` gains the error-class test item. The 2026-06-10 THASH-00005/00007 release notes
   keep their historical text (`ErrTesseraHashRange`); this entry supersedes them.
 - **TypeScript** (`seed_hash-7`):
   - `decodeBase64URL` checks the Base64URL alphabet before calling `atob`, and wraps `atob` as well, so a
