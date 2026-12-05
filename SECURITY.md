@@ -62,8 +62,9 @@ big-endian s390x build under qemu-user ([tools/check/c-portability.sh](tools/che
 Those legs run on every push to `main` and on PRs that touch the port; the newest-toolchain leg is the
 non-blocking `latest` job (TESS-00065). *Minimum toolchain*: the floor the build files declare; it is a
 **tested floor** where marked so (a `platforms` leg builds and tests it). **Windows is unsupported for
-the C and C++ ports** of every format: they have no Windows CSPRNG path (`common/c/random.c` and
-`ostrakon_id.hpp` stop with `#error`), and no Windows build is attempted; conformance-only ports other
+the C and C++ ports** of every format: they have no Windows CSPRNG path (`common/c/random.c` has no
+Windows branch and falls back to `/dev/urandom`, so it does not build with MSVC; `ostrakon_id.hpp`
+stops with `#error`), and no Windows build is attempted; conformance-only ports other
 than C/C++ are not tested on Windows either. *Seal runner*:
 whether the port has an `ostrakon_seal_runner` in [tools/conformance/](tools/conformance/) (only these
 ports are checked against the OstrakonSeal vectors by the harness). *Hybrid*: OstrakonSeal v1 hybrid
