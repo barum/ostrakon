@@ -33,7 +33,7 @@ below.
 | `0x02` | OstrakonID | HLC generator (41-byte ID) | assigned | v1.0 |
 | `0x03` | OstrakonHash | SHAKE-256, 64-byte digest (73-byte hash) | assigned | v1.0 |
 | `0x04` | OstrakonSeal | Encryption envelope v1 (suite byte at offset 7, below) | assigned | v1.0 |
-| `0x05` | OstrakonMark | Keyed forensic mark, 16-byte storage record only (never embedded in the mark channel) — [ostrakon-mark/docs/spec-v0.md](ostrakon-mark/docs/spec-v0.md) §6 (shipped v0); [ostrakon-mark/SPEC.md](ostrakon-mark/SPEC.md) §6 (v0.2 draft) | assigned | 2026-10-23 |
+| `0x05` | OstrakonMark | Keyed forensic mark, 16-byte storage record only (never embedded in the mark channel) — [ostrakon-mark/docs/spec-v0.md](ostrakon-mark/docs/spec-v0.md) §6 (v0, still implemented by Rust and TypeScript); [ostrakon-mark/SPEC.md](ostrakon-mark/SPEC.md) §6 (v0.2 draft; Python reference, TMARK-00009) | assigned | 2026-10-23 |
 | `0x06` | OstrakonSeal | Envelope v2 (HPKE-PQ stanzas + committing chunked payload) — [ostrakon-seal/SPEC-v2.md](ostrakon-seal/SPEC-v2.md) (draft-00); [decision record](docs/decisions/2026-12-04-ostrakon-seal-v2.md) (D10, D13, D15) | **draft** | 2026-12-04 |
 | `0x07`–`0xFE` | — | Available for new formats | reserved-future | — |
 | `0xFF` | — | Defensive: an all-ones buffer never validates | permanently reserved | v1.0 |
