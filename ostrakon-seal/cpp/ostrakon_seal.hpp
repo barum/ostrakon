@@ -93,10 +93,16 @@ public:
 class BadKey : public Error {
 public: using Error::Error;
 };
-// Sender-context counter exhausted: 0xFFFF envelopes already issued in the
-// current millisecond (TSEAL-00047). Sender-side, structural; retry on a
-// later millisecond.
+// RETIRED (TSEAL-00087): the C library no longer returns
+// OSTRAKON_SEAL_E_CTR_EXHAUSTED (the sender borrows last_ts + 1 instead), so
+// nothing throws this any more. Kept so existing catch clauses compile.
 class CounterExhausted : public Error {
+public: using Error::Error;
+};
+// The clock reading is outside [0, 2^48-1] (e.g. a pre-1970 clock), or the
+// sender counter is exhausted at the maximum timestamp (TESS-00054,
+// TSEAL-00087; Python ClockRangeError). Sender-side only; state unchanged.
+class ClockRangeError : public Error {
 public: using Error::Error;
 };
 
@@ -121,6 +127,8 @@ inline void throw_for_code(int rc, const char* where) {
             throw BadKey(rc, std::string("ostrakon_seal: bad key at ") + where);
         case OSTRAKON_SEAL_E_CTR_EXHAUSTED:
             throw CounterExhausted(rc, std::string("ostrakon_seal: sender counter exhausted for this millisecond at ") + where);
+        case OSTRAKON_SEAL_E_CLOCK_RANGE:
+            throw ClockRangeError(rc, std::string("ostrakon_seal: clock reading outside the 48-bit timestamp range at ") + where);
         default:
             throw Error(rc, std::string("ostrakon_seal: internal error at ") + where);
     }
@@ -572,9 +580,10 @@ inline void set_now_ms_for_testing(std::uint64_t value) noexcept {
 // counter=0 on every encrypt() call; use SenderContext when issuing more
 // than one envelope per sender.
 //
-// Inherits the C ABI's exhaust semantics: the 65537th envelope within one
-// millisecond throws CounterExhausted (retry on a later millisecond) rather
-// than silently borrowing a future timestamp.
+// Inherits the C ABI's never-stall rule (TESS-00054, TSEAL-00087): a
+// backward clock step stays on the last timestamp, counter exhaustion
+// borrows last_ts + 1, and a clock outside [0, 2^48-1] (or exhaustion at
+// 2^48-1) throws ClockRangeError with the state unchanged.
 class SenderContext {
 public:
     explicit SenderContext(std::uint8_t suite = kSuiteMLKEM1024AESGCM) {
@@ -587,7 +596,7 @@ public:
     [[nodiscard]] std::uint8_t suite() const noexcept { return ctx_.suite; }
 
     // Next monotonic (timestamp_ms, counter) pair; pass straight to
-    // encrypt(). Throws CounterExhausted on within-ms exhaustion.
+    // encrypt(). Throws ClockRangeError for an out-of-range clock.
     std::pair<std::uint64_t, std::uint16_t> next_counter() {
         std::lock_guard<std::mutex> lock(mu_);
         std::uint64_t ts = 0;
@@ -595,6 +604,13 @@ public:
         int rc = ostrakon_seal_sender_ctx_next_counter(&ctx_, &ts, &ctr);
         detail::throw_for_code(rc, "sender_ctx_next_counter");
         return {ts, ctr};
+    }
+
+    // max(0, last_ts - now) in ms; non-zero after a backward clock step or
+    // sustained counter exhaustion (TESS-00054).
+    std::uint64_t lead_ms() {
+        std::lock_guard<std::mutex> lock(mu_);
+        return ostrakon_seal_sender_ctx_lead_ms(&ctx_);
     }
 
     // Convenience: encrypt with the next monotonic ts/counter pair.

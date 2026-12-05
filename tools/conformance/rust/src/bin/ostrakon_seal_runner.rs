@@ -42,6 +42,8 @@ fn error_kind(e: &Error) -> &'static str {
         Error::Internal(_) => "<unmapped Internal>",
         // decrypt_with only (TSEAL-00059); the runner never calls it.
         Error::CustodyFailed(_) => "<unmapped CustodyFailed>",
+        // Sender context only (TSEAL-00087); the runner passes ts explicitly.
+        Error::ClockRange { .. } => "<unmapped ClockRange>",
     }
 }
 

@@ -1143,7 +1143,58 @@ def make_hybrid_ad_binding_vectors():
         r["private_key_seed_hex"] = _hex(bad_seed)
         r["private_key_hex"] = _expanded_sk_hex(bad_priv)
         records.append(r)
+
+    # TSEAL-00087 (follow-up to TSEAL-00080, review finding RS-1). The
+    # upstream_import.json low-order-ephemeral records swap the ephemeral of
+    # an honest envelope, so the combiner diverges and every port fails the
+    # AEAD/commitment check even if it accepted the all-zero X25519 secret.
+    # These envelopes are built *over* the all-zero secret: combiner, nonce,
+    # commitment and AEAD tag are all consistent with x_ss = 0^32, so only a
+    # decrypt-side low-order check (a refused DH, or Rust's
+    # was_contributory()) makes them fail. Appended after the frozen records;
+    # the ML-KEM encapsulations are the next draws of the seeded DRBG, so no
+    # earlier record moves.
+    for name, eph_pk, ctr in [
+        ("hybrid_neg_low_order_eph_zero_secret_u0", bytes(32), 16),
+        ("hybrid_neg_low_order_eph_zero_secret_u1", (1).to_bytes(32, "little"), 17),
+    ]:
+        crafted = _hybrid_encrypt_zero_x25519(
+            b"low-order", pub, associated_data=ostrakon_id_a, sender_counter=ctr, eph_pk=eph_pk,
+        )
+        try:
+            ostrakon_seal.decrypt(crafted, priv, expected_ad=ostrakon_id_a)
+            raise AssertionError(f"{name}: all-zero X25519 secret envelope decrypted")
+        except ostrakon_seal.DecryptionError:
+            pass
+        records.append(_rec(name, "decrypt_should_fail", crafted, ostrakon_id_a,
+                            {"error_kind": "DECRYPT_FAILED"}))
     _write(VECTORS_DIR / "hybrid_ad_binding.json", records)
+
+
+def _hybrid_encrypt_zero_x25519(pt, pub, *, associated_data, sender_counter, eph_pk):
+    """Hybrid encrypt whose KEM step uses `eph_pk` (a low-order X25519 point)
+    as the ephemeral and the all-zero X25519 shared secret in the combiner —
+    what a malicious sender who skips the DH would produce (TSEAL-00087).
+    ML-KEM-1024 encaps comes from the seeded DRBG. The reference's own
+    `_encaps` is restored before returning."""
+    suite = ostrakon_seal.SUITE_HYBRID_X25519_MLKEM1024_AESGCM
+    ml_kem_pk = pub.to_bytes()[: ostrakon_seal.MLKEM1024_PK_BYTES]
+    real_encaps = ostrakon_seal._encaps
+
+    def zero_encaps(enc_suite, recipient_pub):
+        assert enc_suite == suite and recipient_pub.to_bytes() == pub.to_bytes()
+        ss_mlkem, ml_kem_ct = _kat_mlkem_encaps(ml_kem_pk)
+        return (ostrakon_seal._hybrid_combine(ss_mlkem, bytes(32), ml_kem_ct, eph_pk),
+                ml_kem_ct + eph_pk)
+
+    ostrakon_seal._encaps = zero_encaps
+    try:
+        return ostrakon_seal.encrypt(
+            pt, pub, suite=suite, associated_data=associated_data,
+            sender_counter=sender_counter,
+        )
+    finally:
+        ostrakon_seal._encaps = real_encaps
 
 
 def make_hybrid_peek_header_vectors():

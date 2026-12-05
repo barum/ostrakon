@@ -60,6 +60,7 @@ fn kind(e: &Error) -> &'static str {
         Error::DecryptFailed => "DECRYPT_FAILED",
         Error::CustodyFailed(_) => "CUSTODY_FAILED",
         Error::Internal(_) => "INTERNAL",
+        Error::ClockRange { .. } => "CLOCK_RANGE",
     }
 }
 

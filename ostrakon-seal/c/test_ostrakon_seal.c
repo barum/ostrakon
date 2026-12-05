@@ -864,18 +864,67 @@ static void test_sender_ctx(void) {
         ASSERT_EQ(ctr, (uint16_t)i, name);
     }
 
-    /* Counter exhaust within one ms: hard error, context unchanged. */
+    /* Counter exhaustion with the clock frozen (TSEAL-00087, never stall):
+     * borrow last_ts + 1, counter 0, no second clock read. */
     ctx.counter = 0xFFFF;
-    ASSERT_RC(ostrakon_seal_sender_ctx_next_counter(&ctx, &ts, &ctr),
-              OSTRAKON_SEAL_E_CTR_EXHAUSTED, name);
-    ASSERT_EQ(ctx.counter, 0xFFFF, name);
-
-    /* Next millisecond: counter resets and issuance resumes. */
-    ostrakon_seal_set_now_ms_for_testing(1700000000001ULL);
     ASSERT_OK(ostrakon_seal_sender_ctx_next_counter(&ctx, &ts, &ctr), name);
     ASSERT_EQ(ts, 1700000000001ULL, name);
     ASSERT_EQ(ctr, 0, name);
+    ASSERT_EQ(ostrakon_seal_sender_ctx_lead_ms(&ctx), 1, name);
+
+    /* The clock catches up to the borrowed ms: stay on it, counter 1. */
+    ostrakon_seal_set_now_ms_for_testing(1700000000001ULL);
+    ASSERT_OK(ostrakon_seal_sender_ctx_next_counter(&ctx, &ts, &ctr), name);
+    ASSERT_EQ(ts, 1700000000001ULL, name);
+    ASSERT_EQ(ctr, 1, name);
+    ASSERT_EQ(ostrakon_seal_sender_ctx_lead_ms(&ctx), 0, name);
+
+    /* Backward clock step (seal-c-family-10): stay on last_ts and keep
+     * issuing, also across counter exhaustion; lead_ms reports the step. */
+    ostrakon_seal_set_now_ms_for_testing(1699999995001ULL);  /* 5 s back */
+    ASSERT_OK(ostrakon_seal_sender_ctx_next_counter(&ctx, &ts, &ctr), name);
+    ASSERT_EQ(ts, 1700000000001ULL, name);
+    ASSERT_EQ(ctr, 2, name);
+    ASSERT_EQ(ostrakon_seal_sender_ctx_lead_ms(&ctx), 5000, name);
+    ctx.counter = 0xFFFF;
+    ASSERT_OK(ostrakon_seal_sender_ctx_next_counter(&ctx, &ts, &ctr), name);
+    ASSERT_EQ(ts, 1700000000002ULL, name);
+    ASSERT_EQ(ctr, 0, name);
+
+    /* Out-of-range readings: CLOCK_RANGE, context unchanged. */
+    {
+        const uint64_t bad[] = { (uint64_t)(int64_t)-5, (uint64_t)(int64_t)-86400000,
+                                 OSTRAKON_SEAL_MAX_TIMESTAMP_MS + 1 };
+        for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+            ostrakon_seal_set_now_ms_for_testing(bad[i]);
+            ASSERT_RC(ostrakon_seal_sender_ctx_next_counter(&ctx, &ts, &ctr),
+                      OSTRAKON_SEAL_E_CLOCK_RANGE, name);
+            ASSERT_EQ(ctx.last_ts_ms, 1700000000002ULL, name);
+            ASSERT_EQ(ctx.counter, 0, name);
+        }
+        ostrakon_seal_set_now_ms_for_testing((uint64_t)(int64_t)-10);
+        ASSERT_EQ(ostrakon_seal_sender_ctx_lead_ms(&ctx), 1700000000012ULL, name);
+        /* The encrypt wall-clock sentinel refuses the same reading. */
+        ostrakon_seal_pub_t zero_pub;
+        memset(&zero_pub, 0, sizeof(zero_pub));
+        zero_pub.suite = OSTRAKON_SEAL_SUITE_MLKEM1024_AESGCM;
+        uint8_t e[2048]; size_t e_len = sizeof(e);
+        ASSERT_RC(ostrakon_seal_encrypt((const uint8_t *)"x", 1, &zero_pub,
+                                        OSTRAKON_SEAL_SUITE_MLKEM1024_AESGCM, NULL, 0,
+                                        UINT64_MAX, 0, e, sizeof(e), &e_len),
+                  OSTRAKON_SEAL_E_CLOCK_RANGE, name);
+    }
+
+    /* Exhaustion at the maximum timestamp: CLOCK_RANGE, context unchanged. */
+    ostrakon_seal_set_now_ms_for_testing(OSTRAKON_SEAL_MAX_TIMESTAMP_MS);
+    ctx.last_ts_ms = OSTRAKON_SEAL_MAX_TIMESTAMP_MS;
+    ctx.counter = 0xFFFF;
+    ASSERT_RC(ostrakon_seal_sender_ctx_next_counter(&ctx, &ts, &ctr),
+              OSTRAKON_SEAL_E_CLOCK_RANGE, name);
+    ASSERT_EQ(ctx.last_ts_ms, OSTRAKON_SEAL_MAX_TIMESTAMP_MS, name);
+    ASSERT_EQ(ctx.counter, 0xFFFF, name);
     ostrakon_seal_set_now_ms_for_testing(UINT64_MAX);
+    ASSERT_OK(ostrakon_seal_sender_ctx_init(&ctx, OSTRAKON_SEAL_SUITE_MLKEM1024_AESGCM), name);
 
     /* The pair feeds encrypt directly and round-trips. */
     {

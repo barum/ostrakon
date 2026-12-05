@@ -134,7 +134,17 @@ var (
 	// cannot depend on the secret key. Callers may retry ErrCustody; they
 	// must never retry ErrDecrypt.
 	ErrCustody = errors.New("ostrakon_seal: decapsulator custody failure")
+	// ErrClockRange is returned by SenderContext.Encrypt (and by Encrypt when
+	// tsMs == 0 asks for the wall clock) when the clock reading is outside
+	// [0, 2^48-1], e.g. a pre-1970 clock, or when the sender counter is
+	// exhausted at the maximum timestamp 2^48-1. Returned before any KEM or
+	// AEAD work; sender state is left unchanged (TESS-00054, TSEAL-00087;
+	// Python ClockRangeError). Never produced by the decrypt path.
+	ErrClockRange = errors.New("ostrakon_seal: clock reading outside the 48-bit timestamp range")
 )
+
+// MaxTimestampMS is the largest timestamp the 48-bit TS field can carry.
+const MaxTimestampMS = uint64(1)<<48 - 1
 
 // ---------------------------------------------------------------------------
 // Clock (test override)
@@ -142,7 +152,7 @@ var (
 
 var (
 	clockMu       sync.Mutex
-	clockOverride uint64 // 0 means use wall clock
+	clockOverride int64 // signed so tests can model a pre-1970 clock
 	clockSet      bool
 )
 
@@ -158,17 +168,39 @@ func setNowMsForTesting(ms uint64) {
 		clockOverride = 0
 	} else {
 		clockSet = true
-		clockOverride = ms
+		clockOverride = int64(ms)
 	}
 }
 
-func nowMs() uint64 {
+// setSignedNowMsForTesting pins the clock to a signed reading (negative =
+// before 1970), for the clock-range tests (TSEAL-00087). Unexported.
+func setSignedNowMsForTesting(ms int64) {
+	clockMu.Lock()
+	defer clockMu.Unlock()
+	clockSet = true
+	clockOverride = ms
+}
+
+// nowMs returns the clock reading in signed milliseconds since the Unix
+// epoch; a pre-1970 clock is negative rather than wrapping to a huge
+// unsigned value (TSEAL-00087).
+func nowMs() int64 {
 	clockMu.Lock()
 	defer clockMu.Unlock()
 	if clockSet {
 		return clockOverride
 	}
-	return uint64(time.Now().UnixMilli())
+	return time.Now().UnixMilli()
+}
+
+// clockReading reads the clock once and checks it against the 48-bit range.
+func clockReading() (int64, error) {
+	now := nowMs()
+	if now < 0 || uint64(now) > MaxTimestampMS {
+		return now, fmt.Errorf("%w: clock reading %d ms outside [0, %d]",
+			ErrClockRange, now, MaxTimestampMS)
+	}
+	return now, nil
 }
 
 // ---------------------------------------------------------------------------
@@ -714,9 +746,17 @@ func utcCommit(kCommit, header, kemCT, ad, aeadCT []byte) []byte {
 //   - pub: recipient ML-KEM-1024 public key
 //   - suite: 0x01 or 0x02
 //   - ad: associated data (canonical pattern: a 41-byte OstrakonID); may be nil
-//   - tsMs: timestamp; pass 0 to use wall clock
+//   - tsMs: timestamp; pass 0 to use wall clock (a wall-clock reading
+//     outside [0, 2^48-1] is ErrClockRange)
 //   - counter: sender counter (0..0xFFFF)
 func Encrypt(pt []byte, pub *PublicKey, suite uint8, ad []byte, tsMs uint64, counter uint16) ([]byte, error) {
+	if tsMs == 0 {
+		now, err := clockReading()
+		if err != nil {
+			return nil, err
+		}
+		tsMs = uint64(now)
+	}
 	return encrypt(pt, pub, suite, ad, tsMs, counter, osRandomness())
 }
 
@@ -738,9 +778,8 @@ func encrypt(pt []byte, pub *PublicKey, suite uint8, ad []byte, tsMs uint64, cou
 	if uint64(len(pt)) > MaxPlaintext {
 		return nil, fmt.Errorf("%w: pt too large", ErrInvalidLength)
 	}
-	if tsMs == 0 {
-		tsMs = nowMs()
-	}
+	// tsMs is already resolved here: Encrypt maps the 0 sentinel to the wall
+	// clock, and SenderContext passes its own reading (which may be 0).
 	if tsMs >= (1 << 48) {
 		return nil, fmt.Errorf("%w: ts overflow", ErrInvalidLength)
 	}
@@ -1000,25 +1039,61 @@ func NewSenderContext(suite uint8) (*SenderContext, error) {
 	return &SenderContext{Suite: suite}, nil
 }
 
-func (s *SenderContext) nextTsCtr() (uint64, uint16) {
+// nextTsCtr never blocks (TESS-00054, whitepaper sec03 "Sender timestamp
+// and counter"): the clock is read exactly once; a reading later than lastTs
+// becomes the timestamp with counter 0; otherwise the context stays on
+// lastTs and advances the counter (a backward clock step never moves TS
+// back); on counter exhaustion it borrows lastTs + 1, counter 0, without
+// consulting the clock again. A reading outside [0, 2^48-1], or exhaustion
+// at 2^48-1, returns ErrClockRange with the state unchanged.
+func (s *SenderContext) nextTsCtr() (uint64, uint16, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now, err := clockReading()
+	if err != nil {
+		return 0, 0, err
+	}
+	var ts uint64
+	var ctr uint16
+	if uint64(now) > s.lastTs {
+		ts, ctr = uint64(now), 0
+	} else if s.counter == 0xFFFF {
+		if s.lastTs >= MaxTimestampMS {
+			return 0, 0, fmt.Errorf("%w: counter exhausted at the maximum 48-bit timestamp",
+				ErrClockRange)
+		}
+		ts, ctr = s.lastTs+1, 0
+	} else {
+		ts, ctr = s.lastTs, s.counter+1
+	}
+	s.lastTs, s.counter = ts, ctr
+	return ts, ctr, nil
+}
+
+// LeadMS returns the milliseconds by which the last issued timestamp is
+// ahead of the clock now: max(0, lastTs - now). It is non-zero after a
+// backward clock step or sustained counter exhaustion; callers may alarm on
+// it (TESS-00054). A pre-1970 reading counts as its signed value.
+func (s *SenderContext) LeadMS() uint64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := nowMs()
-	if now > s.lastTs {
-		s.lastTs = now
-		s.counter = 0
-	} else {
-		s.counter++
-		if s.counter == 0 {
-			s.lastTs++
-		}
+	if now < 0 {
+		return s.lastTs + uint64(-now)
 	}
-	return s.lastTs, s.counter
+	if uint64(now) >= s.lastTs {
+		return 0
+	}
+	return s.lastTs - uint64(now)
 }
 
 // Encrypt is a convenience wrapper that pulls a monotonic ts/counter pair
-// from the context.
+// from the context. It returns ErrClockRange, before any KEM or AEAD work,
+// when the clock is outside the 48-bit range.
 func (s *SenderContext) Encrypt(pt []byte, pub *PublicKey, ad []byte) ([]byte, error) {
-	ts, ctr := s.nextTsCtr()
-	return Encrypt(pt, pub, s.Suite, ad, ts, ctr)
+	ts, ctr, err := s.nextTsCtr()
+	if err != nil {
+		return nil, err
+	}
+	return encrypt(pt, pub, s.Suite, ad, ts, ctr, osRandomness())
 }

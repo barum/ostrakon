@@ -133,13 +133,31 @@ void ostrakon_seal_set_now_ms_for_testing(uint64_t value) {
 }
 #endif
 
-static uint64_t now_ms(void) {
+/* Clock reading in signed milliseconds since the Unix epoch: a pre-1970
+ * clock is negative instead of wrapping to a huge unsigned value
+ * (TSEAL-00087). The test override is read as a signed value too, so the
+ * unit tests can pin a pre-1970 reading ((uint64_t)-5, ...); UINT64_MAX
+ * (-1) stays the "use the wall clock" sentinel. A failing clock_gettime
+ * reads as -1, which every caller refuses as out of range. */
+static int64_t now_ms(void) {
 #ifdef OSTRAKON_SEAL_TEST_SEAMS
-    if (s_now_ms_override != UINT64_MAX) return s_now_ms_override;
+    if (s_now_ms_override != UINT64_MAX) return (int64_t)s_now_ms_override;
 #endif
     struct timespec ts;
-    if (clock_gettime(CLOCK_REALTIME, &ts) != 0) return 0;
-    return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)(ts.tv_nsec / 1000000);
+    if (clock_gettime(CLOCK_REALTIME, &ts) != 0) return -1;
+    /* tv_nsec is in [0, 1e9), so this floors toward minus infinity. */
+    return (int64_t)ts.tv_sec * 1000 + (int64_t)(ts.tv_nsec / 1000000);
+}
+
+/* One wall-clock read for the encrypt entry points' UINT64_MAX sentinel and
+ * the sender context: OSTRAKON_SEAL_E_CLOCK_RANGE outside [0, 2^48-1]. */
+static int clock_reading(uint64_t *out) {
+    int64_t now = now_ms();
+    if (now < 0 || (uint64_t)now > OSTRAKON_SEAL_MAX_TIMESTAMP_MS) {
+        return OSTRAKON_SEAL_E_CLOCK_RANGE;
+    }
+    *out = (uint64_t)now;
+    return OSTRAKON_SEAL_OK;
 }
 
 /* ---------------------------------------------------------------------------
@@ -324,23 +342,48 @@ int ostrakon_seal_sender_ctx_init(ostrakon_seal_sender_ctx_t *ctx, uint8_t suite
 
 int ostrakon_seal_sender_ctx_next_counter(ostrakon_seal_sender_ctx_t *ctx,
                                     uint64_t *ts_ms, uint16_t *counter) {
-    /* Caller-synchronized; see ostrakon_seal.h. Monotonic uint16 counter
-     * within a millisecond, hard OSTRAKON_SEAL_E_CTR_EXHAUSTED on the
-     * 65537th issue in one ms (state unchanged so a later-ms retry
-     * succeeds). CTR is informational — K_session is fresh per envelope —
-     * but monotonicity is the documented sender discipline. */
+    /* Caller-synchronized; see ostrakon_seal.h. Never stalls (TESS-00054,
+     * TSEAL-00087): one clock read; stay on last_ts when the clock is at or
+     * behind it; on counter exhaustion borrow last_ts + 1. Out-of-range
+     * readings, and exhaustion at 2^48-1, leave the context unchanged. CTR
+     * is informational — K_session is fresh per envelope — but monotonicity
+     * is the documented sender discipline. */
     if (!ctx || !ts_ms || !counter) return OSTRAKON_SEAL_E_INTERNAL;
-    uint64_t now = now_ms();
+    uint64_t now = 0;
+    int rc = clock_reading(&now);
+    if (rc != OSTRAKON_SEAL_OK) return rc;
+    uint64_t ts;
+    uint16_t ctr;
     if (now > ctx->last_ts_ms) {
-        ctx->last_ts_ms = now;
-        ctx->counter = 0;
+        ts = now;
+        ctr = 0;
+    } else if (ctx->counter == 0xFFFF) {
+        if (ctx->last_ts_ms >= OSTRAKON_SEAL_MAX_TIMESTAMP_MS) {
+            return OSTRAKON_SEAL_E_CLOCK_RANGE;
+        }
+        ts = ctx->last_ts_ms + 1;
+        ctr = 0;
     } else {
-        if (ctx->counter == 0xFFFF) return OSTRAKON_SEAL_E_CTR_EXHAUSTED;
-        ctx->counter++;
+        ts = ctx->last_ts_ms;
+        ctr = (uint16_t)(ctx->counter + 1);
     }
-    *ts_ms = ctx->last_ts_ms;
-    *counter = ctx->counter;
+    ctx->last_ts_ms = ts;
+    ctx->counter = ctr;
+    *ts_ms = ts;
+    *counter = ctr;
     return OSTRAKON_SEAL_OK;
+}
+
+uint64_t ostrakon_seal_sender_ctx_lead_ms(const ostrakon_seal_sender_ctx_t *ctx) {
+    if (!ctx) return 0;
+    int64_t now = now_ms();
+    if (now < 0) {
+        uint64_t behind = (uint64_t)(-(now + 1)) + 1;  /* |now| without overflow */
+        return (ctx->last_ts_ms > UINT64_MAX - behind) ? UINT64_MAX
+                                                       : ctx->last_ts_ms + behind;
+    }
+    if ((uint64_t)now >= ctx->last_ts_ms) return 0;
+    return ctx->last_ts_ms - (uint64_t)now;
 }
 
 int ostrakon_seal_validate(const uint8_t *env, size_t env_len) {
@@ -1277,7 +1320,10 @@ static int encrypt_impl(const uint8_t *pt, size_t pt_len,
     if (out_cap < need) return OSTRAKON_SEAL_E_BUF_TOO_SMALL;
     if (!out) return OSTRAKON_SEAL_E_INTERNAL;
 
-    if (ts_ms == UINT64_MAX) ts_ms = now_ms();
+    if (ts_ms == UINT64_MAX) {
+        int crc = clock_reading(&ts_ms);
+        if (crc != OSTRAKON_SEAL_OK) return crc;
+    }
     if (ts_ms >= (1ULL << 48)) return OSTRAKON_SEAL_E_INVALID_LEN;
 
     /* 1. Pack header. */
@@ -1799,7 +1845,10 @@ static int encrypt_hybrid_impl(const uint8_t *pt, size_t pt_len,
     if (out_cap < need) return OSTRAKON_SEAL_E_BUF_TOO_SMALL;
     if (!out) return OSTRAKON_SEAL_E_INTERNAL;
 
-    if (ts_ms == UINT64_MAX) ts_ms = now_ms();
+    if (ts_ms == UINT64_MAX) {
+        int crc = clock_reading(&ts_ms);
+        if (crc != OSTRAKON_SEAL_OK) return crc;
+    }
     if (ts_ms >= (1ULL << 48)) return OSTRAKON_SEAL_E_INVALID_LEN;
 
     const uint8_t suite = OSTRAKON_SEAL_SUITE_HYBRID_X25519_MLKEM1024_AESGCM;
