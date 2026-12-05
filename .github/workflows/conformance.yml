@@ -573,8 +573,16 @@ jobs:
     needs: [lint, unit, cross-language, selftest, canaries, advisories, seal-v2-matrix, mark-slow, packaging]
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # A dispatched run's check runs are not linked to the pull request, so branch
+    # protection cannot see them (TESS-00081). The job therefore also writes a
+    # commit status named `verdict` on the commit it checked; branch protection
+    # reads commit statuses by commit, whatever started the workflow.
+    permissions:
+      contents: read
+      statuses: write
     steps:
       - name: Aggregate
+        id: aggregate
         env:
           LINT: ${{ needs.lint.result }}
           UNIT: ${{ needs.unit.result }}
@@ -605,3 +613,17 @@ jobs:
             exit 1
           fi
           echo "verdict GREEN"
+      - name: Publish the verdict as a commit status
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          OUTCOME: ${{ steps.aggregate.outcome }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          if [ "$OUTCOME" = "success" ]; then state=success; desc="all blocking jobs green"; else state=failure; desc="a blocking job did not succeed"; fi
+          gh api --method POST "repos/$REPO/statuses/$SHA" \
+            -f state="$state" -f context=verdict -f description="$desc" -f target_url="$RUN_URL" >/dev/null
+          echo "commit status verdict=$state on $SHA"

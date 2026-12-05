@@ -27,6 +27,12 @@ Not changed by this PR: Dependabot (`.github/dependabot.yml`) is a GitHub servic
 workflow; it still opens update PRs on its daily schedule, which no longer start any CI. Whether to
 keep it is an open owner question.
 
+Branch protection does not count check runs from a dispatched workflow toward a pull request: the
+`verdict` check run lands on the head commit but the PR shows no checks. The `verdict` job therefore
+also writes a commit status named `verdict` (success or failure) on the commit it checked
+(`statuses: write` on that job only). Commit statuses are read by commit, so the required `verdict`
+check is satisfied by a dispatched run.
+
 ## Wire/API changes
 
 None.
