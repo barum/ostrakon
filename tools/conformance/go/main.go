@@ -240,11 +240,12 @@ func reportHLC(r Record) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// SetHLCStateForTesting and SetNowMSForTesting exist only with
+	// -tags ostrakon_testhooks (TESS-00062, TESS-00070);
+	// tools/conformance/run.sh builds this runner with it.
 	g := &ostrakonid.HLCGenerator{}
 	g.SetHLCStateForTesting(lOld, uint16(cOld))
 
-	// SetNowMSForTesting exists only with -tags ostrakon_testhooks
-	// (TESS-00062); tools/conformance/run.sh builds this runner with it.
 	restore := ostrakonid.SetNowMSForTesting(func() int64 { return pt })
 	defer ostrakonid.SetNowMSForTesting(restore)
 

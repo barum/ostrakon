@@ -134,8 +134,9 @@ type Generator struct {
 	counter uint16
 }
 
-// SetStateForTesting forces the generator's internal state.
-func (g *Generator) SetStateForTesting(ts uint64, counter uint16) {
+// setStateForTesting forces the generator's internal state. Unexported
+// (TESS-00070): only this package's own tests reach it.
+func (g *Generator) setStateForTesting(ts uint64, counter uint16) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.lastTS = ts

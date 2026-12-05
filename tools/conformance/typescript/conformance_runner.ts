@@ -21,6 +21,12 @@ import type * as IdClock from "../../../ostrakon-id/typescript/dist/clock.js";
 const { setNowMsForTesting } = (await import(
   new URL("./clock.js", import.meta.resolve("ostrakon-id")).href
 )) as typeof IdClock;
+// The generator state setter is not exported either (TESS-00070); it lives in
+// the internal dist/testhooks.js, loaded the same way.
+import type * as IdTestHooks from "../../../ostrakon-id/typescript/dist/testhooks.js";
+const { setStateForTesting } = (await import(
+  new URL("./testhooks.js", import.meta.resolve("ostrakon-id")).href
+)) as typeof IdTestHooks;
 
 interface Record {
   name: string;
@@ -130,7 +136,7 @@ function runValidateInvalid(r: Record): Result {
 // generation throws HLCDriftError and produces no output — success is a FAIL.
 function runHLCOverflow(r: Record): Result {
   const g = new HLCGenerator();
-  g.setStateForTesting(r.start!.l_old, r.start!.c_old);
+  setStateForTesting(g, r.start!.l_old, r.start!.c_old);
   setNowMsForTesting(r.physical_time_ms!);
   let raw: Uint8Array;
   try {

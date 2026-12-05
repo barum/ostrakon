@@ -447,6 +447,19 @@ public final class ConformanceRunner {
         }
     }
 
+    // HLCGenerator.setStateForTesting is package-private for the same reason
+    // (TESS-00070); reached reflectively, failing loudly if missing.
+    private static void setHlcState(HLCGenerator g, long l, int c) {
+        try {
+            java.lang.reflect.Method m = HLCGenerator.class.getDeclaredMethod(
+                "setStateForTesting", long.class, int.class);
+            m.setAccessible(true);
+            m.invoke(g, l, c);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("HLCGenerator state hook unavailable", e);
+        }
+    }
+
     // Two record shapes share this op (hlc_overflow.json and hlc_drift.json,
     // TESS-00009 / TP-043): records with "expected" assert the resulting
     // (l_new, c_new); records with "expects_error": "HLC_DRIFT" assert that
@@ -471,7 +484,7 @@ public final class ConformanceRunner {
         }
 
         HLCGenerator g = new HLCGenerator();
-        g.setStateForTesting(lOld, (int) cOld);
+        setHlcState(g, lOld, (int) cOld);
         setHlcNowMs(pt);
 
         OstrakonId out;

@@ -368,8 +368,11 @@ impl StandardGenerator {
         StandardGenerator { last_ts: 0, counter: 0 }
     }
 
-    /// Test-only: force the internal (last_ts, counter) state. Production
-    /// code should never need this.
+    /// Test-only: force the internal (last_ts, counter) state.
+    ///
+    /// Test hook, not part of the production API: it exists only in this
+    /// crate's unit tests or with the `test-hooks` Cargo feature (TESS-00070).
+    #[cfg(any(test, feature = "test-hooks"))]
     pub fn set_state_for_testing(&mut self, last_ts: i64, counter: u16) {
         self.last_ts = last_ts;
         self.counter = counter;
@@ -461,8 +464,12 @@ impl HlcGenerator {
         HlcGenerator { l: 0, c: 0 }
     }
 
-    /// Test-only: force the internal (l, c) state. Production code should
-    /// never need this.
+    /// Test-only: force the internal (l, c) state.
+    ///
+    /// Test hook, not part of the production API: it exists only in this
+    /// crate's unit tests or with the `test-hooks` Cargo feature (TESS-00070),
+    /// which the conformance runner and this crate's integration tests enable.
+    #[cfg(any(test, feature = "test-hooks"))]
     pub fn set_state_for_testing(&mut self, l: i64, c: u16) {
         self.l = l;
         self.c = c;

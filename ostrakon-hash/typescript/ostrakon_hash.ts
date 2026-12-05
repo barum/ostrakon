@@ -9,6 +9,7 @@
 
 import { createHash, timingSafeEqual } from "node:crypto";
 import { nowMs } from "./clock.js";
+import { SET_STATE } from "./testhooks.js";
 
 export const SIZE_BYTES = 73 as const;
 export const TAIL_BYTES = 64 as const;
@@ -115,7 +116,9 @@ export class Generator {
   private lastTs = 0;
   private counter = 0;
 
-  setStateForTesting(ts: number, counter: number): void {
+  // Test-only: force internal (lastTs, counter) state. Keyed by a symbol the
+  // public entry point does not export; reached via testhooks.ts (TESS-00070).
+  [SET_STATE](ts: number, counter: number): void {
     this.lastTs = ts;
     this.counter = counter;
   }

@@ -20,6 +20,7 @@
 
 import { randomFillSync as nodeRandomFillSync } from "node:crypto";
 import { nowMs } from "./clock.js";
+import { SET_STATE } from "./testhooks.js";
 
 export const SIZE_BYTES = 41 as const;
 export const RANDOM_FIELD_BYTES = 32 as const;
@@ -145,8 +146,9 @@ export class StandardGenerator {
   private lastTs = 0;
   private counter = 0;
 
-  // Test-only: force internal (lastTs, counter) state.
-  setStateForTesting(lastTs: number, counter: number): void {
+  // Test-only: force internal (lastTs, counter) state. Keyed by a symbol the
+  // public entry point does not export; reached via testhooks.ts (TESS-00070).
+  [SET_STATE](lastTs: number, counter: number): void {
     this.lastTs = lastTs;
     this.counter = counter;
   }
@@ -194,8 +196,9 @@ export class HLCGenerator {
   private l = 0;
   private c = 0;
 
-  // Test-only: force internal (l, c) state.
-  setStateForTesting(l: number, c: number): void {
+  // Test-only: force internal (l, c) state. Keyed by a symbol the public
+  // entry point does not export; reached via testhooks.ts (TESS-00070).
+  [SET_STATE](l: number, c: number): void {
     this.l = l;
     this.c = c;
   }

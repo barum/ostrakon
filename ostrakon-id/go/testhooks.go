@@ -12,3 +12,12 @@ package ostrakonid
 func SetNowMSForTesting(fn func() int64) func() int64 {
 	return setNowMSForTesting(fn)
 }
+
+// SetHLCStateForTesting forces the HLC generator's internal (l, c) state. The
+// conformance runner uses it to seed the HLC overflow and drift records.
+//
+// Test hook, not part of the production API (TESS-00070): like
+// SetNowMSForTesting it exists only with -tags ostrakon_testhooks.
+func (g *HLCGenerator) SetHLCStateForTesting(l int64, c uint16) {
+	g.setHLCStateForTesting(l, c)
+}
