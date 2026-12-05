@@ -23,8 +23,9 @@ entries below. The entries themselves are kept as the historical record.
 |------|--------|
 | TP-121, TP-123, TP-124 | **Shipped** (C TSEAL-00030; TypeScript TSEAL-00032; C++ TSEAL-00031 and CPython ext TSEAL-00034). |
 | TP-122 (Java hybrid) | **Not doing** — Java is conformance-only. See NOT-DOING.md. |
-| TP-126, TP-127 | **In progress as OstrakonSeal v2** (remediation plan Phase 3A; draft variant byte `0x06`). |
-| TP-125, TP-128, TP-130, TP-131, TP-132, TP-134, TP-135, TP-136, TP-138, TP-139, TP-140, TP-144, TP-148 | **Not doing**, each with a reopen condition. See NOT-DOING.md. |
+| TP-126, TP-127 | **Closed — superseded by OstrakonSeal v2** ([decision record](decisions/2026-12-04-ostrakon-seal-v2.md), TSEAL-00061; draft spec [ostrakon-seal/SPEC-v2.md](../ostrakon-seal/SPEC-v2.md), draft variant byte `0x06`). |
+| TP-125, TP-130 | **Closed** by the [v2 decision record](decisions/2026-12-04-ostrakon-seal-v2.md) (TSEAL-00061); not doing, reopen conditions in NOT-DOING.md. |
+| TP-128, TP-131, TP-132, TP-134, TP-135, TP-136, TP-138, TP-139, TP-140, TP-144, TP-148 | **Not doing**, each with a reopen condition. See NOT-DOING.md. |
 | TP-141, TP-142, TP-143, TP-149 | **Still on this backlog.** |
 
 Hybrid ticket numbers (matching `CLAUDE.md`): C TSEAL-00030, C++ TSEAL-00031, TypeScript TSEAL-00032,

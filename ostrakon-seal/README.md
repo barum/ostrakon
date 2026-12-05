@@ -33,6 +33,9 @@ Wraps a plaintext into an envelope that **only the intended recipient's ML-KEM-1
   [docs/chunking-recipe.md](docs/chunking-recipe.md) for large payloads.
 - **Not a general-purpose replacement for age, HPKE or CMS.** See
   [docs/hpke-pq-comparison.md](docs/hpke-pq-comparison.md) for when to use which.
+- **v2 is a draft specification only.** [SPEC-v2.md](SPEC-v2.md) (multi-recipient HPKE-PQ stanzas, chunked
+  payload, ML-DSA-87 signer trailer, epoch keys, KMS recipients) on draft variant byte `0x06`. There is no v2
+  code yet, the format may still change, and v1 decoders reject it.
 
 ## Status and support tiers
 

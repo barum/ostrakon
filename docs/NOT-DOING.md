@@ -83,5 +83,7 @@ From the remediation plan's own "Not doing" list. Reopen conditions added here.
 
 These items are **not** on this list; they remain in [strategic-backlog.md](strategic-backlog.md):
 TP-141 (standalone vector kit), TP-142 (independent implementer recruitment), TP-143 (third-party audit,
-which V2.12 depends on) and TP-149 (Rust AES intrinsics, a pin bump). TP-126 and TP-127 are being
-built as OstrakonSeal v2 (Phase 3A).
+which V2.12 depends on) and TP-149 (Rust AES intrinsics, a pin bump). TP-126 and TP-127 were closed
+in favour of OstrakonSeal v2 (Phase 3A) by the
+[v2 decision record](decisions/2026-12-04-ostrakon-seal-v2.md); the draft spec is
+[ostrakon-seal/SPEC-v2.md](../ostrakon-seal/SPEC-v2.md).

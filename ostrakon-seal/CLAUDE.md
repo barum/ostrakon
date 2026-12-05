@@ -18,6 +18,8 @@ When sources disagree, whitepaper wins, then Python, then the other Tier 1 ports
 
 **Port tiers.** Tier 1 (receives new behaviour, including all of v2): **Python, Go, Rust**. Conformance-only (no new behaviour; must keep passing the frozen vectors they consume): C, C++, TypeScript, Java, CPython ext. Full table: [../SECURITY.md#support-table](../SECURITY.md#support-table).
 
+**v2 (draft, TSEAL-00061).** The normative v2 text is [SPEC-v2.md](SPEC-v2.md) (draft-00); decision record [../docs/decisions/2026-12-04-ostrakon-seal-v2.md](../docs/decisions/2026-12-04-ostrakon-seal-v2.md). Variant `0x06` stays **draft** in [../REGISTRY.md](../REGISTRY.md) and every v1 decoder keeps rejecting it. Until the V2.12 freeze, SPEC-v2.md outranks any v2 code (none exists yet); the whitepaper carries only a pointer section (`latex/sec15_v2_draft.tex`). v2 labels use the `ostrakon` name (`"ostrakon-seal v2 …"`, key ids reuse `"ostrakon key id v1"` with `0x06 ‖ ALG`); never reuse a frozen `"pqcrypt v1 …"` tag in v2. The v2 invariants (header MAC verified before any payload byte, one `DecryptionError` class, file key from the OS CSPRNG, nonces only via chunked-encryption, profile/key consistency, encrypted signer trailer) move into this file's hard-invariant list with the first v2 code (V2.14).
+
 ## Hard invariants (do not change without spec update)
 
 These are checked by tests in every language. Breaking them in one implementation is a bug in that implementation, not a design decision:

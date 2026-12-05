@@ -24,7 +24,8 @@ after v2's freeze gates in remediation task **V2.12** of
 [docs/remediation-plan-2026-12-04.md](../remediation-plan-2026-12-04.md) are met (external review of the
 composition argument; for the hybrid profile, draft-ietf-hpke-pq published as an RFC with its KEM
 identifier unchanged — owner decision D15). The v2 decision record itself (task V2.0, owner decision D10
-"build v2 now") lands separately in `tessera-seal/docs/decisions/`.
+"build v2 now") is [2026-12-04-ostrakon-seal-v2.md](2026-12-04-ostrakon-seal-v2.md) (TSEAL-00061), and the
+draft v2 specification is [ostrakon-seal/SPEC-v2.md](../../ostrakon-seal/SPEC-v2.md).
 
 **Why.**
 
@@ -46,7 +47,7 @@ identifier unchanged — owner decision D15). The v2 decision record itself (tas
 
 **What still applies from the original plan.** §1 (what C2SP requires) and §4's method (extract a
 self-contained Markdown spec, link frozen vectors, CCTV for negative vectors) are reusable for v2, with
-`tessera-seal/SPEC-v2.md` (task V2.1) as the source in place of the v1 LaTeX chapters. The shared
+[`ostrakon-seal/SPEC-v2.md`](../../ostrakon-seal/SPEC-v2.md) (task V2.1) as the source in place of the v1 LaTeX chapters. The shared
 variant-byte registry appendix (§2) remains a reasonable companion to a v2 submission.
 
 **Superseded.** §2's in-scope list (v1 envelope), §3's gate summary, §4's v1 extraction table and §5's
