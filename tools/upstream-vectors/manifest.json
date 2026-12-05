@@ -149,18 +149,18 @@
       "file": "wycheproof-hpke-mlkem1024-decrypt.txt",
       "source": "wycheproof-hpke-mlkem1024-decrypt",
       "rule": "hpke_mlkem1024_decrypt",
-      "rule_text": "every single-shot base-mode Open record (KEM 0x0042, KDF 0x0002, AEAD 0x0002); ikmE and pkRm dropped",
-      "format": "<tcId> <valid|invalid|acceptable> <flags,|-> <skRm seed> <info> <aad> <enc> <ct> <pt>",
-      "sha256": "0b008a6a220927d633d4f46da8242b7d0b6fa2ee99f86c5df3467ea23e1082b7",
+      "rule_text": "every record (KEM 0x0042 ML-KEM-1024, KDF HKDF-SHA384, AEAD AES-256-GCM, base mode, single-shot Open); pkRm and ikmE dropped",
+      "format": "<tcId> <valid|acceptable|invalid> <flags,|-> <skRm seed> <info> <aad> <enc> <ct> <pt>",
+      "sha256": "bee54787e5d919ed7f4086aa1859b7f4b0b01d68ff5de2789d86581026f36b89",
       "records": 45
     },
     {
       "file": "wycheproof-hpke-mlkem1024-encap.txt",
       "source": "wycheproof-hpke-mlkem1024-encap",
       "rule": "hpke_mlkem1024_encap",
-      "rule_text": "every encapsulation-key validation record; only pkRm kept",
-      "format": "<tcId> <valid|invalid> <flags,|-> <pkRm>",
-      "sha256": "b3c4057a600ad9b26d83a6eaa7927fd424f9f4ab2ad1a5bb2ccfb3806dd2e6b6",
+      "rule_text": "every record (same suite, SetupBaseS + Seal; ikmE is the ML-KEM encapsulation randomness)",
+      "format": "<tcId> <valid|invalid> <flags,|-> <pkRm> <ikmE> <info> <aad> <pt> <enc> <ct>",
+      "sha256": "cddcfa8463ed0b9173d938e25281efe5f089050ec36e3ea6714bda1b2bfd1e0d",
       "records": 22
     }
   ],

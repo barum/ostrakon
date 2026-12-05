@@ -1,0 +1,720 @@
+//! Behaviour of the v2 DRAFT port (TSEAL-00069), mirroring
+//! `python/test_ostrakon_seal_v2.py`. Lives inside the module so the
+//! equivocating-sender, padding and trailer cases can build envelopes from
+//! the private pieces (`make_stanza`, `header_mac`, `ChunkWriter`).
+
+use std::io::{self, Read, Write};
+
+use sha2::{Digest, Sha512};
+
+use super::*;
+
+/// (name, envelope, expected AD, expected class, bytes released)
+type TamperCase<'a> = (&'a str, Vec<u8>, &'a [u8], &'a str, usize);
+type Tweak = Box<dyn Fn(Vec<u8>) -> Vec<u8>>;
+
+const AD: &[u8] = b"v2 test ad";
+
+struct Ids {
+    a: Identity,
+    b: Identity,
+    c: Identity,
+}
+
+fn ids() -> Ids {
+    let s = |x: u8| [x; 64];
+    Ids {
+        a: Identity::from_seed(PROFILE_MLKEM1024, &s(1)).unwrap(),
+        b: Identity::from_seed(PROFILE_MLKEM1024, &s(2)).unwrap(),
+        c: Identity::from_seed(PROFILE_MLKEM1024, &s(3)).unwrap(),
+    }
+}
+
+fn signer() -> SignerKey {
+    SignerKey::from_seed(&[9u8; 32]).unwrap()
+}
+
+fn rand(n: usize) -> Vec<u8> {
+    let mut v = vec![0u8; n];
+    fill_random(&mut v).unwrap();
+    v
+}
+
+fn flip(env: &[u8], i: usize) -> Vec<u8> {
+    let mut b = env.to_vec();
+    b[i] ^= 1;
+    b
+}
+
+/// Opens through the streaming API; returns the error class name ("OK" on
+/// success) and the bytes released to the destination.
+fn try_open(env: &[u8], id: &Identity, ad: &[u8], opts: &OpenOptions<'_>) -> (String, Vec<u8>) {
+    let mut out = Vec::new();
+    let mut src = env;
+    let r = open_stream(&mut src, &mut out, &[id], ad, opts);
+    (class(&r), out)
+}
+
+fn class<T>(r: &Result<T, Error>) -> String {
+    match r {
+        Ok(_) => "OK",
+        Err(Error::InvalidFormat(_)) => "InvalidFormat",
+        Err(Error::BadKey(_)) => "BadKey",
+        Err(Error::NoMatchingRecipient) => "NoMatchingRecipient",
+        Err(Error::DecryptionError) => "DecryptionError",
+        Err(Error::SignerError(_)) => "SignerError",
+        Err(Error::Unsupported(_)) => "Unsupported",
+        Err(Error::Io(_)) => "Io",
+        Err(Error::Internal(_)) => "Internal",
+    }
+    .to_string()
+}
+
+fn def() -> OpenOptions<'static> {
+    OpenOptions::default()
+}
+
+/// Builds an envelope around an arbitrary payload plaintext `p` (padding and
+/// trailer already applied by the caller), optionally with one file key per
+/// recipient (an equivocating sender).
+fn raw_envelope(p: &[u8], recipients: &[&RecipientPublicKey], ad: &[u8], flags: u16, file_keys: Option<&[[u8; 32]]>) -> Vec<u8> {
+    let fixed = fixed(0, PROFILE_MLKEM1024, flags, ad.len(), recipients.len());
+    let fk0: [u8; 32] = rand(32).try_into().unwrap();
+    let keys: Vec<[u8; 32]> = match file_keys {
+        Some(k) => k.to_vec(),
+        None => vec![fk0; recipients.len()],
+    };
+    let anonymous = flags & FLAG_ANONYMOUS != 0;
+    let stanzas: Vec<Vec<u8>> = recipients.iter().zip(&keys).map(|(r, k)| make_stanza(k, r, &fixed, anonymous).unwrap()).collect();
+    let mut out = Vec::new();
+    out.extend_from_slice(&fixed);
+    for s in &stanzas {
+        out.extend_from_slice(s);
+    }
+    out.extend_from_slice(&header_mac(&keys[0], &fixed, &stanzas, ad));
+    out.extend_from_slice(ad);
+    let salt = rand(SALT_LEN);
+    let pk = cobblestone_keys(&keys[0], &salt, &payload_context(&fixed[..PREFIX_LEN], ad));
+    out.extend_from_slice(&salt);
+    out.extend_from_slice(&pk.commitment);
+    let mut payload = Vec::new();
+    let mut w = ChunkWriter { aead: aes(&pk.key), base: pk.base_nonce, dst: &mut payload, i: 0, buf: Vec::new() };
+    w.write(p).unwrap();
+    w.finish().unwrap();
+    out.extend_from_slice(&payload);
+    out
+}
+
+// ---------------------------------------------------------------------------
+// Constants and helpers
+// ---------------------------------------------------------------------------
+
+#[test]
+fn sizes_and_spec_example() {
+    assert_eq!(stanza_len(hpke::NENC), 1_620);
+    assert_eq!(stanza_len(1_665), 1_717);
+    assert_eq!(TRAILER_FIXED_LEN, 4_677);
+    assert_eq!(TRAILER_MAX_LEN, 53_829);
+    assert_eq!(envelope_size(PROFILE_MLKEM1024, 1, 0, 0).unwrap(), 1_772);
+    // SPEC-v2.md 16: the largest header, profile 0x02.
+    assert_eq!(FIXED_LEN + 1_024 * stanza_len(1_665) + HEADER_MAC_LEN + MAX_AD_LEN, 1_823_824);
+    let i = ids();
+    for n in [0usize, 1, 16_383, 16_384, 16_385, 40_000] {
+        let env = seal(&vec![7u8; n], &[i.a.public_key(), i.b.public_key()], AD, PROFILE_MLKEM1024, &SealOptions::default()).unwrap();
+        assert_eq!(env.len() as u64, envelope_size(PROFILE_MLKEM1024, 2, AD.len(), n as u64).unwrap(), "n={n}");
+    }
+}
+
+#[test]
+fn padme_values() {
+    let cases = [(0u64, 0u64), (1, 1), (2, 2), (3, 3), (9, 10), (100, 104), (1_000, 1_024), (1_008, 1_024), (65_537, 67_584), (1_000_000_000, 1_006_632_960)];
+    for (l, want) in cases {
+        assert_eq!(padme(l), want, "padme({l})");
+    }
+    // Overhead stays under 12 % and the result is never smaller.
+    for l in (3..200_000u64).step_by(997) {
+        let p = padme(l);
+        assert!(p >= l && (p - l) * 100 <= l * 12, "padme({l}) = {p}");
+    }
+}
+
+#[test]
+fn key_ids() {
+    let i = ids();
+    let s = signer();
+    let mut h = Sha384::new();
+    h.update(b"ostrakon key id v1");
+    h.update([0x06, 0x01]);
+    h.update(i.a.public_key().to_bytes());
+    assert_eq!(i.a.key_id().to_vec(), h.finalize().to_vec());
+    assert_eq!(s.public_key().to_bytes().len(), MLDSA87_PK_LEN);
+    let mut h = Sha384::new();
+    h.update(b"ostrakon key id v1");
+    h.update([0x06, 0x81]);
+    h.update(s.public_key().to_bytes());
+    assert_eq!(s.key_id().to_vec(), h.finalize().to_vec());
+    // v1 and v2 key ids for the same ML-KEM key differ (SPEC-v2.md 5).
+    let v1 = crate::PublicKey::from_bytes(i.a.public_key().to_bytes(), crate::SUITE_MLKEM1024_AESGCM).unwrap();
+    assert_ne!(crate::key_id(&v1).unwrap(), i.a.key_id());
+}
+
+// ---------------------------------------------------------------------------
+// Round trips
+// ---------------------------------------------------------------------------
+
+#[test]
+fn round_trip_flags_and_sizes() {
+    let i = ids();
+    let s = signer();
+    let trusted = [s.public_key()];
+    for n in [0usize, 1, 100, 16_384, 16_385, 70_000] {
+        let m = rand(n);
+        for (signed, anonymous, pad) in [(false, false, false), (true, false, false), (false, true, false),
+                                         (false, false, true), (true, true, true)] {
+            let opts = SealOptions { signer: signed.then_some(&s), anonymous, pad, ..Default::default() };
+            let env = seal(&m, &[i.a.public_key(), i.b.public_key()], AD, PROFILE_MLKEM1024, &opts).unwrap();
+            let ins = inspect(&env, &[i.a.public_key(), i.c.public_key()]).unwrap();
+            assert_eq!((ins.signed, ins.anonymous, ins.padded), (signed, anonymous, pad));
+            assert_eq!(ins.nrecip, 2);
+            if anonymous {
+                assert!(ins.tags.iter().all(|t| *t == [0u8; 4]));
+                assert!(ins.matching_stanzas.is_empty());
+            } else {
+                assert_eq!(ins.matching_stanzas[0].len(), 1);
+                assert!(ins.matching_stanzas[1].is_empty());
+            }
+            for who in [&i.b, &i.a] {
+                let (pt, r) = open(&env, &[&i.c, who], AD, &OpenOptions { trusted_signers: &trusted, ..def() }).unwrap();
+                assert_eq!(pt, m);
+                assert_eq!(r.message_length, n as u64);
+                assert_eq!(r.recipient_kid, who.key_id());
+                assert_eq!(r.signer, if signed { SignerStatus::Verified(s.key_id()) } else { SignerStatus::Unsigned });
+            }
+            assert_eq!(class(&open(&env, &[&i.c], AD, &def())), if anonymous { "DecryptionError" } else { "NoMatchingRecipient" });
+        }
+    }
+}
+
+#[test]
+fn ts_field() {
+    let i = ids();
+    let env = seal(b"m", &[i.a.public_key()], b"", PROFILE_MLKEM1024, &SealOptions { ts_ms: Some(0), ..Default::default() }).unwrap();
+    assert_eq!(&env[..6], &[0u8; 6]);
+    let env = seal(b"m", &[i.a.public_key()], b"", PROFILE_MLKEM1024, &SealOptions { ts_ms: Some((1 << 48) - 1), ..Default::default() }).unwrap();
+    assert_eq!(open(&env, &[&i.a], b"", &def()).unwrap().1.ts_ms, (1 << 48) - 1);
+    let r = seal(b"m", &[i.a.public_key()], b"", PROFILE_MLKEM1024, &SealOptions { ts_ms: Some(1 << 48), ..Default::default() });
+    assert_eq!(class(&r), "InvalidFormat");
+    let env = seal(b"m", &[i.a.public_key()], b"", PROFILE_MLKEM1024, &SealOptions::default()).unwrap();
+    assert!(inspect(&env, &[]).unwrap().ts_ms > 1_700_000_000_000);
+}
+
+#[test]
+fn stanza_order_is_random() {
+    let i = ids();
+    let mut positions = std::collections::HashSet::new();
+    for _ in 0..40 {
+        let env = seal(b"m", &[i.a.public_key(), i.b.public_key(), i.c.public_key()], b"", PROFILE_MLKEM1024, &SealOptions::default()).unwrap();
+        positions.insert(inspect(&env, &[i.a.public_key()]).unwrap().matching_stanzas[0][0]);
+    }
+    assert_eq!(positions.len(), 3);
+}
+
+#[test]
+fn identities_are_seed_only() {
+    let i = ids();
+    assert_eq!(i.a.seed(), &[1u8; 64]);
+    let again = Identity::from_seed(PROFILE_MLKEM1024, i.a.seed()).unwrap();
+    assert_eq!(again.public_key(), i.a.public_key());
+    for n in [0usize, 32, 63, 65, 3_168] {
+        assert_eq!(class(&Identity::from_seed(PROFILE_MLKEM1024, &vec![0u8; n])), "BadKey", "{n}");
+    }
+    assert_eq!(class(&Identity::from_seed(PROFILE_MLKEM1024_P384, &[0u8; 32])), "Unsupported");
+    assert_eq!(class(&Identity::generate(PROFILE_MLKEM1024_P384)), "Unsupported");
+    assert_eq!(class(&Identity::from_seed(0x03, &[0u8; 64])), "InvalidFormat");
+    let g = Identity::generate(PROFILE_MLKEM1024).unwrap();
+    assert_ne!(g.public_key(), i.a.public_key());
+    assert_eq!(class(&SignerKey::from_seed(&[0u8; 31])), "BadKey");
+    assert_eq!(class(&SignerPublicKey::from_bytes(&[0u8; 100])), "BadKey");
+}
+
+#[test]
+fn v1_decoders_reject_v2() {
+    let i = ids();
+    let env = seal(b"m", &[i.a.public_key()], b"", PROFILE_MLKEM1024, &SealOptions::default()).unwrap();
+    assert!(matches!(crate::peek_header(&env), Err(crate::Error::UnknownVariant(0x06))));
+    assert!(!crate::validate(&env));
+}
+
+#[test]
+fn streaming_large_message() {
+    // 24 MiB through a pattern source and a hashing sink: nothing holds the
+    // message (the payload is buffered here only to feed it back).
+    struct Pattern(u64, u64);
+    impl Read for Pattern {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let n = (buf.len() as u64).min(self.1 - self.0) as usize;
+            for b in &mut buf[..n] {
+                *b = (self.0 % 251) as u8;
+                self.0 += 1;
+            }
+            Ok(n)
+        }
+    }
+    struct Hash(Sha512, u64);
+    impl Write for Hash {
+        fn write(&mut self, b: &[u8]) -> io::Result<usize> { self.0.update(b); self.1 += b.len() as u64; Ok(b.len()) }
+        fn flush(&mut self) -> io::Result<()> { Ok(()) }
+    }
+    let i = ids();
+    let s = signer();
+    let size = 24 << 20;
+    let mut env = Vec::new();
+    let opts = SealOptions { signer: Some(&s), pad: true, length: Some(size), ..Default::default() };
+    seal_stream(&mut Pattern(0, size), &mut env, &[i.a.public_key()], AD, PROFILE_MLKEM1024, &opts).unwrap();
+    let mut want = Hash(Sha512::new(), 0);
+    io::copy(&mut Pattern(0, size), &mut want).unwrap();
+    let mut got = Hash(Sha512::new(), 0);
+    let trusted = [s.public_key()];
+    let r = open_stream(&mut &env[..], &mut got, &[&i.a], AD, &OpenOptions { trusted_signers: &trusted, ..def() }).unwrap();
+    assert_eq!((got.1, r.message_length), (size, size));
+    assert_eq!(got.0.finalize(), want.0.finalize());
+    assert_eq!(r.signer, SignerStatus::Verified(s.key_id()));
+}
+
+#[test]
+fn declared_length_must_match_source() {
+    let i = ids();
+    for (len, src) in [(10u64, vec![0u8; 9]), (10, vec![0u8; 11])] {
+        let opts = SealOptions { length: Some(len), ..Default::default() };
+        let r = seal_stream(&mut &src[..], &mut Vec::new(), &[i.a.public_key()], b"", PROFILE_MLKEM1024, &opts);
+        assert_eq!(class(&r), "InvalidFormat");
+    }
+    let opts = SealOptions { pad: true, ..Default::default() };
+    let r = seal_stream(&mut &b"abc"[..], &mut Vec::new(), &[i.a.public_key()], b"", PROFILE_MLKEM1024, &opts);
+    assert_eq!(class(&r), "InvalidFormat");
+    let r = seal(b"abc", &[i.a.public_key()], b"", PROFILE_MLKEM1024, &SealOptions { length: Some(4), ..Default::default() });
+    assert_eq!(class(&r), "InvalidFormat");
+}
+
+// ---------------------------------------------------------------------------
+// Tamper matrix and uniform failure
+// ---------------------------------------------------------------------------
+
+#[test]
+fn tamper_matrix() {
+    let i = ids();
+    let m = rand(2 * CHUNK_SIZE + 77);
+    let env = seal(&m, &[i.a.public_key(), i.b.public_key()], AD, PROFILE_MLKEM1024, &SealOptions::default()).unwrap();
+    let ins = inspect(&env, &[i.a.public_key()]).unwrap();
+    let k = ins.matching_stanzas[0][0];
+    let st = FIXED_LEN + k * 1_620;
+    let other = FIXED_LEN + (1 - k) * 1_620;
+    let mac = FIXED_LEN + 2 * 1_620;
+    let hdr = ins.header_length;
+    let pay = hdr + SALT_LEN + COMMITMENT_LEN;
+    let n = env.len();
+    let mut swapped = env.clone();
+    swapped[pay..pay + SEALED_CHUNK].copy_from_slice(&env[pay + SEALED_CHUNK..pay + 2 * SEALED_CHUNK]);
+    swapped[pay + SEALED_CHUNK..pay + 2 * SEALED_CHUNK].copy_from_slice(&env[pay..pay + SEALED_CHUNK]);
+    let mut extended = env.clone();
+    extended.extend_from_slice(&[0u8; 17]);
+    let full_trunc = env[..pay + 2 * SEALED_CHUNK].to_vec();
+    // enc changed and the tag recomputed: the stanza is a candidate, ML-KEM
+    // implicit rejection yields a wrong secret, HPKE open fails.
+    let mut enc_retagged = flip(&env, st + 4 + 700);
+    let t = stanza_tag(i.a.public_key().to_bytes(), &enc_retagged[st + 4..st + 4 + 1_568]);
+    enc_retagged[st..st + 4].copy_from_slice(&t);
+    let cases: Vec<TamperCase> = vec![
+        ("ts", flip(&env, 0), AD, "DecryptionError", 0),
+        ("variant", flip(&env, 6), AD, "InvalidFormat", 0),
+        ("profile", flip(&env, 7), AD, "InvalidFormat", 0),
+        ("reserved flag", flip(&env, 8), AD, "InvalidFormat", 0),
+        ("flag signed", flip(&env, 9), AD, "DecryptionError", 0),
+        ("ad_len", flip(&env, 13), AD, "DecryptionError", 0),
+        ("nrecip", flip(&env, 15), AD, "DecryptionError", 0),
+        ("own tag", flip(&env, st), AD, "NoMatchingRecipient", 0),
+        ("own enc (tag input)", flip(&env, st + 4), AD, "NoMatchingRecipient", 0),
+        ("own enc last (tag input)", flip(&env, st + 4 + 1_567), AD, "NoMatchingRecipient", 0),
+        ("own enc, tag recomputed", enc_retagged, AD, "DecryptionError", 0),
+        ("own hpke ct", flip(&env, st + 4 + 1_568), AD, "DecryptionError", 0),
+        ("own hpke tag", flip(&env, st + 1_619), AD, "DecryptionError", 0),
+        ("other tag", flip(&env, other), AD, "DecryptionError", 0),
+        ("other enc", flip(&env, other + 100), AD, "DecryptionError", 0),
+        ("header mac first", flip(&env, mac), AD, "DecryptionError", 0),
+        ("header mac last", flip(&env, mac + 63), AD, "DecryptionError", 0),
+        ("ad byte", flip(&env, mac + 64), AD, "DecryptionError", 0),
+        ("expected ad", env.clone(), b"v2 test ae", "DecryptionError", 0),
+        ("expected ad longer", env.clone(), b"v2 test ad!", "DecryptionError", 0),
+        ("salt", flip(&env, hdr), AD, "DecryptionError", 0),
+        ("commitment", flip(&env, hdr + SALT_LEN + 31), AD, "DecryptionError", 0),
+        ("chunk 0", flip(&env, pay + 5), AD, "DecryptionError", 0),
+        ("chunk 0 tag", flip(&env, pay + SEALED_CHUNK - 1), AD, "DecryptionError", 0),
+        ("chunk 1", flip(&env, pay + SEALED_CHUNK + 9), AD, "DecryptionError", CHUNK_SIZE),
+        ("last chunk", flip(&env, n - 1), AD, "DecryptionError", 2 * CHUNK_SIZE),
+        ("reordered", swapped, AD, "DecryptionError", 0),
+        ("truncated 1", env[..n - 1].to_vec(), AD, "DecryptionError", 2 * CHUNK_SIZE),
+        ("truncated last chunk", full_trunc, AD, "DecryptionError", 2 * CHUNK_SIZE),
+        ("truncated header", env[..hdr - 1].to_vec(), AD, "InvalidFormat", 0),
+        ("truncated payload head", env[..hdr + 10].to_vec(), AD, "DecryptionError", 0),
+        ("extended", extended, AD, "DecryptionError", 2 * CHUNK_SIZE),
+    ];
+    assert!(cases.len() >= 27);
+    assert_eq!(try_open(&env, &i.a, AD, &def()), ("OK".to_string(), m.clone()));
+    for (name, bad, ad, want, released) in &cases {
+        let (got, out) = try_open(bad, &i.a, ad, &def());
+        assert_eq!((got.as_str(), out.len()), (*want, *released), "{name}");
+        let one = open(bad, &[&i.a], ad, &def());
+        assert!(one.is_err(), "{name}");
+        if *want == "DecryptionError" {
+            assert_eq!(one.unwrap_err().to_string(), "ostrakon_seal v2: envelope failed authentication");
+        }
+    }
+    // Any single-bit flip anywhere in the header is rejected.
+    for off in (0..hdr).step_by(37) {
+        assert_ne!(try_open(&flip(&env, off), &i.a, AD, &def()).0, "OK", "offset {off}");
+    }
+}
+
+#[test]
+fn equivocating_sender_is_rejected_before_any_plaintext() {
+    let i = ids();
+    let p = rand(2 * CHUNK_SIZE + 3);
+    let keys = [rand(32).try_into().unwrap(), rand(32).try_into().unwrap()];
+    let env = raw_envelope(&p, &[i.a.public_key(), i.b.public_key()], AD, 0, Some(&keys));
+    assert_eq!(try_open(&env, &i.a, AD, &def()), ("OK".to_string(), p));
+    // B's file key differs: the header MAC fails and nothing past the header is read.
+    struct Counting<'a>(&'a [u8], usize);
+    impl Read for Counting<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let n = self.0.read(buf)?;
+            self.1 += n;
+            Ok(n)
+        }
+    }
+    let mut src = Counting(&env, 0);
+    let mut out = Vec::new();
+    let r = open_stream(&mut src, &mut out, &[&i.b], AD, &def());
+    assert_eq!(class(&r), "DecryptionError");
+    assert!(out.is_empty());
+    assert_eq!(src.1, inspect(&env, &[]).unwrap().header_length);
+    assert_eq!(class(&rewrap(&env, &[&i.b], &[i.c.public_key()])), "DecryptionError");
+}
+
+#[test]
+fn payload_under_other_key_fails_commitment() {
+    let i = ids();
+    let fixed = fixed(0, PROFILE_MLKEM1024, 0, AD.len(), 1);
+    let fk_hdr: [u8; 32] = rand(32).try_into().unwrap();
+    let fk_payload = rand(32);
+    let st = vec![make_stanza(&fk_hdr, i.b.public_key(), &fixed, false).unwrap()];
+    let mut env = Vec::new();
+    env.extend_from_slice(&fixed);
+    env.extend_from_slice(&st[0]);
+    env.extend_from_slice(&header_mac(&fk_hdr, &fixed, &st, AD));
+    env.extend_from_slice(AD);
+    let salt = rand(SALT_LEN);
+    let k = cobblestone_keys(&fk_payload, &salt, &payload_context(&fixed[..PREFIX_LEN], AD));
+    env.extend_from_slice(&salt);
+    env.extend_from_slice(&k.commitment);
+    let mut w = ChunkWriter { aead: aes(&k.key), base: k.base_nonce, dst: &mut env, i: 0, buf: Vec::new() };
+    w.write(b"secret").unwrap();
+    w.finish().unwrap();
+    assert_eq!(try_open(&env, &i.b, AD, &def()), ("DecryptionError".to_string(), Vec::new()));
+}
+
+// ---------------------------------------------------------------------------
+// Re-wrap
+// ---------------------------------------------------------------------------
+
+#[test]
+fn rewrap_keeps_payload_bytes() {
+    let i = ids();
+    for (anonymous, pad) in [(false, false), (true, false), (false, true)] {
+        let m = rand(2 * CHUNK_SIZE + 99);
+        let opts = SealOptions { anonymous, pad, ..Default::default() };
+        let env = seal(&m, &[i.a.public_key(), i.b.public_key()], AD, PROFILE_MLKEM1024, &opts).unwrap();
+        let new = rewrap(&env, &[&i.a], &[i.a.public_key(), i.c.public_key()]).unwrap();
+        let (h0, h1) = (inspect(&env, &[]).unwrap(), inspect(&new, &[]).unwrap());
+        assert_eq!(env[h0.header_length..], new[h1.header_length..]);
+        assert_eq!(env[..14], new[..14], "TS, profile, flags, AD_LEN unchanged");
+        assert_eq!(h1.anonymous, anonymous);
+        assert_eq!(open(&new, &[&i.c], AD, &def()).unwrap().0, m);
+        assert_eq!(open(&new, &[&i.a], AD, &def()).unwrap().0, m);
+        assert_eq!(class(&open(&new, &[&i.b], AD, &def())), if anonymous { "DecryptionError" } else { "NoMatchingRecipient" });
+    }
+}
+
+#[test]
+fn rewrap_changes_count_and_checks_commitment_and_recipients() {
+    let i = ids();
+    let env = seal(b"m", &[i.a.public_key()], AD, PROFILE_MLKEM1024, &SealOptions::default()).unwrap();
+    let new = rewrap(&env, &[&i.a], &[i.a.public_key(), i.b.public_key(), i.c.public_key()]).unwrap();
+    assert_eq!(inspect(&new, &[]).unwrap().nrecip, 3);
+    let hdr = inspect(&env, &[]).unwrap().header_length;
+    assert_eq!(class(&rewrap(&flip(&env, hdr), &[&i.a], &[i.b.public_key()])), "DecryptionError");
+    assert_eq!(class(&rewrap(&env, &[&i.a], &[])), "InvalidFormat");
+    assert_eq!(class(&rewrap(&env, &[&i.a], &[i.b.public_key(), i.b.public_key()])), "BadKey");
+}
+
+// ---------------------------------------------------------------------------
+// Errors and precedence
+// ---------------------------------------------------------------------------
+
+#[test]
+fn seal_argument_errors() {
+    let i = ids();
+    let s = signer();
+    let a = i.a.public_key();
+    let d = SealOptions::default();
+    assert_eq!(class(&seal(b"m", &[], b"", PROFILE_MLKEM1024, &d)), "InvalidFormat");
+    assert_eq!(class(&seal(b"m", &[a, a], b"", PROFILE_MLKEM1024, &d)), "BadKey");
+    assert_eq!(class(&seal(b"m", &[a], &vec![0u8; MAX_AD_LEN + 1], PROFILE_MLKEM1024, &d)), "InvalidFormat");
+    assert!(seal(b"m", &[a], &vec![0u8; MAX_AD_LEN], PROFILE_MLKEM1024, &d).is_ok());
+    assert_eq!(class(&seal(b"m", &[a], b"", 0x00, &d)), "InvalidFormat");
+    assert_eq!(class(&seal(b"m", &[a], b"", 0x03, &d)), "InvalidFormat");
+    assert_eq!(class(&seal(b"m", &[a], b"", PROFILE_MLKEM1024_P384, &d)), "Unsupported");
+    let kids_only = SealOptions { signer_recipient_kids: Some(vec![[0u8; 48]]), ..Default::default() };
+    assert_eq!(class(&seal(b"m", &[a], b"", PROFILE_MLKEM1024, &kids_only)), "InvalidFormat");
+    let empty = SealOptions { signer: Some(&s), signer_recipient_kids: Some(Vec::new()), ..Default::default() };
+    assert_eq!(class(&seal(b"m", &[a], b"", PROFILE_MLKEM1024, &empty)), "InvalidFormat");
+    let k = i.a.key_id();
+    let dup = SealOptions { signer: Some(&s), signer_recipient_kids: Some(vec![k, k]), ..Default::default() };
+    assert_eq!(class(&seal(b"m", &[a], b"", PROFILE_MLKEM1024, &dup)), "InvalidFormat");
+}
+
+#[test]
+fn recipient_key_validation() {
+    let i = ids();
+    let pk = i.a.public_key().to_bytes();
+    assert_eq!(class(&RecipientPublicKey::from_bytes(PROFILE_MLKEM1024, &pk[..1_567])), "BadKey");
+    let mut long = pk.to_vec();
+    long.push(0);
+    assert_eq!(class(&RecipientPublicKey::from_bytes(PROFILE_MLKEM1024, &long)), "BadKey");
+    // First coefficient = q = 3329 (0x0D01, 12-bit little-endian packing).
+    let mut q = pk.to_vec();
+    q[0] = 0x01;
+    q[1] = (q[1] & 0xF0) | 0x0D;
+    assert_eq!(class(&RecipientPublicKey::from_bytes(PROFILE_MLKEM1024, &q)), "BadKey");
+    assert_eq!(class(&RecipientPublicKey::from_bytes(PROFILE_MLKEM1024_P384, &[0u8; 1_665])), "Unsupported");
+    assert_eq!(class(&RecipientPublicKey::from_bytes(0xFF, pk)), "InvalidFormat");
+    assert_eq!(RecipientPublicKey::from_bytes(PROFILE_MLKEM1024, pk).unwrap(), *i.a.public_key());
+}
+
+#[test]
+fn header_errors_and_precedence() {
+    let i = ids();
+    let env = seal(b"m", &[i.a.public_key()], AD, PROFILE_MLKEM1024, &SealOptions::default()).unwrap();
+    assert_eq!(class(&open(&env[..15], &[&i.a], AD, &def())), "InvalidFormat");
+    let mut e = env.clone();
+    e[14..16].copy_from_slice(&0u16.to_be_bytes());
+    assert_eq!(class(&open(&e, &[&i.a], AD, &def())), "InvalidFormat");
+    let mut e = env.clone();
+    e[14..16].copy_from_slice(&1_025u16.to_be_bytes());
+    assert_eq!(class(&open(&e, &[&i.a], AD, &def())), "InvalidFormat");
+    let mut e = env.clone();
+    e[10..14].copy_from_slice(&65_537u32.to_be_bytes());
+    assert_eq!(class(&open(&e, &[&i.a], AD, &def())), "InvalidFormat");
+    for bit in 3..16 {
+        let mut e = env.clone();
+        let f = u16::from_be_bytes([e[8], e[9]]) | (1 << bit);
+        e[8..10].copy_from_slice(&f.to_be_bytes());
+        assert_eq!(class(&open(&e, &[&i.a], AD, &def())), "InvalidFormat", "bit {bit}");
+    }
+    // InvalidFormat before BadKey: a bad variant with no usable identity.
+    assert_eq!(class(&open(&flip(&env, 6), &[], AD, &def())), "InvalidFormat");
+    assert_eq!(class(&open(&env, &[], AD, &def())), "BadKey");
+    // A profile 0x02 header (structurally valid) with only 0x01 identities.
+    let mut e = env.clone();
+    e[7] = PROFILE_MLKEM1024_P384;
+    e.splice(FIXED_LEN..FIXED_LEN, std::iter::repeat_n(0u8, 97));
+    assert_eq!(class(&open(&e, &[&i.a], AD, &def())), "BadKey");
+}
+
+#[test]
+fn anonymous_bound_and_nonzero_tag() {
+    let i = ids();
+    let opts = SealOptions { anonymous: true, ..Default::default() };
+    let env = seal(b"m", &[i.a.public_key(), i.b.public_key()], AD, PROFILE_MLKEM1024, &opts).unwrap();
+    let bound = OpenOptions { max_anonymous_stanzas: 1, ..def() };
+    assert_eq!(try_open(&env, &i.b, AD, &bound).0, "InvalidFormat");
+    assert_eq!(try_open(&env, &i.b, AD, &def()).0, "OK");
+    assert_eq!(try_open(&flip(&env, FIXED_LEN + 1_620 + 3), &i.b, AD, &def()).0, "InvalidFormat");
+}
+
+#[test]
+fn open_file_temp_and_rename() {
+    let i = ids();
+    let dir = std::env::temp_dir().join(format!("ostrakon-v2-{}", hex8(&rand(8))));
+    fs::create_dir(&dir).unwrap();
+    let env = seal(&rand(40_000), &[i.a.public_key()], AD, PROFILE_MLKEM1024, &SealOptions::default()).unwrap();
+    let good = dir.join("good.ost");
+    let bad = dir.join("bad.ost");
+    fs::write(&good, &env).unwrap();
+    fs::write(&bad, flip(&env, env.len() - 1)).unwrap();
+    let out = dir.join("out.bin");
+    assert_eq!(class(&open_file(&bad, &out, &[&i.a], AD, &def())), "DecryptionError");
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 2, "no output and no temporary file left");
+    let r = open_file(&good, &out, &[&i.a], AD, &def()).unwrap();
+    assert_eq!(r.message_length, 40_000);
+    assert_eq!(fs::read(&out).unwrap().len(), 40_000);
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 3);
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+// ---------------------------------------------------------------------------
+// Padding
+// ---------------------------------------------------------------------------
+
+fn padded(body: &[u8], total: Option<u64>, pad_byte: u8) -> Vec<u8> {
+    let total = total.unwrap_or_else(|| padme(8 + body.len() as u64)) as usize;
+    let mut p = (body.len() as u64).to_be_bytes().to_vec();
+    p.extend_from_slice(body);
+    p.resize(total, pad_byte);
+    p
+}
+
+#[test]
+fn padding_valid_and_invalid() {
+    let i = ids();
+    let a = [i.a.public_key()];
+    let body = b"hello".repeat(50);
+    let env = raw_envelope(&padded(&body, None, 0), &a, AD, FLAG_PADDED, None);
+    assert_eq!(open(&env, &[&i.a], AD, &def()).unwrap().0, body);
+    let body = vec![b'x'; 1_000];
+    assert!(padme(1_008) > 1_008);
+    let mut too_big = 2_000u64.to_be_bytes().to_vec();
+    too_big.extend_from_slice(&body);
+    too_big.resize(padme(1_008) as usize, 0);
+    for (name, p) in [
+        ("short", vec![0u8; 7]),
+        ("len_too_big", too_big),
+        ("not_padme", padded(&body, Some(padme(1_008) + 1), 0)),
+        ("nonzero_pad", padded(&body, None, 1)),
+    ] {
+        let env = raw_envelope(&p, &a, AD, FLAG_PADDED, None);
+        assert_eq!(try_open(&env, &i.a, AD, &def()).0, "DecryptionError", "{name}");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Signer trailer
+// ---------------------------------------------------------------------------
+
+fn signed_raw(i: &Ids, s: &SignerKey, m: &[u8], kids: &[[u8; 48]], sig_m: Option<&[u8]>,
+              recipients: &[&RecipientPublicKey], tweak: Option<&dyn Fn(Vec<u8>) -> Vec<u8>>) -> Vec<u8> {
+    let _ = i;
+    let mut kids = kids.to_vec();
+    kids.sort();
+    let skid = s.key_id();
+    let sm = sig_m.unwrap_or(m);
+    let sig = s.sign(&sigmsg(PROFILE_MLKEM1024, &skid, AD, &kids, &Sha512::digest(sm), sm.len() as u64)).unwrap();
+    let mut trailer = skid.to_vec();
+    for k in &kids {
+        trailer.extend_from_slice(k);
+    }
+    trailer.extend_from_slice(&(kids.len() as u16).to_be_bytes());
+    trailer.extend_from_slice(&sig);
+    if let Some(t) = tweak {
+        trailer = t(trailer);
+    }
+    let mut p = m.to_vec();
+    p.extend_from_slice(&trailer);
+    raw_envelope(&p, recipients, AD, FLAG_SIGNED, None)
+}
+
+#[test]
+fn signer_verified_unverified_required() {
+    let i = ids();
+    let s = signer();
+    let other = SignerKey::generate().unwrap();
+    let m = rand(60_000);
+    for pad in [false, true] {
+        let opts = SealOptions { signer: Some(&s), pad, ..Default::default() };
+        let env = seal(&m, &[i.a.public_key(), i.b.public_key()], AD, PROFILE_MLKEM1024, &opts).unwrap();
+        let t = [s.public_key()];
+        let (pt, r) = open(&env, &[&i.b], AD, &OpenOptions { trusted_signers: &t, ..def() }).unwrap();
+        assert_eq!((pt.as_slice(), r.signer.clone(), r.message_length), (&m[..], SignerStatus::Verified(s.key_id()), 60_000));
+        let (pt, r) = open(&env, &[&i.b], AD, &def()).unwrap();
+        assert_eq!((pt, r.signer), (m.clone(), SignerStatus::Unverified(s.key_id())));
+        assert_eq!(try_open(&env, &i.b, AD, &OpenOptions { require_signer: true, ..def() }).0, "SignerError");
+        let o = [other.public_key()];
+        assert_eq!(try_open(&env, &i.b, AD, &OpenOptions { trusted_signers: &o, require_signer: true, ..def() }).0, "SignerError");
+        // An archive key opening after re-wrap supplies the original recipient kid.
+        let new = rewrap(&env, &[&i.a], &[i.c.public_key()]).unwrap();
+        assert_eq!(try_open(&new, &i.c, AD, &OpenOptions { trusted_signers: &t, ..def() }).0, "SignerError");
+        let o2 = OpenOptions { trusted_signers: &t, recipient_kid: Some(i.a.key_id()), ..def() };
+        assert_eq!(open(&new, &[&i.c], AD, &o2).unwrap().1.signer, SignerStatus::Verified(s.key_id()));
+    }
+    let env = seal(b"m", &[i.a.public_key()], AD, PROFILE_MLKEM1024, &SealOptions::default()).unwrap();
+    assert_eq!(try_open(&env, &i.a, AD, &OpenOptions { require_signer: true, ..def() }).0, "SignerError");
+}
+
+#[test]
+fn signer_holdback() {
+    // A failure in the last chunk: the held-back tail of the message is
+    // never released.
+    let i = ids();
+    let s = signer();
+    let m = rand(100_000);
+    let env = seal(&m, &[i.a.public_key()], AD, PROFILE_MLKEM1024, &SealOptions { signer: Some(&s), ..Default::default() }).unwrap();
+    let (got, out) = try_open(&flip(&env, env.len() - 20), &i.a, AD, &def());
+    assert_eq!(got, "DecryptionError");
+    let trailer = TRAILER_FIXED_LEN + KEY_ID_LEN;
+    assert!(out.len() <= m.len() + trailer - TRAILER_MAX_LEN);
+    assert_eq!(out, m[..out.len()]);
+}
+
+#[test]
+fn signer_rejects_swapped_forwarded_and_malformed() {
+    let i = ids();
+    let s = signer();
+    let t = [s.public_key()];
+    let trusted = OpenOptions { trusted_signers: &t, ..def() };
+    let (ka, kb) = (i.a.key_id(), i.b.key_id());
+    // A co-recipient that knows the file key swaps the message.
+    let env = signed_raw(&i, &s, b"forged", &[ka], Some(b"original"), &[i.a.public_key()], None);
+    assert_eq!(try_open(&env, &i.a, AD, &trusted).0, "SignerError");
+    assert_eq!(open(&env, &[&i.a], AD, &def()).unwrap().1.signer, SignerStatus::Unverified(s.key_id()));
+    // B forwards M and a trailer listing only B to C.
+    let env = signed_raw(&i, &s, b"m", &[kb], None, &[i.c.public_key()], None);
+    assert_eq!(try_open(&env, &i.c, AD, &trusted).0, "SignerError");
+    assert_eq!(try_open(&env, &i.c, AD, &def()).0, "SignerError");
+    // Re-encryption to a listed recipient is accepted.
+    let env = signed_raw(&i, &s, b"m", &[ka, kb], None, &[i.b.public_key()], None);
+    assert_eq!(open(&env, &[&i.b], AD, &trusted).unwrap().1.signer, SignerStatus::Verified(s.key_id()));
+    // Malformed trailers.
+    let (hi, lo) = (ka.max(kb), ka.min(kb));
+    let so = |t: &Vec<u8>| t.len() - MLDSA87_SIG_LEN;
+    let tweaks: Vec<(&str, Tweak)> = vec![
+        ("n0", Box::new(move |mut t: Vec<u8>| { let o = so(&t); t[o - 2..o].copy_from_slice(&[0, 0]); t })),
+        ("n_big", Box::new(move |mut t: Vec<u8>| { let o = so(&t); t[o - 2..o].copy_from_slice(&1_025u16.to_be_bytes()); t })),
+        ("unsorted", Box::new(move |mut t: Vec<u8>| { t[48..96].copy_from_slice(&hi); t[96..144].copy_from_slice(&lo); t })),
+        ("sig", Box::new(|mut t: Vec<u8>| { let n = t.len(); t[n - 1] ^= 1; t })),
+        ("signer_kid", Box::new(|mut t: Vec<u8>| { t[0] ^= 1; t })),
+    ];
+    let req = OpenOptions { trusted_signers: &t, require_signer: true, ..def() };
+    for (name, tw) in &tweaks {
+        let env = signed_raw(&i, &s, b"payload", &[ka, kb], None, &[i.a.public_key()], Some(tw.as_ref()));
+        assert_eq!(try_open(&env, &i.a, AD, &req).0, "SignerError", "{name}");
+    }
+    let env = raw_envelope(&[1u8; 4_700], &[i.a.public_key()], AD, FLAG_SIGNED, None);
+    assert_eq!(try_open(&env, &i.a, AD, &req).0, "SignerError", "short");
+    // SIGNED with a garbage trailer: SignerError only after the payload
+    // authenticated; a payload failure is still DecryptionError.
+    let env = raw_envelope(&rand(10), &[i.a.public_key()], AD, FLAG_SIGNED, None);
+    assert_eq!(try_open(&env, &i.a, AD, &def()).0, "SignerError");
+    assert_eq!(try_open(&flip(&env, env.len() - 1), &i.a, AD, &def()).0, "DecryptionError");
+}
+
+#[test]
+fn signatures_are_hedged() {
+    let s = signer();
+    let a = s.sign(b"msg").unwrap();
+    let b = s.sign(b"msg").unwrap();
+    assert_eq!(a.len(), MLDSA87_SIG_LEN);
+    assert_ne!(a, b);
+    assert!(verify_sig(s.public_key(), b"msg", &a));
+    assert!(verify_sig(s.public_key(), b"msg", &b));
+    assert!(!verify_sig(s.public_key(), b"msh", &a));
+    assert!(!verify_sig(s.public_key(), b"msg", &a[..100]));
+}

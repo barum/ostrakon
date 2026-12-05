@@ -13,9 +13,12 @@
 > implements this text except profile `0x02` seed import, epoch bundles (section 13) and
 > decapsulator identities (section 14); see its module docstring. The Go port
 > [go/v2/](go/v2/) (V2.4, TSEAL-00068) implements this text except epoch bundles and interoperates
-> with the Python reference. Draft, unfrozen conformance vectors generated from the Python
-> reference are in [conformance/vectors-v2-draft/](conformance/vectors-v2-draft/) (V2.3,
-> TSEAL-00070). The Rust port (V2.5) follows this text. Where an implementation and
+> with the Python reference. The Rust port [rust/src/v2/](rust/src/v2/) (V2.5, TSEAL-00069)
+> implements the Python reference's subset for profile `0x01` only (profile `0x02` deferred in
+> Rust) and interoperates with the Python reference in both directions. Draft, unfrozen
+> conformance vectors generated from the Python reference are in
+> [conformance/vectors-v2-draft/](conformance/vectors-v2-draft/) (V2.3, TSEAL-00070); only the
+> Python runner consumes them so far. Where an implementation and
 > this text disagree, this text wins until the freeze; after the freeze the rule in
 > [CLAUDE.md](CLAUDE.md) (whitepaper, then Python) applies, and the whitepaper chapter is generated
 > from this file.

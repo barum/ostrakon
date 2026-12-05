@@ -1,0 +1,1450 @@
+//! OstrakonSeal v2 DRAFT — Rust port (TSEAL-00069, remediation task V2.5).
+//!
+//! **DRAFT. Do not seal data you need to keep with this module.** It
+//! implements `../SPEC-v2.md` (draft-00 + the TSEAL-00065 clarifications).
+//! Variant byte `0x06` is *draft* in `REGISTRY.md`; every OstrakonSeal v1
+//! decoder (the rest of this crate included) rejects it, no frozen vector
+//! pins it, and the wire format may change until the freeze gates of
+//! remediation task V2.12 are met. Until then SPEC-v2.md outranks this file,
+//! then the Python reference `../python/ostrakon_seal_v2.py`.
+//!
+//! What this module implements (SPEC-v2.md section in brackets):
+//!
+//! * profile `0x01` (HPKE KEM `0x0042` ML-KEM-1024, KDF `0x0002`
+//!   HKDF-SHA384, AEAD `0x0002` AES-256-GCM), the RFC 9180 key schedule
+//!   written over the pinned `ml-kem`, `hkdf`, `sha2` and `aes-gcm` crates
+//!   and checked against Wycheproof [3, 6.1];
+//! * the fixed header, stanzas, per-envelope tags, the ANONYMOUS flag [4, 6];
+//! * the 64-byte header MAC, compared in constant time before any payload
+//!   byte [7];
+//! * the payload as c2sp.org/chunked-encryption@v1 Cobblestone-256, streamed
+//!   in constant memory and checked against Wycheproof [8];
+//! * Padmé padding [9.2] and the ML-DSA-87 signer trailer (`ml-dsa`, exact
+//!   pin) [9.3];
+//! * sealing, opening (streaming, one-shot and the temporary-file API),
+//!   re-wrapping and inspection [10, 11, 12]; key identifiers [5]; the error
+//!   classes and their precedence [15].
+//!
+//! What it does NOT implement yet:
+//!
+//! * **profile `0x02`** (MLKEM1024-P384). Envelopes of profile `0x02` parse
+//!   and `inspect` works, but no `0x02` key can be built here, so sealing
+//!   returns [`Error::Unsupported`] and opening one returns [`Error::BadKey`]
+//!   (no identity of the envelope's profile). Deferred: draft-ietf-hpke-pq
+//!   KEM `0x0051` has no Wycheproof file at the pinned commit and the Python
+//!   reference cannot import or export a `0x02` seed, so a Rust `0x02` could
+//!   not be checked against anything but itself; `0x02` also freezes last
+//!   (owner decision D15).
+//! * epoch bundles [13] (V2.8), decapsulator identities [14] (V2.9),
+//!   random-access opening [11].
+//!
+//! No `unsafe` (the crate forbids it). Randomness (file key, payload salt,
+//! encapsulation randomness, stanza order, hedged-signature randomness) comes
+//! only from the OS CSPRNG through `getrandom`. Rust is not measured for
+//! constant time (`../docs/side-channel-disclaimer.md`); the secret-derived
+//! comparisons (header MAC, AD, payload commitment) are constant-time.
+
+use std::fs;
+use std::io::{self, Read, Write};
+use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use aes_gcm::{Aes256Gcm, Key as AesKey, aead::{Aead, KeyInit, Nonce as AeadNonce, Payload}};
+use hkdf::Hkdf;
+use hmac::{Hmac, Mac};
+use ml_dsa::{MlDsa87, Signature, ExpandedSigningKey, SigningKey, VerifyingKey, B32, EncodedVerifyingKey};
+use ml_kem::{MlKem1024, kem::{FromSeed, KeyExport}};
+use ml_kem::array::Array;
+use sha2::{Digest, Sha384, Sha512};
+use zeroize::Zeroize;
+
+mod hpke;
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+mod wycheproof_tests;
+
+type EncapsulationKey1024 = ml_kem::kem::EncapsulationKey<MlKem1024>;
+type DecapsulationKey1024 = ml_kem::kem::DecapsulationKey<MlKem1024>;
+type HmacSha512 = Hmac<Sha512>;
+
+// ---------------------------------------------------------------------------
+// Constants (SPEC-v2.md sections 3, 4, 16, 17)
+// ---------------------------------------------------------------------------
+
+pub const VARIANT: u8 = 0x06;
+
+/// HPKE KEM 0x0042 ML-KEM-1024, KDF 0x0002 HKDF-SHA384, AEAD 0x0002 AES-256-GCM.
+pub const PROFILE_MLKEM1024: u8 = 0x01;
+/// HPKE KEM 0x0051 MLKEM1024-P384. Parsed, not implemented (module docs).
+pub const PROFILE_MLKEM1024_P384: u8 = 0x02;
+
+pub const FLAG_SIGNED: u16 = 0x0001;
+pub const FLAG_ANONYMOUS: u16 = 0x0002;
+pub const FLAG_PADDED: u16 = 0x0004;
+const RESERVED_FLAGS: u16 = !(FLAG_SIGNED | FLAG_ANONYMOUS | FLAG_PADDED);
+
+pub const FIXED_LEN: usize = 16;
+pub const PREFIX_LEN: usize = 14;
+pub const TAG_LEN: usize = 4;
+pub const HPKE_CT_LEN: usize = 48;
+pub const HEADER_MAC_LEN: usize = 64;
+pub const FILE_KEY_LEN: usize = 32;
+
+pub const SALT_LEN: usize = 24;
+pub const COMMITMENT_LEN: usize = 32;
+pub const CHUNK_SIZE: usize = 16 * 1024;
+pub const AEAD_TAG_LEN: usize = 16;
+const SEALED_CHUNK: usize = CHUNK_SIZE + AEAD_TAG_LEN;
+
+pub const MAX_AD_LEN: usize = 65_536;
+pub const MAX_RECIPIENTS: usize = 1_024;
+/// c2sp.org/chunked-encryption limit; also this port's limit.
+pub const MAX_CHUNKS: u64 = 1 << 38;
+
+pub const KEY_ID_LEN: usize = 48;
+pub const KEY_ID_ALG_ML_DSA_87: u8 = 0x81;
+pub const MLDSA87_SEED_LEN: usize = 32;
+pub const MLDSA87_PK_LEN: usize = 2_592;
+pub const MLDSA87_SIG_LEN: usize = 4_627;
+
+pub const TRAILER_FIXED_LEN: usize = KEY_ID_LEN + 2 + MLDSA87_SIG_LEN;            // 4 677
+pub const TRAILER_MIN_LEN: usize = TRAILER_FIXED_LEN + KEY_ID_LEN;                 // 4 725
+pub const TRAILER_MAX_LEN: usize = TRAILER_FIXED_LEN + KEY_ID_LEN * MAX_RECIPIENTS; // 53 829
+
+pub const MLKEM1024_PK_LEN: usize = 1_568;
+pub const MLKEM1024_SEED_LEN: usize = 64;
+
+// Labels (section 17). New v2 labels; none is a frozen v1 "pqcrypt v1" tag.
+const KEY_ID_LABEL: &[u8] = b"ostrakon key id v1"; // shared with v1 (TSEAL-00058)
+const WRAP_INFO: &[u8] = b"ostrakon-seal v2 wrap\0";
+const TAG_INFO: &[u8] = b"ostrakon-seal v2 tag";
+const HEADER_INFO: &[u8] = b"ostrakon-seal v2 header";
+const CTX_LABEL: &[u8] = b"ostrakon-seal v2 ctx\0";
+const SIG_LABEL: &[u8] = b"ostrakon-seal v2 sig\0";
+/// c2sp.org/chunked-encryption@v1 key-derivation prefix for Cobblestone-256.
+const C2SP_INFO: &[u8] = b"c2sp.org/chunked-encryption@v1+AEAD_AES_256_GCM\0";
+
+const IO_BLOCK: usize = 1 << 16;
+
+/// Per-profile sizes (SPEC-v2.md 3.2). `None` for an unknown profile.
+fn profile_nenc(profile: u8) -> Option<usize> {
+    match profile {
+        PROFILE_MLKEM1024 => Some(hpke::NENC),
+        PROFILE_MLKEM1024_P384 => Some(1_665),
+        _ => None,
+    }
+}
+
+fn stanza_len(nenc: usize) -> usize { TAG_LEN + nenc + HPKE_CT_LEN }
+
+// ---------------------------------------------------------------------------
+// Errors (section 15). Precedence: InvalidFormat -> BadKey ->
+// NoMatchingRecipient -> (CustodyError, V2.9) -> DecryptionError -> SignerError.
+// ---------------------------------------------------------------------------
+
+#[derive(Debug)]
+pub enum Error {
+    /// Header structure or limits; unknown profile; invalid sealing arguments.
+    InvalidFormat(String),
+    /// No identity of the envelope's profile; on sealing, a wrong-profile,
+    /// malformed or duplicate recipient key.
+    BadKey(String),
+    /// Tagged envelope: no stanza tag matches any identity (public data only).
+    NoMatchingRecipient,
+    /// Every authentication failure. One class; the message never names the
+    /// failing check.
+    DecryptionError,
+    /// Signed-envelope failure after the payload authenticated, or
+    /// `require_signer` unmet.
+    SignerError(String),
+    /// A feature this port does not implement yet (profile `0x02`).
+    Unsupported(&'static str),
+    /// Reading the source or writing the destination failed (not a
+    /// format or authentication result).
+    Io(io::Error),
+    /// CSPRNG failure or a broken internal invariant.
+    Internal(&'static str),
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Error::InvalidFormat(s) => write!(f, "ostrakon_seal v2: invalid format: {s}"),
+            Error::BadKey(s) => write!(f, "ostrakon_seal v2: bad key: {s}"),
+            Error::NoMatchingRecipient => write!(f, "ostrakon_seal v2: no stanza tag matches any identity"),
+            Error::DecryptionError => write!(f, "ostrakon_seal v2: envelope failed authentication"),
+            Error::SignerError(s) => write!(f, "ostrakon_seal v2: signer: {s}"),
+            Error::Unsupported(s) => write!(f, "ostrakon_seal v2: not implemented in this port: {s}"),
+            Error::Io(e) => write!(f, "ostrakon_seal v2: I/O: {e}"),
+            Error::Internal(s) => write!(f, "ostrakon_seal v2: internal: {s}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+fn invalid(s: impl Into<String>) -> Error { Error::InvalidFormat(s.into()) }
+
+fn fill_random(buf: &mut [u8]) -> Result<(), Error> {
+    // Umbrella security invariant #1: OS CSPRNG only; failure is an error.
+    getrandom::fill(buf).map_err(|_| Error::Internal("CSPRNG"))
+}
+
+/// Constant-time equality for equal-length strings (SPEC-v2.md `CT-EQ`).
+/// The lengths are public; a length mismatch returns early.
+fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut d = 0u8;
+    for (x, y) in a.iter().zip(b) {
+        d |= x ^ y;
+    }
+    std::hint::black_box(d) == 0
+}
+
+// ---------------------------------------------------------------------------
+// Key identifiers (section 5)
+// ---------------------------------------------------------------------------
+
+/// `kid(ALG, pk) = SHA-384("ostrakon key id v1" || 0x06 || ALG || pk)`.
+fn kid(alg: u8, pk: &[u8]) -> [u8; KEY_ID_LEN] {
+    let mut h = Sha384::new();
+    h.update(KEY_ID_LABEL);
+    h.update([VARIANT, alg]);
+    h.update(pk);
+    let mut out = [0u8; KEY_ID_LEN];
+    out.copy_from_slice(&h.finalize());
+    out
+}
+
+// ---------------------------------------------------------------------------
+// Keys
+// ---------------------------------------------------------------------------
+
+/// A recipient public key of profile `0x01`: the 1 568-byte ML-KEM-1024
+/// encapsulation key (SPEC-v2.md 3.2).
+#[derive(Clone)]
+pub struct RecipientPublicKey {
+    profile: u8,
+    bytes: Vec<u8>,
+    ek: EncapsulationKey1024,
+}
+
+impl RecipientPublicKey {
+    /// Parses a recipient public key. A wrong length or an ML-KEM-1024 key
+    /// failing the FIPS 203 encapsulation-key check is `BadKey`; profile
+    /// `0x02` is `Unsupported`; any other profile is `InvalidFormat`.
+    pub fn from_bytes(profile: u8, data: &[u8]) -> Result<Self, Error> {
+        match profile {
+            PROFILE_MLKEM1024 => {}
+            PROFILE_MLKEM1024_P384 => return Err(Error::Unsupported("profile 0x02 (MLKEM1024-P384)")),
+            p => return Err(invalid(format!("unknown profile 0x{p:02x}"))),
+        }
+        if data.len() != MLKEM1024_PK_LEN {
+            return Err(Error::BadKey(format!(
+                "profile 0x01 public key must be {MLKEM1024_PK_LEN} bytes, got {}", data.len())));
+        }
+        let arr = Array::<u8, _>::try_from(data).map_err(|_| Error::BadKey("ek size".into()))?;
+        // `new` runs the FIPS 203 section 7.2 modulus check.
+        let ek = EncapsulationKey1024::new(&arr)
+            .map_err(|_| Error::BadKey("invalid ML-KEM-1024 encapsulation key".into()))?;
+        Ok(Self { profile, bytes: data.to_vec(), ek })
+    }
+
+    pub fn profile(&self) -> u8 { self.profile }
+    pub fn to_bytes(&self) -> &[u8] { &self.bytes }
+    /// `kid(PROFILE, pk)` (SPEC-v2.md 5).
+    pub fn key_id(&self) -> [u8; KEY_ID_LEN] { kid(self.profile, &self.bytes) }
+}
+
+impl PartialEq for RecipientPublicKey {
+    fn eq(&self, other: &Self) -> bool { self.profile == other.profile && self.bytes == other.bytes }
+}
+impl Eq for RecipientPublicKey {}
+
+impl std::fmt::Debug for RecipientPublicKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "RecipientPublicKey(profile=0x{:02x}, kid={})", self.profile, hex8(&self.key_id()))
+    }
+}
+
+fn hex8(b: &[u8]) -> String { b[..8].iter().map(|x| format!("{x:02x}")).collect() }
+
+/// A recipient private key: what an opener supplies. Profile `0x01` only;
+/// imported and exported only as the 64-byte FIPS 203 seed `d || z`.
+pub struct Identity {
+    profile: u8,
+    dk: DecapsulationKey1024,
+    public: RecipientPublicKey,
+    seed: [u8; MLKEM1024_SEED_LEN],
+}
+
+impl Identity {
+    /// A fresh identity from the OS CSPRNG.
+    pub fn generate(profile: u8) -> Result<Self, Error> {
+        let mut seed = [0u8; MLKEM1024_SEED_LEN];
+        check_identity_profile(profile)?;
+        fill_random(&mut seed)?;
+        let out = Self::from_seed(profile, &seed);
+        seed.zeroize();
+        out
+    }
+
+    /// Imports the 64-byte seed. Any other length (an expanded key
+    /// included) is `BadKey`.
+    pub fn from_seed(profile: u8, seed: &[u8]) -> Result<Self, Error> {
+        check_identity_profile(profile)?;
+        let seed: [u8; MLKEM1024_SEED_LEN] = seed.try_into().map_err(|_| Error::BadKey(format!(
+            "profile 0x01 private key is the 64-byte seed, got {} bytes", seed.len())))?;
+        let (dk, ek) = MlKem1024::from_seed(&Array::from(seed));
+        let ek_bytes = ek.to_bytes();
+        let public = RecipientPublicKey { profile, bytes: ek_bytes.to_vec(), ek };
+        Ok(Self { profile, dk, public, seed })
+    }
+
+    pub fn profile(&self) -> u8 { self.profile }
+    pub fn public_key(&self) -> &RecipientPublicKey { &self.public }
+    pub fn seed(&self) -> &[u8] { &self.seed }
+    pub fn key_id(&self) -> [u8; KEY_ID_LEN] { self.public.key_id() }
+}
+
+impl Drop for Identity {
+    fn drop(&mut self) { self.seed.zeroize(); }
+}
+
+impl std::fmt::Debug for Identity {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Identity(profile=0x{:02x}, kid={})", self.profile, hex8(&self.key_id()))
+    }
+}
+
+fn check_identity_profile(profile: u8) -> Result<(), Error> {
+    match profile {
+        PROFILE_MLKEM1024 => Ok(()),
+        PROFILE_MLKEM1024_P384 => Err(Error::Unsupported("profile 0x02 (MLKEM1024-P384)")),
+        p => Err(invalid(format!("unknown profile 0x{p:02x}"))),
+    }
+}
+
+/// An ML-DSA-87 public key (2 592 bytes).
+#[derive(Clone)]
+pub struct SignerPublicKey {
+    bytes: Vec<u8>,
+    vk: VerifyingKey<MlDsa87>,
+}
+
+impl SignerPublicKey {
+    pub fn from_bytes(data: &[u8]) -> Result<Self, Error> {
+        let enc = EncodedVerifyingKey::<MlDsa87>::try_from(data).map_err(|_| Error::BadKey(format!(
+            "ML-DSA-87 public key must be {MLDSA87_PK_LEN} bytes, got {}", data.len())))?;
+        Ok(Self { bytes: data.to_vec(), vk: VerifyingKey::<MlDsa87>::decode(&enc) })
+    }
+    pub fn to_bytes(&self) -> &[u8] { &self.bytes }
+    /// `kid(0x81, pk)` (SPEC-v2.md 5).
+    pub fn key_id(&self) -> [u8; KEY_ID_LEN] { kid(KEY_ID_ALG_ML_DSA_87, &self.bytes) }
+}
+
+impl PartialEq for SignerPublicKey {
+    fn eq(&self, other: &Self) -> bool { self.bytes == other.bytes }
+}
+impl Eq for SignerPublicKey {}
+
+/// An ML-DSA-87 signing key, held as its 32-byte FIPS 204 seed `ξ`.
+pub struct SignerKey {
+    seed: [u8; MLDSA87_SEED_LEN],
+    esk: ExpandedSigningKey<MlDsa87>,
+    public: SignerPublicKey,
+}
+
+impl SignerKey {
+    pub fn generate() -> Result<Self, Error> {
+        let mut seed = [0u8; MLDSA87_SEED_LEN];
+        fill_random(&mut seed)?;
+        let out = Self::from_seed(&seed);
+        seed.zeroize();
+        out
+    }
+
+    pub fn from_seed(seed: &[u8]) -> Result<Self, Error> {
+        let seed: [u8; MLDSA87_SEED_LEN] = seed.try_into().map_err(|_| Error::BadKey(format!(
+            "ML-DSA-87 seed must be {MLDSA87_SEED_LEN} bytes, got {}", seed.len())))?;
+        let xi = B32::from(seed);
+        let sk = SigningKey::<MlDsa87>::from_seed(&xi);
+        let esk = sk.expanded_key().clone();
+        let vk = esk.verifying_key();
+        let bytes = vk.encode().to_vec();
+        Ok(Self { seed, esk, public: SignerPublicKey { bytes, vk } })
+    }
+
+    pub fn seed(&self) -> &[u8] { &self.seed }
+    pub fn public_key(&self) -> &SignerPublicKey { &self.public }
+    pub fn key_id(&self) -> [u8; KEY_ID_LEN] { self.public.key_id() }
+
+    /// Pure ML-DSA-87, hedged (FIPS 204 randomized signing, `rnd` from the
+    /// OS CSPRNG), empty context string: `M' = 0x00 || 0x00 || msg`.
+    fn sign(&self, msg: &[u8]) -> Result<Vec<u8>, Error> {
+        let mut rnd = [0u8; 32];
+        fill_random(&mut rnd)?;
+        let r = B32::from(rnd);
+        rnd.zeroize();
+        let sig = self.esk.sign_internal(&[&[0u8, 0u8], msg], &r);
+        Ok(sig.encode().to_vec())
+    }
+}
+
+impl Drop for SignerKey {
+    fn drop(&mut self) { self.seed.zeroize(); }
+}
+
+fn verify_sig(pk: &SignerPublicKey, msg: &[u8], sig: &[u8]) -> bool {
+    match Signature::<MlDsa87>::try_from(sig) {
+        Ok(s) => pk.vk.verify_with_context(msg, b"", &s),
+        Err(_) => false,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Small helpers
+// ---------------------------------------------------------------------------
+
+/// Padmé (Nikitin et al., PETS 2019), SPEC-v2.md 9.2.
+pub fn padme(len: u64) -> u64 {
+    if len <= 2 {
+        return len;
+    }
+    let e = 63 - u64::from(len.leading_zeros()); // floor(log2 L)
+    let s = 64 - u64::from(e.leading_zeros());   // floor(log2 E) + 1
+    let z = e - s;
+    let mask = (1u64 << z) - 1;
+    (len + mask) & !mask
+}
+
+/// SPEC-v2.md 4.6: the envelope size for a payload plaintext of `plen` bytes.
+pub fn envelope_size(profile: u8, nrecip: usize, ad_len: usize, plen: u64) -> Result<u64, Error> {
+    let nenc = profile_nenc(profile).ok_or_else(|| invalid(format!("unknown profile 0x{profile:02x}")))?;
+    Ok((FIXED_LEN + nrecip * stanza_len(nenc) + HEADER_MAC_LEN + ad_len + SALT_LEN + COMMITMENT_LEN) as u64
+        + plen + (AEAD_TAG_LEN as u64) * (plen / CHUNK_SIZE as u64 + 1))
+}
+
+/// Reads up to `n` bytes, looping over short reads; shorter only at EOF.
+fn read_up_to<R: Read + ?Sized>(src: &mut R, n: usize) -> Result<Vec<u8>, Error> {
+    let mut out = vec![0u8; n];
+    let mut got = 0;
+    while got < n {
+        match src.read(&mut out[got..]) {
+            Ok(0) => break,
+            Ok(k) => got += k,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(Error::Io(e)),
+        }
+    }
+    out.truncate(got);
+    Ok(out)
+}
+
+fn write_all<W: Write + ?Sized>(dst: &mut W, data: &[u8]) -> Result<(), Error> {
+    dst.write_all(data).map_err(Error::Io)
+}
+
+fn fixed(ts_ms: u64, profile: u8, flags: u16, ad_len: usize, nrecip: usize) -> [u8; FIXED_LEN] {
+    let mut f = [0u8; FIXED_LEN];
+    f[0..6].copy_from_slice(&ts_ms.to_be_bytes()[2..8]);
+    f[6] = VARIANT;
+    f[7] = profile;
+    f[8..10].copy_from_slice(&flags.to_be_bytes());
+    f[10..14].copy_from_slice(&(ad_len as u32).to_be_bytes());
+    f[14..16].copy_from_slice(&(nrecip as u16).to_be_bytes());
+    f
+}
+
+/// SPEC-v2.md 6.2: `HKDF-SHA-384(salt = SHA-384(pkR), ikm = HPKE_ENC,
+/// info = "ostrakon-seal v2 tag", L = 4)`.
+fn stanza_tag(pk: &[u8], enc: &[u8]) -> [u8; TAG_LEN] {
+    let salt = Sha384::digest(pk);
+    let hk = Hkdf::<Sha384>::new(Some(&salt), enc);
+    let mut tag = [0u8; TAG_LEN];
+    hk.expand(TAG_INFO, &mut tag).expect("4 bytes is a valid HKDF-SHA-384 length");
+    tag
+}
+
+/// SPEC-v2.md 6.1: `HPKE.SealBase(pkR, info = label || FIXED, aad = "", file_key)`.
+fn make_stanza(file_key: &[u8; FILE_KEY_LEN], r: &RecipientPublicKey, fixed: &[u8], anonymous: bool) -> Result<Vec<u8>, Error> {
+    let mut info = Vec::with_capacity(WRAP_INFO.len() + FIXED_LEN);
+    info.extend_from_slice(WRAP_INFO);
+    info.extend_from_slice(fixed);
+    let out = hpke::seal_base(&r.ek, &info, b"", file_key)?;
+    if out.len() != hpke::NENC + HPKE_CT_LEN {
+        return Err(Error::Internal("HPKE output length"));
+    }
+    let tag = if anonymous { [0u8; TAG_LEN] } else { stanza_tag(&r.bytes, &out[..hpke::NENC]) };
+    let mut s = Vec::with_capacity(TAG_LEN + out.len());
+    s.extend_from_slice(&tag);
+    s.extend_from_slice(&out);
+    Ok(s)
+}
+
+/// RFC 5869 HKDF-Expand with HMAC-SHA-512 over a PRK of any length. The
+/// `hkdf` crate refuses a PRK shorter than HashLen; v2 (like
+/// chunked-encryption) uses the 32-byte file key as the PRK.
+fn hkdf_expand_sha512(prk: &[u8], info: &[&[u8]], out: &mut [u8]) {
+    let mut prev: Vec<u8> = Vec::new();
+    for (counter, chunk) in (1u8..).zip(out.chunks_mut(64)) {
+        let mut m = <HmacSha512 as KeyInit>::new_from_slice(prk).expect("HMAC accepts any key length");
+        Mac::update(&mut m, &prev);
+        for part in info {
+            Mac::update(&mut m, part);
+        }
+        Mac::update(&mut m, &[counter]);
+        let t = m.finalize().into_bytes();
+        chunk.copy_from_slice(&t[..chunk.len()]);
+        prev.zeroize();
+        prev = t.to_vec();
+    }
+    prev.zeroize();
+}
+
+/// SPEC-v2.md 7: `K_hdr = HKDF-Expand-SHA-512(file_key, label, 64)`;
+/// `HEADER_MAC = HMAC-SHA-512(K_hdr, FIXED || stanzas || AD)`.
+fn header_mac(file_key: &[u8], fixed: &[u8], stanzas: &[Vec<u8>], ad: &[u8]) -> [u8; HEADER_MAC_LEN] {
+    let mut k_hdr = [0u8; HEADER_MAC_LEN];
+    hkdf_expand_sha512(file_key, &[HEADER_INFO], &mut k_hdr);
+    let mut m = <HmacSha512 as KeyInit>::new_from_slice(&k_hdr).expect("HMAC key");
+    k_hdr.zeroize();
+    Mac::update(&mut m, fixed);
+    for s in stanzas {
+        Mac::update(&mut m, s);
+    }
+    Mac::update(&mut m, ad);
+    let mut out = [0u8; HEADER_MAC_LEN];
+    out.copy_from_slice(&m.finalize().into_bytes());
+    out
+}
+
+/// SPEC-v2.md 8: `context = SHA-512("ostrakon-seal v2 ctx\0" || PREFIX || AD)`.
+fn payload_context(prefix: &[u8], ad: &[u8]) -> [u8; 64] {
+    let mut h = Sha512::new();
+    h.update(CTX_LABEL);
+    h.update(prefix);
+    h.update(ad);
+    let mut out = [0u8; 64];
+    out.copy_from_slice(&h.finalize());
+    out
+}
+
+// ---------------------------------------------------------------------------
+// c2sp.org/chunked-encryption@v1, Cobblestone-256 (SPEC-v2.md 8)
+// ---------------------------------------------------------------------------
+
+struct PayloadKeys {
+    key: [u8; 32],
+    base_nonce: [u8; 12],
+    commitment: [u8; COMMITMENT_LEN],
+}
+
+impl Drop for PayloadKeys {
+    fn drop(&mut self) {
+        self.key.zeroize();
+        self.base_nonce.zeroize();
+    }
+}
+
+/// `key(32) || base_nonce(12) || commitment(32) = HKDF-Expand-SHA-512(input_key,
+/// "c2sp.org/chunked-encryption@v1+AEAD_AES_256_GCM\0" || salt || context, 76)`.
+fn cobblestone_keys(input_key: &[u8], salt: &[u8], context: &[u8]) -> PayloadKeys {
+    let mut okm = [0u8; 32 + 12 + COMMITMENT_LEN];
+    hkdf_expand_sha512(input_key, &[C2SP_INFO, salt, context], &mut okm);
+    let mut k = PayloadKeys { key: [0u8; 32], base_nonce: [0u8; 12], commitment: [0u8; COMMITMENT_LEN] };
+    k.key.copy_from_slice(&okm[..32]);
+    k.base_nonce.copy_from_slice(&okm[32..44]);
+    k.commitment.copy_from_slice(&okm[44..]);
+    okm.zeroize();
+    k
+}
+
+/// `nonce_i = base_nonce XOR I2OSP(i, 12)`.
+fn chunk_nonce(base: &[u8; 12], i: u64) -> AeadNonce<Aes256Gcm> {
+    let mut n = *base;
+    for (b, x) in n[4..].iter_mut().zip(i.to_be_bytes()) {
+        *b ^= x;
+    }
+    AeadNonce::<Aes256Gcm>::from(n)
+}
+
+fn aes(key: &[u8; 32]) -> Aes256Gcm {
+    Aes256Gcm::new(&AesKey::<Aes256Gcm>::from(*key))
+}
+
+/// Constant-memory chunk loop. Writes each full chunk as it fills; `finish`
+/// writes the final chunk, shorter than CHUNK_SIZE and possibly empty.
+struct ChunkWriter<'w, W: Write + ?Sized> {
+    dst: &'w mut W,
+    aead: Aes256Gcm,
+    base: [u8; 12],
+    i: u64,
+    buf: Vec<u8>,
+}
+
+impl<'w, W: Write + ?Sized> ChunkWriter<'w, W> {
+    fn emit(&mut self, chunk: &[u8]) -> Result<(), Error> {
+        if self.i >= MAX_CHUNKS {
+            return Err(invalid("payload exceeds 2^38 chunks"));
+        }
+        let ct = self.aead.encrypt(&chunk_nonce(&self.base, self.i), Payload { msg: chunk, aad: b"" })
+            .map_err(|_| Error::Internal("AES-GCM seal"))?;
+        write_all(self.dst, &ct)?;
+        self.i += 1;
+        Ok(())
+    }
+
+    fn write(&mut self, mut data: &[u8]) -> Result<(), Error> {
+        while !data.is_empty() {
+            let take = (CHUNK_SIZE - self.buf.len()).min(data.len());
+            self.buf.extend_from_slice(&data[..take]);
+            data = &data[take..];
+            if self.buf.len() == CHUNK_SIZE {
+                let chunk = std::mem::take(&mut self.buf);
+                self.emit(&chunk)?;
+                self.buf = chunk;
+                self.buf.zeroize();
+                self.buf.clear();
+            }
+        }
+        Ok(())
+    }
+
+    fn finish(mut self) -> Result<(), Error> {
+        let chunk = std::mem::take(&mut self.buf);
+        self.emit(&chunk)
+    }
+}
+
+impl<W: Write + ?Sized> Drop for ChunkWriter<'_, W> {
+    fn drop(&mut self) {
+        self.base.zeroize();
+        self.buf.zeroize();
+    }
+}
+
+/// Opens a Cobblestone-256 payload, passing each verified chunk's plaintext
+/// to `sink`. Every authentication failure is `DecryptionError`. The
+/// commitment is compared (constant time) before any chunk is decrypted.
+fn chunked_open<R: Read + ?Sized>(
+    src: &mut R,
+    sink: &mut dyn FnMut(&[u8]) -> Result<(), Error>,
+    input_key: &[u8],
+    context: &[u8],
+) -> Result<(), Error> {
+    let head = read_up_to(src, SALT_LEN + COMMITMENT_LEN)?;
+    if head.len() != SALT_LEN + COMMITMENT_LEN || input_key.len() != FILE_KEY_LEN {
+        return Err(Error::DecryptionError);
+    }
+    let keys = cobblestone_keys(input_key, &head[..SALT_LEN], context);
+    if !ct_eq(&head[SALT_LEN..], &keys.commitment) {
+        return Err(Error::DecryptionError);
+    }
+    let aead = aes(&keys.key);
+    let mut i: u64 = 0;
+    loop {
+        if i >= MAX_CHUNKS {
+            return Err(Error::DecryptionError);
+        }
+        let buf = read_up_to(src, SEALED_CHUNK)?;
+        if buf.len() < AEAD_TAG_LEN {
+            return Err(Error::DecryptionError); // missing or truncated final chunk
+        }
+        let mut pt = aead.decrypt(&chunk_nonce(&keys.base_nonce, i), Payload { msg: &buf, aad: b"" })
+            .map_err(|_| Error::DecryptionError)?;
+        let r = sink(&pt);
+        pt.zeroize();
+        r?;
+        if buf.len() < SEALED_CHUNK {
+            // Short chunk: the final one. Anything after it is trailing data.
+            if !read_up_to(src, 1)?.is_empty() {
+                return Err(Error::DecryptionError);
+            }
+            return Ok(());
+        }
+        i += 1;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Header parsing (opening step 1), no secrets
+// ---------------------------------------------------------------------------
+
+struct Header {
+    fixed: [u8; FIXED_LEN],
+    ts_ms: u64,
+    profile: u8,
+    flags: u16,
+    nrecip: usize,
+    nenc: usize,
+    stanzas: Vec<Vec<u8>>,
+    header_mac: Vec<u8>,
+    ad: Vec<u8>,
+}
+
+impl Header {
+    fn prefix(&self) -> &[u8] { &self.fixed[..PREFIX_LEN] }
+    fn length(&self) -> usize { FIXED_LEN + self.nrecip * stanza_len(self.nenc) + HEADER_MAC_LEN + self.ad.len() }
+    fn enc(&self, k: usize) -> &[u8] { &self.stanzas[k][TAG_LEN..TAG_LEN + self.nenc] }
+}
+
+fn read_header<R: Read + ?Sized>(src: &mut R, max_anonymous_stanzas: usize) -> Result<Header, Error> {
+    let f = read_up_to(src, FIXED_LEN)?;
+    if f.len() != FIXED_LEN {
+        return Err(invalid("truncated fixed header"));
+    }
+    if f[6] != VARIANT {
+        return Err(invalid(format!("variant byte 0x{:02x} is not OstrakonSeal v2 (0x06)", f[6])));
+    }
+    let profile = f[7];
+    let nenc = profile_nenc(profile).ok_or_else(|| invalid(format!("unknown profile 0x{profile:02x}")))?;
+    let flags = u16::from_be_bytes([f[8], f[9]]);
+    if flags & RESERVED_FLAGS != 0 {
+        return Err(invalid("reserved FLAGS bit set"));
+    }
+    let ad_len = u32::from_be_bytes([f[10], f[11], f[12], f[13]]) as usize;
+    if ad_len > MAX_AD_LEN {
+        return Err(invalid("AD_LEN exceeds 65 536"));
+    }
+    let nrecip = u16::from_be_bytes([f[14], f[15]]) as usize;
+    if !(1..=MAX_RECIPIENTS).contains(&nrecip) {
+        return Err(invalid("NRECIP outside 1..1 024"));
+    }
+    let anonymous = flags & FLAG_ANONYMOUS != 0;
+    if anonymous && nrecip > max_anonymous_stanzas {
+        return Err(invalid(format!("anonymous envelope has more than {max_anonymous_stanzas} stanzas")));
+    }
+    let sl = stanza_len(nenc);
+    let blob = read_up_to(src, nrecip * sl)?;
+    if blob.len() != nrecip * sl {
+        return Err(invalid("truncated stanzas"));
+    }
+    let stanzas: Vec<Vec<u8>> = blob.chunks(sl).map(<[u8]>::to_vec).collect();
+    let header_mac = read_up_to(src, HEADER_MAC_LEN)?;
+    let ad = read_up_to(src, ad_len)?;
+    if header_mac.len() != HEADER_MAC_LEN || ad.len() != ad_len {
+        return Err(invalid("truncated header"));
+    }
+    if anonymous && stanzas.iter().any(|s| s[..TAG_LEN] != [0u8; TAG_LEN]) {
+        return Err(invalid("ANONYMOUS envelope with a non-zero tag"));
+    }
+    let mut fixed = [0u8; FIXED_LEN];
+    fixed.copy_from_slice(&f);
+    let mut ts = [0u8; 8];
+    ts[2..].copy_from_slice(&f[0..6]);
+    Ok(Header { fixed, ts_ms: u64::from_be_bytes(ts), profile, flags, nrecip, nenc, stanzas, header_mac, ad })
+}
+
+/// Opening steps 1-5. Returns (header, file key, index of the identity that opened).
+fn open_header<R: Read + ?Sized>(
+    src: &mut R,
+    identities: &[&Identity],
+    max_anonymous_stanzas: usize,
+) -> Result<(Header, [u8; FILE_KEY_LEN], usize), Error> {
+    let h = read_header(src, max_anonymous_stanzas)?;                       // step 1
+    let kept: Vec<usize> = (0..identities.len()).filter(|&i| identities[i].profile == h.profile).collect();
+    if kept.is_empty() {                                                    // step 2
+        return Err(Error::BadKey(format!("no identity of profile 0x{:02x}", h.profile)));
+    }
+    let mut candidates: Vec<(usize, usize)> = Vec::new();                   // step 3
+    if h.flags & FLAG_ANONYMOUS != 0 {
+        for k in 0..h.nrecip {
+            for &i in &kept {
+                candidates.push((i, k));
+            }
+        }
+    } else {
+        for k in 0..h.nrecip {
+            for &i in &kept {
+                // Public data only: the tag and the identity's public key.
+                if h.stanzas[k][..TAG_LEN] == stanza_tag(&identities[i].public.bytes, h.enc(k)) {
+                    candidates.push((i, k));
+                }
+            }
+        }
+        if candidates.is_empty() {
+            return Err(Error::NoMatchingRecipient);
+        }
+    }
+    let mut info = Vec::with_capacity(WRAP_INFO.len() + FIXED_LEN);
+    info.extend_from_slice(WRAP_INFO);
+    info.extend_from_slice(&h.fixed);
+    for (i, k) in candidates {                                              // step 4
+        let s = &h.stanzas[k];
+        let opened = hpke::open_base(&identities[i].dk, h.enc(k), &info, b"", &s[TAG_LEN + h.nenc..])?;
+        let Some(mut fk) = opened else { continue };
+        if fk.len() != FILE_KEY_LEN {
+            fk.zeroize();
+            return Err(Error::DecryptionError);
+        }
+        let mut file_key = [0u8; FILE_KEY_LEN];
+        file_key.copy_from_slice(&fk);
+        fk.zeroize();
+        // Step 5: only the first stanza that opens is checked; no retry
+        // after a MAC failure.
+        if !ct_eq(&h.header_mac, &header_mac(&file_key, &h.fixed, &h.stanzas, &h.ad)) {
+            file_key.zeroize();
+            return Err(Error::DecryptionError);
+        }
+        return Ok((h, file_key, i));
+    }
+    Err(Error::DecryptionError)
+}
+
+// ---------------------------------------------------------------------------
+// Signer trailer (SPEC-v2.md 9.3)
+// ---------------------------------------------------------------------------
+
+fn sigmsg(profile: u8, signer_kid: &[u8], ad: &[u8], kids: &[[u8; KEY_ID_LEN]], m_sha512: &[u8], m_len: u64) -> Vec<u8> {
+    let mut v = Vec::with_capacity(SIG_LABEL.len() + 1 + 48 + 64 + 2 + 48 * kids.len() + 64 + 8);
+    v.extend_from_slice(SIG_LABEL);
+    v.push(profile);
+    v.extend_from_slice(signer_kid);
+    v.extend_from_slice(&Sha512::digest(ad));
+    v.extend_from_slice(&(kids.len() as u16).to_be_bytes());
+    for k in kids {
+        v.extend_from_slice(k);
+    }
+    v.extend_from_slice(m_sha512);
+    v.extend_from_slice(&m_len.to_be_bytes());
+    v
+}
+
+fn normalise_kids(kids: &[[u8; KEY_ID_LEN]]) -> Result<Vec<[u8; KEY_ID_LEN]>, Error> {
+    let mut out = kids.to_vec();
+    out.sort();
+    if !(1..=MAX_RECIPIENTS).contains(&out.len()) {
+        return Err(invalid("signer recipient list must have 1..1 024 kids"));
+    }
+    if out.windows(2).any(|w| w[0] == w[1]) {
+        return Err(invalid("duplicate recipient kid"));
+    }
+    Ok(out)
+}
+
+// ---------------------------------------------------------------------------
+// Sealing (SPEC-v2.md 10)
+// ---------------------------------------------------------------------------
+
+/// Options of [`seal_stream`] / [`seal`].
+#[derive(Default)]
+pub struct SealOptions<'a> {
+    /// Adds the ML-DSA-87 trailer (FLAGS.SIGNED).
+    pub signer: Option<&'a SignerKey>,
+    /// The signer's intended recipients; by default the kids of the
+    /// recipients. Only with `signer`.
+    pub signer_recipient_kids: Option<Vec<[u8; KEY_ID_LEN]>>,
+    /// Padmé padding (FLAGS.PADDED). Needs `length`.
+    pub pad: bool,
+    /// Zero tags (FLAGS.ANONYMOUS).
+    pub anonymous: bool,
+    /// The exact message length, if known. Required with `pad`.
+    pub length: Option<u64>,
+    /// The TS field; defaults to the current time. Pass `Some(0)` to hide
+    /// the sealing time.
+    pub ts_ms: Option<u64>,
+}
+
+fn check_recipients(profile: u8, recipients: &[&RecipientPublicKey]) -> Result<(), Error> {
+    if !(1..=MAX_RECIPIENTS).contains(&recipients.len()) {
+        return Err(invalid("number of recipients outside 1..1 024"));
+    }
+    for (n, r) in recipients.iter().enumerate() {
+        if r.profile != profile {
+            return Err(Error::BadKey(format!(
+                "recipient key of profile 0x{:02x} under profile 0x{profile:02x}", r.profile)));
+        }
+        if recipients[..n].iter().any(|q| q.bytes == r.bytes) {
+            return Err(Error::BadKey("duplicate recipient public key".into()));
+        }
+    }
+    Ok(())
+}
+
+/// A uniformly random permutation from the OS CSPRNG (Fisher-Yates with
+/// rejection sampling), so stanza order does not reveal the caller's order.
+fn shuffled<'r>(items: &[&'r RecipientPublicKey]) -> Result<Vec<&'r RecipientPublicKey>, Error> {
+    let mut v = items.to_vec();
+    for i in (1..v.len()).rev() {
+        let bound = (i + 1) as u32;
+        let zone = u32::MAX - (u32::MAX % bound);
+        let j = loop {
+            let mut b = [0u8; 4];
+            fill_random(&mut b)?;
+            let x = u32::from_be_bytes(b);
+            if x < zone {
+                break (x % bound) as usize;
+            }
+        };
+        v.swap(i, j);
+    }
+    Ok(v)
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+/// Seals the message read from `src` to `recipients`, writing the envelope
+/// to `dst`, in constant memory. A source that yields a different number of
+/// bytes than `opts.length` aborts with `InvalidFormat`, as does a source
+/// longer than the payload limit; on abort `dst` holds a partial, unopenable
+/// envelope.
+pub fn seal_stream<R: Read + ?Sized, W: Write + ?Sized>(
+    src: &mut R,
+    dst: &mut W,
+    recipients: &[&RecipientPublicKey],
+    ad: &[u8],
+    profile: u8,
+    opts: &SealOptions<'_>,
+) -> Result<(), Error> {
+    match profile {                                                         // step 1
+        PROFILE_MLKEM1024 => {}
+        PROFILE_MLKEM1024_P384 => return Err(Error::Unsupported("profile 0x02 (MLKEM1024-P384)")),
+        p => return Err(invalid(format!("unknown profile 0x{p:02x}"))),
+    }
+    check_recipients(profile, recipients)?;
+    if ad.len() > MAX_AD_LEN {
+        return Err(invalid("AD exceeds 65 536 bytes"));
+    }
+    let ts_ms = opts.ts_ms.unwrap_or_else(now_ms);
+    if ts_ms >= 1 << 48 {
+        return Err(invalid("ts_ms outside the 48-bit range"));
+    }
+    let kids = match (opts.signer, &opts.signer_recipient_kids) {
+        (Some(_), Some(k)) => Some(normalise_kids(k)?),
+        (Some(_), None) => Some(normalise_kids(&recipients.iter().map(|r| r.key_id()).collect::<Vec<_>>())?),
+        (None, Some(_)) => return Err(invalid("signer_recipient_kids without a signer")),
+        (None, None) => None,
+    };
+    let trailer_len = kids.as_ref().map_or(0, |k| TRAILER_FIXED_LEN + KEY_ID_LEN * k.len()) as u64;
+    if opts.pad && opts.length.is_none() {
+        return Err(invalid("pad needs a source of known length (SealOptions::length)"));
+    }
+
+    let flags = (if kids.is_some() { FLAG_SIGNED } else { 0 })
+        | (if opts.anonymous { FLAG_ANONYMOUS } else { 0 })
+        | (if opts.pad { FLAG_PADDED } else { 0 });
+    let fixed = fixed(ts_ms, profile, flags, ad.len(), recipients.len());     // step 3
+    let mut file_key = [0u8; FILE_KEY_LEN];
+    fill_random(&mut file_key)?;                                            // step 2
+    let result = seal_body(src, dst, recipients, ad, profile, opts, &fixed, &file_key, kids.as_deref(), trailer_len);
+    file_key.zeroize();                                                     // step 8
+    result
+}
+
+#[allow(clippy::too_many_arguments)]
+fn seal_body<R: Read + ?Sized, W: Write + ?Sized>(
+    src: &mut R,
+    dst: &mut W,
+    recipients: &[&RecipientPublicKey],
+    ad: &[u8],
+    profile: u8,
+    opts: &SealOptions<'_>,
+    fixed: &[u8; FIXED_LEN],
+    file_key: &[u8; FILE_KEY_LEN],
+    kids: Option<&[[u8; KEY_ID_LEN]]>,
+    trailer_len: u64,
+) -> Result<(), Error> {
+    let mut stanzas = Vec::with_capacity(recipients.len());
+    for r in shuffled(recipients)? {                                        // step 4
+        stanzas.push(make_stanza(file_key, r, fixed, opts.anonymous)?);
+    }
+    let mac = header_mac(file_key, fixed, &stanzas, ad);                     // step 5
+    write_all(dst, fixed)?;
+    for s in &stanzas {
+        write_all(dst, s)?;
+    }
+    write_all(dst, &mac)?;
+    write_all(dst, ad)?;
+
+    let mut salt = [0u8; SALT_LEN];                                         // step 6
+    fill_random(&mut salt)?;
+    let keys = cobblestone_keys(file_key, &salt, &payload_context(&fixed[..PREFIX_LEN], ad));
+    write_all(dst, &salt)?;
+    write_all(dst, &keys.commitment)?;
+    let mut w = ChunkWriter { aead: aes(&keys.key), base: keys.base_nonce, dst, i: 0, buf: Vec::with_capacity(CHUNK_SIZE) };
+    drop(keys);
+    if opts.pad {                                                           // step 7
+        let body_len = opts.length.unwrap_or(0) + trailer_len;
+        w.write(&body_len.to_be_bytes())?;
+    }
+    let mut m_hash = kids.map(|_| Sha512::new());
+    let mut m_len: u64 = 0;
+    let max_m = (MAX_CHUNKS - 1) * CHUNK_SIZE as u64;
+    let mut block = vec![0u8; IO_BLOCK];
+    loop {
+        let want = match opts.length {
+            None => IO_BLOCK,
+            Some(l) => (IO_BLOCK as u64).min(l - m_len.min(l) + 1) as usize,
+        };
+        let n = loop {
+            match src.read(&mut block[..want]) {
+                Ok(n) => break n,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(Error::Io(e)),
+            }
+        };
+        if n == 0 {
+            break;
+        }
+        m_len += n as u64;
+        if opts.length.is_some_and(|l| m_len > l) {
+            return Err(invalid("source is longer than the declared length"));
+        }
+        if m_len > max_m {
+            return Err(invalid("message exceeds the payload limit"));
+        }
+        if let Some(h) = m_hash.as_mut() {
+            h.update(&block[..n]);
+        }
+        w.write(&block[..n])?;
+    }
+    block.zeroize();
+    if opts.length.is_some_and(|l| m_len != l) {
+        return Err(invalid("source is shorter than the declared length"));
+    }
+    if let (Some(kids), Some(h), Some(signer)) = (kids, m_hash, opts.signer) {
+        let signer_kid = signer.key_id();
+        let sig = signer.sign(&sigmsg(profile, &signer_kid, ad, kids, &h.finalize(), m_len))?;
+        w.write(&signer_kid)?;
+        for k in kids {
+            w.write(k)?;
+        }
+        w.write(&(kids.len() as u16).to_be_bytes())?;
+        w.write(&sig)?;
+    }
+    if opts.pad {
+        let plen = 8 + m_len + trailer_len;
+        let mut zeros = padme(plen) - plen;
+        let z = [0u8; 4096];
+        while zeros > 0 {
+            let n = zeros.min(z.len() as u64) as usize;
+            w.write(&z[..n])?;
+            zeros -= n as u64;
+        }
+    }
+    w.finish()
+}
+
+/// One-shot [`seal_stream`] over an in-memory message (sets `length`).
+pub fn seal(message: &[u8], recipients: &[&RecipientPublicKey], ad: &[u8], profile: u8, opts: &SealOptions<'_>) -> Result<Vec<u8>, Error> {
+    let len = message.len() as u64;
+    if opts.length.is_some_and(|l| l != len) {
+        return Err(invalid("SealOptions::length differs from the message length"));
+    }
+    let o = SealOptions {
+        signer: opts.signer,
+        signer_recipient_kids: opts.signer_recipient_kids.clone(),
+        pad: opts.pad,
+        anonymous: opts.anonymous,
+        length: Some(len),
+        ts_ms: opts.ts_ms,
+    };
+    let mut out = Vec::new();
+    let mut src = message;
+    seal_stream(&mut src, &mut out, recipients, ad, profile, &o)?;
+    Ok(out)
+}
+
+// ---------------------------------------------------------------------------
+// Opening (SPEC-v2.md 11)
+// ---------------------------------------------------------------------------
+
+/// Options of [`open_stream`] / [`open`] / [`open_file`].
+pub struct OpenOptions<'a> {
+    /// Signer public keys the caller trusts.
+    pub trusted_signers: &'a [&'a SignerPublicKey],
+    /// An unsigned envelope or an untrusted signer is `SignerError`.
+    pub require_signer: bool,
+    /// Overrides the kid checked against a signed envelope's recipient list
+    /// (an envelope opened through an archive key after re-wrap; SPEC-v2.md
+    /// 9.3 step 3).
+    pub recipient_kid: Option<[u8; KEY_ID_LEN]>,
+    /// This opener's documented bound for ANONYMOUS envelopes (default
+    /// 1 024, the format maximum).
+    pub max_anonymous_stanzas: usize,
+}
+
+impl Default for OpenOptions<'_> {
+    fn default() -> Self {
+        Self { trusted_signers: &[], require_signer: false, recipient_kid: None, max_anonymous_stanzas: MAX_RECIPIENTS }
+    }
+}
+
+/// Exactly one of: unsigned; signed and verified by a kid; signed by a kid
+/// not in `trusted_signers` (never treat it as authenticated).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SignerStatus {
+    Unsigned,
+    Verified([u8; KEY_ID_LEN]),
+    Unverified([u8; KEY_ID_LEN]),
+}
+
+/// What a successful open reports.
+#[derive(Clone, Debug)]
+pub struct OpenResult {
+    pub profile: u8,
+    pub flags: u16,
+    pub ts_ms: u64,
+    pub ad: Vec<u8>,
+    pub nrecip: usize,
+    pub recipient_kid: [u8; KEY_ID_LEN],
+    pub message_length: u64,
+    pub signer: SignerStatus,
+}
+
+/// Removes padding and holds back the signer trailer (SPEC-v2.md 9).
+struct Framer<'w, W: Write + ?Sized> {
+    out: &'w mut W,
+    padded: bool,
+    signed: bool,
+    p_len: u64,
+    prefix: Vec<u8>,
+    body_len: Option<u64>,
+    body_seen: u64,
+    pad_ok: bool,
+    hold: Vec<u8>,
+    m_hash: Sha512,
+    m_len: u64,
+}
+
+impl<W: Write + ?Sized> Framer<'_, W> {
+    fn feed(&mut self, mut data: &[u8]) -> Result<(), Error> {
+        self.p_len += data.len() as u64;
+        if !self.padded {
+            return self.body(data);
+        }
+        if self.body_len.is_none() {
+            let need = (8 - self.prefix.len()).min(data.len());
+            self.prefix.extend_from_slice(&data[..need]);
+            data = &data[need..];
+            if self.prefix.len() < 8 {
+                return Ok(());
+            }
+            let mut b = [0u8; 8];
+            b.copy_from_slice(&self.prefix);
+            self.body_len = Some(u64::from_be_bytes(b));
+        }
+        let remaining = self.body_len.unwrap_or(0) - self.body_seen;
+        let take = remaining.min(data.len() as u64) as usize;
+        let (body, padding) = data.split_at(take);
+        self.body_seen += take as u64;
+        if padding.iter().any(|&b| b != 0) {
+            self.pad_ok = false;
+        }
+        self.body(body)
+    }
+
+    fn body(&mut self, data: &[u8]) -> Result<(), Error> {
+        if !self.signed {
+            return self.release(data);
+        }
+        self.hold.extend_from_slice(data);
+        if self.hold.len() > TRAILER_MAX_LEN {
+            let excess = self.hold.len() - TRAILER_MAX_LEN;
+            let out: Vec<u8> = self.hold.drain(..excess).collect();
+            self.release(&out)?;
+        }
+        Ok(())
+    }
+
+    fn release(&mut self, data: &[u8]) -> Result<(), Error> {
+        if !data.is_empty() {
+            self.m_hash.update(data);
+            self.m_len += data.len() as u64;
+            write_all(self.out, data)?;
+        }
+        Ok(())
+    }
+
+    fn check_padding(&self) -> Result<(), Error> {
+        if !self.padded {
+            return Ok(());
+        }
+        let ok = match self.body_len {
+            Some(bl) => bl.checked_add(8).is_some_and(|t| t <= self.p_len && self.p_len == padme(t)) && self.pad_ok,
+            None => false,
+        };
+        if ok { Ok(()) } else { Err(Error::DecryptionError) }
+    }
+}
+
+/// Opens an envelope from `src`, streaming the message to `dst`.
+///
+/// WARNING (SPEC-v2.md 11, "Release of plaintext"): bytes reach `dst` as
+/// soon as their chunk verifies, after the header MAC, the AD and the
+/// payload commitment have verified. A failure at a later chunk, in the
+/// padding or in the signer trailer returns an error and INVALIDATES
+/// everything already written; the caller must discard it. With
+/// FLAGS.SIGNED the last 53 829 message bytes are held back until the
+/// signature has verified. Use [`open_file`] (temporary name + rename) or
+/// [`open`] to never see unauthenticated output.
+pub fn open_stream<R: Read + ?Sized, W: Write + ?Sized>(
+    src: &mut R,
+    dst: &mut W,
+    identities: &[&Identity],
+    expected_ad: &[u8],
+    opts: &OpenOptions<'_>,
+) -> Result<OpenResult, Error> {
+    let (h, mut file_key, who) = open_header(src, identities, opts.max_anonymous_stanzas)?; // steps 1-5
+    let r = open_after_header(src, dst, &h, &file_key, identities[who], expected_ad, opts);
+    file_key.zeroize();
+    r
+}
+
+fn open_after_header<R: Read + ?Sized, W: Write + ?Sized>(
+    src: &mut R,
+    dst: &mut W,
+    h: &Header,
+    file_key: &[u8; FILE_KEY_LEN],
+    ident: &Identity,
+    expected_ad: &[u8],
+    opts: &OpenOptions<'_>,
+) -> Result<OpenResult, Error> {
+    // Step 6: lengths are public; bytes compared in constant time.
+    if !ct_eq(&h.ad, expected_ad) {
+        return Err(Error::DecryptionError);
+    }
+    let signed = h.flags & FLAG_SIGNED != 0;
+    let mut framer = Framer {
+        out: dst, padded: h.flags & FLAG_PADDED != 0, signed, p_len: 0, prefix: Vec::new(),
+        body_len: None, body_seen: 0, pad_ok: true, hold: Vec::new(), m_hash: Sha512::new(), m_len: 0,
+    };
+    let ctx = payload_context(h.prefix(), &h.ad);
+    chunked_open(src, &mut |pt| framer.feed(pt), file_key, &ctx)?;            // steps 7-8
+    framer.check_padding()?;                                                 // step 9
+    let my_kid = opts.recipient_kid.unwrap_or_else(|| ident.key_id());
+    let signer = if signed {
+        finish_trailer(&mut framer, h, opts, &my_kid)?
+    } else if opts.require_signer {
+        return Err(Error::SignerError("envelope is not signed".into()));
+    } else {
+        SignerStatus::Unsigned
+    };
+    Ok(OpenResult {
+        profile: h.profile, flags: h.flags, ts_ms: h.ts_ms, ad: h.ad.clone(), nrecip: h.nrecip,
+        recipient_kid: my_kid, message_length: framer.m_len, signer,
+    })
+}
+
+fn finish_trailer<W: Write + ?Sized>(
+    framer: &mut Framer<'_, W>,
+    h: &Header,
+    opts: &OpenOptions<'_>,
+    my_kid: &[u8; KEY_ID_LEN],
+) -> Result<SignerStatus, Error> {
+    let hold = std::mem::take(&mut framer.hold);
+    if hold.len() < TRAILER_MIN_LEN {
+        return Err(Error::SignerError("signer trailer too short".into()));
+    }
+    let sig = &hold[hold.len() - MLDSA87_SIG_LEN..];
+    let nb = &hold[hold.len() - MLDSA87_SIG_LEN - 2..hold.len() - MLDSA87_SIG_LEN];
+    let n = u16::from_be_bytes([nb[0], nb[1]]) as usize;
+    if !(1..=MAX_RECIPIENTS).contains(&n) {
+        return Err(Error::SignerError("signer trailer recipient count outside 1..1 024".into()));
+    }
+    let tlen = TRAILER_FIXED_LEN + KEY_ID_LEN * n;
+    if hold.len() < tlen {
+        return Err(Error::SignerError("signer trailer too short".into()));
+    }
+    let trailer = &hold[hold.len() - tlen..];
+    let mut signer_kid = [0u8; KEY_ID_LEN];
+    signer_kid.copy_from_slice(&trailer[..KEY_ID_LEN]);
+    let kids: Vec<[u8; KEY_ID_LEN]> = trailer[KEY_ID_LEN..KEY_ID_LEN * (n + 1)]
+        .chunks(KEY_ID_LEN)
+        .map(|c| c.try_into().expect("48-byte chunk"))
+        .collect();
+    if kids.windows(2).any(|w| w[0] >= w[1]) {
+        return Err(Error::SignerError("signer trailer recipient kids not strictly ascending".into()));
+    }
+    let rest = &hold[..hold.len() - tlen];
+    let mut m_hash = framer.m_hash.clone();
+    m_hash.update(rest);
+    let m_len = framer.m_len + rest.len() as u64;
+    let pk = opts.trusted_signers.iter().find(|p| p.key_id() == signer_kid);
+    if let Some(pk) = pk {
+        let msg = sigmsg(h.profile, &signer_kid, &h.ad, &kids, &m_hash.finalize(), m_len);
+        if !verify_sig(pk, &msg, sig) {
+            return Err(Error::SignerError("signature does not verify".into()));
+        }
+    }
+    if !kids.contains(my_kid) {
+        return Err(Error::SignerError("this recipient is not in the signer's recipient list".into()));
+    }
+    if pk.is_none() && opts.require_signer {
+        return Err(Error::SignerError("signer is not trusted".into()));
+    }
+    framer.release(rest)?;
+    Ok(if pk.is_some() { SignerStatus::Verified(signer_kid) } else { SignerStatus::Unverified(signer_kid) })
+}
+
+/// One-shot open. Returns (message, result); nothing is returned on failure.
+pub fn open(envelope: &[u8], identities: &[&Identity], expected_ad: &[u8], opts: &OpenOptions<'_>) -> Result<(Vec<u8>, OpenResult), Error> {
+    let mut out = Vec::new();
+    let mut src = envelope;
+    match open_stream(&mut src, &mut out, identities, expected_ad, opts) {
+        Ok(r) => Ok((out, r)),
+        Err(e) => {
+            out.zeroize();
+            Err(e)
+        }
+    }
+}
+
+/// The default file API (SPEC-v2.md 11): the message is written to a
+/// temporary file in the destination directory and renamed to `dst_path`
+/// only after the final chunk (and, if signed, the signature and recipient
+/// binding) verified; on any failure the temporary file is removed and
+/// `dst_path` is untouched.
+pub fn open_file(src_path: &Path, dst_path: &Path, identities: &[&Identity], expected_ad: &[u8], opts: &OpenOptions<'_>) -> Result<OpenResult, Error> {
+    let dir = match dst_path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
+        _ => std::path::PathBuf::from("."),
+    };
+    let base = dst_path.file_name().ok_or_else(|| invalid("destination has no file name"))?.to_string_lossy().into_owned();
+    let mut rnd = [0u8; 8];
+    fill_random(&mut rnd)?;
+    let suffix: String = rnd.iter().map(|b| format!("{b:02x}")).collect();
+    let tmp = dir.join(format!(".{base}.{suffix}.partial"));
+    let result = (|| {
+        let mut src = io::BufReader::new(fs::File::open(src_path).map_err(Error::Io)?);
+        let f = fs::OpenOptions::new().write(true).create_new(true).open(&tmp).map_err(Error::Io)?;
+        let mut out = io::BufWriter::new(f);
+        let r = open_stream(&mut src, &mut out, identities, expected_ad, opts)?;
+        let f = out.into_inner().map_err(|e| Error::Io(e.into_error()))?;
+        f.sync_all().map_err(Error::Io)?;
+        drop(f);
+        fs::rename(&tmp, dst_path).map_err(Error::Io)?;
+        Ok(r)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result
+}
+
+// ---------------------------------------------------------------------------
+// Re-wrapping (SPEC-v2.md 12)
+// ---------------------------------------------------------------------------
+
+/// Re-wraps the envelope in `src` to `new_recipients`, writing it to `dst`.
+/// Runs opening steps 1-5 and the payload-commitment check (step 7), wraps
+/// the same file key under `FIXED'` (only NRECIP changed), and copies the
+/// payload byte for byte. The ANONYMOUS flag is kept.
+pub fn rewrap_stream<R: Read + ?Sized, W: Write + ?Sized>(
+    src: &mut R,
+    dst: &mut W,
+    identities: &[&Identity],
+    new_recipients: &[&RecipientPublicKey],
+    max_anonymous_stanzas: usize,
+) -> Result<(), Error> {
+    let (h, mut file_key, _who) = open_header(src, identities, max_anonymous_stanzas)?;
+    let r = rewrap_after_header(src, dst, &h, &file_key, new_recipients);
+    file_key.zeroize();
+    r
+}
+
+fn rewrap_after_header<R: Read + ?Sized, W: Write + ?Sized>(
+    src: &mut R,
+    dst: &mut W,
+    h: &Header,
+    file_key: &[u8; FILE_KEY_LEN],
+    new_recipients: &[&RecipientPublicKey],
+) -> Result<(), Error> {
+    check_recipients(h.profile, new_recipients)?;
+    let head = read_up_to(src, SALT_LEN + COMMITMENT_LEN)?;
+    if head.len() != SALT_LEN + COMMITMENT_LEN {
+        return Err(Error::DecryptionError);
+    }
+    let keys = cobblestone_keys(file_key, &head[..SALT_LEN], &payload_context(h.prefix(), &h.ad));
+    if !ct_eq(&head[SALT_LEN..], &keys.commitment) {
+        return Err(Error::DecryptionError);
+    }
+    drop(keys);
+    let mut fixed2 = h.fixed;
+    fixed2[14..16].copy_from_slice(&(new_recipients.len() as u16).to_be_bytes());
+    let anonymous = h.flags & FLAG_ANONYMOUS != 0;
+    let mut stanzas = Vec::with_capacity(new_recipients.len());
+    for r in shuffled(new_recipients)? {
+        stanzas.push(make_stanza(file_key, r, &fixed2, anonymous)?);
+    }
+    let mac = header_mac(file_key, &fixed2, &stanzas, &h.ad);
+    write_all(dst, &fixed2)?;
+    for s in &stanzas {
+        write_all(dst, s)?;
+    }
+    write_all(dst, &mac)?;
+    write_all(dst, &h.ad)?;
+    write_all(dst, &head)?;
+    let mut block = vec![0u8; 1 << 20];
+    loop {
+        let n = match src.read(&mut block) {
+            Ok(0) => return Ok(()),
+            Ok(n) => n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(Error::Io(e)),
+        };
+        write_all(dst, &block[..n])?;
+    }
+}
+
+/// One-shot [`rewrap_stream`].
+pub fn rewrap(envelope: &[u8], identities: &[&Identity], new_recipients: &[&RecipientPublicKey]) -> Result<Vec<u8>, Error> {
+    let mut out = Vec::new();
+    let mut src = envelope;
+    rewrap_stream(&mut src, &mut out, identities, new_recipients, MAX_RECIPIENTS)?;
+    Ok(out)
+}
+
+// ---------------------------------------------------------------------------
+// Inspection
+// ---------------------------------------------------------------------------
+
+/// Public header fields. NOTHING here is authenticated: the header MAC can
+/// be checked only with a file key (open or rewrap).
+#[derive(Clone, Debug)]
+pub struct Inspection {
+    pub ts_ms: u64,
+    pub profile: u8,
+    pub flags: u16,
+    pub signed: bool,
+    pub anonymous: bool,
+    pub padded: bool,
+    pub nrecip: usize,
+    pub tags: Vec<[u8; TAG_LEN]>,
+    pub ad: Vec<u8>,
+    pub header_length: usize,
+    pub payload_length: usize,
+    /// For each recipient passed in, the stanza indices whose tag matches
+    /// (what anyone holding that public key can learn, SPEC-v2.md 19).
+    pub matching_stanzas: Vec<Vec<usize>>,
+}
+
+/// Parses the header without secrets.
+pub fn inspect(envelope: &[u8], recipients: &[&RecipientPublicKey]) -> Result<Inspection, Error> {
+    let mut src = envelope;
+    let h = read_header(&mut src, MAX_RECIPIENTS)?;
+    let mut matching = Vec::new();
+    if h.flags & FLAG_ANONYMOUS == 0 {
+        for r in recipients {
+            if r.profile != h.profile {
+                matching.push(Vec::new());
+                continue;
+            }
+            matching.push((0..h.nrecip).filter(|&k| h.stanzas[k][..TAG_LEN] == stanza_tag(&r.bytes, h.enc(k))).collect());
+        }
+    }
+    Ok(Inspection {
+        ts_ms: h.ts_ms, profile: h.profile, flags: h.flags,
+        signed: h.flags & FLAG_SIGNED != 0, anonymous: h.flags & FLAG_ANONYMOUS != 0,
+        padded: h.flags & FLAG_PADDED != 0, nrecip: h.nrecip,
+        tags: h.stanzas.iter().map(|s| s[..TAG_LEN].try_into().expect("tag")).collect(),
+        ad: h.ad.clone(), header_length: h.length(), payload_length: envelope.len() - h.length(),
+        matching_stanzas: matching,
+    })
+}
