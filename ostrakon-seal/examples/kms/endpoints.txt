@@ -1,0 +1,23 @@
+# Documented KMS endpoints for the opt-in TLS-group probe (TSEAL-00090, TPQ.3).
+# One host or host:port per line; '#' starts a comment. Read by the
+# `kms-endpoint-probe` job of .github/workflows/ostrakon-seal.yml and usable
+# locally:  python3 probe_endpoint.py $(grep -v '^#' endpoints.txt)
+# The probe opens a TLS handshake and sends nothing else. List the endpoints the
+# examples (gcp_kms.py, aws_kms.py) and docs/kms-decapsulator.md point at.
+
+# Google Cloud KMS, global endpoint (gcp_kms.py default)
+cloudkms.googleapis.com
+
+# AWS KMS, regional endpoints (aws_kms.py: https://kms.<region>.amazonaws.com/)
+kms.us-east-1.amazonaws.com
+kms.us-east-2.amazonaws.com
+kms.us-west-2.amazonaws.com
+kms.ca-central-1.amazonaws.com
+kms.eu-west-1.amazonaws.com
+kms.eu-central-1.amazonaws.com
+kms.ap-southeast-1.amazonaws.com
+kms.ap-northeast-1.amazonaws.com
+
+# AWS KMS, FIPS endpoints (pass endpoint= to aws_kms.py)
+kms-fips.us-east-1.amazonaws.com
+kms-fips.us-west-2.amazonaws.com

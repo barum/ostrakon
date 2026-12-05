@@ -2,8 +2,11 @@
 
 """Report which TLS group a custodian endpoint negotiates (TSEAL-00081, TPQ.3).
 
-EXAMPLE / OPT-IN CHECK. Never run in CI: it opens a TLS handshake to the hosts
-you name and sends nothing else (no request, no credentials, no ciphertext).
+EXAMPLE / OPT-IN CHECK. No required CI check runs it: it opens a TLS handshake
+to the hosts you name and sends nothing else (no request, no credentials, no
+ciphertext). The dispatch-only `kms-endpoint-probe` job of ostrakon-seal.yml
+runs it against endpoints.txt (TSEAL-00090).
+
 Use it before deploying a back end, and again after any client or proxy
 change, to see whether the post-quantum check in pq_channel.py will pass.
 

@@ -192,7 +192,8 @@ the KEM step and runs the key schedule and the AEAD open locally.
 [../examples/kms/](../examples/kms/) holds short Python back ends. They are
 **examples, not part of the library**, and they are tested only against a
 local fake (`test_kms_examples.py`: a TLS server on 127.0.0.1 with a
-throwaway ML-DSA-65 certificate); nothing in CI talks to a cloud service.
+throwaway ML-DSA-65 certificate); no required CI check talks to a cloud
+service (the dispatch-only probe job below only completes TLS handshakes).
 
 | File | Custodian | What it provides |
 |------|-----------|------------------|
@@ -201,6 +202,7 @@ throwaway ML-DSA-65 certificate); nothing in CI talks to a cloud service.
 | `aws_kms.py` | AWS KMS `DeriveSharedSecret` on an `ECC_NIST_P384` key | the P-384 half of a v2 profile `0x02` identity; the ML-KEM half comes from an ML-KEM custodian |
 | `pkcs11_hsm.py` | a PKCS#11 3.2 HSM (`CKM_ML_KEM`, `C_DecapsulateKey`) through your binding | wraps your binding's call; fails closed unless the vendor channel reports a post-quantum group, or the HSM is attached locally (`LOCAL`) |
 | `probe_endpoint.py` | — | opt-in: handshakes with the hosts you name and prints the negotiated group; sends nothing else |
+| `endpoints.txt` | — | the documented endpoints the opt-in `kms-endpoint-probe` job probes ([below](#opt-in-endpoint-probe-tseal-00090)) |
 
 The cloud API names and fields in the examples are taken from the providers'
 public API shapes and checked only against the fake: verify them against the
@@ -246,7 +248,44 @@ attacker with a future quantum computer able to impersonate the endpoint
 *then*, but it does not expose sessions recorded *now*: harvest resistance
 depends on the key exchange, which is what the check enforces.
 
-**Not done here (owner follow-up):** TPQ.3 also asks for an opt-in job that
-runs the probe against each documented endpoint. That job needs network
-access from CI and, to go beyond the handshake, cloud credentials, so it is
-left for the owner to set up; the probe script is ready for it.
+### Opt-in endpoint probe (TSEAL-00090)
+
+The documented endpoints are listed in
+[../examples/kms/endpoints.txt](../examples/kms/endpoints.txt): the Google
+Cloud KMS global endpoint (`cloudkms.googleapis.com`, the `gcp_kms.py`
+default) and a set of AWS KMS regional and FIPS endpoints
+(`kms.<region>.amazonaws.com`, `kms-fips.<region>.amazonaws.com`, the shape
+`aws_kms.py` builds). Add the endpoint you deploy against to that file.
+
+The `kms-endpoint-probe` job in
+[`.github/workflows/ostrakon-seal.yml`](../../.github/workflows/ostrakon-seal.yml)
+runs `probe_endpoint.py` against every listed endpoint. It is opt-in: it runs
+only when the workflow is dispatched by hand with **`kms_probe` = true**
+(Actions → OstrakonSeal → Run workflow), on GitHub's Ubuntu runner, with a
+CPython 3.15 it builds against the same OpenSSL 4.1.1 the C jobs use. The job
+uses no credentials and no secrets, sends no request (only a TLS handshake),
+and is not part of `verdict`.
+
+How to read the result:
+
+- The job summary has one row per endpoint: the negotiated TLS group and
+  `post-quantum`, `NOT post-quantum: back ends would refuse`, or `FAIL` with
+  the connection error. The same lines are in the `kms-endpoint-probe`
+  artifact (`kms-probe.txt`).
+- **Green** means every endpoint negotiated a group in
+  `pq_channel.PQ_GROUPS`, so the example back ends would send their request.
+- **Red with a classical group** (for example `x25519`) means the endpoint, or
+  something in the path, no longer offers ML-KEM to an OpenSSL 3.5+ client;
+  the back ends would refuse with `CustodyError`. Recheck from your own
+  network before relying on that endpoint.
+- **Red with `FAIL`** is a connection problem (DNS, timeout, certificate), not
+  a statement about post-quantum support; rerun before drawing conclusions.
+- The result describes the path from a GitHub-hosted runner. Your own
+  network may have a TLS-intercepting proxy in between, so run
+  `probe_endpoint.py` from the machine that will call the custodian as well.
+
+When the job was written (2026-12-05) a local run of the same probe saw
+`X25519MLKEM768` on the Google Cloud KMS endpoint and on the AWS regional
+endpoints, and `SecP384r1MLKEM1024` on the AWS FIPS endpoints. The probe
+checks the key exchange only. Calling the KMS APIs with real credentials is
+not part of the job.
