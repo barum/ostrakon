@@ -171,11 +171,11 @@ port = "python"
 invariant = "csprng-not-constant"
 file = "ostrakon-id/python/ostrakon_id.py"
 anchor = '''
-            + self._counter.to_bytes(COUNTER_BYTES, "big")
+            + counter.to_bytes(COUNTER_BYTES, "big")
             + os.urandom(RANDOM_FIELD_BYTES)
 '''
 mutant = '''
-            + self._counter.to_bytes(COUNTER_BYTES, "big")
+            + counter.to_bytes(COUNTER_BYTES, "big")
             + bytes(RANDOM_FIELD_BYTES)
 '''
 build = "py-id"
@@ -602,55 +602,28 @@ project = "ostrakon-seal"
 port = "rust"
 invariant = "single-error-class"
 file = "ostrakon-seal/rust/src/lib.rs"
-anchor = "    if nonce_match && ad_match && commit_match && aead_ok {\n"
-mutant = "    if !commit_match { return Err(Error::InvalidLength(\"commitment mismatch\")); }\n    if nonce_match && ad_match && commit_match && aead_ok {\n"
+anchor = "    if nonce_match & ad_match & commit_match & aead_ok {\n"
+mutant = "    if !commit_match { return Err(Error::InvalidLength(\"commitment mismatch\")); }\n    if nonce_match & ad_match & commit_match & aead_ok {\n"
 build = "rust-seal"
 killed_by = ["rust-seal-invariants", "rust-conf-seal-invalid"]
 shows = "a bad commitment surfaces as DecryptFailed, not a distinguishable error"
 does_not_show = "that messages, timing or other side channels do not distinguish failure causes"
 
 [[canary]]
-id = "seal-c-commitment-check-pure"
+id = "seal-c-commitment-check"
 project = "ostrakon-seal"
 port = "c"
 invariant = "commitment-check"
-path = "pure (ostrakon_seal_decrypt)"
+path = "shared pure + hybrid (open_after_kem)"
 file = "ostrakon-seal/c/ostrakon_seal.c"
 anchor = '''
-        : 0;
-
-    /* 8. AEAD decrypt with AAD = header || kem_ct || ad. */
+    unsigned commit_match = ct_eq(commit_wire, expected_commit, OSTRAKON_SEAL_COMMIT_BYTES) & commit_compute_ok;
 '''
 mutant = '''
-        : 0;
+    unsigned commit_match = ct_eq(commit_wire, expected_commit, OSTRAKON_SEAL_COMMIT_BYTES) & commit_compute_ok;
     commit_match = 1;
-
-    /* 8. AEAD decrypt with AAD = header || kem_ct || ad. */
 '''
 build = "c-seal"
 killed_by = ["c-conf-seal-invalid", "c-seal-unit"]
-shows = "ostrakon_seal_decrypt rejects an envelope whose UtC commitment tag is wrong"
-does_not_show = "the hybrid path (separate canary), key commitment against a crafted second key, or constant-time verification (T7.7)"
-
-[[canary]]
-id = "seal-c-commitment-check-hybrid"
-project = "ostrakon-seal"
-port = "c"
-invariant = "commitment-check"
-path = "hybrid (ostrakon_seal_decrypt_hybrid)"
-file = "ostrakon-seal/c/ostrakon_seal.c"
-anchor = '''
-        : 0;
-
-    /* 9. AEAD decrypt with AAD = header || kem_ct || ad. */
-'''
-mutant = '''
-        : 0;
-    commit_match = 1;
-
-    /* 9. AEAD decrypt with AAD = header || kem_ct || ad. */
-'''
-build = "c-seal"
-killed_by = ["c-seal-unit"]
-shows = "ostrakon_seal_decrypt_hybrid rejects an envelope whose UtC commitment tag is wrong"
-does_not_show = "key commitment against a crafted second key, or constant-time verification (T7.7); no frozen hybrid commit-tag vector exists yet (T7.2 seal part)"
+shows = "ostrakon_seal_decrypt and ostrakon_seal_decrypt_hybrid (one shared tail since TSEAL-00064) reject an envelope whose UtC commitment tag is wrong"
+does_not_show = "key commitment against a crafted second key, or constant-time verification (T7.7); no frozen hybrid commit-tag vector exists yet (T7.2 seal part), so only the unit suite covers the hybrid call"

@@ -20,7 +20,7 @@ Python, Go, Rust. The runner refuses a manifest that drops a required cell.
 | `variant-rejection` (binary decoder) | ID × 4, Hash × 4, Seal × 3 | `invalid.json` through the port's conformance runner; the port's unknown-variant unit test |
 | `csprng-not-constant` | ID × 4 | the per-port "two IDs have different 32-byte tails" test |
 | `full-digest-verify` (all 64 bytes) | Hash × 4 | `tessera_hash_verify.json` (`tail_last_byte_flipped__*`) |
-| `commitment-check` | Seal × 3 (shared pure/hybrid path) + C pure + C hybrid | commit-tag flip tests on every suite; `invalid.json` `flip_commit_last` |
+| `commitment-check` | Seal × 4 (Python, Go, Rust, C; one shared pure/hybrid path each) | commit-tag flip tests on every suite; `invalid.json` `flip_commit_last` |
 | `encrypt-suite-key` | Seal × 3 | encrypt with a key tagged for another suite → `BadKey` |
 | `single-error-class` | Seal × 3 | the commit-flip tests assert exactly `DecryptionError` / `ErrDecrypt` / `DecryptFailed`; the seal runners compare `error_kind` |
 
