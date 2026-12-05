@@ -1,6 +1,6 @@
 # 2026-12-05 — TSEAL-00070 — OstrakonSeal v2 draft: conformance vectors and harness support
 
-Date: 2026-12-05 · Type: `feat` · Branch: `feat/tseal-00070-v2-vectors` · Remediation plan tasks V2.3
+Date: 2026-12-05 · Type: `sec` · Branch: `feat/tseal-00070-v2-vectors` · Remediation plan tasks V2.3
 (v2 vectors, draft) and V2.6 (harness support), Python side first
 
 ## Summary
@@ -75,8 +75,10 @@ randomness), so expect whole-file diffs; that is allowed while the directory is 
 - `bash tools/scripts/tests/test-check-vector-freeze.sh`: 40 passed.
 - `bash tools/scripts/check-vector-freeze.sh origin/main`, `check-expected-growth.sh origin/main`:
   OK (no frozen record touched; no pin shrank).
-- `bash tools/check/all.sh lint validators`: green except `lint:actionlint` (not installed on the
-  local machine; no workflow changed); CI runs it. `all.sh --langs python unit`: green.
+- `bash tools/check/all.sh lint validators`: every validator green, including
+  `validator:pq-invariant` once `generate_v2_draft.py` was allow-listed (the first push missed that
+  entry and the validator was red); `lint:actionlint` is not installed on the local machine and was not
+  run (no workflow changed), so CI runs it. `all.sh --langs python unit`: green.
 - Not run locally: the C, Go and Rust harness legs (unchanged runners; their `expected.json` sections
   are untouched) — CI confirms.
 
@@ -86,6 +88,12 @@ Revert the commit. Nothing outside the draft depends on it: the v1 vectors, runn
 unchanged, and the `_draft` section disappears with the revert.
 
 ## Security considerations
+
+- `tools/scripts/pq-invariant-allowlist.txt` gains one entry: `generate_v2_draft.py` may name
+  `P-384` / `P384` (token ERE `p-?384`, nothing wider). The tokens are the v2 profile `0x02`
+  identifier MLKEM1024-P384 (HPKE KEM `0x0051`), whose P-384 half sits beside ML-KEM-1024; the
+  generator does no P-384 operation of its own and goes through the draft reference
+  `python/ostrakon_seal_v2.py`. P-256, RSA, ECDSA or X25519 in that file still fail the check.
 
 - The new seams are module-private and are not reachable from the conformance runner (the runner
   module imports only the public API). With a fixed file key and salt two messages would share the
