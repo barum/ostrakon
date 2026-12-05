@@ -6,6 +6,11 @@ license = "Apache-2.0"
 description = "OstrakonSeal: post-quantum encryption envelope (ML-KEM-1024 + AES-256-GCM + UtC commit) - Rust reference implementation"
 repository = "https://github.com/barum/ostrakon"
 readme = "README.md"
+# benches/bench_bin.rs is the `ostrakon-seal-bench` [[bin]] below, not a
+# libtest bench: without this, cargo also auto-discovers it as a bench target
+# and `cargo bench` runs it under the test harness and measures nothing
+# (TSEAL-00089, benchmarks-perf-4).
+autobenches = false
 keywords = ["ml-kem", "post-quantum", "encryption", "aead", "envelope"]
 categories = ["cryptography"]
 # Publish-ready, not yet published: registry publication is gated on the

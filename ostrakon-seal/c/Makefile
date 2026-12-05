@@ -100,8 +100,10 @@ ostrakon_seal_testseams.o: ostrakon_seal.c ostrakon_seal.h $(COMMON)/hkdf_sha3.h
 test_ostrakon_seal: test_ostrakon_seal.c ostrakon_seal_testseams.o
 	$(CC) $(CFLAGS) -DOSTRAKON_SEAL_TEST_SEAMS test_ostrakon_seal.c ostrakon_seal_testseams.o -o test_ostrakon_seal $(LDFLAGS)
 
-bench_ostrakon_seal: bench_ostrakon_seal.c ostrakon_seal.o
-	$(CC) $(CFLAGS) bench_ostrakon_seal.c ostrakon_seal.o -o bench_ostrakon_seal $(LDFLAGS)
+# The bench also links hkdf_sha3.o: its part_1MB commit row times
+# HMAC-SHA3-256 on its own (TSEAL-00089).
+bench_ostrakon_seal: bench_ostrakon_seal.c ostrakon_seal.o hkdf_sha3.o
+	$(CC) $(CFLAGS) bench_ostrakon_seal.c ostrakon_seal.o hkdf_sha3.o -o bench_ostrakon_seal $(LDFLAGS)
 
 test: test_ostrakon_seal
 	./test_ostrakon_seal
