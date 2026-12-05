@@ -80,8 +80,8 @@ is packaged or published; `ostrakon_seal_v2.py` and `ostrakon_seal_migrate.py` a
 - **Sealing data you must keep as v2-only**, or handing v2 envelopes to third parties who will
   store them.
 - **Relying on v2 for compliance claims.** The external review (V2.12) has not happened, the
-  composition argument ([v2-security-argument.md](v2-security-argument.md)) lists open issues I1–I7,
-  and Python is not verified constant-time ([side-channel-disclaimer.md](side-channel-disclaimer.md)).
+  composition argument ([v2-security-argument.md](v2-security-argument.md)) still has issue I6 open
+  (Q18; TSEAL-00072 applied I1–I5 and I7), and Python is not verified constant-time ([side-channel-disclaimer.md](side-channel-disclaimer.md)).
 - **Migrating suite `0x06` data to profile `0x02` for keeps.** Profile `0x02` freezes only after
   draft-ietf-hpke-pq becomes an RFC with KEM `0x0051` unchanged (owner decision D15). Rust cannot
   open profile `0x02` at all yet, and Python cannot persist a profile `0x02` identity.
