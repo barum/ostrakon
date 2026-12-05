@@ -60,6 +60,14 @@ subtle = "2.6"
 # features (no rand_core): hedged-signing randomness comes from getrandom
 # above; `alloc` boxes the large ML-DSA-87 key material, `zeroize` erases it.
 ml-dsa = { version = "=0.1.2", default-features = false, features = ["alloc", "zeroize"] }
+# OstrakonSeal v2 profile 0x02 (MLKEM1024-P384, HPKE KEM 0x0051): the P-384
+# half (TSEAL-00097, remediation V2.5 / owner decision D14). Pinned exactly at
+# the latest stable release and re-reviewed at every bump. No default
+# features: no signature scheme, no PEM/PKCS#8 parser, no `getrandom` (the
+# ephemeral and seed-derived scalars come from this crate's own OS-CSPRNG
+# draw or SHAKE-256 expansion); `arithmetic` + key agreement only. The secret
+# scalar zeroizes on drop.
+p384 = { version = "=0.14.0", default-features = false, features = ["arithmetic", "ecdh"] }
 
 [dev-dependencies]
 # Integration tests (tests/*.rs) need the clock hook: enable it on this

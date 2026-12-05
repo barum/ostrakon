@@ -65,7 +65,7 @@ fn class<T>(r: &Result<T, Error>) -> String {
         Err(Error::NoMatchingRecipient) => "NoMatchingRecipient",
         Err(Error::DecryptionError) => "DecryptionError",
         Err(Error::SignerError(_)) => "SignerError",
-        Err(Error::Unsupported(_)) => "Unsupported",
+        Err(Error::CustodyFailed(_)) => "CustodyFailed",
         Err(Error::Io(_)) => "Io",
         Err(Error::Internal(_)) => "Internal",
     }
@@ -230,8 +230,17 @@ fn identities_are_seed_only() {
     for n in [0usize, 32, 63, 65, 3_168] {
         assert_eq!(class(&Identity::from_seed(PROFILE_MLKEM1024, &vec![0u8; n])), "BadKey", "{n}");
     }
-    assert_eq!(class(&Identity::from_seed(PROFILE_MLKEM1024_P384, &[0u8; 32])), "Unsupported");
-    assert_eq!(class(&Identity::generate(PROFILE_MLKEM1024_P384)), "Unsupported");
+    // Profile 0x02: the 32-byte draft-ietf-hpke-pq seed, nothing else.
+    let h = Identity::from_seed(PROFILE_MLKEM1024_P384, &[7u8; 32]).unwrap();
+    assert_eq!(h.seed(), &[7u8; 32]);
+    assert_eq!(h.public_key().to_bytes().len(), MLKEM1024_P384_PK_LEN);
+    assert_eq!(Identity::from_seed(PROFILE_MLKEM1024_P384, h.seed()).unwrap().public_key(), h.public_key());
+    for n in [0usize, 31, 33, 64, 96] {
+        assert_eq!(class(&Identity::from_seed(PROFILE_MLKEM1024_P384, &vec![0u8; n])), "BadKey", "{n}");
+    }
+    let g2 = Identity::generate(PROFILE_MLKEM1024_P384).unwrap();
+    assert_eq!(g2.seed().len(), HYBRID_SEED_LEN);
+    assert_ne!(g2.public_key(), h.public_key());
     assert_eq!(class(&Identity::from_seed(0x03, &[0u8; 64])), "InvalidFormat");
     let g = Identity::generate(PROFILE_MLKEM1024).unwrap();
     assert_ne!(g.public_key(), i.a.public_key());
@@ -474,7 +483,7 @@ fn seal_argument_errors() {
     assert!(seal(b"m", &[a], &vec![0u8; MAX_AD_LEN], PROFILE_MLKEM1024, &d).is_ok());
     assert_eq!(class(&seal(b"m", &[a], b"", 0x00, &d)), "InvalidFormat");
     assert_eq!(class(&seal(b"m", &[a], b"", 0x03, &d)), "InvalidFormat");
-    assert_eq!(class(&seal(b"m", &[a], b"", PROFILE_MLKEM1024_P384, &d)), "Unsupported");
+    assert_eq!(class(&seal(b"m", &[a], b"", PROFILE_MLKEM1024_P384, &d)), "BadKey");
     let kids_only = SealOptions { signer_recipient_kids: Some(vec![[0u8; 48]]), ..Default::default() };
     assert_eq!(class(&seal(b"m", &[a], b"", PROFILE_MLKEM1024, &kids_only)), "InvalidFormat");
     let empty = SealOptions { signer: Some(&s), signer_recipient_kids: Some(Vec::new()), ..Default::default() };
@@ -497,7 +506,28 @@ fn recipient_key_validation() {
     q[0] = 0x01;
     q[1] = (q[1] & 0xF0) | 0x0D;
     assert_eq!(class(&RecipientPublicKey::from_bytes(PROFILE_MLKEM1024, &q)), "BadKey");
-    assert_eq!(class(&RecipientPublicKey::from_bytes(PROFILE_MLKEM1024_P384, &[0u8; 1_665])), "Unsupported");
+    assert_eq!(class(&RecipientPublicKey::from_bytes(PROFILE_MLKEM1024_P384, &[0u8; 1_665])), "BadKey");
+    // Profile 0x02: length, ML-KEM half, and the P-384 point (uncompressed
+    // tag, on the curve).
+    let h = Identity::from_seed(PROFILE_MLKEM1024_P384, &[7u8; 32]).unwrap();
+    let hp = h.public_key().to_bytes();
+    assert_eq!(RecipientPublicKey::from_bytes(PROFILE_MLKEM1024_P384, hp).unwrap(), *h.public_key());
+    assert_eq!(class(&RecipientPublicKey::from_bytes(PROFILE_MLKEM1024_P384, &hp[..1_664])), "BadKey");
+    assert_eq!(class(&RecipientPublicKey::from_bytes(PROFILE_MLKEM1024_P384, pk)), "BadKey");
+    assert_eq!(class(&RecipientPublicKey::from_bytes(PROFILE_MLKEM1024, hp)), "BadKey");
+    let mut off = hp.to_vec();
+    off[1_664] ^= 1; // last y byte: off the curve
+    assert_eq!(class(&RecipientPublicKey::from_bytes(PROFILE_MLKEM1024_P384, &off)), "BadKey");
+    let mut comp = hp.to_vec();
+    comp[1_568] = 0x02; // compressed tag on an uncompressed-length point
+    assert_eq!(class(&RecipientPublicKey::from_bytes(PROFILE_MLKEM1024_P384, &comp)), "BadKey");
+    let mut zero = hp.to_vec();
+    zero[1_568..].fill(0);
+    assert_eq!(class(&RecipientPublicKey::from_bytes(PROFILE_MLKEM1024_P384, &zero)), "BadKey");
+    let mut hq = hp.to_vec();
+    hq[0] = 0x01;
+    hq[1] = (hq[1] & 0xF0) | 0x0D;
+    assert_eq!(class(&RecipientPublicKey::from_bytes(PROFILE_MLKEM1024_P384, &hq)), "BadKey");
     assert_eq!(class(&RecipientPublicKey::from_bytes(0xFF, pk)), "InvalidFormat");
     assert_eq!(RecipientPublicKey::from_bytes(PROFILE_MLKEM1024, pk).unwrap(), *i.a.public_key());
 }
@@ -719,4 +749,169 @@ fn signatures_are_hedged() {
     assert!(verify_sig(s.public_key(), b"msg", &b));
     assert!(!verify_sig(s.public_key(), b"msh", &a));
     assert!(!verify_sig(s.public_key(), b"msg", &a[..100]));
+}
+
+// ---------------------------------------------------------------------------
+// Profile 0x02 (MLKEM1024-P384) and decapsulator identities (TSEAL-00097)
+// ---------------------------------------------------------------------------
+
+fn p2(x: u8) -> Identity {
+    Identity::from_seed(PROFILE_MLKEM1024_P384, &[x; 32]).unwrap()
+}
+
+#[test]
+fn profile2_round_trip_and_sizes() {
+    let (h, h2) = (p2(1), p2(2));
+    for n in [0usize, 1, 16_384, 40_000] {
+        let m = rand(n);
+        let env = seal(&m, &[h.public_key(), h2.public_key()], AD, PROFILE_MLKEM1024_P384, &SealOptions::default()).unwrap();
+        assert_eq!(env.len() as u64, envelope_size(PROFILE_MLKEM1024_P384, 2, AD.len(), n as u64).unwrap());
+        let ins = inspect(&env, &[h.public_key(), h2.public_key()]).unwrap();
+        assert_eq!(ins.profile, PROFILE_MLKEM1024_P384);
+        assert_eq!(ins.header_length, FIXED_LEN + 2 * 1_717 + HEADER_MAC_LEN + AD.len());
+        for id in [&h, &h2] {
+            let (pt, res) = open(&env, &[id], AD, &def()).unwrap();
+            assert_eq!(pt, m);
+            assert_eq!(res.recipient_kid, id.key_id());
+        }
+    }
+    // Signed, anonymous, padded; re-wrap within the profile.
+    let s = signer();
+    let tr = [s.public_key()];
+    let opts = SealOptions { signer: Some(&s), anonymous: true, pad: true, length: Some(100), ..Default::default() };
+    let env = seal(&[5u8; 100], &[h.public_key()], AD, PROFILE_MLKEM1024_P384, &opts).unwrap();
+    let o = OpenOptions { trusted_signers: &tr, require_signer: true, ..def() };
+    assert_eq!(open(&env, &[&h], AD, &o).unwrap().0, [5u8; 100]);
+    let rw = rewrap(&env, &[&h], &[h2.public_key()]).unwrap();
+    assert_eq!(open(&rw, &[&h2], AD, &OpenOptions { recipient_kid: Some(h.key_id()), ..o }).unwrap().0, [5u8; 100]);
+    // Profile/key consistency (SPEC-v2.md 15): BadKey both ways.
+    let a = ids().a;
+    assert_eq!(class(&seal(b"m", &[a.public_key()], b"", PROFILE_MLKEM1024_P384, &SealOptions::default())), "BadKey");
+    assert_eq!(class(&seal(b"m", &[h.public_key()], b"", PROFILE_MLKEM1024, &SealOptions::default())), "BadKey");
+    assert_eq!(class(&open(&env, &[&a], AD, &def())), "BadKey");
+    assert_eq!(class(&rewrap(&env, &[&h], &[a.public_key()])), "BadKey");
+    // The wrong 0x02 identity: NoMatchingRecipient for a tagged envelope.
+    let tagged = seal(b"m", &[h.public_key()], AD, PROFILE_MLKEM1024_P384, &SealOptions::default()).unwrap();
+    assert_eq!(class(&open(&tagged, &[&h2], AD, &def())), "NoMatchingRecipient");
+}
+
+/// Offset of the P-384 ephemeral point in the first profile-0x02 stanza.
+const P2_PT: usize = FIXED_LEN + TAG_LEN + 1_568;
+
+#[test]
+fn profile2_tamper_is_one_class() {
+    let h = p2(3);
+    let anon = SealOptions { anonymous: true, ..Default::default() };
+    let env = seal(b"tamper", &[h.public_key()], AD, PROFILE_MLKEM1024_P384, &anon).unwrap();
+    // Anonymous, so no tag filters the stanza: every flip reaches the point
+    // check or the KEM step.
+    for i in [FIXED_LEN + TAG_LEN, FIXED_LEN + TAG_LEN + 1_567, P2_PT + 1, P2_PT + 96, P2_PT + 97, P2_PT + 97 + 47] {
+        assert_eq!(class(&open(&flip(&env, i), &[&h], AD, &def())), "DecryptionError", "byte {i}");
+    }
+    // An invalid point (compressed tag, all zero) is a failed candidate:
+    // DecryptionError, decided before the KEM step (I2).
+    let mut e = env.clone();
+    e[P2_PT] = 0x02;
+    assert_eq!(class(&open(&e, &[&h], AD, &def())), "DecryptionError");
+    let mut e = env.clone();
+    e[P2_PT..P2_PT + 97].fill(0);
+    assert_eq!(class(&open(&e, &[&h], AD, &def())), "DecryptionError");
+}
+
+/// Custodian call counters.
+struct Calls {
+    pq: std::sync::atomic::AtomicUsize,
+    t: std::sync::atomic::AtomicUsize,
+}
+
+fn calls() -> std::sync::Arc<Calls> {
+    std::sync::Arc::new(Calls { pq: 0.into(), t: 0.into() })
+}
+
+type Custodian = (Box<dyn Decapsulator + Send + Sync>, Option<Box<dyn P384KeyExchange + Send + Sync>>);
+type Reply = Result<Vec<u8>, Box<dyn std::error::Error + Send + Sync>>;
+
+/// Custodian stand-ins over a local identity's key, counting calls; the
+/// P-384 half fails when `fail_t`.
+fn custodian_for(id: &Identity, c: std::sync::Arc<Calls>, fail_t: bool) -> Custodian {
+    use std::sync::atomic::Ordering::SeqCst;
+    let IdentityKey::Local { dk, t } = &id.key else { panic!("local identity") };
+    let dk = dk.clone();
+    let c1 = c.clone();
+    let pq = Box::new(move |ct: &[u8]| -> Reply {
+        use ml_kem::kem::Decapsulate;
+        c1.pq.fetch_add(1, SeqCst);
+        let arr = Array::<u8, _>::try_from(ct).map_err(|_| "ct length")?;
+        Ok(dk.decapsulate(&arr).to_vec())
+    });
+    let t = t.clone().map(|sk| {
+        Box::new(move |peer: &[u8]| -> Reply {
+            c.t.fetch_add(1, SeqCst);
+            if fail_t {
+                return Err("HSM offline".into());
+            }
+            let p = hpke::parse_p384_point(peer).ok_or("bad point")?;
+            Ok(sk.diffie_hellman(&p).raw_secret_bytes().to_vec())
+        }) as Box<dyn P384KeyExchange + Send + Sync>
+    });
+    (pq, t)
+}
+
+#[test]
+fn decapsulator_identities() {
+    use std::sync::atomic::Ordering::SeqCst;
+    for (id, other) in [(ids().a, ids().b), (p2(4), p2(5))] {
+        let profile = id.profile();
+        let c = calls();
+        let (pq, t) = custodian_for(&id, c.clone(), false);
+        let cust = Identity::from_decapsulator(id.public_key(), pq, t).unwrap();
+        assert!(cust.is_decapsulator() && !id.is_decapsulator());
+        assert!(cust.seed().is_empty());
+        assert_eq!(cust.key_id(), id.key_id());
+        let env = seal(b"kms", &[other.public_key(), id.public_key()], AD, profile, &SealOptions::default()).unwrap();
+        assert_eq!(open(&env, &[&cust], AD, &def()).unwrap().0, b"kms");
+        // Tagged: one custodian call (per half) for the matching stanza.
+        assert_eq!(c.pq.load(SeqCst), 1);
+        assert_eq!(c.t.load(SeqCst), usize::from(profile == PROFILE_MLKEM1024_P384));
+        // Anonymous: at most one call per stanza.
+        let anon = SealOptions { anonymous: true, ..Default::default() };
+        let aenv = seal(b"kms", &[other.public_key(), id.public_key()], AD, profile, &anon).unwrap();
+        let c = calls();
+        let (pq, t) = custodian_for(&id, c.clone(), false);
+        let cust = Identity::from_decapsulator(id.public_key(), pq, t).unwrap();
+        assert_eq!(open(&aenv, &[&cust], AD, &def()).unwrap().0, b"kms");
+        assert!((1..=2).contains(&c.pq.load(SeqCst)));
+        // Authentication failures stay DecryptionError through a custodian.
+        assert_eq!(class(&open(&env, &[&cust], b"other", &def())), "DecryptionError");
+        // Re-wrap through a custodian.
+        let rw = rewrap(&env, &[&cust], &[other.public_key()]).unwrap();
+        assert_eq!(open(&rw, &[&other], AD, &def()).unwrap().0, b"kms");
+    }
+    // A failing custodian is CustodyFailed, distinct from DecryptionError.
+    let h = p2(6);
+    let env = seal(b"m", &[h.public_key()], AD, PROFILE_MLKEM1024_P384, &SealOptions::default()).unwrap();
+    let (pq, t) = custodian_for(&h, calls(), true);
+    let cust = Identity::from_decapsulator(h.public_key(), pq, t).unwrap();
+    assert_eq!(class(&open(&env, &[&cust], AD, &def())), "CustodyFailed");
+    let a = ids().a;
+    let short: Box<dyn Decapsulator + Send + Sync> = Box::new(|_: &[u8]| -> Reply { Ok(vec![0u8; 31]) });
+    let cust = Identity::from_decapsulator(a.public_key(), short, None).unwrap();
+    let env1 = seal(b"m", &[a.public_key()], AD, PROFILE_MLKEM1024, &SealOptions::default()).unwrap();
+    assert_eq!(class(&open(&env1, &[&cust], AD, &def())), "CustodyFailed");
+    // I2: an invalid P-384 point never reaches a custodian (anonymous, so no
+    // tag filters the stanza first).
+    let anon = SealOptions { anonymous: true, ..Default::default() };
+    let mut e = seal(b"m", &[h.public_key()], AD, PROFILE_MLKEM1024_P384, &anon).unwrap();
+    e[P2_PT] = 0x03;
+    let c = calls();
+    let (pq, t) = custodian_for(&h, c.clone(), true);
+    let cust = Identity::from_decapsulator(h.public_key(), pq, t).unwrap();
+    assert_eq!(class(&open(&e, &[&cust], AD, &def())), "DecryptionError");
+    assert_eq!((c.pq.load(SeqCst), c.t.load(SeqCst)), (0, 0));
+    // Shape errors: BadKey.
+    let (pq, _) = custodian_for(&h, calls(), false);
+    assert_eq!(class(&Identity::from_decapsulator(h.public_key(), pq, None)), "BadKey");
+    let (pq, _) = custodian_for(&a, calls(), false);
+    let (_, t) = custodian_for(&h, calls(), false);
+    assert_eq!(class(&Identity::from_decapsulator(a.public_key(), pq, t)), "BadKey");
 }

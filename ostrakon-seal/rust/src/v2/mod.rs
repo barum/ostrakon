@@ -34,17 +34,21 @@
 //!   epoch seed to its verified bundle so the opener's recipient kid is the
 //!   bundle's IDENTITY_KID (issue I7).
 //!
-//! What it does NOT implement yet:
+//! * profile `0x02` (HPKE KEM `0x0051` MLKEM1024-P384, TSEAL-00097): the
+//!   P-384 half from the pinned RustCrypto `p384`, the SHA3-256 combiner and
+//!   the SHAKE-256 seed expansion exactly as Go's `crypto/hpke` does them,
+//!   checked against the draft-ietf-hpke-pq MLKEM1024-P384 test vector and
+//!   against Go (seed import and both sealing directions,
+//!   `tests/v2_go_p384.rs`); the 32-byte seed is the private-key interchange
+//!   form [3.2]; the peer P-384 point of a stanza is validated before any KEM
+//!   step (issue I2) [11];
+//! * decapsulator identities [14] (TSEAL-00097, remediation V2.9):
+//!   [`Identity::from_decapsulator`] takes a [`Decapsulator`] (the v1
+//!   custody contract, unchanged) and, for profile `0x02`, a
+//!   [`P384KeyExchange`]; at most one call of each per candidate stanza; a
+//!   failing custodian is [`Error::CustodyFailed`].
 //!
-//! * **profile `0x02`** (MLKEM1024-P384). Envelopes of profile `0x02` parse
-//!   and `inspect` works, but no `0x02` key can be built here, so sealing
-//!   returns [`Error::Unsupported`] and opening one returns [`Error::BadKey`]
-//!   (no identity of the envelope's profile). Deferred: draft-ietf-hpke-pq
-//!   KEM `0x0051` has no Wycheproof file at the pinned commit (the Python
-//!   reference imports and exports `0x02` seeds since TSEAL-00098, checked
-//!   against the draft-ietf-hpke-pq vector and Go); `0x02` also freezes last
-//!   (owner decision D15).
-//! * decapsulator identities [14] (V2.9), random-access opening [11].
+//! What it does NOT implement yet: random-access opening [11].
 //!
 //! No `unsafe` (the crate forbids it). Randomness (file key, payload salt,
 //! encapsulation randomness, stanza order, hedged-signature randomness) comes
@@ -67,7 +71,9 @@ use ml_dsa::{MlDsa87, Signature, ExpandedSigningKey, SigningKey, VerifyingKey, B
 use ml_kem::{MlKem1024, kem::{FromSeed, KeyExport}};
 use ml_kem::array::Array;
 use sha2::{Digest, Sha384, Sha512};
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
+
+pub use crate::Decapsulator;
 
 mod epoch;
 mod hpke;
@@ -95,7 +101,7 @@ pub const VARIANT: u8 = 0x06;
 
 /// HPKE KEM 0x0042 ML-KEM-1024, KDF 0x0002 HKDF-SHA384, AEAD 0x0002 AES-256-GCM.
 pub const PROFILE_MLKEM1024: u8 = 0x01;
-/// HPKE KEM 0x0051 MLKEM1024-P384. Parsed, not implemented (module docs).
+/// HPKE KEM 0x0051 MLKEM1024-P384, same KDF and AEAD (TSEAL-00097).
 pub const PROFILE_MLKEM1024_P384: u8 = 0x02;
 
 pub const FLAG_SIGNED: u16 = 0x0001;
@@ -133,6 +139,10 @@ pub const TRAILER_MAX_LEN: usize = TRAILER_FIXED_LEN + KEY_ID_LEN * MAX_RECIPIEN
 
 pub const MLKEM1024_PK_LEN: usize = 1_568;
 pub const MLKEM1024_SEED_LEN: usize = 64;
+/// Profile `0x02` public key: ML-KEM-1024 `ek` (1 568) || P-384 point (97).
+pub const MLKEM1024_P384_PK_LEN: usize = hpke::NENC_P384;
+/// Profile `0x02` private key: the draft-ietf-hpke-pq 32-byte seed.
+pub const HYBRID_SEED_LEN: usize = hpke::HYBRID_SEED_LEN;
 
 // Labels (section 17). New v2 labels; none is a frozen v1 "pqcrypt v1" tag.
 const KEY_ID_LABEL: &[u8] = b"ostrakon key id v1"; // shared with v1 (TSEAL-00058)
@@ -150,7 +160,7 @@ const IO_BLOCK: usize = 1 << 16;
 fn profile_nenc(profile: u8) -> Option<usize> {
     match profile {
         PROFILE_MLKEM1024 => Some(hpke::NENC),
-        PROFILE_MLKEM1024_P384 => Some(1_665),
+        PROFILE_MLKEM1024_P384 => Some(hpke::NENC_P384),
         _ => None,
     }
 }
@@ -159,7 +169,7 @@ fn stanza_len(nenc: usize) -> usize { TAG_LEN + nenc + HPKE_CT_LEN }
 
 // ---------------------------------------------------------------------------
 // Errors (section 15). Precedence: InvalidFormat -> BadKey ->
-// NoMatchingRecipient -> (CustodyError, V2.9) -> DecryptionError -> SignerError.
+// NoMatchingRecipient -> CustodyFailed -> DecryptionError -> SignerError.
 // ---------------------------------------------------------------------------
 
 #[derive(Debug)]
@@ -172,14 +182,16 @@ pub enum Error {
     BadKey(String),
     /// Tagged envelope: no stanza tag matches any identity (public data only).
     NoMatchingRecipient,
+    /// A decapsulator identity's custodian failed or returned a reply of the
+    /// wrong length (SPEC-v2.md 14). Retryable, unlike `DecryptionError`.
+    /// Opening stops at the first custodian failure.
+    CustodyFailed(String),
     /// Every authentication failure. One class; the message never names the
     /// failing check.
     DecryptionError,
     /// Signed-envelope failure after the payload authenticated, or
     /// `require_signer` unmet.
     SignerError(String),
-    /// A feature this port does not implement yet (profile `0x02`).
-    Unsupported(&'static str),
     /// Reading the source or writing the destination failed (not a
     /// format or authentication result).
     Io(io::Error),
@@ -195,7 +207,7 @@ impl std::fmt::Display for Error {
             Error::NoMatchingRecipient => write!(f, "ostrakon_seal v2: no stanza tag matches any identity"),
             Error::DecryptionError => write!(f, "ostrakon_seal v2: envelope failed authentication"),
             Error::SignerError(s) => write!(f, "ostrakon_seal v2: signer: {s}"),
-            Error::Unsupported(s) => write!(f, "ostrakon_seal v2: not implemented in this port: {s}"),
+            Error::CustodyFailed(s) => write!(f, "ostrakon_seal v2: custody failure: {s}"),
             Error::Io(e) => write!(f, "ostrakon_seal v2: I/O: {e}"),
             Error::Internal(s) => write!(f, "ostrakon_seal v2: internal: {s}"),
         }
@@ -306,37 +318,50 @@ fn kid(alg: u8, pk: &[u8]) -> [u8; KEY_ID_LEN] {
 // Keys
 // ---------------------------------------------------------------------------
 
-/// A recipient public key of profile `0x01`: the 1 568-byte ML-KEM-1024
-/// encapsulation key (SPEC-v2.md 3.2).
+/// A recipient public key (SPEC-v2.md 3.2): for profile `0x01` the 1 568-byte
+/// ML-KEM-1024 encapsulation key; for profile `0x02` that key followed by
+/// the 97-byte SEC 1 uncompressed P-384 point (1 665 bytes).
 #[derive(Clone)]
 pub struct RecipientPublicKey {
     profile: u8,
     bytes: Vec<u8>,
     ek: EncapsulationKey1024,
+    /// The P-384 half of a profile `0x02` key.
+    t: Option<p384::PublicKey>,
     /// Set only by [`epoch_recipient`]: the IDENTITY_KID of the verified
     /// bundle, listed for this recipient in a signer trailer (9.3).
     epoch_kid: Option<[u8; KEY_ID_LEN]>,
 }
 
+fn parse_mlkem_ek(data: &[u8]) -> Result<EncapsulationKey1024, Error> {
+    let arr = Array::<u8, _>::try_from(data).map_err(|_| Error::BadKey("ek size".into()))?;
+    // `new` runs the FIPS 203 section 7.2 modulus check.
+    EncapsulationKey1024::new(&arr).map_err(|_| Error::BadKey("invalid ML-KEM-1024 encapsulation key".into()))
+}
+
 impl RecipientPublicKey {
-    /// Parses a recipient public key. A wrong length or an ML-KEM-1024 key
-    /// failing the FIPS 203 encapsulation-key check is `BadKey`; profile
-    /// `0x02` is `Unsupported`; any other profile is `InvalidFormat`.
+    /// Parses a recipient public key. A wrong length, an ML-KEM-1024 key
+    /// failing the FIPS 203 encapsulation-key check or, for profile `0x02`,
+    /// a P-384 point that is not an uncompressed point on the curve is
+    /// `BadKey`; an unknown profile is `InvalidFormat`.
     pub fn from_bytes(profile: u8, data: &[u8]) -> Result<Self, Error> {
-        match profile {
-            PROFILE_MLKEM1024 => {}
-            PROFILE_MLKEM1024_P384 => return Err(Error::Unsupported("profile 0x02 (MLKEM1024-P384)")),
+        let want = match profile {
+            PROFILE_MLKEM1024 => MLKEM1024_PK_LEN,
+            PROFILE_MLKEM1024_P384 => MLKEM1024_P384_PK_LEN,
             p => return Err(invalid(format!("unknown profile 0x{p:02x}"))),
-        }
-        if data.len() != MLKEM1024_PK_LEN {
+        };
+        if data.len() != want {
             return Err(Error::BadKey(format!(
-                "profile 0x01 public key must be {MLKEM1024_PK_LEN} bytes, got {}", data.len())));
+                "profile 0x{profile:02x} public key must be {want} bytes, got {}", data.len())));
         }
-        let arr = Array::<u8, _>::try_from(data).map_err(|_| Error::BadKey("ek size".into()))?;
-        // `new` runs the FIPS 203 section 7.2 modulus check.
-        let ek = EncapsulationKey1024::new(&arr)
-            .map_err(|_| Error::BadKey("invalid ML-KEM-1024 encapsulation key".into()))?;
-        Ok(Self { profile, bytes: data.to_vec(), ek, epoch_kid: None })
+        let ek = parse_mlkem_ek(&data[..MLKEM1024_PK_LEN])?;
+        let t = if profile == PROFILE_MLKEM1024_P384 {
+            Some(hpke::parse_p384_point(&data[MLKEM1024_PK_LEN..]).ok_or_else(|| Error::BadKey(
+                "profile 0x02 P-384 point must be an uncompressed point on the curve".into()))?)
+        } else {
+            None
+        };
+        Ok(Self { profile, bytes: data.to_vec(), ek, t, epoch_kid: None })
     }
 
     pub fn profile(&self) -> u8 { self.profile }
@@ -364,44 +389,148 @@ impl std::fmt::Debug for RecipientPublicKey {
 
 fn hex8(b: &[u8]) -> String { b[..8].iter().map(|x| format!("{x:02x}")).collect() }
 
-/// A recipient private key: what an opener supplies. Profile `0x01` only;
-/// imported and exported only as the 64-byte FIPS 203 seed `d || z`.
+/// The P-384 half of a profile-`0x02` decapsulator identity (SPEC-v2.md 14):
+/// P-384 key agreement with the recipient's P-384 private key. Input: the
+/// peer's 97-byte SEC 1 uncompressed point, already validated by this module
+/// (issue I2). Output: the 48-byte x-coordinate of the shared point, or an
+/// error for a custody failure. Closures
+/// `Fn(&[u8]) -> Result<Vec<u8>, Box<dyn Error + Send + Sync>>` implement it.
+pub trait P384KeyExchange {
+    fn exchange(&self, peer_point: &[u8]) -> Result<Vec<u8>, Box<dyn std::error::Error + Send + Sync>>;
+}
+
+impl<F> P384KeyExchange for F
+where
+    F: Fn(&[u8]) -> Result<Vec<u8>, Box<dyn std::error::Error + Send + Sync>>,
+{
+    fn exchange(&self, peer_point: &[u8]) -> Result<Vec<u8>, Box<dyn std::error::Error + Send + Sync>> {
+        self(peer_point)
+    }
+}
+
+/// Where an identity's private key lives.
+enum IdentityKey {
+    /// In memory, derived from the seed. `t` is the P-384 scalar of a
+    /// profile `0x02` identity.
+    Local { dk: DecapsulationKey1024, t: Option<p384::SecretKey> },
+    /// With a custodian (KMS, HSM): the ML-KEM-1024 half and, for profile
+    /// `0x02`, the P-384 half.
+    Custodian {
+        pq: Box<dyn Decapsulator + Send + Sync>,
+        t: Option<Box<dyn P384KeyExchange + Send + Sync>>,
+    },
+}
+
+/// A recipient private key: what an opener supplies. Imported and exported
+/// only as its seed (SPEC-v2.md 3.2): the 64-byte FIPS 203 seed `d || z` for
+/// profile `0x01`, the 32-byte draft-ietf-hpke-pq seed for profile `0x02`;
+/// or held by a custodian ([`Identity::from_decapsulator`]).
 pub struct Identity {
     profile: u8,
-    dk: DecapsulationKey1024,
+    key: IdentityKey,
     public: RecipientPublicKey,
-    seed: [u8; MLKEM1024_SEED_LEN],
+    /// Empty for a decapsulator identity.
+    seed: Vec<u8>,
     /// The IDENTITY_KID of the verified bundle for an epoch identity
     /// (SPEC-v2.md 13), `None` otherwise.
     epoch_kid: Option<[u8; KEY_ID_LEN]>,
 }
 
+fn seed_len(profile: u8) -> Result<usize, Error> {
+    match profile {
+        PROFILE_MLKEM1024 => Ok(MLKEM1024_SEED_LEN),
+        PROFILE_MLKEM1024_P384 => Ok(HYBRID_SEED_LEN),
+        p => Err(invalid(format!("unknown profile 0x{p:02x}"))),
+    }
+}
+
 impl Identity {
     /// A fresh identity from the OS CSPRNG.
     pub fn generate(profile: u8) -> Result<Self, Error> {
-        let mut seed = [0u8; MLKEM1024_SEED_LEN];
-        check_identity_profile(profile)?;
+        let mut seed = Zeroizing::new(vec![0u8; seed_len(profile)?]);
         fill_random(&mut seed)?;
-        let out = Self::from_seed(profile, &seed);
-        seed.zeroize();
-        out
+        Self::from_seed(profile, &seed)
     }
 
-    /// Imports the 64-byte seed. Any other length (an expanded key
-    /// included) is `BadKey`.
+    /// Imports the seed: 64 bytes for profile `0x01`, 32 bytes for profile
+    /// `0x02` (expanded with SHAKE-256 exactly as Go's `crypto/hpke`
+    /// `MLKEM1024P384().NewPrivateKey`). Any other length (an expanded key
+    /// included) is `BadKey`; an unknown profile is `InvalidFormat`.
     pub fn from_seed(profile: u8, seed: &[u8]) -> Result<Self, Error> {
-        check_identity_profile(profile)?;
-        let seed: [u8; MLKEM1024_SEED_LEN] = seed.try_into().map_err(|_| Error::BadKey(format!(
-            "profile 0x01 private key is the 64-byte seed, got {} bytes", seed.len())))?;
-        let (dk, ek) = MlKem1024::from_seed(&Array::from(seed));
-        let ek_bytes = ek.to_bytes();
-        let public = RecipientPublicKey { profile, bytes: ek_bytes.to_vec(), ek, epoch_kid: None };
-        Ok(Self { profile, dk, public, seed, epoch_kid: None })
+        let want = seed_len(profile)?;
+        if seed.len() != want {
+            return Err(Error::BadKey(format!(
+                "profile 0x{profile:02x} private key is the {want}-byte seed, got {} bytes", seed.len())));
+        }
+        let (dk, ek, t) = if profile == PROFILE_MLKEM1024 {
+            let mut s = Zeroizing::new([0u8; MLKEM1024_SEED_LEN]);
+            s.copy_from_slice(seed);
+            let (dk, ek) = MlKem1024::from_seed(&Array::from(*s));
+            (dk, ek, None)
+        } else {
+            let mut s = Zeroizing::new([0u8; HYBRID_SEED_LEN]);
+            s.copy_from_slice(seed);
+            let (dk, ek, t) = hpke::hybrid_from_seed(&s);
+            (dk, ek, Some(t))
+        };
+        let mut bytes = ek.to_bytes().to_vec();
+        let t_pub = t.as_ref().map(p384::SecretKey::public_key);
+        if let Some(p) = &t_pub {
+            bytes.extend_from_slice(&hpke::p384_point_bytes(p));
+        }
+        let public = RecipientPublicKey { profile, bytes, ek, t: t_pub, epoch_kid: None };
+        Ok(Self { profile, key: IdentityKey::Local { dk, t }, public, seed: seed.to_vec(), epoch_kid: None })
+    }
+
+    /// An identity whose private key stays with a custodian (KMS, HSM;
+    /// SPEC-v2.md 14, remediation V2.9).
+    ///
+    /// Profile `0x01`: `decapsulate` is ML-KEM-1024 Decaps with implicit
+    /// rejection (1 568-byte ciphertext in, 32-byte shared secret out); a v1
+    /// [`Decapsulator`] (TSEAL-00059) serves it unchanged; `exchange` must be
+    /// `None`. Profile `0x02` (MLKEM1024-P384): `decapsulate` is the
+    /// ML-KEM-1024 half and `exchange` the P-384 half ([`P384KeyExchange`]);
+    /// this module validates the peer point before any custodian call (issue
+    /// I2) and computes the draft-ietf-hpke-pq combiner locally.
+    ///
+    /// At most one `decapsulate` call (and, for `0x02`, one `exchange` call)
+    /// is made per candidate stanza. A custodian error, or a reply of the
+    /// wrong length, stops opening with [`Error::CustodyFailed`]. The
+    /// custodian sees the shared secret, so it is inside the recipient's
+    /// trust boundary. The identity has no seed ([`Identity::seed`] is
+    /// empty). A missing or superfluous `exchange` is `BadKey`. Remote back
+    /// ends must fail closed unless their channel negotiated a post-quantum
+    /// TLS group (`../docs/kms-decapsulator.md`).
+    pub fn from_decapsulator(
+        public_key: &RecipientPublicKey,
+        decapsulate: Box<dyn Decapsulator + Send + Sync>,
+        exchange: Option<Box<dyn P384KeyExchange + Send + Sync>>,
+    ) -> Result<Self, Error> {
+        match (public_key.profile, exchange.is_some()) {
+            (PROFILE_MLKEM1024, false) | (PROFILE_MLKEM1024_P384, true) => {}
+            (PROFILE_MLKEM1024, true) => {
+                return Err(Error::BadKey("profile 0x01 decapsulator identities take no P-384 exchange".into()));
+            }
+            _ => return Err(Error::BadKey("profile 0x02 decapsulator identities need a P-384 exchange".into())),
+        }
+        let mut public = public_key.clone();
+        public.epoch_kid = None;
+        Ok(Self {
+            profile: public.profile,
+            key: IdentityKey::Custodian { pq: decapsulate, t: exchange },
+            public,
+            seed: Vec::new(),
+            epoch_kid: None,
+        })
     }
 
     pub fn profile(&self) -> u8 { self.profile }
     pub fn public_key(&self) -> &RecipientPublicKey { &self.public }
+    /// The seed (64 bytes for profile `0x01`, 32 for `0x02`); empty for a
+    /// decapsulator identity, whose custodian holds the key.
     pub fn seed(&self) -> &[u8] { &self.seed }
+    /// Whether a custodian holds this identity's private key.
+    pub fn is_decapsulator(&self) -> bool { matches!(self.key, IdentityKey::Custodian { .. }) }
     pub fn key_id(&self) -> [u8; KEY_ID_LEN] { self.public.key_id() }
     /// The IDENTITY_KID of the verified bundle for an epoch identity, or
     /// `None`.
@@ -420,15 +549,8 @@ impl Drop for Identity {
 
 impl std::fmt::Debug for Identity {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Identity(profile=0x{:02x}, kid={})", self.profile, hex8(&self.key_id()))
-    }
-}
-
-fn check_identity_profile(profile: u8) -> Result<(), Error> {
-    match profile {
-        PROFILE_MLKEM1024 => Ok(()),
-        PROFILE_MLKEM1024_P384 => Err(Error::Unsupported("profile 0x02 (MLKEM1024-P384)")),
-        p => Err(invalid(format!("unknown profile 0x{p:02x}"))),
+        write!(f, "Identity(profile=0x{:02x}, kid={}{})", self.profile, hex8(&self.key_id()),
+               if self.is_decapsulator() { ", decapsulator" } else { "" })
     }
 }
 
@@ -585,11 +707,12 @@ fn make_stanza(file_key: &[u8; FILE_KEY_LEN], r: &RecipientPublicKey, fixed: &[u
     let mut info = Vec::with_capacity(WRAP_INFO.len() + FIXED_LEN);
     info.extend_from_slice(WRAP_INFO);
     info.extend_from_slice(fixed);
-    let out = hpke::seal_base(&r.ek, &info, b"", file_key)?;
-    if out.len() != hpke::NENC + HPKE_CT_LEN {
+    let nenc = profile_nenc(r.profile).ok_or(Error::Internal("profile"))?;
+    let out = hpke::seal_base(r, &info, b"", file_key)?;
+    if out.len() != nenc + HPKE_CT_LEN {
         return Err(Error::Internal("HPKE output length"));
     }
-    let tag = if anonymous { [0u8; TAG_LEN] } else { stanza_tag(&r.bytes, &out[..hpke::NENC]) };
+    let tag = if anonymous { [0u8; TAG_LEN] } else { stanza_tag(&r.bytes, &out[..nenc]) };
     let mut s = Vec::with_capacity(TAG_LEN + out.len());
     s.extend_from_slice(&tag);
     s.extend_from_slice(&out);
@@ -886,7 +1009,11 @@ fn open_header<R: Read + ?Sized>(
     info.extend_from_slice(&h.fixed);
     for (i, k) in candidates {                                              // step 4
         let s = &h.stanzas[k];
-        let opened = hpke::open_base(&identities[i].dk, h.enc(k), &info, b"", &s[TAG_LEN + h.nenc..])?;
+        // hpke::open_base validates a profile-0x02 peer P-384 point before
+        // any KEM step, local or custodian (issue I2): an invalid point is a
+        // failed candidate, never a custody failure. A custodian failure
+        // stops opening (CustodyFailed).
+        let opened = hpke::open_base(identities[i], h.enc(k), &info, b"", &s[TAG_LEN + h.nenc..])?;
         let Some(mut fk) = opened else { continue };
         if fk.len() != FILE_KEY_LEN {
             fk.zeroize();
@@ -1014,10 +1141,8 @@ pub fn seal_stream<R: Read + ?Sized, W: Write + ?Sized>(
     profile: u8,
     opts: &SealOptions<'_>,
 ) -> Result<(), Error> {
-    match profile {                                                         // step 1
-        PROFILE_MLKEM1024 => {}
-        PROFILE_MLKEM1024_P384 => return Err(Error::Unsupported("profile 0x02 (MLKEM1024-P384)")),
-        p => return Err(invalid(format!("unknown profile 0x{p:02x}"))),
+    if profile_nenc(profile).is_none() {                                    // step 1
+        return Err(invalid(format!("unknown profile 0x{profile:02x}")));
     }
     check_recipients(profile, recipients)?;
     if ad.len() > MAX_AD_LEN {
