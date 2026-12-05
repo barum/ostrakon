@@ -1,7 +1,7 @@
 // test_ostrakon_seal.cpp — C++ smoke tests for ostrakon_seal.hpp.
 //
-// Builds against the C reference's object files (ostrakon_seal.o + hkdf_sha3.o)
-// and libcrypto, then exercises the C++ wrapper end-to-end.
+// Builds against the C reference's self-contained test-seams object
+// (ostrakon_seal_testseams.o, which compiles hkdf_sha3.c in) and libcrypto, then exercises the C++ wrapper end-to-end.
 
 #include "ostrakon_seal.hpp"
 

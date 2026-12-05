@@ -25,13 +25,13 @@ and reference implementations as the source of truth:
 - [ostrakon-id/latex/OstrakonID_Whitepaper.pdf](ostrakon-id/latex/OstrakonID_Whitepaper.pdf), [ostrakon-id/python/ostrakon_id.py](ostrakon-id/python/ostrakon_id.py), [ostrakon-id/c/ostrakon_id.h](ostrakon-id/c/ostrakon_id.h)
 - [ostrakon-hash/latex/OstrakonHash_Whitepaper.pdf](ostrakon-hash/latex/OstrakonHash_Whitepaper.pdf), [ostrakon-hash/python/ostrakon_hash.py](ostrakon-hash/python/ostrakon_hash.py), [ostrakon-hash/c/ostrakon_hash.h](ostrakon-hash/c/ostrakon_hash.h)
 - [ostrakon-seal/latex/OstrakonSeal_Whitepaper.pdf](ostrakon-seal/latex/OstrakonSeal_Whitepaper.pdf), [ostrakon-seal/python/ostrakon_seal.py](ostrakon-seal/python/ostrakon_seal.py), [ostrakon-seal/c/ostrakon_seal.h](ostrakon-seal/c/ostrakon_seal.h)
-- [ostrakon-mark/SPEC.md](ostrakon-mark/SPEC.md) (no whitepaper or C header yet), [ostrakon-mark/python/ostrakon_mark.py](ostrakon-mark/python/ostrakon_mark.py)
+- [ostrakon-mark/SPEC.md](ostrakon-mark/SPEC.md) and its whitepaper source [ostrakon-mark/latex/](ostrakon-mark/latex/) (TMARK-00013; no C header), [ostrakon-mark/python/ostrakon_mark.py](ostrakon-mark/python/ostrakon_mark.py)
 
 ## What To Preserve
 
 - Wire formats are fixed: OstrakonID 41 bytes, OstrakonHash 73 bytes, OstrakonSeal 16-byte header + variable body.
-  The OstrakonMark 16-byte record is the exception: it is pre-1.0 and may still change until its
-  vectors freeze (remediation T4.7).
+  The OstrakonMark 16-byte record is the exception: it is pre-1.0 and may still change until spec v0.2 is
+  accepted and its vectors freeze (remediation T4.11; T4.7 completed the vector set).
 - **Shared variant-byte namespace** at offset 6 of every wire form (the only field all formats share).
   Allocations and statuses live in [REGISTRY.md](REGISTRY.md) — link to it, do not copy its tables.
   Assigned: `0x01`/`0x02` OstrakonID, `0x03` OstrakonHash, `0x04` OstrakonSeal v1, `0x05` OstrakonMark;

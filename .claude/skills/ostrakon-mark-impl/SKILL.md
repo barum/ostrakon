@@ -1,9 +1,9 @@
 ---
 name: ostrakon-mark-impl
 description: This skill should be used when the user wants to "add an OstrakonMark feature", "port OstrakonMark across languages", "change the OstrakonMark wire format", "add an OstrakonMark profile", "regenerate OstrakonMark vectors", "fix an OstrakonMark cross-language mismatch", "audit OstrakonMark invariants", "work on the TesseraMark redesign", "implement spec v0.2 / Tardos scoring", "touch KMAC256 or FF1 in OstrakonMark", "add the OstrakonMark Go port", or any request that touches variant byte 0x05, the 16-byte mark record, profiles TM24–TM64, the keyed check/binding tags, the A/B segment channel, accusation or false-match math, or the polyglot implementations under ostrakon-mark/.
-version: 1.4.0
+version: 1.5.0
 created: 2026-12-04T00:00:00Z
-updated: 2026-12-05T03:02:08Z
+updated: 2026-12-05T04:05:54Z
 ---
 
 # ostrakon-mark-impl — Working on OstrakonMark (variant `0x05`)
@@ -72,9 +72,10 @@ umbrella discipline is in [../../../CLAUDE.md](../../../CLAUDE.md).
   `hashlib.shake_256` at import); TypeScript uses its own `keccak.ts`; Go uses the stdlib (T4.10).
   FF1 uses AES-256 (Rust `aes` 0.9, Python `cryptography` >= 51, `node:crypto`, Go `crypto/aes`).
   Any other crypto source is a `sec(...)` change to umbrella invariant 7.
-- **Vectors are pre-1.0 until T4.7.** `ostrakon-mark/conformance/vectors/` may still be rewritten,
+- **Vectors are pre-1.0 until spec v0.2 is accepted.** `ostrakon-mark/conformance/vectors/` may still be rewritten,
   and this is the only directory in the repo where that is allowed (TMARK-00009 rewrote it for
-  v0.2). After T4.7 it is append-only like every other project. Regenerate with the generator.
+  v0.2; T4.7, TMARK-00012, completed the set). It becomes append-only like every other project when
+  v0.2 is accepted at the Phase 4 exit (T4.11), which also removes its `[[unfrozen]]` entry. Regenerate with the generator.
   Never edit by hand. The v0.2 files carry the plain names; the last v0 files (`*_v0.json`) were
   deleted in TMARK-00010 once no suite read them, and `test_ostrakon_mark.py` fails if one
   reappears.
@@ -83,14 +84,16 @@ umbrella discipline is in [../../../CLAUDE.md](../../../CLAUDE.md).
 
 1. Name the Phase 4 task (T4.x) and the ticket (`TMARK-NNNNN`). Primitive, tag-comparison,
    accusation-math and record changes are `sec(TMARK-…)`.
-2. Spec first: edit [SPEC.md](../../../ostrakon-mark/SPEC.md). After T4.9 also edit
-   `ostrakon-mark/latex/`. No TeX toolchain? Say "PDF rebuild pending".
+2. Spec first: edit [SPEC.md](../../../ostrakon-mark/SPEC.md) and the matching
+   `ostrakon-mark/latex/sec*.tex` in the same PR (whitepaper, TMARK-00013, T4.9). No TeX toolchain?
+   Rebuild with `gh workflow run latex.yml --ref <branch>` and commit `latex/OstrakonMark_Whitepaper.pdf`,
+   or say "PDF rebuild pending".
 3. Python reference next ([python/ostrakon_mark.py](../../../ostrakon-mark/python/ostrakon_mark.py)).
 4. Port to Rust and TypeScript (and Go once T4.10 lands) in lockstep. Rust and TypeScript are on
    v0.2 (TMARK-00010, TMARK-00011) and replay every v0.2 vector file.
 5. Regenerate vectors: `cd ostrakon-mark/python && python3 -B gen_vectors.py` writes every v0.2
-   file (`context`, `kmac`, `allocate`, `pattern`, `score`, `false_match`, `ff1`, `invalid` — at
-   least one record per SPEC §10 code, each `error` produced by replaying the record through
+   file (`context`, `kmac`, `allocate`, `pattern`, `score`, `false_match`, `ff1`, `text`, `invalid` — at
+   least one record per SPEC §10 code plus decoder-order, text-form, record-string and range negatives, each `error` produced by replaying the record through
    `gen_vectors.apply_op`). The Python reference is the only generator (TMARK-00005 removed the
    Rust FF1 example); `test_ostrakon_mark.py` fails when a committed file differs from the
    generator output.
@@ -118,7 +121,7 @@ umbrella discipline is in [../../../CLAUDE.md](../../../CLAUDE.md).
 | "FIPS mode" below SP 800-185 / 800-38G limits | T4.4: term dropped in SPEC v0.2 §2; FF1 is MODE `0x02` with SP 800-38G limits (§4.2) |
 | Variable-time tag comparison, no `verify_binding`, unchecked ranges/arithmetic, divergent text grammar, zeroisation claim, §6 string encodings unimplemented | T4.5: closed in every existing port — Rust (TMARK-00006), TypeScript (TMARK-00007) and Python (TMARK-00008) — and carried into v0.2 by TMARK-00009/10/11, which follow the v0.2 text-form grammar in [SPEC.md](../../../ostrakon-mark/SPEC.md) §7. Only Rust makes a (scoped) zeroisation claim; Python and TypeScript make none |
 | Python lacks FF1 and `false_match_probability`; re-vendored `keccak.py`; `ff1.json` generated from Rust | T4.6: closed by TMARK-00005 (Python is the complete reference; `kmac.py` replaces `keccak.py`; every vector file, including `ff1.json` and `false_match.json`, comes from `gen_vectors.py`) |
-| Missing negative vectors, bare JSON numbers above 2^53, vectors not frozen | T4.7: first step done for the v0.2 files by TMARK-00009 (every SPEC §10 code has a negative vector; values that can exceed 2^53 are decimal strings; `context.json` is named records); Rust and TypeScript consume every v0.2 record (TMARK-00010/11). Closes with the freeze |
+| Missing negative vectors, bare JSON numbers above 2^53, vectors not frozen | T4.7: first step done for the v0.2 files by TMARK-00009 (every SPEC §10 code has a negative vector; values that can exceed 2^53 are decimal strings; `context.json` is named records); Rust and TypeScript consume every v0.2 record (TMARK-00010/11); set completed by TMARK-00012 (`text.json`, more negatives, a multi-block KMAC KAT, no bare JSON number ≥ 2^53). The freeze itself waits for v0.2 acceptance (T4.11) |
 | Not in `tools/conformance/run.sh`, `expected.json` or CI | T4.8 |
-| No whitepaper | T4.9 |
+| No whitepaper | T4.9: done by TMARK-00013 (`ostrakon-mark/latex/`, built by `latex.yml`) |
 | No Go port | T4.10 |

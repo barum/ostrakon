@@ -1,9 +1,9 @@
 ---
 name: ostrakon-security
 description: This skill should be used when the user wants to "do a security review", "audit ostrakon for vulnerabilities", "check CSPRNG usage", "review variant byte handling", "audit HLC drift handling", "check for timing side-channels", "review supply-chain dependencies", "review FFI boundaries", "audit Crockford decode for malleability", "assess post-quantum claims", "audit OstrakonSeal", "review the UtC commitment construction", "audit the hybrid suite 0x06", "review ML-KEM-1024 library choices", "audit OstrakonMark tag comparisons", "check the constant-time evidence", "run the canaries", or any security-focused review, threat-model question, or hardening request that spans OstrakonID, OstrakonHash, OstrakonSeal and/or OstrakonMark in the ostrakon monorepo.
-version: 1.8.0
+version: 1.9.0
 created: 2026-05-20T00:00:00Z
-updated: 2026-12-05T03:02:08Z
+updated: 2026-12-05T04:05:54Z
 ---
 
 # ostrakon-security — Security review and hardening playbook
@@ -86,6 +86,8 @@ Verify dependency manifests:
 - `ostrakon-mark/` — Rust `sha3` 0.10 (KMAC256 via cSHAKE) and `aes` (FF1); TypeScript carries its own Keccak (`keccak.ts`); Python takes SHAKE256 from `hashlib`, cSHAKE256/KMAC256 from the minimal sponge `python/kmac.py` (recorded exception, TMARK-00005: no stdlib or `cryptography` cSHAKE) and FF1 AES from `cryptography` >= 51. All are listed in security invariant 7.
 
 Flag any new transitive dep that touches randomness, parsing, or network.
+
+**Automation (TESS-00065, [docs/supply-chain.md](../../../docs/supply-chain.md)).** `bash tools/check/all.sh advisories` runs [tools/scripts/check-advisories.sh](../../../tools/scripts/check-advisories.sh) (pip-audit, cargo audit, govulncheck, npm audit over every committed lockfile; blocking `advisories` job). An accepted advisory needs an entry in [tools/check/advisory-ignores.txt](../../../tools/check/advisory-ignores.txt) with a ticket, an expiry and why it is unreachable or unfixable. `bash tools/scripts/check-latest.sh` lists every pin, lock, toolchain and action behind its newest release (non-blocking `latest` job, which also runs the suites on the newest releases). Dependabot's `crypto` groups move invariant-7 sources: review such a PR as a `sec(...)` change (retitle, update invariant 7, release note with Security considerations).
 
 ### 7. FFI and unsafe code
 
