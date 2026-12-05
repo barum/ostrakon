@@ -49,6 +49,13 @@
       "commit": "c0cfeee0654850a5f407628a00381e6e685227cd",
       "path": "testvectors_v1/x25519_test.json",
       "sha256": "35c3f5231cf25cc640b524d403461deee9e49441d5d915a3a25b2c8ff5adbe7d"
+    },
+    {
+      "id": "wycheproof-c2sp-chunked-aes-256-gcm",
+      "repo": "C2SP/wycheproof",
+      "commit": "c0cfeee0654850a5f407628a00381e6e685227cd",
+      "path": "testvectors_v1/c2sp_chunked_encryption_aes_256_gcm_test.json",
+      "sha256": "0f8e35568d59649fb55fb0e5602dc678dc8910d6822beef4945aee0b5994ef05"
     }
   ],
   "outputs": [
@@ -114,6 +121,15 @@
       "format": "<first tcId> <public>",
       "sha256": "1551fb8cdbf8431c7d1cd67820ada9644c9bf3110f6088085d84e643815d361d",
       "records": 14
+    },
+    {
+      "file": "wycheproof-c2sp-chunked-aes-256-gcm.txt",
+      "source": "wycheproof-c2sp-chunked-aes-256-gcm",
+      "rule": "c2sp_chunked_aes_256_gcm",
+      "rule_text": "every Cobblestone-256 record; ct kept zlib-compressed as upstream ships it",
+      "format": "<tcId> <valid|invalid> <flags,|-> <key> <ctx> <msgLength|-> <msgSha512|-> <zlib(ct)>",
+      "sha256": "9be730241f11096d9ce3f44addc9611dc3be2f799c6c44f09b74a51094503ac4",
+      "records": 35
     }
   ],
   "local": [

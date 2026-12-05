@@ -51,6 +51,8 @@ Reference numbers under `../benchmarks/python.txt` (refreshed for the `cryptogra
 |------|---------|
 | `ostrakon_seal.py` | Readable canonical reference |
 | `test_ostrakon_seal.py` | pytest suite (run it for the current test count) |
+| `ostrakon_seal_v2.py` | **Draft** OstrakonSeal v2 reference (TSEAL-00065), see below; not packaged |
+| `test_ostrakon_seal_v2.py` | pytest suite for the v2 draft (tamper matrix, equivocating sender, rewrap, 256 MiB constant-memory round trip, Wycheproof Cobblestone-256) |
 | `bench.py` | Micro-bench |
 | `requirements.txt` | Runtime dependency floor (`cryptography >= 51`) |
 | `requirements-generator.txt` | Vector-generator dependencies (runtime + kyber-py + pycryptodome) |
@@ -62,6 +64,32 @@ A `ostrakon_seal_fast.py` optimized variant is planned for v1.1 alongside the CP
 ## Decapsulator interface (TSEAL-00059)
 
 `decrypt_with_decapsulator(envelope, decapsulate, suite, *, expected_ad)` opens a suite `0x01`/`0x02` envelope with any callable `kem_ct -> 32-byte shared secret` (a KMS or HSM client, or `cryptography`'s `MLKEM1024PrivateKey.decapsulate`). A failing custodian raises `CustodyError`, distinct from `DecryptionError` and `BadKey`. See [../docs/kms-decapsulator.md](../docs/kms-decapsulator.md).
+
+## OstrakonSeal v2 draft reference (TSEAL-00065)
+
+`ostrakon_seal_v2.py` implements [../SPEC-v2.md](../SPEC-v2.md) (draft) on `cryptography` >= 51 only
+(HPKE with KEM `0x0042` ML-KEM-1024 and `0x0051` MLKEM1024-P384, ML-DSA-87, AES-256-GCM, HKDF) plus the
+standard library. **Draft: the format may change; do not seal data you need to keep.** It is not in
+`pyproject.toml`, and variant `0x06` stays *draft* in the registry.
+
+API: `seal_stream(src, dst, recipients, ad, profile, *, signer=None, pad=False, anonymous=False, length=None, ts_ms=None)`,
+`open_stream(src, dst, identities, expected_ad, *, trusted_signers=None, require_signer=False, recipient_kid=None, max_anonymous_stanzas=1024)`,
+`open_file` (temporary name, renamed only after everything verified), `rewrap_stream` / `rewrap`,
+`inspect` (no secrets, nothing authenticated), one-shot `seal` / `open_envelope`, `key_id`.
+Keys: `Identity.generate(profile)` / `Identity.from_seed(0x01, seed64)`, `SignerKey` (32-byte ML-DSA-87 seed),
+`RecipientPublicKey.from_bytes(profile, data)`, `SignerPublicKey.from_bytes(data)`.
+
+- `open_stream` writes each chunk's plaintext once it verifies; a later failure invalidates what was
+  written (the caller must discard it). Signed envelopes hold back the last 53 829 bytes until the
+  signature verifies. Use `open_file` or `open_envelope` to never see unauthenticated output.
+- Anonymous envelopes: this opener refuses more than `max_anonymous_stanzas` stanzas (default 1 024,
+  the format maximum) with `InvalidFormat`.
+- Payload limit: the format's 2^38 chunks; no lower limit.
+- Not implemented: importing or exporting a profile `0x02` private key as its 32-byte seed
+  (`cryptography` 51 exposes no MLKEM1024-P384 DeriveKeyPair, so profile `0x02` identities exist only in
+  memory), epoch bundles (V2.8), decapsulator identities (V2.9: the library's HPKE takes no
+  decapsulation hook; `CustodyError` exists for the API shape), random-access opening.
+- Not verified constant-time (Python); secret comparisons use `hmac.compare_digest`.
 
 ## Authority
 

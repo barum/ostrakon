@@ -8,12 +8,13 @@ of the upstream file:
   - NIST ACVP-Server (github.com/usnistgov/ACVP-Server): SHA3-256 and
     SHAKE-256 internalProjection.json (test cases with expected answers);
   - C2SP Wycheproof (github.com/C2SP/wycheproof): hmac_sha3_256,
-    mlkem_1024_keygen_seed, mlkem_1024_encaps, mlkem_1024_semi_expanded_decaps
-    and x25519.
+    mlkem_1024_keygen_seed, mlkem_1024_encaps, mlkem_1024_semi_expanded_decaps,
+    x25519 and c2sp_chunked_encryption_aes_256_gcm.
 
 manifest.json records every pin, the subset rule of every output file and the
-output's SHA-256. Consumers: common/c (make kat), common/java (make test) and
-the OstrakonSeal generator (upstream_import.json).
+output's SHA-256. Consumers: common/c (make kat), common/java (make test),
+the OstrakonSeal generator (upstream_import.json) and the OstrakonSeal v2
+draft Python reference's payload layer (ostrakon-seal/python/test_ostrakon_seal_v2.py).
 
 Modes:
   (default) / --verify  offline: every data file matches its manifest SHA-256,
@@ -205,6 +206,25 @@ def rule_x25519_zero_shared(doc: dict) -> list[str]:
     return [f"{tc} {hx(pub)}" for pub, tc in seen.items()]
 
 
+def rule_c2sp_chunked_aes_256_gcm(doc: dict) -> list[str]:
+    # Every Cobblestone-256 record (c2sp.org/chunked-encryption@v1). The
+    # ciphertext stays in Wycheproof's CompressedHexBytes form (zlib, then
+    # hex), as upstream ships it; msgLength / msgSha512 describe the message
+    # (valid) or the longest valid prefix (PartialPlaintext), '-' when absent.
+    lines = []
+    for g in doc["testGroups"]:
+        if g.get("aead") != "AEAD_AES_256_GCM" or g.get("sha") != "SHA-512":
+            raise SystemExit("unexpected chunked-encryption test group")
+        for t in g["tests"]:
+            flags = ",".join(t.get("flags", [])) or "-"
+            n = str(t["msgLength"]) if "msgLength" in t else "-"
+            lines.append(
+                f"{t['tcId']} {t['result']} {flags} {hx(t['key'])} {hx(t['ctx'])} "
+                f"{n} {hx(t.get('msgSha512', ''))} {hx(t['ct'])}"
+            )
+    return lines
+
+
 # --------------------------------------------------------------------------
 # Local, non-upstream rate-boundary cases (seed_hash-2: ACVP SHAKE-256 has
 # no exact-rate message, so these are the exact-rate checks of keccak.c and
@@ -272,6 +292,7 @@ RULES = {
     "mlkem_encaps_invalid": rule_mlkem_encaps_invalid,
     "mlkem_semi_expanded_invalid_dk": rule_mlkem_semi_expanded_invalid_dk,
     "x25519_zero_shared": rule_x25519_zero_shared,
+    "c2sp_chunked_aes_256_gcm": rule_c2sp_chunked_aes_256_gcm,
 }
 
 

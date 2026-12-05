@@ -9,13 +9,19 @@
 > for profile `0x02`, draft-ietf-hpke-pq is published as an RFC with KEM `0x0051` unchanged. Do not
 > seal data you need to keep with an implementation of this draft.
 >
-> There is no implementation and there are no vectors yet. The Python reference (V2.2), draft
+> The Python reference [python/ostrakon_seal_v2.py](python/ostrakon_seal_v2.py) (V2.2, TSEAL-00065)
+> implements this text except profile `0x02` seed import, epoch bundles (section 13) and
+> decapsulator identities (section 14); see its module docstring. There are no vectors yet. Draft
 > vectors (V2.3) and the Go and Rust ports (V2.4, V2.5) follow this text. Where an implementation and
 > this text disagree, this text wins until the freeze; after the freeze the rule in
 > [CLAUDE.md](CLAUDE.md) (whitepaper, then Python) applies, and the whitepaper chapter is generated
 > from this file.
 >
 > Decision record: [docs/decisions/2026-12-04-ostrakon-seal-v2.md](../docs/decisions/2026-12-04-ostrakon-seal-v2.md).
+>
+> Revision `draft-00` + TSEAL-00065 clarifications (2026-12-05): writing the Python reference
+> exposed points this text left open; each is fixed in place and listed in the
+> [change log](#24-change-log). None changes a byte of the format defined by draft-00.
 
 ## Contents
 
@@ -42,6 +48,7 @@
 21. [Relation to v1](#21-relation-to-v1)
 22. [Open questions for external review (V2.12)](#22-open-questions-for-external-review-v212)
 23. [References](#23-references)
+24. [Change log](#24-change-log)
 
 ## 1. Conventions
 
@@ -134,6 +141,13 @@ project-specific combiner) has no v2 counterpart; its users move to profile `0x0
 | `Nsecret` (KEM shared secret) | 32 | 32 | draft-ietf-hpke-pq |
 | HPKE ciphertext of the file key (`32 + Nt`) | 48 | 48 | RFC 9180, `Nt = 16` |
 | `S` = stanza size (`4 + Nenc + 48`) | 1 620 | 1 717 | this spec |
+
+A profile `0x01` public key is the 1 568-byte ML-KEM-1024 encapsulation key (FIPS 203
+`ByteEncode`). A profile `0x02` public key is the ML-KEM-1024 encapsulation key followed by the
+97-byte SEC 1 **uncompressed** P-384 point (`0x04 ‖ X ‖ Y`), the (PQ, T) order of
+draft-irtf-cfrg-concrete-hybrid-kems; a compressed or off-curve point, or an ML-KEM half that fails
+the FIPS 203 encapsulation-key check, is `BadKey`. These encodings are the `pk` hashed into key
+identifiers (section 5) and stanza tags (section 6.2).
 
 Recipient private keys are exchanged **only** as seeds: for profile `0x01` the 64-byte FIPS 203
 seed `d ‖ z` (the same form as OstrakonSeal v1, TSEAL-00056); for profile `0x02` the 32-byte seed
@@ -409,8 +423,9 @@ SIGMSG = "ostrakon-seal v2 sig\0" ‖ PROFILE ‖ SIGNER_KID ‖ SHA-512(AD)
 
 On opening an envelope with `SIGNED` set, after the last chunk has verified:
 
-1. Parse the trailer from the end of `BODY`. `len(BODY) < 4 677 + 48`, `N = 0`, `N > 1 024`, or
-   kids not strictly ascending: `SignerError`.
+1. Parse the trailer from the end of `BODY`. `len(BODY) < 4 677 + 48`, `N = 0`, `N > 1 024`,
+   `len(BODY) < 4 677 + 48·N`, or kids not strictly ascending: `SignerError`. Everything in `BODY`
+   before the trailer is `M`.
 2. Look `SIGNER_KID` up in the caller's `trusted_signers` (kid → ML-DSA-87 public key). If found,
    verify `SIG` over `SIGMSG`; failure is `SignerError` (whether or not a signer was required).
 3. Recipient binding: the opener's **recipient kid** MUST appear in `RECIPIENT_KIDS`; otherwise
@@ -468,9 +483,10 @@ Inputs: the envelope as a stream; one or more identities; the expected `AD`; opt
    `InvalidFormat`. No secret has been used yet.
 2. **Profile.** Keep the identities whose profile equals `PROFILE`. None: `BadKey`.
 3. **Find candidates.** Without `ANONYMOUS`: for each kept identity and each stanza compute the
-   expected tag (section 6.2) and collect the (identity, stanza) pairs whose tag matches, in stanza
-   order. No pair: `NoMatchingRecipient` (decided from public data only). With `ANONYMOUS`: every
-   (identity, stanza) pair is a candidate.
+   expected tag (section 6.2) and collect the (identity, stanza) pairs whose tag matches. No pair:
+   `NoMatchingRecipient` (decided from public data only). With `ANONYMOUS`: every (identity,
+   stanza) pair is a candidate. In both cases candidates are ordered by stanza position first and,
+   within one stanza, by the order in which the caller supplied the identities.
 4. **Open.** Try the candidates in order with `HPKE.OpenBase(skR or decapsulator, HPKE_ENC, info,
    aad = "", HPKE_CT)`, stopping at the first that opens. A decapsulator failure: `CustodyError`
    (stop; it may be retried). A result that is not 32 bytes cannot occur for a conforming HPKE and is
@@ -517,8 +533,11 @@ payload:
 2. Build a new `FIXED'` equal to `FIXED` except `NRECIP`. `TS`, `PROFILE`, `FLAGS` and `AD_LEN` MUST
    be unchanged (they are in the payload context); changing the profile or a flag requires
    re-sealing.
-3. Wrap the same file key to each new recipient (section 6) with `info` over `FIXED'`; recompute
-   `HEADER_MAC'`; write `FIXED' ‖ stanzas' ‖ HEADER_MAC' ‖ AD` and copy `PAYLOAD` byte for byte.
+3. Check the new recipient list as sealing step 1 does (profile, key validity, duplicates,
+   `1 ≤ NRECIP' ≤ 1 024`). Wrap the same file key to each new recipient (section 6) with `info`
+   over `FIXED'`, in a random order, with `TAG = 0x00000000` if the envelope's `ANONYMOUS` flag is
+   set (the flag cannot change); recompute `HEADER_MAC'`; write `FIXED' ‖ stanzas' ‖ HEADER_MAC' ‖
+   AD` and copy `PAYLOAD` byte for byte.
 
 A re-wrapped payload is byte-identical to the original. The signer trailer, if any, still lists the
 original recipients; a new recipient that is not on that list opens with the archive kid recorded at
@@ -574,6 +593,10 @@ decapsulator contract (TSEAL-00059, whitepaper §11) to v2 without changing it.
   (both halves, including the P-384 private key). A raw ML-KEM custodian is not sufficient.
 - Every custodian error, and every reply that is not 32 bytes, is `CustodyError` (retryable), never
   `DecryptionError`.
+- Implementation note (TSEAL-00065): a library whose single-shot HPKE takes only a private-key
+  object (Python `cryptography` 51 is one) cannot route the KEM step to a custodian. Such a port
+  needs either upstream support or the RFC 9180 key schedule written over the library's KEM,
+  HKDF and AEAD primitives, which is the route V2.5 takes in Rust.
 - Tags mean at most one remote call per tag-matching stanza; anonymous envelopes cost one call per
   stanza (section 6.3). Rate-limit at the custodian.
 - Back ends (AWS KMS, Google Cloud KMS, PKCS#11) are examples outside the library. A remote back end
@@ -802,3 +825,22 @@ paid review scoped to this file and V2.11).
   PETS 2019 — the Padmé function.
 - c2sp.org/age — tagged recipient stanzas, the model for section 6.2.
 - [docs/remediation-plan-2026-12-04.md](../docs/remediation-plan-2026-12-04.md), Phase 3A.
+
+## 24. Change log
+
+**TSEAL-00065 (2026-12-05), clarifications from the Python reference.** No byte of the draft-00
+format changes; envelopes sealed by an implementation of draft-00 are unaffected.
+
+1. Section 3.2: the encoding of profile `0x01` and `0x02` recipient public keys (ML-KEM-1024 key,
+   then the SEC 1 uncompressed P-384 point) and `BadKey` for a compressed or off-curve point. The
+   encoding was implicit, but it is hashed into key identifiers and stanza tags, so two
+   implementations must agree on it.
+2. Section 9.3, opening step 1: a trailer whose recipient count `N` does not fit in `BODY`
+   (`len(BODY) < 4 677 + 48·N`) is `SignerError`; `M` is `BODY` without the trailer.
+3. Section 11, step 3: the order of candidate (identity, stanza) pairs (stanza position, then the
+   caller's identity order). The order decides which stanza is "first to open" in step 5.
+4. Section 12: re-wrap checks the new recipient list like sealing step 1, shuffles the new
+   stanzas, and keeps zero tags when the envelope is `ANONYMOUS`.
+5. Section 14: implementation note that a single-shot HPKE interface without a decapsulation hook
+   cannot serve decapsulator identities.
+6. Status banner: the Python reference exists and what it leaves out.
