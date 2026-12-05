@@ -3,7 +3,7 @@ name: ostrakon-id-impl
 description: This skill should be used when the user wants to "add an OstrakonID feature", "port OstrakonID across languages", "change the OstrakonID wire format", "modify the HLC drift bound", "add a new variant byte", "update OstrakonID encoders/decoders", "regenerate OstrakonID benchmarks", "fix an OstrakonID cross-language mismatch", "audit OstrakonID invariants", or any request that touches generator semantics, encodings (Base64URL/Crockford), variant bytes, HLC behavior, or the 41-byte layout across the polyglot reference implementations under ostrakon-id/.
 version: 1.5.0
 created: 2026-05-19T13:18:49Z
-updated: 2026-12-05T23:45:00Z
+updated: 2026-12-05T03:02:08Z
 ---
 
 # ostrakon-id-impl — Working on the OstrakonID reference implementations

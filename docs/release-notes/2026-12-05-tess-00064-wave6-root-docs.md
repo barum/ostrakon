@@ -89,3 +89,5 @@ None. Agents and contributors reading the root docs and skills now get the wave-
 ## Rollback
 
 Revert the squash commit. Nothing depends on the new wording.
+
+**Note on skill timestamps:** earlier PRs wrote future `updated:` values (up to 2026-12-05T23:30Z). This PR resets them to the real time of the edit, so they appear to go backwards; that is the correction, not a regression.

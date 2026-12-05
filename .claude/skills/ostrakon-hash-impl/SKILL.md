@@ -3,7 +3,7 @@ name: ostrakon-hash-impl
 description: This skill should be used when the user wants to "add an OstrakonHash feature", "port OstrakonHash across languages", "change the OstrakonHash wire format", "add a new OstrakonHash variant", "update OstrakonHash encoders/decoders", "regenerate OstrakonHash benchmarks", "fix an OstrakonHash cross-language mismatch", "audit OstrakonHash invariants", "modify SHAKE-256 handling in OstrakonHash", or any request that touches the OstrakonHash 73-byte layout, SHAKE-256 digest behavior, variant byte 0x03, Base64URL/Crockford encodings, or the polyglot reference implementations under ostrakon-hash/.
 version: 1.5.0
 created: 2026-05-20T00:00:00Z
-updated: 2026-12-05T23:45:00Z
+updated: 2026-12-05T03:02:08Z
 ---
 
 # ostrakon-hash-impl — Working on the OstrakonHash reference implementations

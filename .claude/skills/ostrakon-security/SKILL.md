@@ -3,7 +3,7 @@ name: ostrakon-security
 description: This skill should be used when the user wants to "do a security review", "audit ostrakon for vulnerabilities", "check CSPRNG usage", "review variant byte handling", "audit HLC drift handling", "check for timing side-channels", "review supply-chain dependencies", "review FFI boundaries", "audit Crockford decode for malleability", "assess post-quantum claims", "audit OstrakonSeal", "review the UtC commitment construction", "audit the hybrid suite 0x06", "review ML-KEM-1024 library choices", "audit OstrakonMark tag comparisons", "check the constant-time evidence", "run the canaries", or any security-focused review, threat-model question, or hardening request that spans OstrakonID, OstrakonHash, OstrakonSeal and/or OstrakonMark in the ostrakon monorepo.
 version: 1.8.0
 created: 2026-05-20T00:00:00Z
-updated: 2026-12-05T23:45:00Z
+updated: 2026-12-05T03:02:08Z
 ---
 
 # ostrakon-security — Security review and hardening playbook

@@ -3,7 +3,7 @@ name: ostrakon-mark-impl
 description: This skill should be used when the user wants to "add an OstrakonMark feature", "port OstrakonMark across languages", "change the OstrakonMark wire format", "add an OstrakonMark profile", "regenerate OstrakonMark vectors", "fix an OstrakonMark cross-language mismatch", "audit OstrakonMark invariants", "work on the TesseraMark redesign", "implement spec v0.2 / Tardos scoring", "touch KMAC256 or FF1 in OstrakonMark", "add the OstrakonMark Go port", or any request that touches variant byte 0x05, the 16-byte mark record, profiles TM24–TM64, the keyed check/binding tags, the A/B segment channel, accusation or false-match math, or the polyglot implementations under ostrakon-mark/.
 version: 1.4.0
 created: 2026-12-04T00:00:00Z
-updated: 2026-12-05T23:45:00Z
+updated: 2026-12-05T03:02:08Z
 ---
 
 # ostrakon-mark-impl — Working on OstrakonMark (variant `0x05`)
