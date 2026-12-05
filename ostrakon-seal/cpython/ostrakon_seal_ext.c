@@ -131,7 +131,8 @@ static PyObject *py_generate_keypair(PyObject *self, PyObject *args, PyObject *k
 /* generate_keypair_hybrid() -> (seed[96], pk_bytes[1600])  (suite 0x06)
  *
  * pk = ML-KEM-1024 pk (1568) || X25519 pk (32) = 1600 B. The seed comes from
- * the OS CSPRNG (no userspace PRNG). */
+ * the C library, i.e. OpenSSL RAND_bytes (OpenSSL's DRBG, seeded from the
+ * OS). */
 static PyObject *py_generate_keypair_hybrid(PyObject *self, PyObject *args) {
     (void)self; (void)args;
     return fresh_pair(OSTRAKON_SEAL_SUITE_HYBRID_X25519_MLKEM1024_AESGCM,

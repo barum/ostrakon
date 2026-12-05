@@ -531,6 +531,9 @@ fn derive_session_keys(header_bytes: &[u8], ss_mlkem: &[u8]) -> Result<SessionKe
     })
 }
 
+/// Optional "timing pad" key schedule (whitepaper §9). Non-normative since
+/// TSEAL-00064: not required, not a timing defence (it adds work to failures
+/// only), never run on structural failures; changes no output.
 #[allow(dead_code)]
 fn derive_synthetic_keys(header_bytes: &[u8]) -> SessionKeys {
     let mut salt_in = Vec::new();

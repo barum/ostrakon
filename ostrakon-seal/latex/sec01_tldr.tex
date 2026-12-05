@@ -6,7 +6,7 @@
 v1.x ships three suites, allocated at the \code{SUITE} byte (header offset 7):
 
 \begin{itemize}
-\item \textbf{Suite \code{0x01} (mandatory, pure PQ).} \textbf{ML-KEM-1024} \citep{fips203} + \textbf{AES-256-GCM} + a \textbf{32-byte UtC commitment tag} \citep{bellare2022commitment} + \textbf{HKDF-SHA3-256}. The v1 baseline.
+\item \textbf{Suite \code{0x01} (mandatory, pure PQ).} \textbf{ML-KEM-1024} \citep{fips203} + \textbf{AES-256-GCM} + a \textbf{32-byte commitment tag} (encrypt-then-HMAC with HMAC-SHA3-256; called ``UtC'' in this project, \cref{sec:aead-commitment}) + \textbf{HKDF-SHA3-256}. The v1 baseline.
 \item \textbf{Suite \code{0x02} (optional, pure PQ).} Substitutes ChaCha20-Poly1305 for callers without AES hardware. Same UtC commitment.
 \item \textbf{Suite \code{0x06} (optional, hybrid; v1.2).} Adds \textbf{X25519} \citep{rfc7748} alongside ML-KEM-1024 with an X-Wing--style SHAKE-256 combiner \citep{xwing-draft}. Opt-in defense-in-depth for callers who want a classical safety net against a Module-LWE structural break.
 \end{itemize}

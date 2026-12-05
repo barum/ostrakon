@@ -98,7 +98,8 @@ func errFamilyOK(err error) bool {
 // decoder must never panic and must only return errors from the documented
 // family. A second pass pins the variant/suite bytes to valid values so the
 // fuzzer spends its budget past the cheap structural checks, inside the
-// length arithmetic and the constant-time synthetic-key authentication path.
+// length arithmetic and the authentication checks that feed the single
+// decrypt verdict (whitepaper §9, TSEAL-00064).
 func FuzzDecrypt(f *testing.F) {
 	for _, env := range fuzzSeedEnvelopes(f) {
 		f.Add(env)

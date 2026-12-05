@@ -193,7 +193,7 @@ _SALT_LABEL = b"pqcrypt v1 header"          # frozen v1 wire tag — not a rebra
 _INFO_AEAD_KEY = b"pqcrypt v1 aead k"       # frozen v1 wire tag — not a rebrandable name
 _INFO_AEAD_NONCE = b"pqcrypt v1 aead n"     # frozen v1 wire tag — not a rebrandable name
 _INFO_COMMIT_KEY = b"pqcrypt v1 commit"     # frozen v1 wire tag — not a rebrandable name
-_INFO_TIMING_PAD = b"pqcrypt v1 timing pad"  # frozen v1 wire tag — not a rebrandable name (synthetic-key path on structural failure)
+_INFO_TIMING_PAD = b"pqcrypt v1 timing pad"  # frozen v1 wire tag — not a rebrandable name (optional, non-normative pad; whitepaper §9)
 # Hybrid combiner label (suite 0x06). X-Wing-style: hash both shared secrets,
 # both halves of the KEM ciphertext, and a fixed protocol label.
 _HYBRID_COMBINER_LABEL = b"pqcrypt v1 hybrid combiner"  # frozen v1 wire tag — not a rebrandable name
@@ -645,10 +645,13 @@ def _derive_session_keys(
 
 def _synthetic_decrypt_keys(header_bytes: bytes) -> Tuple[bytes, bytes, bytes]:
     """
-    Used on structural-failure paths to keep timing flat. The "key schedule"
-    runs against a zero PRK + a timing-pad label so the synthetic and real
-    paths take comparable time. The returned keys cannot decrypt anything
-    real because they are independent of ss_mlkem.
+    Optional "timing pad" key schedule (whitepaper §9). Non-normative since
+    TSEAL-00064: the spec no longer requires it and it is not a timing
+    defence (it adds work to failures only). It runs only after a
+    decapsulation exception, never on a structural failure (those return
+    early), and changes no output. It derives from a zero IKM with the
+    timing-pad label appended to the salt input, so the keys are independent
+    of ss_mlkem and cannot decrypt anything real.
     """
     salt = _shake256(_SALT_LABEL + header_bytes + _INFO_TIMING_PAD, 32)
     prk_zero = b"\x00" * 32
@@ -858,7 +861,7 @@ def _decaps(suite: int, recipient_priv: PrivateKey, kem_ct: bytes) -> bytes:
     ML-KEM-1024 decapsulation is `cryptography`'s FIPS 203 Decaps (implicit
     rejection: a malformed ciphertext of the right length yields a
     pseudorandom secret; a wrong-length one raises, which decrypt() maps to
-    DecryptionError on its synthetic-key path).
+    DecryptionError).
     """
     if not _is_hybrid(suite):
         return recipient_priv._mlkem.decapsulate(bytes(kem_ct))
@@ -1051,16 +1054,15 @@ def _open(envelope: bytes, h: DecodedHeader, decaps, expected_ad: bytes) -> byte
     """Steps 2-9 of decrypt, shared by decrypt() and decrypt_with_decapsulator().
 
     ``decaps(kem_ct) -> ss_session`` may raise CustodyError, which propagates
-    unchanged; any other exception takes the synthetic-key path and ends in
-    DecryptionError.
+    unchanged; any other exception ends in DecryptionError.
 
     NOT VERIFIED CONSTANT-TIME (TSEAL-00064). The comparisons use
     ``hmac.compare_digest`` and every check runs before the verdict, but
     CPython gives no timing guarantee and no measurement backs this port. The
     rule it follows is whitepaper §9 "Constant-time discipline": no
     secret-dependent timing; the failure class is determined by
-    attacker-chosen bytes. The synthetic-key schedule below is non-normative
-    since TSEAL-00064 and changes no output.
+    attacker-chosen bytes. The optional pad run after a decapsulation
+    exception below is non-normative since TSEAL-00064 and changes no output.
     """
     # 2. Verify total length matches what the header declares.
     expected_len = (
@@ -1106,8 +1108,10 @@ def _open(envelope: bytes, h: DecodedHeader, decaps, expected_ad: bytes) -> byte
     except CustodyError:
         raise
     except Exception:
-        # Run synthetic schedule + synthetic AEAD verify to keep timing flat,
-        # then raise the generic decrypt error.
+        # Non-normative since TSEAL-00064 (whitepaper §9 no longer requires a
+        # timing pad, and this is not a timing defence): run the pad schedule
+        # and a throwaway AEAD verify, then raise the generic decrypt error.
+        # Changes no output.
         k_aead_s, nonce_s, k_commit_s = _synthetic_decrypt_keys(header_bytes)
         _ = _utc_commit(k_commit_s, header_bytes, kem_ct, ad, aead_ct)
         try:
@@ -1141,8 +1145,9 @@ def _open(envelope: bytes, h: DecodedHeader, decaps, expected_ad: bytes) -> byte
     expected_commit = _utc_commit(k_commit, header_bytes, kem_ct, bytes(ad), aead_ct)
     commit_ok = _constant_time_compare(bytes(commit), expected_commit)
 
-    # 9. AEAD verify+decrypt. Always run it — even if (3)-(7) already failed
-    # — to keep the decrypt-path timing flat.
+    # 9. AEAD verify+decrypt. Always run it — even if (6)-(8) already failed
+    # — so every authentication-class check feeds the one verdict
+    # (whitepaper §9, TSEAL-00064). Not verified constant-time.
     try:
         plaintext = _aead_decrypt(
             h.suite, k_aead, nonce, aead_ct + aead_tag, aad

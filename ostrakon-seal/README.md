@@ -12,7 +12,7 @@ Wraps a plaintext into an envelope that **only the intended recipient's ML-KEM-1
 
 - **Core promise — pure post-quantum, no negotiation**: ML-KEM-1024 + AES-256-GCM + 32-byte UtC commitment tag + HKDF-SHA3-256. v1 suite `0x01` is mandatory; suite `0x02` swaps the AEAD for ChaCha20-Poly1305 (software-only callers).
 - **Optional hybrid**: v1.2 added suite `0x06` (X25519 + ML-KEM-1024 + AES-256-GCM + UtC) for defense-in-depth callers. Hybrid is a *separate* suite byte allocation, never a modification of `0x01`/`0x02`. The Module-LWE residual-risk acknowledgment in the [whitepaper appendix](latex/sec14_appendices.tex) still stands for the core suites.
-- **Key-committing**: invisible-salamanders-style key-confusion attacks (one ciphertext, two keys, two plaintexts) are closed by the UtC tag.
+- **Key-committing**: invisible-salamanders-style key-confusion attacks (one ciphertext, two keys, two plaintexts) are closed by the commitment tag. The project calls it "UtC", but it is an encrypt-then-HMAC tag (HMAC-SHA3-256 over the finished envelope under a sibling HKDF key), not the Bellare–Hoang UtC transform ([whitepaper §6](latex/sec06_aead_commitment.tex)).
 - **OstrakonID-as-AD pattern**: bind a 41-byte OstrakonID as the AEAD's associated data; envelopes fail closed if rebound to a different OstrakonID. This stops re-pointing an existing envelope, not minting: v1 has no sender authentication, so anyone with the recipient's public key can seal any content under any OstrakonID. The AD travels in cleartext — never use a hash of the plaintext as AD; to bind content, compare its SHAKE-256 tail after decryption against a pin obtained under a signature (SSHSIG, CMS, OpenPGP) or over an authenticated channel. These compositions are prose only; no conformance vector exercises them yet.
 - **Decapsulator interface** (TSEAL-00059, Python/Go/Rust, suites `0x01`/`0x02`): open an envelope with a KMS, HSM or other custodian that only decapsulates (KEM ciphertext in, 32-byte secret out), with a distinct custody-failure error. A remote custodian caps harvest resistance at its channel; see [docs/kms-decapsulator.md](docs/kms-decapsulator.md) for an example that fails closed without a post-quantum TLS group.
 - **Key storage**: keep the private seed in a KMS, an HSM or a secret manager and open envelopes through a decapsulator ([docs/kms-decapsulator.md](docs/kms-decapsulator.md)). OstrakonSeal defines no key-on-disk format and ships no CLI: the plugin protocol, the `.tseal-key-v1.1` keyfile and the `ostrakon-seal` CLI were deleted by TSEAL-00062 (owner decision D5).
@@ -60,7 +60,7 @@ Offset  Size  Field                                               AD?
 0       6     TS         (timestamp_ms; provenance, not auth)     yes
 6       1     VAR        (0x04 = OstrakonSeal v1)                  yes
 7       1     SUITE      (0x01 / 0x02 / 0x06; see suite table)    yes
-8       2     CTR        (counter, monotonic per sender)          yes
+8       2     CTR        (counter within TS; resets on a new TS)  yes
 10      2     KEM_CT_LEN (≤ 4096; 1568 for suites 0x01/0x02; 1600 for hybrid 0x06) yes
 12      4     AD_LEN     (≤ 65536)                                yes
 16      N     KEM_CT     (ML-KEM-1024 ct; hybrid 0x06: ml_kem_ct || x25519_eph_pk = 1600 B)
@@ -77,7 +77,7 @@ Suite table:
 |-------|------------------------------|-------------------|-------------------------|--------|
 | 0x01  | ML-KEM-1024                  | AES-256-GCM       | HKDF-SHA3-256 + UtC     | v1 mandatory |
 | 0x02  | ML-KEM-1024                  | ChaCha20-Poly1305 | HKDF-SHA3-256 + UtC     | v1 optional |
-| 0x06  | X25519 + ML-KEM-1024 (combiner = SHAKE-256 over both shared secrets + both ciphertext halves + fixed label) | AES-256-GCM | HKDF-SHA3-256 + UtC | v1.2 optional (hybrid) |
+| 0x06  | X25519 + ML-KEM-1024 (combiner = SHAKE-256 over both shared secrets + both ciphertext halves + fixed label; unlike X-Wing, not the recipient X25519 public key) | AES-256-GCM | HKDF-SHA3-256 + UtC | v1.2 optional (hybrid) |
 
 Full normative spec: [latex/sec03_wire_format.tex](latex/sec03_wire_format.tex).
 

@@ -82,6 +82,7 @@ const SALT_LABEL = new TextEncoder().encode("pqcrypt v1 header");
 const INFO_AEAD_KEY = new TextEncoder().encode("pqcrypt v1 aead k");
 const INFO_AEAD_NONCE = new TextEncoder().encode("pqcrypt v1 aead n");
 const INFO_COMMIT_KEY = new TextEncoder().encode("pqcrypt v1 commit");
+// Optional, non-normative timing pad (whitepaper §9, TSEAL-00064).
 const INFO_TIMING_PAD = new TextEncoder().encode("pqcrypt v1 timing pad");
 // Hybrid combiner label (suite 0x06). frozen v1 wire tag — not a rebrandable
 // name. X-Wing-style: hash both shared secrets, both halves of the KEM
@@ -505,6 +506,9 @@ function deriveSessionKeys(headerBytes: Uint8Array, ssMLKEM: Uint8Array): Sessio
     return { kAead, nonce, kCommit };
 }
 
+// Optional "timing pad" key schedule (whitepaper §9). Non-normative since
+// TSEAL-00064: not required, not a timing defence (it adds work to failures
+// only), never run on structural failures; changes no output.
 function deriveSyntheticKeys(headerBytes: Uint8Array): SessionKeys {
     const saltInput = concat(SALT_LABEL, headerBytes, INFO_TIMING_PAD);
     const salt = shake256(saltInput, { dkLen: 32 });

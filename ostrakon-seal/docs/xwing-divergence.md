@@ -7,7 +7,7 @@ paper <https://eprint.iacr.org/2024/039>) is the ecosystem's de-facto hybrid KEM
 SHA3-256 combiner. OstrakonSeal's hybrid suite `0x06` is X-Wing-*style* but deliberately not X-Wing. This page records
 the divergence so it stops being re-litigated in every review.
 
-## The three deliberate differences
+## The four differences
 
 1. **ML-KEM-1024, not 768.** Every OstrakonSeal suite (`0x01`, `0x02`, `0x06`) uses the single ML-KEM-1024 parameter
    set — the CNSA 2.0 parameter (see [policy-profiles.md](policy-profiles.md)). One parameter set means one pinned,
@@ -16,13 +16,24 @@ the divergence so it stops being re-litigated in every review.
    Choosing 1024 costs interop with all of them and buys CNSA parameter alignment plus a wider Module-LWE margin.
 2. **The combiner hashes both ciphertext halves.** X-Wing's combiner omits the ML-KEM ciphertext from the hash,
    relying on ML-KEM's ciphertext binding (an explicit, proven optimization in the X-Wing paper). OstrakonSeal's
-   combiner is the more conservative shape — SHAKE-256 over both shared secrets *and* both ciphertext halves:
+   combiner hashes both shared secrets *and* both ciphertext halves:
    `K_session = SHAKE-256("pqcrypt v1 hybrid combiner" ‖ ss_mlkem ‖ x_ss ‖ ml_kem_ct ‖ x_eph_pk, 32)` — paying
-   ~1.6 KB of extra hashing per envelope to avoid leaning on that proof.
+   ~1.6 KB of extra hashing per envelope to avoid leaning on that proof. An earlier revision called this shape
+   "more conservative" than X-Wing; with difference 4 below it is not, it is different, and no proof of this
+   combiner is given.
 3. **The label is a frozen wire tag.** X-Wing domain-separates with its 6-byte `\.//^\` label. OstrakonSeal's label
    is the literal byte string `"pqcrypt v1 hybrid combiner"` — a **frozen v1 wire tag, not a rebrandable name**. It
    predates both project renames (PQCrypt → TesseraSeal → OstrakonSeal) and is hashed into every hybrid envelope and every hybrid KAT vector;
    it must be preserved verbatim forever (see [../CLAUDE.md](../CLAUDE.md)).
+4. **The recipient X25519 public key is not hashed.** X-Wing's combiner is
+   `SHA3-256(ss_M ‖ ss_X ‖ ct_X ‖ pk_X ‖ label)`: it binds the recipient's X25519 public key `pk_X`. OstrakonSeal's
+   combiner does not take `pk_X` as an input. Single-recipient confidentiality while either component holds is not
+   affected. If ML-KEM-1024 is broken, though, `K_session` no longer binds the recipient's X25519 key, so the
+   multi-user bound for the classical half is looser than X-Wing's, and two public-key encodings that X25519 treats
+   alike (bit 255 is ignored, RFC 7748 §5) give the same `K_session`: an envelope sealed to the altered encoding
+   opens with the original private key. This difference was not deliberate and earlier revisions of this page did
+   not list it (finding `seed_seal-7`). The combiner is frozen for suite `0x06`; adding `pk_X` takes a new suite
+   byte (remediation T9.9).
 
 ## Standards status (the timing argument)
 
@@ -41,8 +52,8 @@ Reopen this decision — as a **new suite byte**, never a modification of `0x06`
 
 Until then, adopters who need X-Wing interop should use an HPKE stack
 (see [hpke-pq-comparison.md](hpke-pq-comparison.md)); adopters who need hybrid OstrakonSeal semantics
-(key commitment, fixed wire, single-oracle errors) use suite `0x06` where it is implemented (Python, Go, Rust as of
-v1.3 — TSEAL-00030..34 track the remaining ports).
+(key commitment, fixed wire, single-oracle errors) use suite `0x06` where it is implemented (Python, Go, Rust, C, C++,
+TypeScript and the CPython extension; Java is conformance-only and will not get it).
 
 ## Related deferral: AEGIS
 

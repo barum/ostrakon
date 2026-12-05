@@ -706,6 +706,9 @@ public final class OstrakonSeal {
         return s;
     }
 
+    // Optional "timing pad" key schedule (whitepaper §9). Non-normative since
+    // TSEAL-00064: not required, not a timing defence (it adds work to
+    // failures only), never run on structural failures; changes no output.
     private static SessionKeys deriveSyntheticKeys(byte[] header) {
         byte[] saltInput = new byte[SALT_LABEL.length + header.length + INFO_TIMING_PAD.length];
         int o = 0;

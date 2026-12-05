@@ -5,7 +5,7 @@ Go reference implementation of OstrakonSeal v1.
 ## Status
 
 - Implementation: complete (TSEAL-00006).
-- Tests: ~70 pass (self-contained + KAT consumption from `../conformance/vectors/`).
+- Tests: self-contained + KAT consumption from `../conformance/vectors/`; read the count from `go test -v` output.
 - Cross-language interop confirmed in both directions (Python ↔ Go) and transitively with C (Python KATs consumed by both).
 
 ## Dependencies

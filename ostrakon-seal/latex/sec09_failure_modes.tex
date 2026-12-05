@@ -3,7 +3,7 @@
 
 \subsection{One error class for every authentication-class failure}
 
-\pqcrypt{}'s \texttt{decrypt} API returns exactly one error category for every failure where the attacker could be probing for an oracle: \texttt{DecryptionError} (Python, TypeScript, Java) / \texttt{OSTRAKON\_SEAL\_E\_DECRYPT\_FAILED} (C ABI) / \texttt{Error::Decrypt} (Rust). The categories that map to this single error:
+\pqcrypt{}'s \texttt{decrypt} API returns exactly one error category for every failure where the attacker could be probing for an oracle: \texttt{DecryptionError} (Python, TypeScript, Java) / \texttt{OSTRAKON\_SEAL\_E\_DECRYPT\_FAILED} (C ABI) / \texttt{Error::DecryptFailed} (Rust) / \texttt{ErrDecrypt} (Go). The categories that map to this single error:
 
 \begin{itemize}
 \item Bad AEAD tag.
@@ -24,6 +24,8 @@ The categories that map to distinct \emph{structural} errors and may be distingu
 \item Custody failure (\texttt{CUSTODY\_FAILED}, decapsulator API only, TSEAL-00059): the caller's decapsulator failed or returned a secret that is not 32 bytes. Raised after the structural checks above and independent of the secret key for a conforming (FIPS~203 implicit-rejection) custodian; see \cref{sec:decapsulator}.
 \end{itemize}
 
+\textbf{Order of the structural checks.} When an input fails more than one structural check, the first failing check in this order decides the error (the Python reference and the vectors pin it): (1) input shorter than the 16-byte header (\texttt{INVALID\_LEN}); (2) variant byte $\neq$ \code{0x04} (\texttt{UNKNOWN\_VARIANT}); (3) suite byte not allocated or not implemented (\texttt{UNKNOWN\_SUITE}); (4) \code{KEM\_CT\_LEN} $\neq$ the suite's ciphertext size, then \code{AD\_LEN} $> 65\,536$ (\texttt{INVALID\_LEN}); (5) on \code{decrypt}, private-key suite $\neq$ header suite (\texttt{BAD\_KEY}); (6) envelope length inconsistent with the declared lengths (\texttt{INVALID\_LEN}). A 16-byte all-zero input is therefore \texttt{UNKNOWN\_VARIANT}, not \texttt{INVALID\_LEN}. \code{peek\_header} performs steps (1)--(4). \code{validate\_min\_timestamp(envelope, min\_ms)} returns true iff \code{peek\_header} succeeds and the header timestamp is $\geq$ \code{min\_ms}, and false otherwise (including on any structural error); it authenticates nothing (\texttt{min\_timestamp.json}).
+
 \subsection{Constant-time discipline}
 
 The decrypt path follows one rule (TSEAL-00064): \textbf{no secret-dependent timing; the failure class is determined by attacker-chosen bytes.} Concretely:
@@ -35,7 +37,7 @@ The decrypt path follows one rule (TSEAL-00064): \textbf{no secret-dependent tim
 \item \emph{Structural} errors (the list above) return early. They are decided by public bytes (lengths, variant, suite, the key's suite tag) before any secret is touched.
 \end{itemize}
 
-Earlier revisions required a \emph{synthetic-key timing pad} --- the HKDF schedule re-run against a zero key with the label \texttt{"pqcrypt v1 timing pad"} on every authentication failure --- and, before that, a synthetic AEAD verify even on structural failures. No port implemented the second, and the pad made timing \emph{less} uniform (it adds work to failures only), so neither is required any more. Ports MAY keep the pad: it produces no output. The C reference dropped it in TSEAL-00064.
+Earlier revisions required a \emph{synthetic-key timing pad} --- the HKDF schedule re-run with an all-zero IKM and the label \texttt{"pqcrypt v1 timing pad"} appended to the salt input on every authentication failure --- and, before that, a synthetic AEAD verify even on structural failures. No port implemented the second, and the pad made timing \emph{less} uniform (it adds work to failures only), so neither is required any more. Ports MAY keep the pad: it produces no output. The C reference dropped it in TSEAL-00064.
 % frozen v1 wire tag — not a rebrandable name: "pqcrypt v1 timing pad"
 The literal label \texttt{"pqcrypt v1 timing pad"} remains a frozen v1 wire tag (\cref{sec:kdf-nonce}) for the ports that keep the pad, and is preserved verbatim across the rename to \pqcrypt{}.
 

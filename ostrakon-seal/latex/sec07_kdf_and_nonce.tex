@@ -20,7 +20,7 @@ The literal domain-separation labels \texttt{``pqcrypt v1 header''}, \texttt{``p
 
 \subsection{Salt binding}
 
-The salt mixes a 16-byte project-and-version constant with the full envelope header (timestamp, variant, suite, counter, KEM CT length, AD length). Any header bit-flip therefore invalidates $K_{\mathrm{aead}}$ before the AEAD tag is even checked, providing a second line of defense against header tampering. The constant prevents cross-protocol reuse of the KDF.
+The salt mixes the 17-byte label \texttt{``pqcrypt v1 header''} with the full envelope header (timestamp, variant, suite, counter, KEM CT length, AD length). Any header bit-flip therefore invalidates $K_{\mathrm{aead}}$ before the AEAD tag is even checked, providing a second line of defense against header tampering. The constant prevents cross-protocol reuse of the KDF.
 
 \subsection{Why deterministic nonce}
 
@@ -33,4 +33,4 @@ Each ML-KEM-1024 encapsulation produces a fresh ephemeral shared secret, so $K_{
 
 \subsection{Multi-user / multi-key bounds}
 
-The single-key birthday bound on AES-256-GCM is $2^{64}$ blocks; \pqcrypt{}'s plaintext cap of $2^{32}$ bytes per envelope keeps each invocation well below the bound. The multi-user attack analysis of Bose, Hoang, and Tessaro \citep{bose2018muser} concerns adversaries who attack many keys simultaneously; \pqcrypt{}'s per-envelope fresh $K_{\mathrm{aead}}$ removes the long-key-lifetime axis of that attack class.
+AES-GCM limits one (key, nonce) invocation to $2^{32} - 2$ blocks of 16 bytes (about 64\,GiB; NIST SP 800-38D); \pqcrypt{}'s plaintext cap of $2^{32}$ bytes (4\,GiB) per envelope keeps each invocation well below that limit, and each key encrypts exactly one message. (An earlier revision gave the limit as $2^{64}$ blocks; that figure is wrong.) The on-wire \code{AEAD\_NONCE} is redundant --- the recipient derives it --- and is checked for equality with the derived value as one of the authentication-class checks (\cref{sec:failure-modes}). The multi-user attack analysis of Bose, Hoang, and Tessaro \citep{bose2018muser} concerns adversaries who attack many keys simultaneously; \pqcrypt{}'s per-envelope fresh $K_{\mathrm{aead}}$ removes the long-key-lifetime axis of that attack class.

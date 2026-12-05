@@ -58,7 +58,9 @@ mvn -q install -DskipTests           # coordinates: com.ostrakon:ostrakon-seal:1
 
 ## Errors
 
-All exceptions extend `OstrakonSeal.OstrakonSealError`:
+Exceptions raised by the library extend `OstrakonSeal.OstrakonSealError` (a `null`
+argument still throws `NullPointerException`, and an input near the 2 GiB array limit can throw a
+JVM error such as `NegativeArraySizeException`; validate inputs before calling):
 
 - `UnknownVariant` / `UnknownSuite` / `InvalidLength` — structural header failures.
 - `BadKey` — suite/key consistency failure (TSEAL-00038): `encrypt()` rejects when

@@ -44,8 +44,8 @@ post-quantum option and key commitment.
 
 ## What OstrakonSeal actually adds, and what it lacks
 
-**Adds:** a fixed 16-byte header with one interpretation per suite byte; a 32-byte UtC key commitment on every
-suite (Bellare–Hoang UtC, <https://eprint.iacr.org/2022/268>), which closes the one-ciphertext-two-keys class that
+**Adds:** a fixed 16-byte header with one interpretation per suite byte; a 32-byte key commitment on every
+suite (an encrypt-then-HMAC tag the project calls "UtC"; it is not the Bellare–Hoang UtC transform), which closes the one-ciphertext-two-keys class that
 non-committing AEADs admit (Len–Grubbs–Ristenpart, <https://eprint.iacr.org/2020/1491>); a single
 `DecryptionError` class as a spec rule rather than a library habit; and a cross-language KAT contract.
 

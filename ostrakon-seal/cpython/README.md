@@ -50,7 +50,7 @@ All subclass `ostrakon_seal_ext.OstrakonSealError`:
 |-----------|----------|---------|
 | `InvalidLength` | `OSTRAKON_SEAL_E_INVALID_LEN` | Truncated / oversize structural field |
 | `UnknownVariant` | `OSTRAKON_SEAL_E_UNKNOWN_VARIANT` | Variant byte != `0x04` |
-| `UnknownSuite` | `OSTRAKON_SEAL_E_UNKNOWN_SUITE` | Suite byte not `0x01`/`0x02` |
+| `UnknownSuite` | `OSTRAKON_SEAL_E_UNKNOWN_SUITE` | Suite byte not `0x01`/`0x02`/`0x06` |
 | `DecryptionError` | `OSTRAKON_SEAL_E_DECRYPT_FAILED` | Every authentication-class failure (single class — no distinguishing oracle) |
 | `BadKey` | `OSTRAKON_SEAL_E_BAD_KEY` | Suite/key mismatch, or a private key that is not a seed (structural, pre-KEM) |
 
