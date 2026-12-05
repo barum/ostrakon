@@ -245,6 +245,13 @@ def run_seal_open(rec):
     return True, ""
 
 
+def seal_once(rec) -> bytes:
+    """The sealing side of the cross-port matrix (TSEAL-00073,
+    tools/conformance/seal_v2_matrix.py): one envelope through the public API."""
+    recipients, kw = _seal_args(rec)
+    return v.seal(_h(rec["message_hex"]), recipients, _h(rec["ad_hex"]), rec["profile"], **kw)
+
+
 def run_seal_should_fail(rec):
     want = rec["error_kind"]
     ad = bytes(rec["ad_zero_length"]) if "ad_zero_length" in rec else _h(rec["ad_hex"])

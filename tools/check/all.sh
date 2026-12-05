@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # tools/check/all.sh — the one merge verdict for the monorepo (TESS-00040 / T1.3).
 #
-# Runs every check the `verdict` status check stands for, in six stages:
+# Runs every check the `verdict` status check stands for, in seven stages:
 #
 #   lint        actionlint (which runs ShellCheck over every workflow `run:` block),
 #               then ShellCheck at -S warning over every tracked *.sh file
@@ -20,6 +20,9 @@
 #   advisories  known-vulnerability scan of every committed lockfile: pip-audit, cargo audit,
 #               govulncheck, npm audit (tools/scripts/check-advisories.sh, TESS-00065 / T10.4);
 #               needs the scanners on PATH and network access to the advisory databases
+#   matrix      OstrakonSeal v2 draft cross-port matrix (TSEAL-00073 / V2.6): Python,
+#               Go and Rust each seal and all three open (seal_v2_matrix.py), plus
+#               the Go <-> Python interop test with OSTRAKON_SEAL_V2_INTEROP=require
 #
 # Usage:
 #   bash tools/check/all.sh                        # every stage, every language
@@ -48,10 +51,10 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 KNOWN_RED="$HERE/known_red.txt"
 
-ALL_STAGES="lint validators unit harness canaries advisories"
+ALL_STAGES="lint validators unit harness canaries advisories matrix"
 ALL_LANGS="python c cpp go rust typescript java cpython"
 
-usage() { sed -n '2,41p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,43p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 STAGES=""
 LANGS="${CHECK_LANGS:-$ALL_LANGS}"
@@ -63,7 +66,7 @@ while [ $# -gt 0 ]; do
     --base)   [ $# -ge 2 ] || { usage >&2; exit 2; }; BASE="$2"; shift 2 ;;
     --list)   LIST_ONLY=1; shift ;;
     -h|--help) usage; exit 0 ;;
-    lint|validators|unit|harness|canaries|advisories) STAGES="$STAGES $1"; shift ;;
+    lint|validators|unit|harness|canaries|advisories|matrix) STAGES="$STAGES $1"; shift ;;
     *) echo "all.sh: unknown argument '$1'" >&2; usage >&2; exit 2 ;;
   esac
 done
@@ -154,6 +157,8 @@ advisories - advisories:python bash tools/scripts/check-advisories.sh python
 advisories - advisories:rust bash tools/scripts/check-advisories.sh rust
 advisories - advisories:go bash tools/scripts/check-advisories.sh go
 advisories - advisories:npm bash tools/scripts/check-advisories.sh npm
+matrix - matrix:seal-v2 python3 -B tools/conformance/seal_v2_matrix.py
+matrix - matrix:seal-v2-go-interop cd ostrakon-seal/go/v2 && OSTRAKON_PYTHON="$(command -v python3)" OSTRAKON_SEAL_V2_INTEROP=require go test -count=1 -run '^TestInteropPython$' .
 EOF
 }
 

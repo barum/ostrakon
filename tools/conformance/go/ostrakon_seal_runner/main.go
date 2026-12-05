@@ -4,6 +4,8 @@
 // lines the harness aggregates. Mirrors tools/conformance/c/ostrakon_seal_runner.c.
 //
 // Usage: ostrakon_seal_runner <vectors.json>
+//
+//	ostrakon_seal_runner --v2-seal <cases.json>   (cross-port matrix, see v2.go)
 package main
 
 import (
@@ -435,14 +437,26 @@ func dispatch(r Record) (string, string) {
 }
 
 func main() {
+	if len(os.Args) == 3 && os.Args[1] == "--v2-seal" {
+		raw, err := os.ReadFile(os.Args[2])
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "read:", err)
+			os.Exit(2)
+		}
+		os.Exit(runV2SealMatrix(raw))
+	}
 	if len(os.Args) != 2 {
-		fmt.Fprintln(os.Stderr, "usage: ostrakon_seal_runner <vectors.json>")
+		fmt.Fprintln(os.Stderr, "usage: ostrakon_seal_runner <vectors.json> | --v2-seal <cases.json>")
 		os.Exit(2)
 	}
 	raw, err := os.ReadFile(os.Args[1])
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "read:", err)
 		os.Exit(2)
+	}
+	// OstrakonSeal v2 DRAFT files (vectors-v2-draft/, TSEAL-00073).
+	if isV2File(raw) {
+		os.Exit(runV2File(raw))
 	}
 	var recs []Record
 	if err := json.Unmarshal(raw, &recs); err != nil {

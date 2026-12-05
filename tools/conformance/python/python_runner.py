@@ -567,9 +567,33 @@ for _op in _V2_OPS:
     DISPATCH[_op] = _v2_handler(_op)
 
 
+def seal_v2_matrix(path: str) -> int:
+    """`--v2-seal <cases.json>`: the sealing side of the OstrakonSeal v2
+    cross-port matrix (TSEAL-00073, tools/conformance/seal_v2_matrix.py).
+    One envelope per v2_seal_open record: SEALED <name> <hex>."""
+    import seal_v2_ops
+
+    with open(path, encoding="utf-8") as f:
+        records = json.load(f)
+    failures = 0
+    for rec in records:
+        if rec.get("op") != "v2_seal_open":
+            continue
+        try:
+            env = seal_v2_ops.seal_once(rec)
+        except Exception as e:  # noqa: BLE001 - any raise is a failure here
+            print(f"FAIL {rec['name']} seal: {type(e).__name__}: {e}")
+            failures += 1
+            continue
+        print(f"SEALED {rec['name']} {env.hex()}")
+    return 1 if failures else 0
+
+
 def main(argv: list[str]) -> int:
+    if len(argv) == 3 and argv[1] == "--v2-seal":
+        return seal_v2_matrix(argv[2])
     if len(argv) != 2:
-        print("usage: python_runner.py <vectors.json>", file=sys.stderr)
+        print("usage: python_runner.py <vectors.json> | --v2-seal <cases.json>", file=sys.stderr)
         return 2
     with open(argv[1], encoding="utf-8") as f:
         records = json.load(f)

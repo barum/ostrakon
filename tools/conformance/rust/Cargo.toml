@@ -17,6 +17,9 @@ serde_json = "1"
 hex     = "0.4"
 hmac    = "0.13"
 sha3    = "0.11"
+# SHA-512 of long v2 draft plaintexts (plaintext_sha512, TSEAL-00073); the
+# same sha2 0.11 the ostrakon-seal crate already pins.
+sha2    = "0.11"
 
 [[bin]]
 name = "conformance_runner"
