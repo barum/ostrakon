@@ -3,6 +3,7 @@
 Reverse-chronological. One entry per PR (or per logical change shipped together).
 
 - 2026-12-05 — [TID-00029 — Go Standard generator never stalls: one clock read, `lastTS + 1` on exhaustion, `ErrClockRange`, `LeadMS()` (sec)](2026-12-05-tid-00029-go-never-stall.md)
+- 2026-12-05 — [TESS-00058 — C++ `ostrakon_id::from_bytes(data, n)`: length-checked binary decode entry point; conformance runners hand reject records to the library (cross-project entry) (fix)](../../../docs/release-notes/2026-12-05-tess-00058-runner-point-fixes.md)
 - 2026-12-04 — [TID-00028 — Rust unit suite checks every frozen vector file; unknown ops fail (fix)](2026-12-04-tid-00028-rust-unit-vectors.md)
 - 2026-12-04 — [TID-00027 — C text decoders: bounded reads, zero-filled output on error, length-checked `_n` decoders (sec)](2026-12-04-tid-00027-c-text-decoders.md)
 - 2026-12-04 — [TESS-00054 — Standard generator never stalls: one clock read, `last_ts + 1` on counter exhaustion, `ClockRangeError` for readings outside [0, 2^48), `lead_ms()`; spec erratum + Python reference (cross-project entry) (sec)](../../../docs/release-notes/2026-12-04-tess-00054-generators-never-stall.md)

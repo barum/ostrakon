@@ -285,22 +285,17 @@ static int op_decode(const char *rec, char *err) {
         snprintf(err, 256, "counter got=%u want=%lld", ostrakon_id_counter(raw), (long long)want_c);
         return 0;
     }
-    /* Crude nested-string fetch for random_hex: find "random_hex" inside
-     * the expected object. */
+    /* Nested-string fetch for random_hex inside the expected object. A
+     * missing key is a FAIL, never a skipped comparison (TESS-00058). */
     const char *exp = find_key(rec, "expected");
-    if (exp && *exp == '{') {
-        const char *rh = find_key(exp, "random_hex");
-        if (rh && *rh == '"') {
-            char want_hex[80];
-            read_string(rh, want_hex, sizeof(want_hex));
-            char got_hex[80];
-            bytes_to_hex(raw + OSTRAKON_ID_RANDOM_OFFSET, OSTRAKON_ID_RANDOM_BYTES, got_hex);
-            (void)want_rand;
-            if (strcmp(want_hex, got_hex) != 0) {
-                snprintf(err, 256, "random got=%s want=%s", got_hex, want_hex);
-                return 0;
-            }
-        }
+    const char *rh = (exp && *exp == '{') ? find_key(exp, "random_hex") : NULL;
+    if (!rh || *rh != '"') { snprintf(err, 256, "no expected.random_hex"); return 0; }
+    read_string(rh, want_rand, sizeof(want_rand));
+    char got_hex[80];
+    bytes_to_hex(raw + OSTRAKON_ID_RANDOM_OFFSET, OSTRAKON_ID_RANDOM_BYTES, got_hex);
+    if (strcmp(want_rand, got_hex) != 0) {
+        snprintf(err, 256, "random got=%s want=%s", got_hex, want_rand);
+        return 0;
     }
     return 1;
 }
@@ -442,7 +437,10 @@ static int op_hlc_overflow(const char *rec, char *err) {
         snprintf(err, 256, "unsupported expects_error %s", expects_error); return 0;
     }
 
-    int has_observe = !is_null_field(rec, "observe") && find_key(rec, "observe") != NULL;
+    /* "observe" is required: null selects next(), an object selects
+     * next(observe). A missing key is a FAIL (TESS-00058). */
+    if (find_key(rec, "observe") == NULL) { snprintf(err, 256, "no observe"); return 0; }
+    int has_observe = !is_null_field(rec, "observe");
     if (has_observe) {
         if (!get_nested_int(rec, "observe", "l_msg", &l_msg)) { snprintf(err, 256, "no observe.l_msg"); return 0; }
         if (!get_nested_int(rec, "observe", "c_msg", &c_msg)) { snprintf(err, 256, "no observe.c_msg"); return 0; }
@@ -598,19 +596,18 @@ static int op_ostrakon_hash_decode(const char *rec, char *err) {
     if ((int64_t)ostrakon_hash_timestamp_ms(raw) != want_t) { snprintf(err, 256, "ts"); return 0; }
     if ((int64_t)ostrakon_hash_counter(raw) != want_c) { snprintf(err, 256, "counter"); return 0; }
 
+    /* A missing expected.tail_hex is a FAIL, never a skipped comparison
+     * (TESS-00058). */
     const char *exp = find_key(rec, "expected");
-    if (exp && *exp == '{') {
-        const char *th = find_key(exp, "tail_hex");
-        if (th && *th == '"') {
-            char want_hex[160];
-            read_string(th, want_hex, sizeof(want_hex));
-            char got_hex[160];
-            bytes_to_hex(raw + OSTRAKON_HASH_TAIL_OFFSET, OSTRAKON_HASH_TAIL_BYTES, got_hex);
-            if (strcmp(want_hex, got_hex) != 0) {
-                snprintf(err, 256, "tail got=%s want=%s", got_hex, want_hex);
-                return 0;
-            }
-        }
+    const char *th = (exp && *exp == '{') ? find_key(exp, "tail_hex") : NULL;
+    if (!th || *th != '"') { snprintf(err, 256, "no expected.tail_hex"); return 0; }
+    char want_hex[160];
+    read_string(th, want_hex, sizeof(want_hex));
+    char got_hex[160];
+    bytes_to_hex(raw + OSTRAKON_HASH_TAIL_OFFSET, OSTRAKON_HASH_TAIL_BYTES, got_hex);
+    if (strcmp(want_hex, got_hex) != 0) {
+        snprintf(err, 256, "tail got=%s want=%s", got_hex, want_hex);
+        return 0;
     }
     return 1;
 }

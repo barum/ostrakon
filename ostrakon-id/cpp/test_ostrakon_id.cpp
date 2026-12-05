@@ -101,6 +101,20 @@ int main() {
     try { (void)validate(bad); } catch (const OstrakonIdError&) { base_caught = true; }
     CHECK(base_caught, "UnknownVariantError is catchable as OstrakonIdError");
 
+    // from_bytes: length then variant, typed errors (TESS-00058)
+    {
+        std::uint8_t buf[kSize + 1] = {};
+        buf[kVariantOffset] = kVariantStandard;
+        bool short_ie = false, long_ie = false, var_uv = false;
+        try { (void)from_bytes(buf, kSize - 1); } catch (const InvalidEncodingError&) { short_ie = true; }
+        try { (void)from_bytes(buf, kSize + 1); } catch (const InvalidEncodingError&) { long_ie = true; }
+        CHECK(short_ie && long_ie, "from_bytes rejects wrong length with InvalidEncodingError");
+        CHECK(from_bytes(buf, kSize).variant() == kVariantStandard, "from_bytes accepts a valid 41-byte buffer");
+        buf[kVariantOffset] = 0x03;
+        try { (void)from_bytes(buf, kSize); } catch (const UnknownVariantError&) { var_uv = true; }
+        CHECK(var_uv, "from_bytes rejects unknown variant with UnknownVariantError");
+    }
+
     // string decoders reject unknown variants 0x00/0x05/0xFF (TID-00020)
     {
         bool b64_reject = true, b32_reject = true;

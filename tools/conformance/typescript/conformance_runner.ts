@@ -9,7 +9,6 @@ import {
   validateMinTimestamp,
 } from "ostrakon-id";
 import {
-  SIZE_BYTES as HASH_SIZE_BYTES,
   hashOnly,
   decode as hashDecode, verify as hashVerify,
   encodeBase64URL as hashEncodeBase64URL, decodeBase64URL as hashDecodeBase64URL,
@@ -102,9 +101,9 @@ function runDecodeCrockford(r: Record): Result {
 function runValidateInvalid(r: Record): Result {
   try {
     if (r.input_kind === "binary_hex") {
-      const h = r.input_hex!;
-      if (h.length !== 2 * SIZE_BYTES) return { ok: true };
-      decode(hexToBytes(h));
+      // The library decides length and variant (TESS-00058): no runner-side
+      // pre-check may turn a wrong-length record into a PASS.
+      decode(hexToBytes(r.input_hex!));
     } else if (r.input_kind === "b64") {
       decodeBase64URL(r.input_str!);
     } else if (r.input_kind === "crockford") {
@@ -245,9 +244,7 @@ function runOstrakonHashDecodeCrockford(r: Record): Result {
 function runOstrakonHashValidateInvalid(r: Record): Result {
   try {
     if (r.input_kind === "binary_hex") {
-      const h = r.input_hex!;
-      if (h.length !== 2 * HASH_SIZE_BYTES) return { ok: true };
-      hashDecode(hexToBytes(h));
+      hashDecode(hexToBytes(r.input_hex!));
     } else if (r.input_kind === "b64") {
       hashDecodeBase64URL(r.input_str!);
     } else if (r.input_kind === "crockford") {

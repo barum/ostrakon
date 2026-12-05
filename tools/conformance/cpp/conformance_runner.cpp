@@ -162,6 +162,7 @@ static bool has_null_field(const std::string& rec, const std::string& key) {
 }
 
 static std::vector<uint8_t> hex_to_bytes(const std::string& h) {
+    if (h.size() % 2 != 0) throw std::invalid_argument("odd-length hex");
     std::vector<uint8_t> out(h.size() / 2);
     for (size_t i = 0; i < out.size(); ++i) {
         out[i] = static_cast<uint8_t>(std::stoul(h.substr(2 * i, 2), nullptr, 16));
@@ -185,13 +186,21 @@ static Result op_decode(const std::string& rec) {
     auto hex = get_str(rec, "input_hex");
     if (!hex) return {false, "no input_hex"};
     auto raw = hex_to_bytes(*hex);
-    if (raw.size() != kSize) return {false, "bad len"};
+    // Missing expected keys are a FAIL, never a skipped comparison (TESS-00058).
+    auto want_variant_o = get_nested_int(rec, "expected", "variant");
+    auto want_ts_o      = get_nested_int(rec, "expected", "timestamp_ms");
+    auto want_ctr_o     = get_nested_int(rec, "expected", "counter");
+    auto want_rand_o    = get_nested_str(rec, "expected", "random_hex");
+    if (!want_variant_o || !want_ts_o || !want_ctr_o || !want_rand_o)
+        return {false, "missing expected fields"};
+    auto want_variant = *want_variant_o, want_ts = *want_ts_o, want_ctr = *want_ctr_o;
+    auto want_rand = *want_rand_o;
     OstrakonId p;
-    std::memcpy(p.bytes.data(), raw.data(), kSize);
-    auto want_variant = get_nested_int(rec, "expected", "variant").value_or(-1);
-    auto want_ts      = get_nested_int(rec, "expected", "timestamp_ms").value_or(-1);
-    auto want_ctr     = get_nested_int(rec, "expected", "counter").value_or(-1);
-    auto want_rand    = get_nested_str(rec, "expected", "random_hex").value_or("");
+    try {
+        p = from_bytes(raw.data(), raw.size());
+    } catch (const std::exception& e) {
+        return {false, std::string("error: ") + e.what()};
+    }
     if (p.bytes[kVariantOffset] != want_variant)
         return {false, "variant mismatch"};
     int64_t ts = (int64_t)detail::get_be48(p.bytes.data());
@@ -208,6 +217,7 @@ static Result op_encode_b64(const std::string& rec) {
     auto want = get_str(rec, "expected_str");
     if (!hex || !want) return {false, "missing fields"};
     auto raw = hex_to_bytes(*hex);
+    if (raw.size() != kSize) return {false, "input_hex is not 41 bytes"};
     OstrakonId p; std::memcpy(p.bytes.data(), raw.data(), kSize);
     auto s = encode_b64url(p);
     if (s != *want) return {false, "got=" + s + " want=" + *want};
@@ -233,6 +243,7 @@ static Result op_encode_crockford(const std::string& rec) {
     auto want = get_str(rec, "expected_str");
     if (!hex || !want) return {false, "missing fields"};
     auto raw = hex_to_bytes(*hex);
+    if (raw.size() != kSize) return {false, "input_hex is not 41 bytes"};
     OstrakonId p; std::memcpy(p.bytes.data(), raw.data(), kSize);
     auto s = encode_crockford(p);
     if (s != *want) return {false, "got=" + s + " want=" + *want};
@@ -254,24 +265,27 @@ static Result op_decode_crockford(const std::string& rec) {
 }
 
 static Result op_validate_invalid(const std::string& rec) {
-    auto kind = get_str(rec, "input_kind").value_or("");
+    auto kind_opt = get_str(rec, "input_kind");
+    if (!kind_opt) return {false, "no input_kind"};
+    auto kind = *kind_opt;
     try {
         if (kind == "binary_hex") {
-            auto hex = get_str(rec, "input_hex").value_or("");
-            if (hex.size() != 2 * kSize) return {true, ""};
-            auto raw = hex_to_bytes(hex);
-            uint8_t v = raw[kVariantOffset];
-            if (v != kVariantStandard && v != kVariantHLC) {
-                throw OstrakonIdError("UnknownVariant");
-            }
+            // The library decides length and variant (TESS-00058,
+            // harness-core-0); the runner never pre-decides a reject.
+            auto hex = get_str(rec, "input_hex");
+            if (!hex) return {false, "no input_hex"};
+            auto raw = hex_to_bytes(*hex);
+            (void)from_bytes(raw.data(), raw.size());
             return {false, "expected error, got success"};
         } else if (kind == "b64") {
-            auto s = get_str(rec, "input_str").value_or("");
-            decode_b64url(s);
+            auto s = get_str_json(rec, "input_str");
+            if (!s) return {false, "no input_str"};
+            (void)decode_b64url(*s);
             return {false, "expected error, got success"};
         } else if (kind == "crockford") {
-            auto s = get_str(rec, "input_str").value_or("");
-            decode_crockford(s);
+            auto s = get_str_json(rec, "input_str");
+            if (!s) return {false, "no input_str"};
+            (void)decode_crockford(*s);
             return {false, "expected error, got success"};
         }
     } catch (const std::exception&) {
@@ -284,6 +298,7 @@ static Result op_validate_min_timestamp(const std::string& rec) {
     auto hex = get_str(rec, "input_hex");
     if (!hex) return {false, "no input_hex"};
     auto raw = hex_to_bytes(*hex);
+    if (raw.size() != kSize) return {false, "input_hex is not 41 bytes"};
     OstrakonId p; std::memcpy(p.bytes.data(), raw.data(), kSize);
     bool got = validate_min_timestamp(p);
     std::regex re("\"expected\"\\s*:\\s*(true|false)");
@@ -312,15 +327,19 @@ static Result op_ostrakon_hash_decode(const std::string& rec) {
     auto hex = get_str(rec, "input_hex");
     if (!hex) return {false, "no input_hex"};
     auto raw = hex_to_bytes(*hex);
-    if (raw.size() != ostrakon_hash::kSize) return {false, "bad len"};
-    ostrakon_hash::OstrakonHash p;
-    std::memcpy(p.bytes.data(), raw.data(), ostrakon_hash::kSize);
+    // Missing expected keys are a FAIL, never a skipped comparison (TESS-00058).
+    auto want_variant_o = get_nested_int(rec, "expected", "variant");
+    auto want_ts_o      = get_nested_int(rec, "expected", "timestamp_ms");
+    auto want_ctr_o     = get_nested_int(rec, "expected", "counter");
+    auto want_tail_o    = get_nested_str(rec, "expected", "tail_hex");
+    if (!want_variant_o || !want_ts_o || !want_ctr_o || !want_tail_o)
+        return {false, "missing expected fields"};
+    auto want_variant = *want_variant_o, want_ts = *want_ts_o, want_ctr = *want_ctr_o;
+    auto want_tail = *want_tail_o;
     try {
+        auto p = ostrakon_hash::from_bytes(std::string_view(
+            reinterpret_cast<const char*>(raw.data()), raw.size()));
         auto d = ostrakon_hash::decode(p);
-        auto want_variant = get_nested_int(rec, "expected", "variant").value_or(-1);
-        auto want_ts      = get_nested_int(rec, "expected", "timestamp_ms").value_or(-1);
-        auto want_ctr     = get_nested_int(rec, "expected", "counter").value_or(-1);
-        auto want_tail    = get_nested_str(rec, "expected", "tail_hex").value_or("");
         if (d.variant != want_variant) return {false, "variant"};
         if ((int64_t)d.timestamp_ms != want_ts) return {false, "ts"};
         if ((int64_t)d.counter != want_ctr) return {false, "counter"};
@@ -338,6 +357,7 @@ static Result op_ostrakon_hash_encode_b64(const std::string& rec) {
     if (!hex || !want) return {false, "missing fields"};
     auto raw = hex_to_bytes(*hex);
     ostrakon_hash::OstrakonHash p;
+    if (raw.size() != ostrakon_hash::kSize) return {false, "input_hex is not 73 bytes"};
     std::memcpy(p.bytes.data(), raw.data(), ostrakon_hash::kSize);
     auto s = ostrakon_hash::encode_b64url(p);
     if (s != *want) return {false, "got=" + s + " want=" + *want};
@@ -364,6 +384,7 @@ static Result op_ostrakon_hash_encode_crockford(const std::string& rec) {
     if (!hex || !want) return {false, "missing fields"};
     auto raw = hex_to_bytes(*hex);
     ostrakon_hash::OstrakonHash p;
+    if (raw.size() != ostrakon_hash::kSize) return {false, "input_hex is not 73 bytes"};
     std::memcpy(p.bytes.data(), raw.data(), ostrakon_hash::kSize);
     auto s = ostrakon_hash::encode_crockford(p);
     if (s != *want) return {false, "got=" + s + " want=" + *want};
@@ -385,15 +406,16 @@ static Result op_ostrakon_hash_decode_crockford(const std::string& rec) {
 }
 
 static Result op_ostrakon_hash_validate_invalid(const std::string& rec) {
-    auto kind = get_str(rec, "input_kind").value_or("");
+    auto kind_opt = get_str(rec, "input_kind");
+    if (!kind_opt) return {false, "no input_kind"};
+    auto kind = *kind_opt;
     try {
         if (kind == "binary_hex") {
-            auto hex = get_str(rec, "input_hex").value_or("");
-            if (hex.size() != 2 * ostrakon_hash::kSize) return {true, ""};
-            auto raw = hex_to_bytes(hex);
-            if (raw[ostrakon_hash::kVariantOffset] != ostrakon_hash::kVariant) {
-                throw ostrakon_hash::OstrakonHashError("UnknownVariant");
-            }
+            auto hex = get_str(rec, "input_hex");
+            if (!hex) return {false, "no input_hex"};
+            auto raw = hex_to_bytes(*hex);
+            (void)ostrakon_hash::from_bytes(std::string_view(
+                reinterpret_cast<const char*>(raw.data()), raw.size()));
             return {false, "expected error, got success"};
         } else if (kind == "b64") {
             auto js = get_str_json(rec, "input_str");
@@ -419,6 +441,7 @@ static Result op_ostrakon_hash_verify(const std::string& rec) {
     auto raw = hex_to_bytes(*hex);
     auto content = hex_to_bytes(*content_hex);
     ostrakon_hash::OstrakonHash p;
+    if (raw.size() != ostrakon_hash::kSize) return {false, "input_hex is not 73 bytes"};
     std::memcpy(p.bytes.data(), raw.data(), ostrakon_hash::kSize);
     bool got = ostrakon_hash::verify(p, content.data(), content.size());
     std::regex re("\"expected\"\\s*:\\s*(true|false)");
@@ -516,6 +539,7 @@ int main(int argc, char** argv) {
         if (name == "doc") { std::printf("SKIP %s (doc pseudo-record)\n", name.c_str()); continue; }
 
         Result r{false, "unknown op " + op};
+        try {
         if      (op == "decode")            r = op_decode(rec);
         else if (op == "encode_b64")        r = op_encode_b64(rec);
         else if (op == "decode_b64")        r = op_decode_b64(rec);
@@ -532,6 +556,10 @@ int main(int argc, char** argv) {
         else if (op == "tessera_hash_decode_crockford") r = op_ostrakon_hash_decode_crockford(rec);
         else if (op == "tessera_hash_validate_invalid") r = op_ostrakon_hash_validate_invalid(rec);
         else if (op == "tessera_hash_verify")          r = op_ostrakon_hash_verify(rec);
+        } catch (const std::exception& e) {
+            // A malformed record (e.g. odd-length hex) is a FAIL, not a crash.
+            r = {false, std::string("harness exception: ") + e.what()};
+        }
 
         if (r.ok) std::printf("PASS %s\n", name.c_str());
         else { std::printf("FAIL %s %s\n", name.c_str(), r.detail.c_str()); ++failures; }
