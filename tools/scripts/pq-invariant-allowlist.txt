@@ -81,6 +81,7 @@ pk  ostrakon-seal/rust/Cargo.toml                       p-?384|ecdh   # TSEAL-00
 pk  ostrakon-seal/rust/src/v2/hpke.rs                   p-?384|ecdh|diffie_hellman|elliptic_curve   # TSEAL-00097: KEM 0x0051 MLKEM1024-P384 (P-384 ECDH beside ML-KEM-1024, SHA3-256 combiner)
 pk  ostrakon-seal/rust/src/v2/mod.rs                    p-?384   # TSEAL-00069/00097: v2 profile 0x02 MLKEM1024-P384 keys and custodian beside ML-KEM-1024
 pk  ostrakon-seal/rust/src/v2/tests.rs                  p-?384|diffie_hellman   # TSEAL-00097: profile 0x02 MLKEM1024-P384 and P-384 custodian tests beside ML-KEM-1024
+pk  ostrakon-seal/rust/src/v2/random_access_tests.rs   p-?384   # TSEAL-00099: random-access opening of a profile 0x02 MLKEM1024-P384 envelope (P-384 beside ML-KEM-1024)
 pk  ostrakon-seal/rust/src/v2/wycheproof_tests.rs       p-?384|diffie_hellman   # TSEAL-00097: draft-ietf-hpke-pq MLKEM1024-P384 vector (combiner recomputed from the P-384 half)
 pk  ostrakon-seal/rust/tests/v2_interop.rs              p-?384   # TSEAL-00069: Python-made profile 0x02 MLKEM1024-P384 envelope parses, opens as BadKey with a 0x01 identity
 pk  ostrakon-seal/rust/tests/v2_interop.py              p-?384   # TSEAL-00069: Python seals one profile 0x02 MLKEM1024-P384 envelope for the Rust check
