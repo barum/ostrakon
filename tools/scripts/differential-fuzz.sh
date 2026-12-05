@@ -300,17 +300,17 @@ echo
 divergence=0
 for lang in $LANGS; do
     cmd=$(runner_cmd "$lang")
-    out=$($cmd "$VECTOR" 2>&1)
-    rc=$?
-    # Report-only runners (python, go, rust; TESS-00061): judge.py decides,
-    # exactly as in tools/conformance/run.sh.
+    # Every runner reports and judge.py decides, exactly as in
+    # tools/conformance/run.sh (TESS-00061, TESS-00068); the C, C++ and Java
+    # runners read pre-parsed lines from `judge.py feed` instead of JSON.
     case "$lang" in
-        python|go|rust)
-            out=$(printf '%s\n' "$out" | python3 "$CONF/judge.py" records "$VECTOR" 2>&1)
-            jrc=$?
-            [ "$rc" -eq 0 ] && rc=$jrc
-            ;;
+        c|cpp|java) out=$(python3 "$CONF/judge.py" feed "$VECTOR" | $cmd - 2>&1) ;;
+        *)          out=$($cmd "$VECTOR" 2>&1) ;;
     esac
+    rc=$?
+    out=$(printf '%s\n' "$out" | python3 "$CONF/judge.py" records "$VECTOR" 2>&1)
+    jrc=$?
+    [ "$rc" -eq 0 ] && rc=$jrc
     p=$(echo "$out" | grep -c "^PASS")
     f=$(echo "$out" | grep -c "^FAIL")
     s=$(echo "$out" | grep -c "^SKIP")

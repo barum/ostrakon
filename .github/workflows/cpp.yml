@@ -43,7 +43,9 @@ jobs:
       - name: Run conformance vectors against C++ runner
         run: |
           for f in ostrakon-id/conformance/vectors/*.json ostrakon-hash/conformance/vectors/*.json; do
-            tools/conformance/cpp/conformance_runner "$f"
+            # Fed, report-only runner; judge.py decides (TESS-00068).
+            python3 -B tools/conformance/judge.py feed "$f" | tools/conformance/cpp/conformance_runner - \
+              | python3 -B tools/conformance/judge.py records "$f"
           done
       # GNU `timeout` does not exist on macOS runners (exit 127). The harness
       # takes an iteration budget as argv[1], which bounds the runtime portably

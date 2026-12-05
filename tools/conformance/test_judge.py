@@ -135,6 +135,52 @@ class JudgeTest(unittest.TestCase):
         self.assertEqual((rc, v["odd"]), (1, ["FAIL"]))
 
 
+class FeedTest(unittest.TestCase):
+    """`judge.py feed` (TESS-00068): the pre-parsed input lines the C, C++
+    and Java runners read instead of JSON."""
+
+    def test_inputs_only_and_utf8_hex(self):
+        line = judge.feed_line({
+            "name": "n1", "op": "validate_invalid", "doc": "free text with spaces",
+            "input_kind": "crockford", "input_str": "aı \"q\"",
+            "expected_error": "InvalidEncoding", "expected": {"x": 1}, "expects_error": "HLC_DRIFT",
+        })
+        parts = line.split(" ")
+        self.assertEqual(parts[:2], ["n1", "validate_invalid"])
+        fields = dict(p.split("=", 1) for p in parts[2:])
+        self.assertEqual(fields, {
+            "input_kind": "s:" + b"crockford".hex(),
+            "input_str": "s:" + "aı \"q\"".encode("utf-8").hex(),
+        })
+
+    def test_nested_null_int_bool(self):
+        line = judge.feed_line({"name": "h", "op": "hlc_overflow", "start": {"l_old": 5, "c_old": 0},
+                                "observe": None, "physical_time_ms": -1, "flag": True})
+        self.assertEqual(line, "h hlc_overflow start.l_old=i:5 start.c_old=i:0 observe=null "
+                               "physical_time_ms=i:-1 flag=true")
+
+    def test_doc_record_without_op(self):
+        self.assertEqual(judge.feed_line({"name": "doc", "doc": "x"}), "doc -")
+
+    def test_unexpressible_records_refused(self):
+        for rec in ({"name": "has space", "op": "decode"}, {"op": "decode"},
+                    {"name": "n", "op": "de code"}, {"name": "n", "op": "decode", "bad key": "x"},
+                    {"name": "n", "op": "decode", "f": 1.5}, ["not", "an", "object"]):
+            with self.assertRaises(judge.FeedError, msg=rec):
+                judge.feed_line(rec)
+
+    def test_every_shipped_vector_feeds(self):
+        files = sorted((ROOT / "ostrakon-id/conformance/vectors").glob("*.json")) + sorted(
+            (ROOT / "ostrakon-hash/conformance/vectors").glob("*.json"))
+        for f in files:
+            out = io.StringIO()
+            self.assertEqual(judge.cmd_feed(str(f), out=out), 0, f.name)
+            records = json.loads(f.read_text(encoding="utf-8"))
+            lines = out.getvalue().splitlines()
+            self.assertEqual(len(lines), len(records), f.name)
+            self.assertFalse([ln for ln in lines if " expect" in ln], f.name)
+
+
 class ReferenceRunnerTest(unittest.TestCase):
     """The Python reference runner's reports on the shipped vectors are green."""
 

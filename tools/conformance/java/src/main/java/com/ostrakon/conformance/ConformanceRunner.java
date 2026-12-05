@@ -6,563 +6,324 @@ import com.ostrakon.id.HLCGenerator;
 import com.ostrakon.hash.OstrakonHash;
 import com.ostrakon.hash.OstrakonHashCodec;
 
+import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
-import java.util.ArrayList;
-import java.util.List;
+import java.util.HashMap;
+import java.util.HexFormat;
+import java.util.Map;
 
 /**
- * Java conformance runner. Usage: java com.ostrakon.conformance.ConformanceRunner <vectors.json>
+ * Java conformance runner for OstrakonID and OstrakonHash (report-only).
  *
- * Uses iterative string-search rather than a real JSON parser (the vector
- * schema is fixed and we're zero-dep on purpose). Field extraction is
- * deliberately regex-free: java.util.regex recurses once per character for
- * patterns like ((?:[^"\\]|\\.)*) , which overflows a 1 MB Linux default
- * thread stack on the 2048-char hex fields in the ostrakon-hash vectors
- * (StackOverflowError, TESS-00007 / TP-011).
+ * <pre>
+ *   python3 tools/conformance/judge.py feed X.json \
+ *     | java -cp build com.ostrakon.conformance.ConformanceRunner - \
+ *     | python3 tools/conformance/judge.py records X.json
+ * </pre>
+ *
+ * The runner does not read JSON (TESS-00068, remediation T7.1,
+ * harness-core-12). {@code judge.py feed} hands it one pre-parsed line per
+ * vector record, {@code <name> <op> key=value ...}, with {@code s:<hex of
+ * UTF-8 bytes>}, {@code i:<decimal>}, {@code true}/{@code false}/{@code null}
+ * values, dotted keys for nested objects and no expected value. For every
+ * line the runner calls the library and prints one report line:
+ * {@code <name> ok <value>...}, {@code <name> err <CLASS> [detail]} or
+ * {@code <name> unsupported <why>}; judge.py decides. A missing input field
+ * is {@code err HARNESS} (a FAIL), never a skipped comparison. Binary inputs
+ * of any length go to the constructors, the library's validating entry
+ * points: the runner decides no length or variant itself (harness-core-6).
+ *
+ * Exit status: 0 once every line was reported, 2 on a usage or read error.
  */
 public final class ConformanceRunner {
 
+    /** A problem with the vector record itself; reported as err HARNESS. */
+    static final class HarnessError extends Exception {
+        HarnessError(String msg) { super(msg); }
+    }
+
+    static final HexFormat HEX = HexFormat.of();
+
     static final class Rec {
-        String name = "";
-        String op = "";
-        String inputHex = "";
-        String inputStr = "";
-        String inputKind = "";
-        String expectedHex = "";
-        String expectedStr = "";
-        String body = "";
-    }
+        final String name;
+        final String op;
+        final Map<String, String> fields = new HashMap<>();
 
-    static List<String> splitObjects(String s) {
-        List<String> out = new ArrayList<>();
-        int depth = 0; boolean inStr = false; boolean esc = false;
-        int begin = -1;
-        for (int i = 0; i < s.length(); i++) {
-            char c = s.charAt(i);
-            if (esc) { esc = false; continue; }
-            if (inStr) {
-                if (c == '\\') esc = true;
-                else if (c == '"') inStr = false;
-            } else {
-                if (c == '"') inStr = true;
-                else if (c == '{') { if (depth == 0) begin = i; depth++; }
-                else if (c == '}') {
-                    depth--;
-                    if (depth == 0 && begin >= 0) {
-                        out.add(s.substring(begin, i + 1));
-                        begin = -1;
-                    }
-                }
+        Rec(String line) throws IOException {
+            String[] parts = line.trim().split(" +");
+            if (parts.length < 2) throw new IOException("malformed feed line");
+            name = parts[0];
+            op = parts[1];
+            for (int i = 2; i < parts.length; i++) {
+                int eq = parts[i].indexOf('=');
+                if (eq < 0) throw new IOException("malformed feed field " + parts[i]);
+                fields.put(parts[i].substring(0, eq), parts[i].substring(eq + 1));
             }
         }
-        return out;
-    }
 
-    /**
-     * Iteratively locate the first occurrence of {@code key} used as a JSON
-     * key (a string immediately followed by ':') and return the index of the
-     * first character of its value, or -1. Tracks in-string state with escape
-     * handling, exactly like {@link #splitObjects}. Constant stack depth.
-     */
-    static int valueStart(String rec, String key) {
-        boolean inStr = false;
-        boolean esc = false;
-        int strBegin = -1;
-        int n = rec.length();
-        for (int i = 0; i < n; i++) {
-            char c = rec.charAt(i);
-            if (esc) { esc = false; continue; }
-            if (inStr) {
-                if (c == '\\') { esc = true; continue; }
-                if (c != '"') continue;
-                inStr = false;
-                int j = i + 1;
-                while (j < n && Character.isWhitespace(rec.charAt(j))) j++;
-                if (j < n && rec.charAt(j) == ':'
-                        && i - strBegin - 1 == key.length()
-                        && rec.regionMatches(strBegin + 1, key, 0, key.length())) {
-                    j++;
-                    while (j < n && Character.isWhitespace(rec.charAt(j))) j++;
-                    return j < n ? j : -1;
-                }
-            } else if (c == '"') {
-                inStr = true;
-                strBegin = i;
+        boolean has(String key) { return fields.containsKey(key); }
+
+        String raw(String key) throws HarnessError {
+            String v = fields.get(key);
+            if (v == null) throw new HarnessError("no " + key);
+            return v;
+        }
+
+        /** The string value of key, decoded from its exact UTF-8 bytes. */
+        String str(String key) throws HarnessError {
+            String v = raw(key);
+            if (!v.startsWith("s:")) throw new HarnessError(key + " is not a string");
+            try {
+                return new String(HEX.parseHex(v.substring(2)), StandardCharsets.UTF_8);
+            } catch (IllegalArgumentException e) {
+                throw new HarnessError(key + ": bad feed hex");
             }
         }
-        return -1;
-    }
 
-    /** Raw content of the string value for {@code key} (escapes kept verbatim,
-     *  matching the old regex group semantics), or null. Iterative. */
-    static String getStr(String rec, String key) {
-        int v = valueStart(rec, key);
-        if (v < 0 || rec.charAt(v) != '"') return null;
-        int n = rec.length();
-        for (int i = v + 1; i < n; i++) {
-            char c = rec.charAt(i);
-            if (c == '\\') { i++; continue; }
-            if (c == '"') return rec.substring(v + 1, i);
-        }
-        return null;
-    }
-
-    /** Like {@link #getStr}, but decodes JSON escapes (including \\uXXXX)
-     *  so text-form invalid vectors carrying non-ASCII characters
-     *  (THASH-00009) reach the library as the real characters. Returns null
-     *  on a missing key or a malformed escape. */
-    static String getStrJson(String rec, String key) {
-        String raw = getStr(rec, key);
-        if (raw == null) return null;
-        StringBuilder sb = new StringBuilder(raw.length());
-        for (int i = 0; i < raw.length(); i++) {
-            char c = raw.charAt(i);
-            if (c != '\\') { sb.append(c); continue; }
-            if (++i >= raw.length()) return null;
-            char e = raw.charAt(i);
-            switch (e) {
-                case '"': sb.append('"'); break;
-                case '\\': sb.append('\\'); break;
-                case '/': sb.append('/'); break;
-                case 'b': sb.append('\b'); break;
-                case 'f': sb.append('\f'); break;
-                case 'n': sb.append('\n'); break;
-                case 'r': sb.append('\r'); break;
-                case 't': sb.append('\t'); break;
-                case 'u':
-                    if (i + 4 >= raw.length()) return null;
-                    try {
-                        sb.append((char) Integer.parseInt(raw.substring(i + 1, i + 5), 16));
-                    } catch (NumberFormatException ex) {
-                        return null;
-                    }
-                    i += 4;
-                    break;
-                default: return null;
+        /** A string field that is itself hex in the vector (input_hex, content_hex). */
+        byte[] hex(String key) throws HarnessError {
+            String s = str(key);
+            try {
+                return HEX.parseHex(s);
+            } catch (IllegalArgumentException e) {
+                throw new HarnessError(key + ": bad hex");
             }
         }
-        return sb.toString();
-    }
 
-    static Long getInt(String rec, String key) {
-        int v = valueStart(rec, key);
-        if (v < 0) return null;
-        int n = rec.length();
-        int i = v;
-        if (i < n && rec.charAt(i) == '-') i++;
-        int digitsBegin = i;
-        while (i < n && rec.charAt(i) >= '0' && rec.charAt(i) <= '9') i++;
-        if (i == digitsBegin) return null;
-        return Long.parseLong(rec.substring(v, i));
-    }
-
-    /** Body (between braces, exclusive) of the object value for {@code key},
-     *  or null. Handles nested braces and strings iteratively. */
-    static String getObj(String rec, String key) {
-        int v = valueStart(rec, key);
-        if (v < 0 || rec.charAt(v) != '{') return null;
-        int depth = 0;
-        boolean inStr = false;
-        boolean esc = false;
-        for (int i = v; i < rec.length(); i++) {
-            char c = rec.charAt(i);
-            if (esc) { esc = false; continue; }
-            if (inStr) {
-                if (c == '\\') esc = true;
-                else if (c == '"') inStr = false;
-                continue;
-            }
-            if (c == '"') inStr = true;
-            else if (c == '{') depth++;
-            else if (c == '}') {
-                depth--;
-                if (depth == 0) return rec.substring(v + 1, i);
+        long integer(String key) throws HarnessError {
+            String v = raw(key);
+            if (!v.startsWith("i:")) throw new HarnessError(key + " is not an integer");
+            try {
+                return Long.parseLong(v.substring(2));
+            } catch (NumberFormatException e) {
+                throw new HarnessError(key + " is not an integer");
             }
         }
-        return null;
     }
 
-    static Boolean getBool(String rec, String key) {
-        int v = valueStart(rec, key);
-        if (v < 0) return null;
-        if (rec.startsWith("true", v)) return Boolean.TRUE;
-        if (rec.startsWith("false", v)) return Boolean.FALSE;
-        return null;
+    static String okHex(byte[] b) { return "ok " + HEX.formatHex(b); }
+
+    static String okBool(boolean b) { return b ? "ok true" : "ok false"; }
+
+    // ---- OstrakonID ----
+
+    static String decode(Rec r) throws HarnessError {
+        OstrakonId p = new OstrakonId(r.hex("input_hex"));
+        byte[] b = p.toBytes();
+        byte[] rnd = new byte[32];
+        System.arraycopy(b, 9, rnd, 0, 32);
+        return "ok " + (p.variant() & 0xFF) + " " + p.timestampMs() + " " + (p.counter() & 0xFFFF)
+            + " " + HEX.formatHex(rnd);
     }
 
-    static byte[] hexToBytes(String h) {
-        byte[] out = new byte[h.length() / 2];
-        for (int i = 0; i < out.length; i++) {
-            out[i] = (byte) Integer.parseInt(h.substring(2 * i, 2 * i + 2), 16);
+    static String idText(String s, boolean crockford) {
+        OstrakonId p = crockford ? Codec.decodeCrockford(s) : Codec.decodeBase64Url(s);
+        return okHex(p.toBytes());
+    }
+
+    /** A 41-byte encode input; any other size is a vector problem, not a rejection. */
+    static OstrakonId encodeInputId(Rec r) throws HarnessError {
+        byte[] raw = r.hex("input_hex");
+        if (raw.length != OstrakonId.SIZE_BYTES) {
+            throw new HarnessError("input is " + raw.length + " bytes, the encoder takes 41");
         }
-        return out;
+        return new OstrakonId(raw);
     }
 
-    static String bytesToHex(byte[] b) {
-        StringBuilder sb = new StringBuilder(b.length * 2);
-        for (byte x : b) sb.append(String.format("%02x", x & 0xFF));
-        return sb.toString();
-    }
-
-    static boolean isNullField(String rec, String key) {
-        int v = valueStart(rec, key);
-        return v >= 0 && rec.startsWith("null", v);
-    }
-
-    static class Result {
-        final boolean ok;
-        final String detail;
-        Result(boolean ok, String d) { this.ok = ok; this.detail = d; }
-    }
-
-    static Result opDecode(String rec) {
-        byte[] raw = hexToBytes(getStr(rec, "input_hex"));
-        try {
-            OstrakonId p = new OstrakonId(raw);
-            // "expected" is a JSON object; pull its body, then read fields out of it.
-            String e = getObj(rec, "expected");
-            if (e == null) return new Result(false, "no expected");
-            long wantVariant = getInt(e, "variant");
-            long wantTs = getInt(e, "timestamp_ms");
-            long wantCtr = getInt(e, "counter");
-            String wantRand = getStr(e, "random_hex");
-            if ((p.variant() & 0xFF) != wantVariant) return new Result(false, "variant mismatch");
-            if (p.timestampMs() != wantTs) return new Result(false, "ts mismatch");
-            if ((p.counter() & 0xFFFF) != wantCtr) return new Result(false, "counter mismatch");
-            byte[] rnd = new byte[32];
-            System.arraycopy(p.toBytes(), 9, rnd, 0, 32);
-            String gotRand = bytesToHex(rnd);
-            if (!gotRand.equals(wantRand)) return new Result(false, "random got=" + gotRand + " want=" + wantRand);
-            return new Result(true, "");
-        } catch (Exception e) {
-            return new Result(false, "exception: " + e.getMessage());
+    /** A reject record goes to the one entry point its input_kind names; a
+     *  text decoder is never chained into the constructor (harness-core-7). */
+    static String validateInvalid(Rec r) throws HarnessError {
+        String kind = r.str("input_kind");
+        switch (kind) {
+            case "binary_hex":
+                new OstrakonId(r.hex("input_hex"));
+                return "ok accepted";
+            case "b64":
+            case "crockford":
+                return idText(r.str("input_str"), kind.equals("crockford"));
+            default:
+                throw new HarnessError("unknown input_kind " + kind);
         }
-    }
-
-    static Result opEncodeB64(String rec) {
-        byte[] raw = hexToBytes(getStr(rec, "input_hex"));
-        OstrakonId p = new OstrakonId(raw);
-        String got = Codec.encodeBase64Url(p);
-        String want = getStr(rec, "expected_str");
-        if (!got.equals(want)) return new Result(false, "got=" + got + " want=" + want);
-        return new Result(true, "");
-    }
-
-    static Result opDecodeB64(String rec) {
-        try {
-            OstrakonId p = Codec.decodeBase64Url(getStr(rec, "input_str"));
-            String got = bytesToHex(p.toBytes());
-            String want = getStr(rec, "expected_hex");
-            if (!got.equals(want)) return new Result(false, "got=" + got + " want=" + want);
-            return new Result(true, "");
-        } catch (Exception e) {
-            return new Result(false, "exception: " + e.getMessage());
-        }
-    }
-
-    static Result opEncodeCrockford(String rec) {
-        byte[] raw = hexToBytes(getStr(rec, "input_hex"));
-        OstrakonId p = new OstrakonId(raw);
-        String got = Codec.encodeCrockford(p);
-        String want = getStr(rec, "expected_str");
-        if (!got.equals(want)) return new Result(false, "got=" + got + " want=" + want);
-        return new Result(true, "");
-    }
-
-    static Result opDecodeCrockford(String rec) {
-        try {
-            OstrakonId p = Codec.decodeCrockford(getStr(rec, "input_str"));
-            String got = bytesToHex(p.toBytes());
-            String want = getStr(rec, "expected_hex");
-            if (!got.equals(want)) return new Result(false, "got=" + got + " want=" + want);
-            return new Result(true, "");
-        } catch (Exception e) {
-            return new Result(false, "exception: " + e.getMessage());
-        }
-    }
-
-    static Result opValidateInvalid(String rec) {
-        String kind = getStr(rec, "input_kind");
-        try {
-            if ("binary_hex".equals(kind)) {
-                // The library decides length and variant (TESS-00058): the
-                // constructor is the binary validation entry point.
-                String h = getStr(rec, "input_hex");
-                if (h == null) return new Result(false, "no input_hex");
-                new OstrakonId(hexToBytes(h));
-                return new Result(false, "expected error, got success");
-            } else if ("b64".equals(kind) || "crockford".equals(kind)) {
-                // A missing input_str is a malformed record, not a library
-                // rejection: fail before the decoder can throw on null.
-                String s = getStr(rec, "input_str");
-                if (s == null) return new Result(false, "no input_str");
-                if ("b64".equals(kind)) Codec.decodeBase64Url(s);
-                else Codec.decodeCrockford(s);
-                return new Result(false, "expected error, got success");
-            }
-        } catch (Exception e) {
-            return new Result(true, "");
-        }
-        return new Result(false, "unknown kind " + kind);
-    }
-
-    static Result opValidateMinTimestamp(String rec) {
-        byte[] raw = hexToBytes(getStr(rec, "input_hex"));
-        OstrakonId p = new OstrakonId(raw);
-        boolean got = p.validateMinTimestamp();
-        // "expected" is a bare boolean.
-        Boolean want = getBool(rec, "expected");
-        if (want == null) return new Result(false, "no expected bool");
-        if (got != want) return new Result(false, "got=" + got + " want=" + want);
-        return new Result(true, "");
-    }
-
-    // ---- OstrakonHash ops ----
-
-    static Result opOstrakonHashHashOnly(String rec) {
-        byte[] content = hexToBytes(getStr(rec, "input_hex"));
-        byte[] tail = OstrakonHash.hashOnly(content);
-        String got = bytesToHex(tail);
-        String want = getStr(rec, "expected_tail_hex");
-        if (!got.equals(want)) return new Result(false, "got=" + got + " want=" + want);
-        return new Result(true, "");
-    }
-
-    static Result opOstrakonHashDecode(String rec) {
-        byte[] raw = hexToBytes(getStr(rec, "input_hex"));
-        try {
-            OstrakonHash p = new OstrakonHash(raw);
-            String e = getObj(rec, "expected");
-            if (e == null) return new Result(false, "no expected");
-            long wantVariant = getInt(e, "variant");
-            long wantTs = getInt(e, "timestamp_ms");
-            long wantCtr = getInt(e, "counter");
-            String wantTail = getStr(e, "tail_hex");
-            if ((p.variant() & 0xFF) != wantVariant) return new Result(false, "variant");
-            if (p.timestampMs() != wantTs) return new Result(false, "ts");
-            if (p.counter() != wantCtr) return new Result(false, "counter");
-            String gotTail = bytesToHex(p.tail());
-            if (!gotTail.equals(wantTail)) return new Result(false, "tail got=" + gotTail + " want=" + wantTail);
-            return new Result(true, "");
-        } catch (Exception ex) {
-            return new Result(false, "exception: " + ex.getMessage());
-        }
-    }
-
-    static Result opOstrakonHashEncodeB64(String rec) {
-        byte[] raw = hexToBytes(getStr(rec, "input_hex"));
-        OstrakonHash p = new OstrakonHash(raw);
-        String got = OstrakonHashCodec.encodeBase64Url(p);
-        String want = getStr(rec, "expected_str");
-        if (!got.equals(want)) return new Result(false, "got=" + got + " want=" + want);
-        return new Result(true, "");
-    }
-
-    static Result opOstrakonHashDecodeB64(String rec) {
-        try {
-            OstrakonHash p = OstrakonHashCodec.decodeBase64Url(getStr(rec, "input_str"));
-            String got = bytesToHex(p.bytesNoCopy());
-            String want = getStr(rec, "expected_hex");
-            if (!got.equals(want)) return new Result(false, "got=" + got + " want=" + want);
-            return new Result(true, "");
-        } catch (Exception ex) {
-            return new Result(false, "exception: " + ex.getMessage());
-        }
-    }
-
-    static Result opOstrakonHashEncodeCrockford(String rec) {
-        byte[] raw = hexToBytes(getStr(rec, "input_hex"));
-        OstrakonHash p = new OstrakonHash(raw);
-        String got = OstrakonHashCodec.encodeCrockford(p);
-        String want = getStr(rec, "expected_str");
-        if (!got.equals(want)) return new Result(false, "got=" + got + " want=" + want);
-        return new Result(true, "");
-    }
-
-    static Result opOstrakonHashDecodeCrockford(String rec) {
-        try {
-            OstrakonHash p = OstrakonHashCodec.decodeCrockford(getStr(rec, "input_str"));
-            String got = bytesToHex(p.bytesNoCopy());
-            String want = getStr(rec, "expected_hex");
-            if (!got.equals(want)) return new Result(false, "got=" + got + " want=" + want);
-            return new Result(true, "");
-        } catch (Exception ex) {
-            return new Result(false, "exception: " + ex.getMessage());
-        }
-    }
-
-    static Result opOstrakonHashValidateInvalid(String rec) {
-        String kind = getStr(rec, "input_kind");
-        try {
-            if ("binary_hex".equals(kind)) {
-                String h = getStr(rec, "input_hex");
-                if (h == null) return new Result(false, "no input_hex");
-                new OstrakonHash(hexToBytes(h));
-                return new Result(false, "expected error, got success");
-            } else if ("b64".equals(kind) || "crockford".equals(kind)) {
-                String in = getStrJson(rec, "input_str");
-                if (in == null) return new Result(false, "no input_str");
-                if ("b64".equals(kind)) OstrakonHashCodec.decodeBase64Url(in);
-                else OstrakonHashCodec.decodeCrockford(in);
-                return new Result(false, "expected error, got success");
-            }
-        } catch (Exception ex) {
-            return new Result(true, "");
-        }
-        return new Result(false, "unknown kind " + kind);
-    }
-
-    static Result opOstrakonHashVerify(String rec) {
-        byte[] raw = hexToBytes(getStr(rec, "input_hex"));
-        byte[] content = hexToBytes(getStr(rec, "content_hex"));
-        // The Java API cannot hold a wrong-variant (or wrong-length) value:
-        // the constructor rejects it, so verify on such bytes is "false"
-        // (THASH-00011 wrong_variant_* records). Any other exception still
-        // reaches the harness-exception FAIL path.
-        boolean got;
-        try {
-            got = new OstrakonHash(raw).verify(content);
-        } catch (IllegalArgumentException e) {
-            got = false;
-        }
-        Boolean want = getBool(rec, "expected");
-        if (want == null) return new Result(false, "no expected bool");
-        if (got != want) return new Result(false, "got=" + got + " want=" + want);
-        return new Result(true, "");
     }
 
     // HLCGenerator.setNowMsForTesting is package-private: the clock hook is
     // not public API (TESS-00062). The runner is a test harness and reaches it
-    // reflectively; a missing hook fails the record loudly.
-    private static void setHlcNowMs(long valueMs) {
+    // reflectively; a missing hook is reported as err HARNESS.
+    private static void setHlcNowMs(long valueMs) throws HarnessError {
         try {
             java.lang.reflect.Method m =
                 HLCGenerator.class.getDeclaredMethod("setNowMsForTesting", long.class);
             m.setAccessible(true);
             m.invoke(null, valueMs);
         } catch (ReflectiveOperationException e) {
-            throw new IllegalStateException("HLCGenerator clock hook unavailable", e);
+            throw new HarnessError("HLCGenerator clock hook unavailable: " + e);
         }
     }
 
     // HLCGenerator.setStateForTesting is package-private for the same reason
-    // (TESS-00070); reached reflectively, failing loudly if missing.
-    private static void setHlcState(HLCGenerator g, long l, int c) {
+    // (TESS-00070); reached reflectively, a missing hook is err HARNESS.
+    private static void setHlcState(HLCGenerator g, long l, int c) throws HarnessError {
         try {
             java.lang.reflect.Method m = HLCGenerator.class.getDeclaredMethod(
                 "setStateForTesting", long.class, int.class);
             m.setAccessible(true);
             m.invoke(g, l, c);
         } catch (ReflectiveOperationException e) {
-            throw new IllegalStateException("HLCGenerator state hook unavailable", e);
+            throw new HarnessError("HLCGenerator state hook unavailable: " + e);
         }
     }
 
-    // Two record shapes share this op (hlc_overflow.json and hlc_drift.json,
-    // TESS-00009 / TP-043): records with "expected" assert the resulting
-    // (l_new, c_new); records with "expects_error": "HLC_DRIFT" assert that
-    // generation throws HLCGenerator.HLCDriftError and produces no output —
-    // success there is a FAIL.
-    static Result opHlcOverflow(String rec) {
-        String startBody = getObj(rec, "start");
-        if (startBody == null) return new Result(false, "no start");
-        long lOld = getInt(startBody, "l_old");
-        long cOld = getInt(startBody, "c_old");
-        long pt = getInt(rec, "physical_time_ms");
-        String expectsError = getStr(rec, "expects_error");
-        long expL = 0;
-        long expC = 0;
-        if (expectsError == null) {
-            String e = getObj(rec, "expected");
-            if (e == null) return new Result(false, "no expected");
-            expL = getInt(e, "l_new");
-            expC = getInt(e, "c_new");
-        } else if (!"HLC_DRIFT".equals(expectsError)) {
-            return new Result(false, "unsupported expects_error " + expectsError);
+    /** One HLC step from (start, clock, observation); the judge checks
+     *  variant 0x02, l and c, or the HLC_DRIFT refusal. The observation is a
+     *  full OstrakonID carrying variant 0x02 (as in the Go and C runners). */
+    static String hlc(Rec r) throws HarnessError {
+        long lOld = r.integer("start.l_old");
+        long cOld = r.integer("start.c_old");
+        long pt = r.integer("physical_time_ms");
+        OstrakonId peer = null;
+        if (r.has("observe") && r.raw("observe").equals("null")) {
+            peer = null;
+        } else if (r.has("observe.l_msg") || r.has("observe.c_msg")) {
+            long lMsg = r.integer("observe.l_msg");
+            long cMsg = r.integer("observe.c_msg");
+            byte[] b = new byte[OstrakonId.SIZE_BYTES];
+            for (int i = 0; i < 6; i++) b[i] = (byte) (lMsg >>> (40 - 8 * i));
+            b[6] = 0x02;
+            b[7] = (byte) (cMsg >>> 8);
+            b[8] = (byte) cMsg;
+            peer = new OstrakonId(b);
+        } else {
+            throw new HarnessError("no observe (null or {l_msg, c_msg})");
         }
-
         HLCGenerator g = new HLCGenerator();
         setHlcState(g, lOld, (int) cOld);
         setHlcNowMs(pt);
-
-        OstrakonId out;
         try {
-            if (isNullField(rec, "observe")) {
-                out = g.next();
-            } else {
-                String obsBody = getObj(rec, "observe");
-                long lMsg = getInt(obsBody, "l_msg");
-                long cMsg = getInt(obsBody, "c_msg");
-                out = g.nextObserving(lMsg, (int) cMsg);
-            }
-        } catch (HLCGenerator.HLCDriftError ex) {
-            if (expectsError != null) return new Result(true, "");
-            return new Result(false, "threw HLCDriftError unexpectedly");
-        } catch (Exception ex) {
-            return new Result(false, "exception: " + ex.getMessage());
+            OstrakonId out = peer == null ? g.next() : g.nextObserving(peer);
+            return okHex(out.toBytes());
         } finally {
             setHlcNowMs(Long.MIN_VALUE);
         }
-
-        if (expectsError != null) {
-            return new Result(false, "expected HLC_DRIFT error, got success");
-        }
-        // TID-00026: an HLC generator emits variant 0x02, never 0x01.
-        if (out.variant() != (byte) 0x02) {
-            return new Result(false, String.format("HLC output variant 0x%02x, want 0x02",
-                out.variant() & 0xFF));
-        }
-        if (out.timestampMs() != expL || (out.counter() & 0xFFFF) != expC) {
-            return new Result(false, String.format("got=(l=%d, c=%d) want=(l=%d, c=%d)",
-                out.timestampMs(), out.counter() & 0xFFFF, expL, expC));
-        }
-        return new Result(true, "");
     }
+
+    // ---- OstrakonHash ----
+
+    static OstrakonHash encodeInputHash(Rec r) throws HarnessError {
+        byte[] raw = r.hex("input_hex");
+        if (raw.length != OstrakonHash.SIZE_BYTES) {
+            throw new HarnessError("input is " + raw.length + " bytes, the encoder takes 73");
+        }
+        return new OstrakonHash(raw);
+    }
+
+    static String hashDecode(Rec r) throws HarnessError {
+        OstrakonHash p = new OstrakonHash(r.hex("input_hex"));
+        return "ok " + (p.variant() & 0xFF) + " " + p.timestampMs() + " " + p.counter()
+            + " " + HEX.formatHex(p.tail());
+    }
+
+    static String hashText(String s, boolean crockford) {
+        OstrakonHash p = crockford ? OstrakonHashCodec.decodeCrockford(s) : OstrakonHashCodec.decodeBase64Url(s);
+        return okHex(p.toBytes());
+    }
+
+    static String hashValidateInvalid(Rec r) throws HarnessError {
+        String kind = r.str("input_kind");
+        switch (kind) {
+            case "binary_hex":
+                new OstrakonHash(r.hex("input_hex"));
+                return "ok accepted";
+            case "b64":
+            case "crockford":
+                return hashText(r.str("input_str"), kind.equals("crockford"));
+            default:
+                throw new HarnessError("unknown input_kind " + kind);
+        }
+    }
+
+    /** The Java API cannot hold a wrong-variant or wrong-length value (the
+     *  constructor rejects it), so verify on such bytes is false, the Python
+     *  reference's answer for the THASH-00011 wrong_variant_* records. Only an
+     *  OstrakonHashError counts: anything else is reported as UNMAPPED. */
+    static String hashVerify(Rec r) throws HarnessError {
+        byte[] raw = r.hex("input_hex");
+        byte[] content = r.hex("content_hex");
+        OstrakonHash p;
+        try {
+            p = new OstrakonHash(raw);
+        } catch (OstrakonHash.OstrakonHashError e) {
+            return "ok false";
+        }
+        return okBool(p.verify(content));
+    }
+
+    static String report(Rec r) {
+        if (r.name.equals("doc")) return "unsupported doc pseudo-record";
+        if (r.op.equals("-")) return "unsupported no op field";
+        try {
+            switch (r.op) {
+                case "decode": return decode(r);
+                case "encode_b64": return "ok " + Codec.encodeBase64Url(encodeInputId(r));
+                case "decode_b64": return idText(r.str("input_str"), false);
+                case "encode_crockford": return "ok " + Codec.encodeCrockford(encodeInputId(r));
+                case "decode_crockford": return idText(r.str("input_str"), true);
+                case "validate_invalid": return validateInvalid(r);
+                case "hlc_overflow": return hlc(r);
+                case "validate_min_timestamp": return okBool(encodeInputId(r).validateMinTimestamp());
+                case "tessera_hash_hash_only": return okHex(OstrakonHash.hashOnly(r.hex("input_hex")));
+                case "tessera_hash_decode": return hashDecode(r);
+                case "tessera_hash_encode_b64": return "ok " + OstrakonHashCodec.encodeBase64Url(encodeInputHash(r));
+                case "tessera_hash_decode_b64": return hashText(r.str("input_str"), false);
+                case "tessera_hash_encode_crockford": return "ok " + OstrakonHashCodec.encodeCrockford(encodeInputHash(r));
+                case "tessera_hash_decode_crockford": return hashText(r.str("input_str"), true);
+                case "tessera_hash_validate_invalid": return hashValidateInvalid(r);
+                case "tessera_hash_verify": return hashVerify(r);
+                default: return "unsupported unknown op " + r.op;
+            }
+        } catch (HarnessError e) {
+            return "err HARNESS " + flat(e.getMessage());
+        } catch (HLCGenerator.HLCDriftError e) {
+            return "err HLC_DRIFT";
+        } catch (OstrakonId.InvalidEncodingError | OstrakonHash.InvalidEncodingError e) {
+            return "err INVALID_ENCODING";
+        } catch (OstrakonId.UnknownVariantError | OstrakonHash.UnknownVariantError e) {
+            return "err UNKNOWN_VARIANT";
+        } catch (RuntimeException e) {
+            return "err UNMAPPED " + e.getClass().getName() + ": " + flat(String.valueOf(e.getMessage()));
+        }
+    }
+
+    static String flat(String s) { return s.replace('\n', ' ').replace('\r', ' '); }
 
     public static void main(String[] args) throws IOException {
         if (args.length != 1) {
-            System.err.println("usage: ConformanceRunner <vectors.json>");
+            System.err.println("usage: judge.py feed X.json | ConformanceRunner - | judge.py records X.json");
             System.exit(2);
         }
-        String data = Files.readString(Paths.get(args[0]));
-        List<String> records = splitObjects(data);
-        int failures = 0;
-        for (String rec : records) {
-            String name = getStr(rec, "name");
-            String op = getStr(rec, "op");
-            // 'doc' pseudo-records are documentation, not executable tests.
-            // Emit an explicit SKIP line so the harness can reconcile record
-            // counts (TESS-00007 / TP-021).
-            if ("doc".equals(name)) { System.out.println("SKIP " + name + " (doc pseudo-record)"); continue; }
-            Result r;
+        BufferedReader in = args[0].equals("-")
+            ? new BufferedReader(new InputStreamReader(System.in, StandardCharsets.US_ASCII))
+            : Files.newBufferedReader(Paths.get(args[0]), StandardCharsets.US_ASCII);
+        PrintStream out = new PrintStream(System.out, false, StandardCharsets.UTF_8);
+        String line;
+        while ((line = in.readLine()) != null) {
+            if (line.isBlank()) continue;
+            Rec r;
             try {
-                switch (op) {
-                    case "decode": r = opDecode(rec); break;
-                    case "encode_b64": r = opEncodeB64(rec); break;
-                    case "decode_b64": r = opDecodeB64(rec); break;
-                    case "encode_crockford": r = opEncodeCrockford(rec); break;
-                    case "decode_crockford": r = opDecodeCrockford(rec); break;
-                    case "validate_invalid": r = opValidateInvalid(rec); break;
-                    case "hlc_overflow": r = opHlcOverflow(rec); break;
-                    case "validate_min_timestamp": r = opValidateMinTimestamp(rec); break;
-                    case "tessera_hash_hash_only":       r = opOstrakonHashHashOnly(rec); break;
-                    case "tessera_hash_decode":          r = opOstrakonHashDecode(rec); break;
-                    case "tessera_hash_encode_b64":      r = opOstrakonHashEncodeB64(rec); break;
-                    case "tessera_hash_decode_b64":      r = opOstrakonHashDecodeB64(rec); break;
-                    case "tessera_hash_encode_crockford": r = opOstrakonHashEncodeCrockford(rec); break;
-                    case "tessera_hash_decode_crockford": r = opOstrakonHashDecodeCrockford(rec); break;
-                    case "tessera_hash_validate_invalid": r = opOstrakonHashValidateInvalid(rec); break;
-                    case "tessera_hash_verify":          r = opOstrakonHashVerify(rec); break;
-                    default: r = new Result(false, "unknown op " + op);
-                }
-            } catch (Exception ex) {
-                r = new Result(false, "harness exception: " + ex.getMessage());
+                r = new Rec(line);
+            } catch (IOException e) {
+                System.err.println("ConformanceRunner: " + e.getMessage());
+                out.flush();
+                System.exit(2);
+                return;
             }
-            if (r.ok) System.out.println("PASS " + name);
-            else { System.out.println("FAIL " + name + " " + r.detail); failures++; }
+            out.println(r.name + " " + report(r));
         }
-        System.exit(failures > 0 ? 1 : 0);
+        out.flush();
+        System.exit(0);
     }
 }

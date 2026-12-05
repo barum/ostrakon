@@ -150,6 +150,25 @@ int main() {
         check(g7.lead_ms() == 0, "lead_ms is 0 on a healthy clock");
     }
 
+    // Error classes (TESS-00068): each failure has its own subclass of
+    // OstrakonHashError, matching the Python reference's taxonomy.
+    auto throws_as = [](auto fn, int want) {
+        try { fn(); } catch (const UnknownVariantError&) { return want == 1; }
+        catch (const InvalidEncodingError&) { return want == 2; }
+        catch (const RangeError&) { return want == 3; }
+        catch (...) { return false; }
+        return false;
+    };
+    check(throws_as([&] { (void)decode(p); }, 1), "decode wrong variant -> UnknownVariantError");
+    std::string wrong_variant(reinterpret_cast<const char*>(p.bytes.data()), 73);
+    check(throws_as([&] { (void)from_bytes(wrong_variant); }, 1), "from_bytes wrong variant -> UnknownVariantError");
+    check(throws_as([&] { (void)from_bytes(std::string(72, '\0')); }, 2), "from_bytes 72 bytes -> InvalidEncodingError");
+    check(throws_as([&] { (void)decode_b64url(s64.substr(1)); }, 2), "b64 short -> InvalidEncodingError");
+    check(throws_as([&] { (void)decode_b64url(std::string(98, '!')); }, 2), "b64 bad char -> InvalidEncodingError");
+    check(throws_as([&] { (void)decode_crockford(std::string(117, 'U')); }, 2), "crockford bad char -> InvalidEncodingError");
+    check(throws_as([&] { (void)decode_b64url(encode_b64url(p)); }, 1), "b64 wrong variant -> UnknownVariantError");
+    check(throws_as([&] { (void)hash_at("x", 1ULL << 48, 0); }, 3), "hash_at ts >= 2^48 -> RangeError");
+
     if (fail) {
         std::cout << "\n" << fail << " test(s) failed.\n";
         return 1;

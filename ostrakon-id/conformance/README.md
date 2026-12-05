@@ -58,14 +58,14 @@ language disagreed with the spec.
 
 Each language adapter is a small CLI:
 
-    <runner> <path-to-vectors.json>
+    <runner> <path-to-vectors.json>                          # Python, Go, Rust, TypeScript, CPython
+    judge.py feed <path-to-vectors.json> | <runner> -        # C, C++, Java (no JSON parser)
 
-The C, C++, TypeScript, Java and CPython adapters emit one line per vector —
-`PASS <name>` or `FAIL <name> got=<x> want=<y>` — and exit non-zero on any
-FAIL. The Python, Go and Rust adapters only report what the library returned
-(`<name> ok <value>` / `<name> err <CLASS>` / `<name> unsupported <why>`) and
+Every adapter only reports what the library returned (`<name> ok <value>` /
+`<name> err <CLASS>` / `<name> unsupported <why>`) and
 `tools/conformance/judge.py` decides, including the `expected_error` class
-(TESS-00061; see [../../tools/conformance/README.md](../../tools/conformance/README.md)).
+(Python, Go, Rust: TESS-00061; C, C++, TypeScript, Java, CPython: TESS-00068;
+see [../../tools/conformance/README.md](../../tools/conformance/README.md)).
 
 ## Regenerating vectors
 

@@ -60,7 +60,16 @@ Usage:
 
     <runner> vectors/X.json | judge.py records vectors/X.json
     <mark runner> ostrakon-mark/conformance/vectors/X.json | judge.py mark-records <same path>
+    judge.py feed vectors/X.json | <c|cpp|java runner> - | judge.py records vectors/X.json
     judge.py totals verify|update EXPECTED RESULTS LANG...   (pinned totals, see expected.py)
+
+Every OstrakonID/OstrakonHash runner is judged (TESS-00061 for Python, Go and
+Rust; TESS-00068 for C, C++, TypeScript, Java and the CPython extension). The
+C, C++ and Java runners do not parse JSON at all: `judge.py feed` turns each
+record into one pre-parsed line of inputs (`<name> <op> key=value...`, see
+feed_line) with every string as the hex of its UTF-8 bytes and no expected
+value, so a missing key reaches the runner as a missing field (reported as
+`err HARNESS`), never as a silently skipped comparison.
 
 The pinned totals and the SKIP allow-list (expected.json) are checked by
 `judge.py totals`, which runs expected.py's verify/update; `expected.py grow`
@@ -316,6 +325,88 @@ def cmd_records(vector_path: str, lines: list[str], out=sys.stdout, judge=None) 
     return 1 if failed else 0
 
 
+class FeedError(Exception):
+    """The vector file cannot be expressed in the feed format."""
+
+
+_FEED_KEY_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")
+
+
+def _feed_token(tok: object, what: str) -> str:
+    if not isinstance(tok, str) or not tok or not all(0x21 <= ord(c) <= 0x7E for c in tok):
+        raise FeedError(f"{what} {tok!r} is not a non-empty printable-ASCII token without spaces")
+    return tok
+
+
+def _feed_fields(prefix: str, value: object, out: list[str]) -> None:
+    if isinstance(value, bool):  # before int: bool is an int subclass
+        out.append(f"{prefix}={'true' if value else 'false'}")
+    elif isinstance(value, int):
+        out.append(f"{prefix}=i:{value}")
+    elif isinstance(value, str):
+        out.append(f"{prefix}=s:{value.encode('utf-8').hex()}")
+    elif value is None:
+        out.append(f"{prefix}=null")
+    elif isinstance(value, dict):
+        for k, v in value.items():
+            if not k or not set(k) <= _FEED_KEY_CHARS:
+                raise FeedError(f"key {prefix}.{k!r} is not [A-Za-z0-9_]+")
+            _feed_fields(f"{prefix}.{k}", v, out)
+    elif isinstance(value, list):
+        for i, v in enumerate(value):
+            _feed_fields(f"{prefix}.{i}", v, out)
+    else:
+        raise FeedError(f"{prefix} has an unsupported JSON type {type(value).__name__}")
+
+
+def feed_line(rec: dict) -> str:
+    """One feed line for a vector record: `<name> <op> key=value...`.
+
+    Only inputs travel: `name`, `op` and the commentary key `doc` are not
+    repeated as fields, and no key starting with `expect` (expected,
+    expected_error, expected_str, expects_error, ...) is ever sent, so a fed
+    runner has nothing to compare against. Values: `s:<hex of the UTF-8
+    bytes>` for strings, `i:<decimal>` for integers, `true`/`false`, `null`;
+    objects and arrays are flattened into dotted keys (`start.l_old=i:5`).
+    A record without a string `op` is sent with op `-`.
+    """
+    if not isinstance(rec, dict):
+        raise FeedError(f"record {rec!r} is not a JSON object")
+    name = _feed_token(rec.get("name"), "record name")
+    op = rec.get("op")
+    op = _feed_token(op, f"{name}: op") if op is not None else "-"
+    fields: list[str] = []
+    for k, v in rec.items():
+        if k in ("name", "op", "doc") or k.startswith("expect"):
+            continue
+        if not k or not set(k) <= _FEED_KEY_CHARS:
+            raise FeedError(f"{name}: key {k!r} is not [A-Za-z0-9_]+")
+        _feed_fields(k, v, fields)
+    return " ".join([name, op, *fields])
+
+
+def cmd_feed(vector_path: str, out=sys.stdout) -> int:
+    """Print the vector file as pre-parsed feed lines (one per record).
+
+    The C, C++ and Java runners read these lines instead of parsing JSON
+    themselves (harness-core-12): Python's json module does the parsing and
+    the JSON unescaping, and a string reaches the runner as the hex of its
+    exact UTF-8 bytes.
+    """
+    records = json.loads(Path(vector_path).read_text(encoding="utf-8"))
+    if not isinstance(records, list):
+        print(f"judge.py feed: {vector_path} is not a JSON array", file=sys.stderr)
+        return 2
+    try:
+        lines = [feed_line(r) for r in records]
+    except FeedError as e:
+        print(f"judge.py feed: {vector_path}: {e}", file=sys.stderr)
+        return 2
+    for line in lines:
+        print(line, file=out)
+    return 0
+
+
 def main(argv: list[str]) -> int:
     if len(argv) == 3 and argv[1] == "records":
         return cmd_records(argv[2], sys.stdin.read().splitlines())
@@ -324,6 +415,8 @@ def main(argv: list[str]) -> int:
         import mark_judge
 
         return cmd_records(argv[2], sys.stdin.read().splitlines(), judge=mark_judge.judge_record)
+    if len(argv) == 3 and argv[1] == "feed":
+        return cmd_feed(argv[2])
     if len(argv) >= 6 and argv[1] == "totals" and argv[2] in ("verify", "update"):
         sys.path.insert(0, str(HERE))
         import expected
@@ -332,6 +425,7 @@ def main(argv: list[str]) -> int:
         return expected.main()
     print("usage: judge.py records <vectors.json>   (runner report on stdin)\n"
           "       judge.py mark-records <vectors.json>   (OstrakonMark runner report on stdin)\n"
+          "       judge.py feed <vectors.json>      (pre-parsed input lines for C/C++/Java)\n"
           "       judge.py totals verify|update <expected.json> <results.tsv> <lang>...",
           file=sys.stderr)
     return 2

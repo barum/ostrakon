@@ -127,13 +127,13 @@ cmd = "cargo run -q --locked -p conformance_runner --bin ostrakon_seal_runner --
 [killers.c-id-unit]
 cmd = "make -s -C ostrakon-id/c test"
 [killers.c-conf-id-invalid]
-cmd = "make -s -C tools/conformance/c conformance_runner && tools/conformance/c/conformance_runner ostrakon-id/conformance/vectors/invalid.json"
+cmd = "make -s -C tools/conformance/c conformance_runner && python3 -B tools/conformance/judge.py feed ostrakon-id/conformance/vectors/invalid.json | tools/conformance/c/conformance_runner - | python3 -B tools/conformance/judge.py records ostrakon-id/conformance/vectors/invalid.json"
 [killers.c-hash-unit]
 cmd = "make -s -C ostrakon-hash/c test"
 [killers.c-conf-hash-invalid]
-cmd = "make -s -C tools/conformance/c conformance_runner && tools/conformance/c/conformance_runner ostrakon-hash/conformance/vectors/tessera_hash_invalid.json"
+cmd = "make -s -C tools/conformance/c conformance_runner && python3 -B tools/conformance/judge.py feed ostrakon-hash/conformance/vectors/tessera_hash_invalid.json | tools/conformance/c/conformance_runner - | python3 -B tools/conformance/judge.py records ostrakon-hash/conformance/vectors/tessera_hash_invalid.json"
 [killers.c-conf-hash-verify]
-cmd = "make -s -C tools/conformance/c conformance_runner && tools/conformance/c/conformance_runner ostrakon-hash/conformance/vectors/tessera_hash_verify.json"
+cmd = "make -s -C tools/conformance/c conformance_runner && python3 -B tools/conformance/judge.py feed ostrakon-hash/conformance/vectors/tessera_hash_verify.json | tools/conformance/c/conformance_runner - | python3 -B tools/conformance/judge.py records ostrakon-hash/conformance/vectors/tessera_hash_verify.json"
 [killers.c-seal-unit]
 cmd = "make -s -C ostrakon-seal/c test"
 [killers.c-conf-seal-invalid]

@@ -34,7 +34,10 @@ jobs:
       - name: Run conformance runner
         run: |
           for f in ostrakon-id/conformance/vectors/*.json ostrakon-hash/conformance/vectors/*.json; do
-            java -cp tools/conformance/java/build com.ostrakon.conformance.ConformanceRunner "$f"
+            # Fed, report-only runner; judge.py decides (TESS-00068).
+            python3 -B tools/conformance/judge.py feed "$f" \
+              | java -cp tools/conformance/java/build com.ostrakon.conformance.ConformanceRunner - \
+              | python3 -B tools/conformance/judge.py records "$f"
           done
       # GNU `timeout` does not exist on macOS runners (exit 127). The harness
       # takes an iteration budget as args[0], which bounds the runtime portably

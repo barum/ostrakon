@@ -43,9 +43,32 @@ inline constexpr std::uint64_t kMinTimestampMs   = 1'700'000'000'000ULL;
 inline constexpr std::uint32_t kMaxCounter       = 0xFFFFu;
 inline constexpr std::uint64_t kMaxTimestampMs   = (1ULL << 48) - 1;
 
+// Error hierarchy (TESS-00068). Every library error derives from
+// OstrakonHashError, so existing `catch (const OstrakonHashError&)` sites keep
+// working; the subclasses let callers (and the conformance judge's closed
+// enum) tell the classes apart, matching the Python reference:
+//   InvalidEncodingError  wrong length, bad alphabet, non-zero pad bits
+//   UnknownVariantError   a variant byte other than 0x03
+//   RangeError            hash_at timestamp_ms outside [0, 2^48 - 1]
+//                         (Python ValueError; never an encoding error)
 class OstrakonHashError : public std::runtime_error {
 public:
     using std::runtime_error::runtime_error;
+};
+
+class InvalidEncodingError : public OstrakonHashError {
+public:
+    using OstrakonHashError::OstrakonHashError;
+};
+
+class UnknownVariantError : public OstrakonHashError {
+public:
+    using OstrakonHashError::OstrakonHashError;
+};
+
+class RangeError : public OstrakonHashError {
+public:
+    using OstrakonHashError::OstrakonHashError;
 };
 
 // Generator clock reading outside [0, 2^48 - 1] (e.g. a pre-1970 clock), or
@@ -171,7 +194,7 @@ hash_only(std::string_view content) {
 [[nodiscard]] inline OstrakonHash hash_at(const std::uint8_t* content, std::size_t n,
                                     std::uint64_t timestamp_ms, std::uint16_t counter) {
     if (timestamp_ms > kMaxTimestampMs) {
-        throw OstrakonHashError("timestamp_ms out of range");
+        throw RangeError("timestamp_ms out of range");
     }
     OstrakonHash out;
     detail::put_be48(out.bytes.data(), timestamp_ms);
@@ -274,7 +297,7 @@ struct Decoded {
 
 [[nodiscard]] inline Decoded decode(const OstrakonHash& p) {
     if (p.bytes[kVariantOffset] != kVariant) {
-        throw OstrakonHashError("unknown OstrakonHash variant");
+        throw UnknownVariantError("unknown OstrakonHash variant");
     }
     Decoded d;
     d.variant = p.bytes[kVariantOffset];
@@ -286,12 +309,12 @@ struct Decoded {
 
 [[nodiscard]] inline OstrakonHash from_bytes(std::string_view bytes) {
     if (bytes.size() != kSize) {
-        throw OstrakonHashError("OstrakonHash must be exactly 73 bytes");
+        throw InvalidEncodingError("OstrakonHash must be exactly 73 bytes");
     }
     OstrakonHash p;
     std::memcpy(p.bytes.data(), bytes.data(), kSize);
     if (p.bytes[kVariantOffset] != kVariant) {
-        throw OstrakonHashError("unknown OstrakonHash variant");
+        throw UnknownVariantError("unknown OstrakonHash variant");
     }
     return p;
 }
@@ -349,7 +372,7 @@ inline constexpr std::array<std::uint8_t, 256> b64_lookup = []() {
 
 [[nodiscard]] inline OstrakonHash decode_b64url(std::string_view s) {
     if (s.size() != kEncodedLenB64URL) {
-        throw OstrakonHashError("Base64URL OstrakonHash must be 98 chars");
+        throw InvalidEncodingError("Base64URL OstrakonHash must be 98 chars");
     }
     OstrakonHash p;
     std::size_t i = 0, j = 0;
@@ -358,7 +381,7 @@ inline constexpr std::array<std::uint8_t, 256> b64_lookup = []() {
         std::uint8_t b = detail::b64_lookup[(std::uint8_t)s[i + 1]];
         std::uint8_t c = detail::b64_lookup[(std::uint8_t)s[i + 2]];
         std::uint8_t d = detail::b64_lookup[(std::uint8_t)s[i + 3]];
-        if ((a | b | c | d) == 0xFF) throw OstrakonHashError("invalid Base64URL char");
+        if ((a | b | c | d) == 0xFF) throw InvalidEncodingError("invalid Base64URL char");
         std::uint32_t v = ((std::uint32_t)a << 18) | ((std::uint32_t)b << 12)
                         | ((std::uint32_t)c <<  6) |  (std::uint32_t)d;
         p.bytes[j + 0] = (std::uint8_t)(v >> 16);
@@ -367,11 +390,11 @@ inline constexpr std::array<std::uint8_t, 256> b64_lookup = []() {
     }
     std::uint8_t a = detail::b64_lookup[(std::uint8_t)s[i + 0]];
     std::uint8_t b = detail::b64_lookup[(std::uint8_t)s[i + 1]];
-    if ((a | b) == 0xFF) throw OstrakonHashError("invalid Base64URL char");
-    if ((b & 0x0F) != 0) throw OstrakonHashError("non-canonical Base64URL (pad bits non-zero)");
+    if ((a | b) == 0xFF) throw InvalidEncodingError("invalid Base64URL char");
+    if ((b & 0x0F) != 0) throw InvalidEncodingError("non-canonical Base64URL (pad bits non-zero)");
     p.bytes[j + 0] = (std::uint8_t)((a << 2) | (b >> 4));
     if (p.bytes[kVariantOffset] != kVariant) {
-        throw OstrakonHashError("unknown OstrakonHash variant");
+        throw UnknownVariantError("unknown OstrakonHash variant");
     }
     return p;
 }
@@ -420,7 +443,7 @@ inline constexpr std::array<std::uint8_t, 256> crockford_lookup = []() {
 
 [[nodiscard]] inline OstrakonHash decode_crockford(std::string_view s) {
     if (s.size() != kEncodedLenCrockford) {
-        throw OstrakonHashError("Crockford OstrakonHash must be 117 chars");
+        throw InvalidEncodingError("Crockford OstrakonHash must be 117 chars");
     }
     OstrakonHash p;
     std::uint64_t buf = 0;
@@ -428,21 +451,21 @@ inline constexpr std::array<std::uint8_t, 256> crockford_lookup = []() {
     std::size_t j = 0;
     for (std::size_t i = 0; i < kEncodedLenCrockford; ++i) {
         std::uint8_t v = detail::crockford_lookup[(std::uint8_t)s[i]];
-        if (v == 0xFF) throw OstrakonHashError("invalid Crockford char");
+        if (v == 0xFF) throw InvalidEncodingError("invalid Crockford char");
         buf = (buf << 5) | v;
         bits += 5;
         if (bits >= 8) {
             bits -= 8;
-            if (j >= kSize) throw OstrakonHashError("Crockford decode overflow");
+            if (j >= kSize) throw InvalidEncodingError("Crockford decode overflow");
             p.bytes[j++] = (std::uint8_t)((buf >> bits) & 0xFF);
         }
     }
-    if (j != kSize) throw OstrakonHashError("Crockford decode short");
+    if (j != kSize) throw InvalidEncodingError("Crockford decode short");
     if (bits > 0 && (buf & ((1ULL << bits) - 1)) != 0) {
-        throw OstrakonHashError("non-canonical Crockford (pad bits non-zero)");
+        throw InvalidEncodingError("non-canonical Crockford (pad bits non-zero)");
     }
     if (p.bytes[kVariantOffset] != kVariant) {
-        throw OstrakonHashError("unknown OstrakonHash variant");
+        throw UnknownVariantError("unknown OstrakonHash variant");
     }
     return p;
 }

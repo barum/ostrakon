@@ -143,14 +143,16 @@ a reject itself. Binary reject records go to the port's binary entry point with 
 go to the text decoder alone, never chained into `decode()`. A missing record key is a FAIL, never
 a skipped comparison. The CPython runner exits 2 unless the compiled `ostrakon_id_ext` is loaded.
 The C runner still pre-checks lengths because the C ABI takes fixed-size buffers with no length
-argument. Error classes (`expected_error`) are compared for the judged runners (next section);
-the C, C++, TypeScript, Java and CPython runners still accept any rejection until they move to
-the report protocol.
+argument (binary inputs and the OstrakonHash text decoders; the OstrakonID text decoders go through
+the length-checked `_n` variants): it reports a wrong length as `err INVALID_ENCODING runner length
+check ...`. Error classes (`expected_error`) are compared for every OstrakonID/OstrakonHash runner
+(next section).
 
-## Runners report, the judge decides (TESS-00061)
+## Runners report, the judge decides (TESS-00061, TESS-00068)
 
-For OstrakonID and OstrakonHash vector files the **Python, Go and Rust** runners no longer print
-PASS/FAIL. They print one report line per record and always exit 0 (2 on a usage or JSON error):
+For OstrakonID and OstrakonHash vector files no runner prints PASS/FAIL (Python, Go and Rust since
+TESS-00061; C, C++, TypeScript, Java and the CPython extension since TESS-00068). Each prints one
+report line per record and exits 0 (2 on a usage, read or JSON error):
 
 ```text
 <name> ok <value>...         the library returned (decoded fields, hex, string or true/false)
@@ -170,19 +172,46 @@ record itself, a second line for a record, a line for a name that is not in the 
 for a record are FAILs too. For `hlc_overflow` the runner reports the generated 41-byte ID and the
 judge decodes it with the Python reference (variant `0x02`, `l`, `c`).
 
+**The C, C++ and Java runners read no JSON** (harness-core-12). Their old string-search readers
+did not unescape JSON and the C one skipped a comparison when a key was missing. `run.sh` now
+pipes [`judge.py feed <vectors.json>`](judge.py) into them (invoked with `-` for stdin): Python's
+`json` module parses the file and emits one line of inputs per record,
+
+```text
+<name> <op> key=value ...      e.g.  drift_60001ms_rejected hlc_overflow start.l_old=i:1700000000000 ...
+```
+
+with `s:<hex of the UTF-8 bytes>` for strings, `i:<decimal>` for integers, `true`/`false`/`null`,
+dotted keys for nested objects, `-` for a record without `op`, and **no** key starting with
+`expect`, so a fed runner has nothing to compare against. A missing input field is reported as
+`err HARNESS no <key>`. `judge.py feed` exits 2 on a record it cannot express (a name or op with
+whitespace, a non-identifier key, a float).
+
+Each runner maps its port's errors onto the enum through the library's typed errors. Three
+library gaps surfaced and were fixed in TESS-00068: the C++ (`ostrakon_hash::OstrakonHashError`)
+and Java (`IllegalArgumentException`) OstrakonHash ports threw one class for every failure, and the
+CPython extension raised the bare `OstrakonIdError` base for every OstrakonHash failure. They now
+throw `InvalidEncodingError` / `UnknownVariantError` (C++ also `RangeError` for `hash_at`; Java
+keeps a plain `IllegalArgumentException` for `hashAt` range errors), each a subclass of the old
+type, so existing catch sites still work.
+
 Run one file by hand:
 
 ```bash
 python3 tools/conformance/python/python_runner.py ostrakon-id/conformance/vectors/invalid.json |
+    python3 tools/conformance/judge.py records ostrakon-id/conformance/vectors/invalid.json
+# fed runners (C shown; C++ and Java take the same `-` argument)
+python3 tools/conformance/judge.py feed ostrakon-id/conformance/vectors/invalid.json |
+    tools/conformance/c/conformance_runner - |
     python3 tools/conformance/judge.py records ostrakon-id/conformance/vectors/invalid.json
 ```
 
 `judge.py totals verify|update` is the pinned-totals step `run.sh` calls (it runs `expected.py`'s
 verify/update; `expected.py grow` stays the pin-growth check). `test_judge.py`
 (`validator:conformance-judge` in `tools/check/all.sh`) plants wrong reports and checks each one
-FAILs. Still on the self-judging path: the C, C++, TypeScript, Java and CPython runners, and every
-OstrakonSeal runner (which already compares `error_kind`; `encrypt` records go through
-`seal_encrypt_judge.py`).
+FAILs, and checks the feed format. Still on the self-judging path: every OstrakonSeal runner
+(which already compares `error_kind`; `encrypt` records go through `seal_encrypt_judge.py`) and
+the v2 draft ops.
 
 ## OstrakonMark (TMARK-00015)
 

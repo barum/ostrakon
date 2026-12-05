@@ -37,7 +37,7 @@ public final class OstrakonHashCodec {
 
     public static OstrakonHash decodeBase64Url(String s) {
         if (s.length() != OstrakonHash.ENCODED_LENGTH_B64) {
-            throw new IllegalArgumentException("Base64URL OstrakonHash must be exactly 98 characters");
+            throw new OstrakonHash.InvalidEncodingError("Base64URL OstrakonHash must be exactly 98 characters");
         }
         byte[] out = new byte[OstrakonHash.SIZE_BYTES];
         int oi = 0, i = 0;
@@ -54,7 +54,7 @@ public final class OstrakonHashCodec {
         int a = lookupB64(s.charAt(i));
         int b = lookupB64(s.charAt(i+1));
         if ((b & 0x0F) != 0) {
-            throw new IllegalArgumentException("Non-zero padding bits in trailing Base64URL char");
+            throw new OstrakonHash.InvalidEncodingError("Non-zero padding bits in trailing Base64URL char");
         }
         out[oi++] = (byte)((a << 2) | (b >>> 4));
         return new OstrakonHash(out);
@@ -62,7 +62,7 @@ public final class OstrakonHashCodec {
 
     private static int lookupB64(char c) {
         if (c >= 128 || B64URL_INV[c] < 0) {
-            throw new IllegalArgumentException("Invalid Base64URL character: '" + c + "'");
+            throw new OstrakonHash.InvalidEncodingError("Invalid Base64URL character: '" + c + "'");
         }
         return B64URL_INV[c];
     }
@@ -109,7 +109,7 @@ public final class OstrakonHashCodec {
 
     public static OstrakonHash decodeCrockford(String s) {
         if (s.length() != OstrakonHash.ENCODED_LENGTH_B32) {
-            throw new IllegalArgumentException("Crockford Base32 OstrakonHash must be exactly 117 characters");
+            throw new OstrakonHash.InvalidEncodingError("Crockford Base32 OstrakonHash must be exactly 117 characters");
         }
         byte[] out = new byte[OstrakonHash.SIZE_BYTES];
         long buf = 0;
@@ -118,7 +118,7 @@ public final class OstrakonHashCodec {
         for (int i = 0; i < s.length(); i++) {
             char ch = s.charAt(i);
             if (ch >= 128 || CROCKFORD_INV[ch] < 0) {
-                throw new IllegalArgumentException("Invalid Crockford Base32 character: '" + ch + "'");
+                throw new OstrakonHash.InvalidEncodingError("Invalid Crockford Base32 character: '" + ch + "'");
             }
             int v = CROCKFORD_INV[ch];
             buf = (buf << 5) | v;
@@ -126,16 +126,16 @@ public final class OstrakonHashCodec {
             if (bits >= 8) {
                 bits -= 8;
                 if (idx >= OstrakonHash.SIZE_BYTES) {
-                    throw new IllegalArgumentException("Crockford overflow");
+                    throw new OstrakonHash.InvalidEncodingError("Crockford overflow");
                 }
                 out[idx++] = (byte)((buf >>> bits) & 0xFF);
             }
         }
         if (idx != OstrakonHash.SIZE_BYTES) {
-            throw new IllegalArgumentException("Crockford decode short");
+            throw new OstrakonHash.InvalidEncodingError("Crockford decode short");
         }
         if (bits > 0 && (buf & ((1L << bits) - 1)) != 0) {
-            throw new IllegalArgumentException("Non-zero padding bits in trailing Crockford char");
+            throw new OstrakonHash.InvalidEncodingError("Non-zero padding bits in trailing Crockford char");
         }
         return new OstrakonHash(out);
     }

@@ -24,10 +24,10 @@ public final class OstrakonHash implements Comparable<OstrakonHash> {
 
     public OstrakonHash(byte[] bytes) {
         if (bytes == null || bytes.length != SIZE_BYTES) {
-            throw new IllegalArgumentException("OstrakonHash must be exactly 73 bytes");
+            throw new InvalidEncodingError("OstrakonHash must be exactly 73 bytes");
         }
         if (bytes[6] != VARIANT) {
-            throw new IllegalArgumentException(
+            throw new UnknownVariantError(
                 "OstrakonHash variant must be 0x03, got 0x" + String.format("%02X", bytes[6]));
         }
         this.bytes = Arrays.copyOf(bytes, SIZE_BYTES);
@@ -122,5 +122,33 @@ public final class OstrakonHash implements Comparable<OstrakonHash> {
     @Override
     public String toString() {
         return OstrakonHashCodec.encodeBase64Url(this);
+    }
+
+    // ---- Errors (TESS-00068) -----------------------------------------------
+    //
+    // Mirrors the Python reference's taxonomy (OstrakonHashError,
+    // InvalidEncoding, UnknownVariant) and the OstrakonID Java port. The base
+    // extends IllegalArgumentException so existing
+    // {@code catch (IllegalArgumentException e)} callers keep working. A
+    // hashAt range error (timestamp_ms or counter out of range) is a plain
+    // IllegalArgumentException, NOT an OstrakonHashError: Python raises
+    // ValueError there, never InvalidEncoding.
+
+    /** Base class of every OstrakonHash decode / validation failure. */
+    public static class OstrakonHashError extends IllegalArgumentException {
+        public OstrakonHashError(String msg) { super(msg); }
+    }
+
+    /**
+     * Malformed input: wrong length, a character outside the alphabet,
+     * non-ASCII input, or non-zero pad bits.
+     */
+    public static final class InvalidEncodingError extends OstrakonHashError {
+        public InvalidEncodingError(String msg) { super(msg); }
+    }
+
+    /** Well-formed input whose variant byte is not 0x03. */
+    public static final class UnknownVariantError extends OstrakonHashError {
+        public UnknownVariantError(String msg) { super(msg); }
     }
 }

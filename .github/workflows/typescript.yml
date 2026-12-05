@@ -39,7 +39,8 @@ jobs:
           npm run build
           cd ../../..
           for f in ostrakon-id/conformance/vectors/*.json ostrakon-hash/conformance/vectors/*.json; do
-            node tools/conformance/typescript/dist/conformance_runner.js "$f"
+            # Report-only runner; judge.py decides (TESS-00068).
+            node tools/conformance/typescript/dist/conformance_runner.js "$f" | python3 -B tools/conformance/judge.py records "$f"
           done
       # GNU `timeout` does not exist on macOS runners (exit 127). The harness
       # takes an iteration budget as argv[2], which bounds the runtime portably
