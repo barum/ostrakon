@@ -130,7 +130,7 @@ def _x25519_ephemeral() -> "_X25519PrivateKey":
 # Implementation version (TSEAL-00046). This is the *implementation* version of
 # the Python reference, kept in lockstep with pyproject.toml and the release
 # notes; the wire format remains OstrakonSeal v1 (variant 0x04) and is unchanged.
-__version__ = "1.3.1"
+__version__ = "0.9.0"
 
 # ---------------------------------------------------------------------------
 # Constants (normative — match whitepaper §3, §4)

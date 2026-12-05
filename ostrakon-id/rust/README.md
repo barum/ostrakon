@@ -20,7 +20,7 @@ ostrakon-id = { path = "../ostrakon/ostrakon-id/rust" }
 
 # Git dependency
 [dependencies]
-ostrakon-id = { git = "https://github.com/barum/ostrakon", version = "1.3.1" }
+ostrakon-id = { git = "https://github.com/barum/ostrakon", version = "0.9.0" }
 ```
 
 The library target is `ostrakon_id` (`use ostrakon_id::...`). No `unsafe`, no FFI; randomness comes from the

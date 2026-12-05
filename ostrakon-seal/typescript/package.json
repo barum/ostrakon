@@ -1,6 +1,6 @@
 {
   "name": "ostrakon-seal",
-  "version": "1.3.1",
+  "version": "0.9.0",
   "description": "OstrakonSeal: post-quantum encryption envelope (ML-KEM-1024 + AES-256-GCM + UtC commit) - TypeScript reference implementation",
   "license": "Apache-2.0",
   "repository": {
@@ -22,8 +22,13 @@
     }
   },
   "files": [
-    "dist",
-    "README.md"
+    "dist/ostrakon_seal.js",
+    "dist/ostrakon_seal.d.ts",
+    "dist/clock.js",
+    "dist/clock.d.ts",
+    "README.md",
+    "LICENSE",
+    "NOTICE"
   ],
   "scripts": {
     "build": "tsc",

@@ -17,7 +17,7 @@
 
   <groupId>com.ostrakon</groupId>
   <artifactId>ostrakon-seal</artifactId>
-  <version>1.3.1</version>
+  <version>0.9.0</version>
   <packaging>jar</packaging>
 
   <name>OstrakonSeal</name>
@@ -44,6 +44,18 @@
   </properties>
 
   <build>
+    <!-- LICENSE and NOTICE from the repository root travel in every jar under
+         META-INF/ (Apache-2.0 sections 4(a) and 4(d); TESS-00069). -->
+    <resources>
+      <resource>
+        <directory>${project.basedir}/../..</directory>
+        <includes>
+          <include>LICENSE</include>
+          <include>NOTICE</include>
+        </includes>
+        <targetPath>META-INF</targetPath>
+      </resource>
+    </resources>
     <pluginManagement>
       <!-- Lifecycle plugins pinned explicitly (latest stable on Maven Central,
            2026-12-04) so the build does not depend on the Maven version's
@@ -59,6 +71,46 @@
       </plugins>
     </pluginManagement>
     <plugins>
+      <!-- common/java is added as a source root (below), and it also holds the
+           Keccak upstream KAT test under test/: compile only the library source
+           so no test class lands in the jar (TESS-00069). -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-compiler-plugin</artifactId>
+        <configuration>
+          <excludes>
+            <exclude>test/**</exclude>
+          </excludes>
+        </configuration>
+      </plugin>
+      <!-- `mvn package` runs the test suite (TESS-00069). The tests are main()-style
+           programs, as in the Makefile, so exec-maven-plugin runs the test class in a
+           forked JVM in the test phase; a non-zero exit fails the build. Honours
+           -DskipTests (never used by tools/release/build-artifacts.sh). -->
+      <plugin>
+        <groupId>org.codehaus.mojo</groupId>
+        <artifactId>exec-maven-plugin</artifactId>
+        <version>3.8.0</version>
+        <executions>
+          <execution>
+            <id>run-tests</id>
+            <phase>test</phase>
+            <goals>
+              <goal>exec</goal>
+            </goals>
+            <configuration>
+              <skip>${skipTests}</skip>
+              <executable>${java.home}/bin/java</executable>
+              <classpathScope>test</classpathScope>
+              <arguments>
+                <argument>-classpath</argument>
+                <classpath/>
+                <argument>com.ostrakon.seal.OstrakonSealTest</argument>
+              </arguments>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
       <!-- com.ostrakon.common.Keccak (SHAKE-256) from ../../common/java is compiled
            into this jar, matching the Makefile (TSEAL-00052; never re-vendor Keccak). -->
       <plugin>

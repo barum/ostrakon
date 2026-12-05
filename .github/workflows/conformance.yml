@@ -532,11 +532,73 @@ jobs:
         name: tools/check/all.sh --langs python slow
         run: bash tools/check/all.sh --langs python slow
 
+  # TESS-00069 / T10.2: build every release artefact exactly as release.yml does
+  # (verified crates, npm tarballs, jars with their tests, sdists and wheels, the
+  # vector kit), lint them (LICENSE/NOTICE inside, no bench/fuzz/test programs,
+  # versions from tools/release/versions.toml) and smoke-test them in clean
+  # environments (console scripts from the installed wheels). Runs on PRs that
+  # touch a released package, LICENSE/NOTICE, tools/release/, the Cargo workspace
+  # or .github/, and on manual dispatch; on other events it passes without running.
+  packaging:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Scope (PR touches a released package, LICENSE/NOTICE, tools/release/, Cargo or .github/?)
+        id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          run=false
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            run=true
+          elif [ "$EVENT" = "pull_request" ]; then
+            if git diff --name-only "origin/$BASE_REF...HEAD" |
+                grep -qE '^(ostrakon-(id|hash|seal)/(python|rust|typescript|java)/|common/java/|LICENSE$|NOTICE$|tools/release/|\.github/|Cargo\.(toml|lock)$)'; then
+              run=true
+            fi
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "packaging runs: $run (event: $EVENT)"
+      - if: steps.scope.outputs.run == 'true'
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15"
+          cache: pip
+          cache-dependency-path: tools/check/python/requirements-ci-lock.txt
+      - if: steps.scope.outputs.run == 'true'
+        name: Install Python deps (hash-pinned CI lock incl. setuptools, TESS-00065)
+        run: python3 -m pip install --require-hashes -r tools/check/python/requirements-ci-lock.txt
+      - if: steps.scope.outputs.run == 'true'
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: stable
+      - if: steps.scope.outputs.run == 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - if: steps.scope.outputs.run == 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: "**/package-lock.json"
+      - if: steps.scope.outputs.run == 'true'
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "27"
+      - if: steps.scope.outputs.run == 'true'
+        name: tools/check/all.sh packaging
+        run: bash tools/check/all.sh packaging
+
   # The one required status check. Runs whatever happened above and fails
   # unless every blocking job succeeded.
   verdict:
     if: always()
-    needs: [lint, unit, cross-language, timing-histogram, selftest, canaries, advisories, seal-v2-matrix, mark-slow]
+    needs: [lint, unit, cross-language, timing-histogram, selftest, canaries, advisories, seal-v2-matrix, mark-slow, packaging]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -550,6 +612,7 @@ jobs:
           ADVISORIES: ${{ needs.advisories.result }}
           SEAL_V2_MATRIX: ${{ needs.seal-v2-matrix.result }}
           MARK_SLOW: ${{ needs.mark-slow.result }}
+          PACKAGING: ${{ needs.packaging.result }}
           TIMING: ${{ needs.timing-histogram.result }}
         run: |
           set -euo pipefail
@@ -561,9 +624,10 @@ jobs:
           echo "advisories:       $ADVISORIES"
           echo "seal-v2-matrix:   $SEAL_V2_MATRIX"
           echo "mark-slow:        $MARK_SLOW"
+          echo "packaging:        $PACKAGING"
           echo "timing-histogram: $TIMING (informational, not counted)"
           red=0
-          for r in "$LINT" "$UNIT" "$HARNESS" "$SELFTEST" "$CANARIES" "$ADVISORIES" "$SEAL_V2_MATRIX" "$MARK_SLOW"; do
+          for r in "$LINT" "$UNIT" "$HARNESS" "$SELFTEST" "$CANARIES" "$ADVISORIES" "$SEAL_V2_MATRIX" "$MARK_SLOW" "$PACKAGING"; do
             [ "$r" = "success" ] || red=1
           done
           if [ "$red" -ne 0 ]; then

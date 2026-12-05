@@ -32,7 +32,7 @@ from ostrakon_id import (  # noqa: F401  (re-exported as public API)
 )
 
 # Implementation version (TID-00022) — kept identical to ostrakon_id.__version__.
-__version__ = "1.3.1"
+__version__ = "0.9.0"
 
 VARIANT_STANDARD = 0x01
 VARIANT_HLC = 0x02

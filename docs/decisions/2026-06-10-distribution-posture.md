@@ -4,7 +4,29 @@
 - **Ticket:** TESS-00014 (resolves TP-085 `distribution-posture-decision`; depends on TP-006)
 - **Status:** Decided 2026-06-10; **publication gate replaced 2026-12-04** (TESS-00034, remediation task T0.6 —
   see "Gating decision" below). The "what exists" table is stale in two places (see "Known stale facts").
+  **Versions and artefacts amended 2026-12-05** (TESS-00069, remediation tasks T10.2 + T10.3 — see the
+  amendment directly below).
 - **Owner:** Bahram Samani
+
+## Amendment 2026-12-05 — one version story and correct artefacts (TESS-00069)
+
+- **Version.** Every id/hash/seal package is **0.9.0**, not 1.3.1; the table in
+  [tools/release/versions.toml](../../tools/release/versions.toml) is the single source and
+  `tools/release/versions.py --check` enforces it in the merge gate. The axes (wire byte, spec
+  version, package version, vector kit) are defined in [docs/versioning.md](../versioning.md). Where
+  this record says 1.3.1 below, read 0.9.0.
+- **Artefacts.** `release.yml` now builds with verification (`cargo package` without `--no-verify`,
+  `mvn package` running the test suite, no `-DskipTests`, no silent skip when Maven is missing),
+  builds each wheel from its sdist, adds the conformance-vector kit, puts LICENSE and NOTICE in every
+  crate, npm tarball, sdist, wheel and jar, keeps bench/fuzz/test programs out of all of them, lints
+  the set and smoke-tests the console scripts in a clean venv
+  ([tools/release/](../../tools/release/); the same check runs as the `packaging` job of the merge
+  gate). It releases only a commit on `main` with a green `verdict`, attests the Tier 1 artefacts
+  (crates, sdists, wheels, vector kit) with GitHub build provenance, and still creates only a draft.
+- **`py.typed` corrected.** The Python packages are flat modules, which cannot carry a PEP 561 marker;
+  the `py.typed` files were never installed and were deleted. The table below no longer claims them.
+- **Registry stanzas.** The commented publish steps now cover the Tier 1 registries only (crates.io,
+  PyPI) through trusted publishing; npm and Maven Central are not planned (conformance-only ports).
 
 ## Decision
 
@@ -22,11 +44,11 @@ name clearance alone). Until all three hold, the only distribution channels are:
 
 | Surface | State (all at version 1.3.1) | Consumption today |
 |---------|------------------------------|-------------------|
-| Python (×3 reference dirs) | `pyproject.toml` + console scripts `tessera-id` / `tessera-hash` / `tessera-seal`, `py.typed`, `__version__` | `pip install -e tessera-id/python` (etc.) from checkout; `python3 <dir>/cli.py` works uninstalled |
+| Python (×3 reference dirs) | `pyproject.toml` + console scripts `tessera-id` / `tessera-hash` (the seal CLI was deleted, TSEAL-00062), `__version__`; no `py.typed` (flat modules; corrected 2026-12-05) | `pip install -e tessera-id/python` (etc.) from checkout; `python3 <dir>/cli.py` works uninstalled |
 | CPython extensions (×2) | `pyproject.toml` metadata coexisting with `setup.py` (extension definition); **build-from-checkout only** — sources reach outside the package dir, so sdists/wheels would be broken (cibuildwheel restructure = TP-092 backlog) | `python3 setup.py build_ext --inplace` from a full checkout |
-| Rust (×3 crates) | `license`/`description`/`repository`/`readme`/`keywords`/`categories` metadata; shared `[profile.release]` at the workspace root; `cargo package --no-verify` clean; conformance runner is `publish = false` | path or git dependency (see per-crate READMEs) |
+| Rust (×3 crates) | `license`/`description`/`repository`/`readme`/`keywords`/`categories` metadata; shared `[profile.release]` at the workspace root; `cargo package` (verified, 2026-12-05) clean; conformance runner is `publish = false` | path or git dependency (see per-crate READMEs) |
 | TypeScript (×3 packages) | `license`/`repository`/`files`/`exports` + `prepare` script (git installs build `dist/`); conformance runner is `"private": true` | `npm install <git url>` or vendored checkout; `npm pack` produces working tarballs |
-| Java (×3) | Maven `pom.xml` (groupId `com.tessera`, jar packaging, Apache-2.0); raw-javac Makefiles still work | `mvn -q package -DskipTests` → local jar; no Central coordinates published |
+| Java (×3) | Maven `pom.xml` (groupId `com.tessera`, jar packaging, Apache-2.0); raw-javac Makefiles still work | `mvn -q package` (runs the tests since 2026-12-05) → local jar; no Central coordinates published |
 | C (×3 + common) | `make install` targets (headers → `$(PREFIX)/include/tessera`, static libs, pkg-config `.pc` generated from `.pc.in`) | `make install PREFIX=... [DESTDIR=...]` then `pkg-config --cflags --libs tessera-id` (etc.) |
 | C++ (×3) | header `make install` into `$(PREFIX)/include/tessera` (links the sibling C static libs where needed) | install or vendor the single header |
 | Go (×3 modules) | repo-rooted module paths `github.com/barum/tessera/<project>/go` (TESS-00013); `go.work` for local dev | local workspace / vendoring; `go get` requires the repo to be public + tagged — blocked by the gate |
@@ -74,6 +96,9 @@ below publish 1.3.1 as-is." A second, softer prerequisite was version tags (TP-0
   (TESS-00039), and the `go.mod` files already declare it. The mirror path is retired.
 - The version in the table (1.3.1) and the publish commands below predate the 2026-12-04 plan, whose
   first tag is `0.9.0` for Tier 1 packages (T10.7). Do not run the commands below until T10.7 revises them.
+  **Version resolved 2026-12-05 (TESS-00069):** every manifest reads 0.9.0 ([docs/versioning.md](../versioning.md));
+  the commands below still name the pre-rename directories and are superseded by the commented
+  trusted-publishing stanzas in `release.yml`.
 
 ## Exact publish commands (2026-06-10; revise under T10.7 before use)
 
@@ -111,7 +136,7 @@ done
 ```
 
 **Maven Central is deferred separately**: publication requires central-portal onboarding, a namespace
-verification for `com.tessera` (itself name-gated), and GPG signing. `mvn -q package -DskipTests` jars are
+verification for `com.tessera` (itself name-gated), and GPG signing. `mvn -q package` jars are
 attached to draft releases in the meantime.
 
 ## SPDX / licensing posture

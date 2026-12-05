@@ -1,6 +1,6 @@
 {
   "name": "ostrakon-id",
-  "version": "1.3.1",
+  "version": "0.9.0",
   "description": "OstrakonID: 41-byte sortable identifier (Standard + HLC variants) - TypeScript reference implementation",
   "license": "Apache-2.0",
   "repository": {
@@ -22,8 +22,15 @@
     }
   },
   "files": [
-    "dist",
-    "README.md"
+    "dist/ostrakon_id.js",
+    "dist/ostrakon_id.d.ts",
+    "dist/clock.js",
+    "dist/clock.d.ts",
+    "dist/testhooks.js",
+    "dist/testhooks.d.ts",
+    "README.md",
+    "LICENSE",
+    "NOTICE"
   ],
   "scripts": {
     "build": "tsc",

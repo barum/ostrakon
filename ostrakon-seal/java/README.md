@@ -75,14 +75,14 @@ Build the jar locally from the Maven pom (TESS-00014; requires JDK 24+ for JEP 4
 
 ```bash
 cd ostrakon-seal/java
-mvn -q package -DskipTests           # → target/ostrakon-seal-1.3.1.jar
+mvn -q package                       # runs the tests, then → target/ostrakon-seal-0.9.0.jar
 ```
 
-Consume it as a local jar (`--class-path target/ostrakon-seal-1.3.1.jar`), or install it into your local
+Consume it as a local jar (`--class-path target/ostrakon-seal-0.9.0.jar`), or install it into your local
 repository for Maven/Gradle builds:
 
 ```bash
-mvn -q install -DskipTests           # coordinates: com.ostrakon:ostrakon-seal:1.3.1
+mvn -q install                       # coordinates: com.ostrakon:ostrakon-seal:0.9.0
 ```
 
 ## Errors

@@ -12,7 +12,7 @@
 #   python3 test_ostrakon_id_ext.py
 #
 # This file coexists with setup.py: project metadata lives here (single source
-# of truth, version in lockstep with the 1.3.1 release surfaces); setup.py
+# of truth, version from tools/release/versions.toml, TESS-00069); setup.py
 # keeps only the Extension definition that declarative metadata cannot express.
 [build-system]
 requires = ["setuptools>=84.2.1"]
@@ -20,7 +20,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ostrakon-id-ext"
-version = "1.3.1"
+version = "0.9.0"
 description = "CPython extension binding for the OstrakonID reference C implementation (build-from-checkout only; not published)"
 # PEP 639 SPDX string: the build backend floor (setuptools >= 84) supports it; the old
 # table form is deprecated there. A no-isolation `setup.py build_ext` needs setuptools >= 77.

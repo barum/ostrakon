@@ -1,114 +1,87 @@
 name: release
 
-# Draft-release automation (TESS-00014; first slice of TP-093). Manual
-# dispatch only: re-runs the full conformance gate, builds all three
-# whitepapers and every per-language distributable at version 1.3.1, checksums
-# everything, and uploads a DRAFT GitHub release for maintainer review.
+# Draft-release automation (TESS-00014; rebuilt by TESS-00069 / remediation tasks T10.2 + T10.3).
+# Manual dispatch only. Builds everything the hub publishes (owner decision D3: one publisher, the
+# hub; no mirrors) for one version, attests the Tier 1 artefacts, checksums everything and creates a
+# DRAFT GitHub release for maintainer review.
 #
-# NO REGISTRY PUBLISHING HAPPENS HERE. Every publish stanza below is
-# deliberately commented out, gated on the name-clearance decision
-# (docs/decisions/2026-06-10-name-clearance.md). The distribution posture —
-# publish-ready, not published — is recorded in
-# docs/decisions/2026-06-10-distribution-posture.md together with the exact
-# command sequence to run when the gate opens.
+#   gate          the commit is on main, its `verdict` check passed, and every manifest carries the
+#                 requested version (tools/release/versions.py --expect)
+#   whitepapers   the three project whitepapers, built fresh
+#   artifacts     tools/release/build-artifacts.sh + lint_artifacts.py — the same command as the
+#                 `packaging` job of the merge gate: verified crates, npm tarballs, jars (tests run),
+#                 sdists and wheels (built from the sdist), the conformance-vector kit; LICENSE and
+#                 NOTICE inside each; no bench/fuzz/test programs; console-script smoke test in a
+#                 clean venv
+#   draft-release SHA256SUMS, GitHub artifact attestations (build provenance) for the Tier 1
+#                 artefacts, and a draft release
+#
+# Nothing here tags the repository or publishes to a registry. A draft release creates no git tag;
+# the per-unit tags (docs/versioning.md) are cut by the maintainer when the publication gate of
+# docs/decisions/2026-06-10-distribution-posture.md and remediation task T10.7 are met. The
+# registry stanzas at the end stay commented out until then; they use trusted publishing (OIDC, no
+# stored tokens) for the Tier 1 registries only (crates.io, PyPI).
 on:
   workflow_dispatch:
     inputs:
-      tag:
-        description: "Release tag to draft (e.g. v1.3.1)"
+      version:
+        description: "Package version to draft, MAJOR.MINOR.PATCH (must equal tools/release/versions.toml, e.g. 0.9.0)"
         required: true
         type: string
 
 permissions:
   contents: read
 
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  PYTHONDONTWRITEBYTECODE: "1"
+
 jobs:
-  # Full conformance gate, mirroring conformance.yml (same SHA-pinned actions,
-  # same OpenSSL source build). The 4-language alpha step blocks the
-  # release; the full-8 step stays informational until C++/TypeScript/Java/
-  # CPython ext gain ostrakon-seal runners.
-  conformance:
+  # Release only what the merge gate already passed: the dispatched commit must be on main and carry a
+  # successful `verdict` check run, and the requested version must be the one in every manifest.
+  gate:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      checks: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.15"
-          cache: pip
-          cache-dependency-path: ostrakon-seal/python/requirements-lock.txt
-      - name: Install Python deps (hash-pinned lock, TSEAL-00055)
-        run: |
-          python3 -m pip install --upgrade pip setuptools
-          pip install --require-hashes -r ostrakon-seal/python/requirements-lock.txt
-
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: "1.27"
-          cache-dependency-path: "**/go.sum"
-
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
-        with:
-          toolchain: stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "26"
-          cache: npm
-          cache-dependency-path: "**/package-lock.json"
-
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: "27"
-
-      # Ubuntu 24.04 apt ships OpenSSL 3.0.x (no ML-KEM provider); the C seal
-      # reference needs EVP_PKEY "ML-KEM-1024" (OpenSSL 3.5+). Same cached
-      # source build as conformance.yml (TP-007).
-      - name: Cache OpenSSL (TP-007)
-        id: cache-openssl
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/openssl
-          key: openssl-4.1.1-${{ runner.os }}-${{ runner.arch }}
-      - name: Build OpenSSL 4.1.1 from source (cache miss only)
-        if: steps.cache-openssl.outputs.cache-hit != 'true'
+      - name: Version matches every manifest (one version story)
+        env:
+          VERSION: ${{ inputs.version }}
+        run: python3 -B tools/release/versions.py --expect "$VERSION"
+      - name: Commit is on main
         run: |
           set -euo pipefail
-          curl -fsSLO https://github.com/openssl/openssl/releases/download/openssl-4.1.1/openssl-4.1.1.tar.gz
-          echo "cb6a1080edd2f71fd0cf785d57df479fe67998aa166151f407cb50e50db8fc62  openssl-4.1.1.tar.gz" | sha256sum -c -
-          tar xzf openssl-4.1.1.tar.gz
-          cd openssl-4.1.1
-          ./Configure --prefix="$HOME/openssl" --libdir=lib no-docs no-tests
-          make -s -j"$(nproc)"
-          make -s install_sw
-      - name: Point C builds at OpenSSL (Makefiles honor OPENSSL_PREFIX)
-        run: |
-          echo "OPENSSL_PREFIX=$HOME/openssl" >> "$GITHUB_ENV"
-          echo "LD_LIBRARY_PATH=$HOME/openssl/lib" >> "$GITHUB_ENV"
-      - name: Assert OpenSSL >= 3.5 (fail fast — ML-KEM requires 3.5+)
+          git fetch -q origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main ||
+            { echo "::error::$GITHUB_SHA is not on main; release only merged commits"; exit 1; }
+      - name: verdict passed on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          "$HOME/openssl/bin/openssl" version
-          v="$("$HOME/openssl/bin/openssl" version | awk '{print $2}')"
-          case "$v" in
-            3.[5-9]*|3.[1-9][0-9]*|[4-9].*) echo "OpenSSL $v OK (>= 3.5)" ;;
-            *) echo "::error::OpenSSL $v < 3.5 — no ML-KEM provider; C seal leg would fail all positive decrypts"; exit 1 ;;
-          esac
+          c="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?check_name=verdict" \
+                --jq '[.check_runs[] | select(.status == "completed")] | sort_by(.completed_at) | last | .conclusion // "missing"')"
+          echo "verdict on $GITHUB_SHA: $c"
+          [ "$c" = "success" ] || { echo "::error::verdict is '$c' on $GITHUB_SHA"; exit 1; }
 
-      - name: OstrakonSeal alpha conformance (Python + C + Go + Rust)
-        run: OSTRAKON_CONFORMANCE_SKIP="cpp typescript java cpython" bash tools/conformance/run.sh
-
-      - name: Full cross-language conformance (all 8 ports)
-        run: bash tools/conformance/run.sh
-        continue-on-error: true
-
-  # The three project whitepapers, mirroring latex.yml (TP-012; the umbrella
-  # paper was retired in TESS-00045). Built fresh so the drafted release never
-  # ships a stale PDF.
+  # The three project whitepapers, mirroring latex.yml (TP-012; the umbrella paper was retired in
+  # TESS-00045; OstrakonMark is unpublishable until the Phase 4 exit). Built fresh so the drafted
+  # release never ships a stale PDF.
   whitepapers:
+    needs: gate
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -133,101 +106,69 @@ jobs:
             texlive-fonts-extra texlive-bibtex-extra \
             texlive-science biber lmodern
       - name: Build ${{ matrix.paper }} whitepaper
-        run: |
-          cd ${{ matrix.dir }}
-          make
+        env:
+          PAPER_DIR: ${{ matrix.dir }}
+        run: make -C "$PAPER_DIR"
       - name: Upload PDF artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-whitepaper-${{ matrix.paper }}
           path: ${{ matrix.pdf }}
+          if-no-files-found: error
 
-  # Per-language distributables at 1.3.1. Go ships no artifact (modules are
-  # consumed from source via the repo-rooted module paths, TESS-00013); the
-  # CPython extensions are build-from-checkout only (their setup.py sources
-  # reach outside the package dir — see their pyproject.toml notes) and are
-  # deliberately not built into sdists/wheels here.
+  # Every package artefact, built and checked by the same scripts as the merge gate's `packaging`
+  # job. Go, C and C++ are consumed from the tagged hub source and have no artefact; the CPython
+  # extensions are build-from-checkout only.
   artifacts:
-    needs: conformance
+    needs: gate
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.15"
-
+          cache: pip
+          cache-dependency-path: tools/check/python/requirements-ci-lock.txt
+      - name: Install Python deps (hash-pinned CI lock incl. setuptools, TESS-00065)
+        run: python3 -m pip install --require-hashes -r tools/check/python/requirements-ci-lock.txt
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         with:
           toolchain: stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26"
-          cache: npm
-          cache-dependency-path: "**/package-lock.json"
-
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: "27"
-
-      - name: Build Rust crate packages (cargo package --no-verify)
-        run: |
-          set -euo pipefail
-          mkdir -p dist
-          for crate in ostrakon-id/rust ostrakon-hash/rust ostrakon-seal/rust; do
-            (cd "$crate" && cargo package --no-verify)
-          done
-          cp target/package/*.crate dist/
-
-      - name: Build npm tarballs (npm pack)
-        run: |
-          set -euo pipefail
-          mkdir -p dist
-          for pkg in ostrakon-id/typescript ostrakon-hash/typescript ostrakon-seal/typescript; do
-            (cd "$pkg" && npm ci && npm pack --pack-destination "$GITHUB_WORKSPACE/dist")
-          done
-
-      - name: Build Maven jars (mvn -q package -DskipTests)
-        run: |
-          set -euo pipefail
-          mkdir -p dist
-          if ! command -v mvn >/dev/null 2>&1; then
-            echo "::warning::maven not available on runner; skipping jar artifacts"
-            exit 0
-          fi
-          for proj in ostrakon-id/java ostrakon-hash/java ostrakon-seal/java; do
-            (cd "$proj" && mvn -q package -DskipTests)
-            cp "$proj"/target/*.jar dist/
-          done
-
-      - name: Build Python sdists + wheels (python -m build)
-        run: |
-          set -euo pipefail
-          mkdir -p dist
-          python3 -m pip install --upgrade build
-          for proj in ostrakon-id/python ostrakon-hash/python ostrakon-seal/python; do
-            python3 -m build --outdir dist "$proj"
-          done
-
+      - name: Build every artefact (tools/release/build-artifacts.sh)
+        run: bash tools/release/build-artifacts.sh dist
+      - name: Lint and smoke-test the artefacts (tools/release/lint_artifacts.py)
+        run: python3 -B tools/release/lint_artifacts.py dist
       - name: Upload distributables
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-dist
           path: dist/
+          if-no-files-found: error
 
-  # The only job with write permission: gathers every artifact, checksums the
-  # full set, and creates a DRAFT GitHub release. Publishing the draft stays a
-  # manual maintainer action.
+  # The only job with write permission: gathers every artefact, re-lints the full set, checksums it,
+  # attests the Tier 1 artefacts and creates a DRAFT GitHub release. Publishing the draft (which is
+  # what creates tags) stays a manual maintainer action gated by T10.7.
   draft-release:
-    needs: [conformance, whitepapers, artifacts]
+    needs: [gate, whitepapers, artifacts]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15"
 
       - name: Download all release artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -236,6 +177,9 @@ jobs:
           path: release-assets
           merge-multiple: true
 
+      - name: Re-lint the full set (artefacts + whitepapers)
+        run: python3 -B tools/release/lint_artifacts.py release-assets --no-smoke --allow-pdf
+
       - name: Checksum everything (SHA256SUMS)
         run: |
           set -euo pipefail
@@ -243,59 +187,76 @@ jobs:
           sha256sum -- * > SHA256SUMS
           cat SHA256SUMS
 
+      # GitHub artifact attestations (SLSA build provenance, signed through Sigstore with this
+      # workflow's OIDC identity) for the Tier 1 registry artefacts — the Rust crates and the Python
+      # sdists and wheels — and the conformance-vector kit. Verify with
+      # `gh attestation verify <file> --repo barum/ostrakon`. npm tarballs and jars are
+      # conformance-only ports (SECURITY.md support table) and are checksummed, not attested.
+      - name: Attest build provenance (Tier 1 artefacts)
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            release-assets/*.crate
+            release-assets/*.whl
+            release-assets/ostrakon_*.tar.gz
+            release-assets/ostrakon-vectors-kit-*.tar.gz
+
       - name: Create DRAFT GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.tag }}
+          VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
+          tag="release/v${VERSION}"
           {
-            echo "Draft release for tag \`${TAG}\` at commit ${GITHUB_SHA}."
+            echo "Draft release ${VERSION} at commit ${GITHUB_SHA} (docs/versioning.md)."
             echo
-            echo "Artifacts: Rust .crate files, npm tarballs, Maven jars,"
-            echo "Python sdists/wheels, all three whitepaper PDFs, and SHA256SUMS"
-            echo "covering every asset."
+            echo "Artefacts: Rust crates, Python sdists and wheels, npm tarballs, Maven jars,"
+            echo "the conformance-vector kit, the three project whitepapers, and SHA256SUMS over"
+            echo "every asset. The crates, sdists, wheels and vector kit carry GitHub build-provenance"
+            echo "attestations (gh attestation verify <file> --repo ${GITHUB_REPOSITORY})."
             echo
-            echo "Distribution posture: publish-ready, NOT published. No registry"
-            echo "publication happens until the name-clearance gate opens"
-            echo "(docs/decisions/2026-06-10-name-clearance.md; posture record:"
-            echo "docs/decisions/2026-06-10-distribution-posture.md)."
+            echo "Per-unit tags to cut when this draft is published (not created by this workflow):"
+            echo
+            echo '```'
+            python3 -B tools/release/versions.py --tags
+            echo '```'
+            echo
+            echo "Distribution posture: publish-ready, NOT published. No registry publication and no"
+            echo "tag until the publication gate is met (docs/decisions/2026-06-10-distribution-posture.md,"
+            echo "remediation task T10.7)."
           } > release-notes-body.md
-          gh release create "$TAG" \
+          gh release create "$tag" \
             --draft \
             --target "$GITHUB_SHA" \
-            --title "ostrakon $TAG" \
+            --title "ostrakon ${VERSION}" \
             --notes-file release-notes-body.md \
             release-assets/*
 
       # ------------------------------------------------------------------
-      # Registry publishing — DELIBERATELY DISABLED.
-      # Gated on docs/decisions/2026-06-10-name-clearance.md (TP-006/TP-085).
-      # When the gate opens, uncomment the stanzas below, wire trusted
-      # publishing (crates.io trusted publishing, npm provenance, PyPI
-      # attestations), and follow the command sequence recorded in
-      # docs/decisions/2026-06-10-distribution-posture.md.
+      # Registry publishing — DELIBERATELY DISABLED (T10.7 gate).
+      # Tier 1 registries only, through trusted publishing (OIDC; no stored
+      # tokens). Configure the trusted publisher on crates.io and PyPI for
+      # this repository and workflow first, and move these steps into a
+      # separate job behind a protected `publish` environment.
       # ------------------------------------------------------------------
       #
-      # - name: Publish Rust crates (GATED on docs/decisions/2026-06-10-name-clearance.md)
+      # - name: crates.io trusted publishing token
+      #   id: crates-auth
+      #   uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+      # - name: Publish Rust crates
+      #   env:
+      #     CARGO_REGISTRY_TOKEN: ${{ steps.crates-auth.outputs.token }}
       #   run: |
       #     set -euo pipefail
-      #     for crate in ostrakon-id/rust ostrakon-hash/rust ostrakon-seal/rust; do
-      #       (cd "$crate" && cargo publish)
+      #     for crate in ostrakon-id ostrakon-hash ostrakon-seal; do
+      #       cargo publish --locked -p "$crate"
       #     done
       #
-      # - name: Publish npm packages (GATED on docs/decisions/2026-06-10-name-clearance.md)
-      #   run: |
-      #     set -euo pipefail
-      #     for pkg in ostrakon-id/typescript ostrakon-hash/typescript ostrakon-seal/typescript; do
-      #       (cd "$pkg" && npm publish --access public --provenance)
-      #     done
+      # - name: Publish Python packages (PyPI trusted publishing)
+      #   uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+      #   with:
+      #     packages-dir: release-assets/python/   # copy only the ostrakon_* sdists and wheels here
       #
-      # - name: Publish Python packages (GATED on docs/decisions/2026-06-10-name-clearance.md)
-      #   run: |
-      #     set -euo pipefail
-      #     python3 -m pip install --upgrade twine
-      #     twine upload release-assets/*.tar.gz release-assets/*.whl
-      #
-      # Maven Central publication is deferred separately (requires central
-      # portal onboarding + GPG signing); see the distribution posture record.
+      # npm and Maven Central are not published: TypeScript and Java are conformance-only ports
+      # (SECURITY.md support table). Go modules are published by the tag alone.

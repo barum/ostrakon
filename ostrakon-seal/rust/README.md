@@ -18,7 +18,7 @@ ostrakon-seal = { path = "../ostrakon/ostrakon-seal/rust" }
 
 # Git dependency
 [dependencies]
-ostrakon-seal = { git = "https://github.com/barum/ostrakon", version = "1.3.1" }
+ostrakon-seal = { git = "https://github.com/barum/ostrakon", version = "0.9.0" }
 ```
 
 The library target is `ostrakon_seal` (`use ostrakon_seal::...`). This crate is a member of the repo-root

@@ -1,6 +1,6 @@
 [package]
 name = "ostrakon-id"
-version = "1.3.1"
+version = "0.9.0"
 edition = "2024"
 license = "Apache-2.0"
 description = "OstrakonID: 41-byte sortable identifier (Standard + HLC variants) - Rust reference implementation"
@@ -10,6 +10,10 @@ keywords = ["identifier", "uuid", "sortable", "hlc"]
 categories = ["data-structures", "encoding"]
 # Publish-ready, not yet published: registry publication is gated on the
 # name-clearance decision (docs/decisions/2026-06-10-name-clearance.md).
+# The published crate is the library plus README, LICENSE and NOTICE
+# (TESS-00069): bench, fuzz and test programs stay in the repository. cargo
+# drops the [[bin]] targets whose sources are excluded from the packaged manifest.
+exclude = ["benches/", "src/bin/", "fuzz/", "tests/", "Cargo.lock"]
 
 [dependencies]
 getrandom = "0.4"
