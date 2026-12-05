@@ -291,5 +291,56 @@ class MarkJudgeTest(unittest.TestCase):
         self.assertEqual((rc, v["score_negative_variant"]), (0, ["SKIP"]))
 
 
+class DraftShrinkTest(unittest.TestCase):
+    """expected.py grow: the `_draft` no-shrink rule and its [[draft_shrink]] entries (TSEAL-00103)."""
+
+    PIN = {"pass": 10, "skip": 1, "skip_ids": ["doc"]}
+
+    def setUp(self):
+        import expected
+        self.errors = expected.shrink_errors
+        self.base = {"go": {"a.json": dict(self.PIN), "b.json": dict(self.PIN)},
+                     "rust": {"a.json": dict(self.PIN)}}
+
+    def head(self, **changes):
+        h = json.loads(json.dumps(self.base))
+        for lang, files in changes.items():
+            if files is None:
+                del h[lang]
+            else:
+                for rel, pin in files.items():
+                    if pin is None:
+                        del h[lang][rel]
+                    else:
+                        h[lang][rel] = pin
+        return h
+
+    def test_unchanged_and_growth_pass(self):
+        self.assertEqual(self.errors(self.base, self.base), [])
+        grown = self.head(go={"a.json": {"pass": 12, "skip": 1, "skip_ids": ["doc"]}})
+        self.assertEqual(self.errors(self.base, grown), [])
+
+    def test_shrink_fails_without_entry(self):
+        h = self.head(go={"a.json": {"pass": 9, "skip": 1, "skip_ids": ["doc"]}, "b.json": None})
+        errs = self.errors(self.base, h)
+        self.assertEqual(len(errs), 2, errs)
+
+    def test_listed_shrink_passes(self):
+        h = self.head(go={"a.json": {"pass": 9, "skip": 1, "skip_ids": ["doc"]}})
+        self.assertEqual(self.errors(self.base, h, {("go", "a.json")}), [])
+
+    def test_language_drop_needs_every_file_listed(self):
+        h = self.head(go=None)
+        self.assertEqual(len(self.errors(self.base, h, {("go", "a.json")})), 1)
+        self.assertEqual(self.errors(self.base, h, {("go", "a.json"), ("go", "b.json")}), [])
+
+    def test_stale_entry_fails(self):
+        errs = self.errors(self.base, self.base, {("rust", "a.json")})
+        self.assertEqual(len(errs), 1, errs)
+        self.assertIn("stale entry", errs[0])
+        errs = self.errors(self.base, self.base, {("java", "x.json")})
+        self.assertEqual(len(errs), 1, errs)
+
+
 if __name__ == "__main__":
     unittest.main()

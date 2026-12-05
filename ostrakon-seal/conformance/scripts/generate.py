@@ -821,10 +821,11 @@ def make_invalid_vectors():
     # REGISTRY.md), and no v1 record showed a v1 decoder rejecting it.
     #  a. The synthetic header for 0x06, same shape as section 1 (0x06 is
     #     not in that list because it is appended here, at the end).
-    #  b. A REAL v2 profile-0x01 envelope (see _v2_cross_rejection_envelope),
-    #     rejected by peek_header and, with a valid suite-0x01 key derived
-    #     from the very ML-KEM-1024 seed that opens its v2 stanza, by
-    #     decrypt: the variant byte alone decides, before any key use.
+    #  b. A pinned v2 draft-00 profile-0x01 envelope (see
+    #     _v2_cross_rejection_envelope), rejected by peek_header and, with a
+    #     valid suite-0x01 key derived from the very ML-KEM-1024 seed that
+    #     opened its v2 stanza, by decrypt: the variant byte alone decides,
+    #     before any key use.
     header_0x06 = bytes(
         [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x06, 0x01, 0x00, 0x00, 0x06, 0x20, 0x00, 0x00, 0x00, 0x00]
     )
@@ -873,91 +874,77 @@ def make_invalid_vectors():
 
 
 # ---------------------------------------------------------------------------
-# TSEAL-00103: a real OstrakonSeal v2 envelope for v1 cross-rejection.
+# TSEAL-00103: a v2 draft-00 envelope for v1 cross-rejection.
 #
-# v2 sealing draws the file key, the payload salt and the HPKE encapsulation
-# from the OS CSPRNG, and `cryptography` offers no derandomised HPKE. As with
-# the hybrid X25519 ephemerals above, the one non-reproducible piece is a
-# *captured input*: the 1620-byte profile-0x01 stanza (tag ‖ HPKE enc ‖
-# wrapped file key), pinned in _PINNED_V2_STANZA. The file key and salt come
-# from fixed SHAKE-256 labels and are swapped in through the v2 module's
-# private seams (_random_file_key, _random_salt, _make_stanza; generator use
-# only, as in generate_v2_draft.py), so every other byte (FIXED header,
-# header MAC, payload commitment, chunks) is re-derived and --check compares
-# the envelope byte for byte. The envelope is then opened by the v2 Python
-# reference with the fixed-seed identity _V2_XREJ_SEED (the pinned stanza
-# must really wrap the derived file key under that identity's key, or the
-# header MAC fails), so the record is provably a real v2 envelope, and its
-# variant byte is asserted to be 0x06. To re-pin (never needed for a shipped
-# record), set _PINNED_V2_STANZA = None: the generator prints a fresh stanza.
+# The bytes are pinned verbatim (_PINNED_V2_ENVELOPE): a profile-0x01
+# OstrakonSeal v2 envelope as SPEC-v2.md draft-00 defined it on 2026-12-05,
+# sealed once by the Python draft reference to the identity whose 64-byte
+# ML-KEM-1024 seed is _V2_XREJ_SEED. The frozen v1 records must not depend on
+# the v2 draft, which may still change until V2.12, so this generator never
+# rebuilds or opens the envelope: --check asserts only its structure (variant
+# 0x06, profile 0x01, the 16-byte v2 FIXED header parses, the exact length)
+# and that the v1 reference rejects it with UnknownVariant. That it opens under
+# the current v2 draft reference is a v2 draft test
+# (python/test_ostrakon_seal_v2_coverage.py), free to change with v2.
 _V2_XREJ_SEED = hashlib.shake_256(b"ostrakon-seal invalid.json v2 cross-rejection identity").digest(64)
-_V2_XREJ_MESSAGE = b"OstrakonSeal v2 envelope: every v1 decoder must reject variant 0x06"
-_PINNED_V2_STANZA = (
-    "c8fcb34f79402915c23c4192f763b19c876afa6a95848f465e24f421902cca43e9bea0300b30473be5e692bd716b7070"
-    "a5ba1929c8cb7b5a234c07553152dc5da527fd3be3a589dc65357c2fd6cecc8a0a8c7bb391150838108e5d5f5e45367a"
-    "e2049854e4b91bb50b4646b857cceb7e1f538ca6340bc4a0f94afa93a3e8b6d3f1b73c50ec4642b02e55e03a67c83800"
-    "a70da6e5095716ab195b03533cabc47aeb81cd21f2102b9463acf28ae59213eda1fa3890e304b050431ddba03be0b505"
-    "644007a0aa30793e7a91d46d49fa219470597d452330a53f22890e34f4d89ec370353494fcbe9717ebd1dada094fc7d1"
-    "05ab5487cba3f40deaa9f13cdd18d6e9dce148cec921c8d3012e3a274afda1b8ea43b2a41f6967cbb226b6420234202f"
-    "6a49c80e76ef388c3b04e2a5006773b60095ba43b58c9fc130ec1df80bf66cad139d1a0ad2acbfa33a53471b22d18ad7"
-    "91f6e4d235ec9434b7127d90b9e1b4e5a7b9f002d78a02ec76450bc8c5d0c23a68baf5c824a323cb7091057165b24d8e"
-    "2dfa46e019702c65ddaa9a0a7d5515c6cf733ceb9859e8cb5ce9de0215087ed9a38a355fbef15d2ad9ff6b257de240ed"
-    "8990c66507ebd09a785a10d28ad8b712f8a8abc482b5812d65523141b45227ba3e6262689e3217737c038ad1535cc095"
-    "9d6d68b9ad879571c57bed09b06479c43ab4e20c9f22942a285b54bf87277b2aa0d4a8e0fdd2d4395a38e535930f4ada"
-    "35d261c474573ee524f790796bccf75d4da5c850c3eefa75a7885cdb4a39efb932ce7f5b1f139c2eea531a3eab344e8e"
-    "9136f3bfc4ea172fd239c7b6631735bcea5c4d966c736e182bcb53dc1e045d65d6d634ef29a77ab5041bf6f633f3f39b"
-    "00167ccaffc1fd045d2bc40f53a3e3c7b01ba6678f425146dd8bfb037fcadfee20f910fea0fffb624bc03160111ba642"
-    "a0dcca19f884386e2d1806ddbe50b5040a1a3fd671fcac7184b83abadf47b1bf5ad2e9991f111f907dd53a3146689df6"
-    "cdc4a1af24bcd2a847f6f0189544bbc10a317eb41eb5b90c54db82392ef794981294562125f78cb452ac489d7a361069"
-    "eb939506e61b35bda11c6e605c4e49b64fdbc6561e1c075d02e3cedf9ad9af790d0a2d1a3555334bd96d2220cf870508"
-    "f0913c35100f24707d3371e10e92f13dfe1d7bf85820951f3f8d3dd863ef74d640b4a2010f7ec3f65d42bf25da781438"
-    "fda6bfa2cf0824ad9cec751ef162130b0d90c91141612edadc40cdec7930ca65835f0e558f91d61d5bd04232e77586b5"
-    "461c2fb8cf9032f642a6158ecabaa750508f14955973b5558e14257896ccad127989b6bca12834808539fb9b608d6326"
-    "f9fe3daa8c389ec174adb07a3c1565fa0515fba54254787f32df29dc97922470c995bfb5f4f7dfff4a948ca5601fd09b"
-    "157568075d0f7eb1e98ced1dd343c093b42c62c6e020376e0ecefb2b165783c5dd6cc923b2d472820526417bf0ab9da3"
-    "f648aa23dec9a12486d92833e2f147dfd41c03a3b1a883aff30ab0d01d151236d47744c80003398697e72d0174f5cf56"
-    "ae664daec43ccd30a794236b96c74c760bb052ab5f39f4d16b8456577c41103e3b5e45e6d492a196173920f892a5ffb5"
-    "c222199e4c4860c2dc6d9bcf53b2246216b6f4521911d0bff3d90d4701f6be6b974ee8cc9b225b56e4faa57a620ad736"
-    "993bb1e4a95f250202bf75e4a29ddf0c0b20a8b3decc136e3150ed94e1f5a5688ed13d2dc0e4be5cecdb2f96f881402c"
-    "70cb43d91fb3fd67895c6e1eba363f9259f44c56ffba9e8e944216792a19b410c51a436243d598bb1daa13908d717cf7"
-    "d38fd55ad9d46cfa158bc6233af796ac902f910f2b9e3fff9852e757b5b976147ee99a8b0a019ca04e9c9cae019f41a3"
-    "1e81a8ed9dc01497b254bad289e417832f1048d3a4021b88f4900061a8a6ffe75e15d10a7189589ad30e5a7cdce933db"
-    "a154a67b73e5ab81b8136b06735d40903654ae994c238297fb24a6eb500590c9242416086d9d8b85ee6e1389c58bd760"
-    "8e6c463f3e1f8ef37c6686cb3295bf6ae9da576dc567e9b84dbb1543b2971c9f860333edb01fcdd11361ddb70a6ebb04"
-    "14b77ed2d8e5d866b3c331859a8ecf77113150db91f5345480d6b8a7a74f1498e175f6d55e8581c55d5c86d2630ab58a"
-    "111165c952c575968ea5b71ed3a885d729a31e8e0ecc441c25e7dd8ebfc20bc96d634be0356cacbf8fb0eaa2fb70d18b"
-    "4d2418f474a4935a0ecce08b82ba2d8a078a07b2f5b47d0305481e19bb9ea5242322c85b"
+_PINNED_V2_ENVELOPE = (
+    "018bcfe5680006010000000000000001c8fcb34f79402915c23c4192f763b19c876afa6a95848f465e24f421902cca43"
+    "e9bea0300b30473be5e692bd716b7070a5ba1929c8cb7b5a234c07553152dc5da527fd3be3a589dc65357c2fd6cecc8a"
+    "0a8c7bb391150838108e5d5f5e45367ae2049854e4b91bb50b4646b857cceb7e1f538ca6340bc4a0f94afa93a3e8b6d3"
+    "f1b73c50ec4642b02e55e03a67c83800a70da6e5095716ab195b03533cabc47aeb81cd21f2102b9463acf28ae59213ed"
+    "a1fa3890e304b050431ddba03be0b505644007a0aa30793e7a91d46d49fa219470597d452330a53f22890e34f4d89ec3"
+    "70353494fcbe9717ebd1dada094fc7d105ab5487cba3f40deaa9f13cdd18d6e9dce148cec921c8d3012e3a274afda1b8"
+    "ea43b2a41f6967cbb226b6420234202f6a49c80e76ef388c3b04e2a5006773b60095ba43b58c9fc130ec1df80bf66cad"
+    "139d1a0ad2acbfa33a53471b22d18ad791f6e4d235ec9434b7127d90b9e1b4e5a7b9f002d78a02ec76450bc8c5d0c23a"
+    "68baf5c824a323cb7091057165b24d8e2dfa46e019702c65ddaa9a0a7d5515c6cf733ceb9859e8cb5ce9de0215087ed9"
+    "a38a355fbef15d2ad9ff6b257de240ed8990c66507ebd09a785a10d28ad8b712f8a8abc482b5812d65523141b45227ba"
+    "3e6262689e3217737c038ad1535cc0959d6d68b9ad879571c57bed09b06479c43ab4e20c9f22942a285b54bf87277b2a"
+    "a0d4a8e0fdd2d4395a38e535930f4ada35d261c474573ee524f790796bccf75d4da5c850c3eefa75a7885cdb4a39efb9"
+    "32ce7f5b1f139c2eea531a3eab344e8e9136f3bfc4ea172fd239c7b6631735bcea5c4d966c736e182bcb53dc1e045d65"
+    "d6d634ef29a77ab5041bf6f633f3f39b00167ccaffc1fd045d2bc40f53a3e3c7b01ba6678f425146dd8bfb037fcadfee"
+    "20f910fea0fffb624bc03160111ba642a0dcca19f884386e2d1806ddbe50b5040a1a3fd671fcac7184b83abadf47b1bf"
+    "5ad2e9991f111f907dd53a3146689df6cdc4a1af24bcd2a847f6f0189544bbc10a317eb41eb5b90c54db82392ef79498"
+    "1294562125f78cb452ac489d7a361069eb939506e61b35bda11c6e605c4e49b64fdbc6561e1c075d02e3cedf9ad9af79"
+    "0d0a2d1a3555334bd96d2220cf870508f0913c35100f24707d3371e10e92f13dfe1d7bf85820951f3f8d3dd863ef74d6"
+    "40b4a2010f7ec3f65d42bf25da781438fda6bfa2cf0824ad9cec751ef162130b0d90c91141612edadc40cdec7930ca65"
+    "835f0e558f91d61d5bd04232e77586b5461c2fb8cf9032f642a6158ecabaa750508f14955973b5558e14257896ccad12"
+    "7989b6bca12834808539fb9b608d6326f9fe3daa8c389ec174adb07a3c1565fa0515fba54254787f32df29dc97922470"
+    "c995bfb5f4f7dfff4a948ca5601fd09b157568075d0f7eb1e98ced1dd343c093b42c62c6e020376e0ecefb2b165783c5"
+    "dd6cc923b2d472820526417bf0ab9da3f648aa23dec9a12486d92833e2f147dfd41c03a3b1a883aff30ab0d01d151236"
+    "d47744c80003398697e72d0174f5cf56ae664daec43ccd30a794236b96c74c760bb052ab5f39f4d16b8456577c41103e"
+    "3b5e45e6d492a196173920f892a5ffb5c222199e4c4860c2dc6d9bcf53b2246216b6f4521911d0bff3d90d4701f6be6b"
+    "974ee8cc9b225b56e4faa57a620ad736993bb1e4a95f250202bf75e4a29ddf0c0b20a8b3decc136e3150ed94e1f5a568"
+    "8ed13d2dc0e4be5cecdb2f96f881402c70cb43d91fb3fd67895c6e1eba363f9259f44c56ffba9e8e944216792a19b410"
+    "c51a436243d598bb1daa13908d717cf7d38fd55ad9d46cfa158bc6233af796ac902f910f2b9e3fff9852e757b5b97614"
+    "7ee99a8b0a019ca04e9c9cae019f41a31e81a8ed9dc01497b254bad289e417832f1048d3a4021b88f4900061a8a6ffe7"
+    "5e15d10a7189589ad30e5a7cdce933dba154a67b73e5ab81b8136b06735d40903654ae994c238297fb24a6eb500590c9"
+    "242416086d9d8b85ee6e1389c58bd7608e6c463f3e1f8ef37c6686cb3295bf6ae9da576dc567e9b84dbb1543b2971c9f"
+    "860333edb01fcdd11361ddb70a6ebb0414b77ed2d8e5d866b3c331859a8ecf77113150db91f5345480d6b8a7a74f1498"
+    "e175f6d55e8581c55d5c86d2630ab58a111165c952c575968ea5b71ed3a885d729a31e8e0ecc441c25e7dd8ebfc20bc9"
+    "6d634be0356cacbf8fb0eaa2fb70d18b4d2418f474a4935a0ecce08b82ba2d8a078a07b2f5b47d0305481e19bb9ea524"
+    "2322c85bd66b9af5cfcc0fd8ee882ea00cf8eeda87a9adb049303f36c88a9399e1c0f5ac36b7152a0ddce0670906797d"
+    "b199e8848aed33941426994d4cf8bc2a11eea3cebd95d5ec6d2c10a7a3d203ad807cc46a71cc62e4bafee589c63e17d9"
+    "52b01a2ed4d9fd840ec476e38256c552ac6a764c7767819c6c6f6082ac491c86cba5c92ab3800649665104030ac35d64"
+    "8879ebc6c02b4a61c482bb058ed8f25744dc83f0e48afad47a43b9991d6d19a2c1a5842e3fd8916411ee0f1a7dd39039"
+    "e9cfbe87ae8d61159e8b448029ca02"
 )
+_PINNED_V2_ENVELOPE_LEN = 1839
 
 
 def _v2_cross_rejection_envelope() -> bytes:
-    import ostrakon_seal_v2 as v2
-
-    ident = v2.Identity.from_seed(v2.PROFILE_MLKEM1024, _V2_XREJ_SEED)
-    file_key = hashlib.shake_256(b"ostrakon-seal invalid.json v2 file key").digest(v2.FILE_KEY_LEN)
-    salt = hashlib.shake_256(b"ostrakon-seal invalid.json v2 salt").digest(v2.SALT_LEN)
-    saved = (v2._random_file_key, v2._random_salt, v2._make_stanza)
-    made = []
-
-    def make(fk, r, fixed, anon):
-        assert fk == file_key and r == ident.public_key and not anon
-        if _PINNED_V2_STANZA is None:
-            made.append(saved[2](fk, r, fixed, anon))
-            return made[-1]
-        return bytes.fromhex(_PINNED_V2_STANZA)
-
-    v2._random_file_key = lambda: file_key
-    v2._random_salt = lambda: salt
-    v2._make_stanza = make
-    try:
-        env = v2.seal(_V2_XREJ_MESSAGE, [ident.public_key], b"", ts_ms=KAT_TS_MS)
-    finally:
-        v2._random_file_key, v2._random_salt, v2._make_stanza = saved
-    if made:
-        print(f"_PINNED_V2_STANZA (new, paste into generate.py):\n{made[0].hex()}", file=sys.stderr)
-    assert env[6] == v2.VARIANT == 0x06 and env[7] == v2.PROFILE_MLKEM1024
-    msg, res = v2.open_envelope(env, ident, b"")
-    assert msg == _V2_XREJ_MESSAGE and res.profile == v2.PROFILE_MLKEM1024
+    env = bytes.fromhex("".join(_PINNED_V2_ENVELOPE))
+    assert len(env) == _PINNED_V2_ENVELOPE_LEN
+    # v2 FIXED (SPEC-v2.md draft-00 4.1): TS(6) | VARIANT | PROFILE | FLAGS(2) |
+    # AD_LEN(4) | NRECIP(2); one tagged profile-0x01 stanza (4 + 1568 + 48),
+    # the 64-byte header MAC, no AD, then salt (24), commitment (32) and one
+    # final chunk (message + 16-byte tag).
+    assert env[6] == 0x06 and env[7] == 0x01
+    flags = int.from_bytes(env[8:10], "big")
+    ad_len = int.from_bytes(env[10:14], "big")
+    nrecip = int.from_bytes(env[14:16], "big")
+    assert (flags, ad_len, nrecip) == (0, 0, 1)
+    header_len = 16 + nrecip * (4 + 1568 + 48) + 64 + ad_len
+    assert header_len + 24 + 32 + 16 <= len(env) < header_len + 24 + 32 + 16 + 16384
     return env
 
 

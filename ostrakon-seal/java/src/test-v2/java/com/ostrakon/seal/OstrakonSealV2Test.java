@@ -66,18 +66,19 @@ public class OstrakonSealV2Test {
 
     /**
      * Shared open records that need a profile 0x02 identity (TSEAL-00103), by
-     * name, in open.json or open_should_fail.json: SKIPped like the above.
+     * "file:name": SKIPped like the above.
      */
     static final Set<String> ALLOWED_P2_OPEN_SKIPS = Set.of(
-        "p2_single_open_H", "p2_identity_list_A_H", "p2_invalid_point_first_then_valid",
-        "p2_anonymous_invalid_point_first_then_valid", "p1_identity_list_H_A", "p2_invalid_point_tagged",
-        "p2_invalid_point_anonymous", "p2_enc_mlkem_half_flip", "p2_enc_p384_half_flip",
-        "p2_enc_p384_half_other_point", "p2_identity_p1_envelope");
+        "open.json:p2_single_open_H", "open.json:p2_identity_list_A_H",
+        "open.json:p2_invalid_point_first_then_valid", "open.json:p2_anonymous_invalid_point_first_then_valid",
+        "open.json:p1_identity_list_H_A", "open_should_fail.json:p2_invalid_point_tagged",
+        "open_should_fail.json:p2_invalid_point_anonymous", "open_should_fail.json:p2_enc_mlkem_half_flip",
+        "open_should_fail.json:p2_enc_p384_half_flip", "open_should_fail.json:p2_enc_p384_half_other_point",
+        "open_should_fail.json:p2_identity_p1_envelope");
 
     private static void skip(String key, String why) {
         String allowed = ALLOWED_SKIPS.get(key);
-        if (allowed == null && (key.startsWith("open.json:") || key.startsWith("open_should_fail.json:"))
-            && ALLOWED_P2_OPEN_SKIPS.contains(key.substring(key.indexOf(':') + 1))) {
+        if (allowed == null && ALLOWED_P2_OPEN_SKIPS.contains(key)) {
             allowed = "needs a profile 0x02 identity, deferred in the Java v2 port";
         }
         if (allowed == null) {

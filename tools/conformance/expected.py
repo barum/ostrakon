@@ -206,25 +206,48 @@ def draft_shrink_allowed(path: Path = FREEZE_CONFIG) -> set[tuple[str, str]]:
         return {(e["lang"], e["file"]) for e in tomllib.load(f).get("draft_shrink", [])}
 
 
-def _shrinks(base: dict, head: dict, errors: list[str], allowed=frozenset(), tag: str = "") -> None:
+def _shrink_reason(e: dict, h) -> str | None:
+    """Why pin `h` (head) is smaller than pin `e` (base), or None."""
+    if h is None:
+        return "pin removed"
+    if h["pass"] < e["pass"]:
+        return f"PASS pin shrank {e['pass']} -> {h['pass']}"
+    if h["pass"] + h["skip"] < e["pass"] + e["skip"]:
+        return f"executed+skipped records shrank {e['pass'] + e['skip']} -> {h['pass'] + h['skip']}"
+    return None
+
+
+def shrink_errors(base: dict, head: dict, allowed=frozenset(), tag: str = "") -> list[str]:
+    """No-shrink errors of `head` against `base` ({lang: {rel: pin}}).
+
+    `allowed` is a set of (lang, rel) pins that may shrink ([[draft_shrink]], TSEAL-00103). A language
+    may drop out only when every one of its base pins is allowed. An allowed (lang, rel) that did not
+    shrink is itself an error (a stale entry, like an expired `known_red` that is green again), so an
+    entry cannot linger and excuse a later, unreviewed shrink."""
+    errors: list[str] = []
+    used: set[tuple[str, str]] = set()
     for lang, files in sorted(base.items()):
-        if lang not in head:
-            if not any(a[0] == lang for a in allowed):
-                errors.append(f"{tag}[{lang}] language dropped from expected.json")
+        head_files = head.get(lang)
+        if head_files is None:
+            missing = [rel for rel in files if (lang, rel) not in allowed]
+            if missing:
+                errors.append(f"{tag}[{lang}] language dropped from expected.json "
+                              f"({len(missing)} pin(s) not listed under [[draft_shrink]])"
+                              if allowed else f"{tag}[{lang}] language dropped from expected.json")
+            used.update((lang, rel) for rel in files if (lang, rel) in allowed)
             continue
         for rel, e in sorted(files.items()):
-            if (lang, rel) in allowed:
+            why = _shrink_reason(e, head_files.get(rel))
+            if why is None:
                 continue
-            h = head[lang].get(rel)
-            if h is None:
-                errors.append(f"{tag}[{lang}] {rel}: pin removed")
-            elif h["pass"] < e["pass"]:
-                errors.append(f"{tag}[{lang}] {rel}: PASS pin shrank {e['pass']} -> {h['pass']}")
-            elif h["pass"] + h["skip"] < e["pass"] + e["skip"]:
-                errors.append(
-                    f"{tag}[{lang}] {rel}: executed+skipped records shrank "
-                    f"{e['pass'] + e['skip']} -> {h['pass'] + h['skip']}"
-                )
+            if (lang, rel) in allowed:
+                used.add((lang, rel))
+            else:
+                errors.append(f"{tag}[{lang}] {rel}: {why}")
+    for lang, rel in sorted(set(allowed) - used):
+        errors.append(f"{tag}[[draft_shrink]] {lang} {rel}: listed but did not shrink against the base "
+                      "(stale entry: remove it)")
+    return errors
 
 
 def cmd_grow(args: argparse.Namespace) -> int:
@@ -237,10 +260,9 @@ def cmd_grow(args: argparse.Namespace) -> int:
             for lang, files in base_all.items() if lang != DRAFT_KEY}
     head_all = load_expected(Path(args.head))
     head = {lang: files for lang, files in head_all.items() if lang != DRAFT_KEY}
-    errors: list[str] = []
-    _shrinks(base, head, errors)
-    _shrinks(base_all.get(DRAFT_KEY, {}), head_all.get(DRAFT_KEY, {}), errors,
-             draft_shrink_allowed(), tag="_draft ")
+    errors = shrink_errors(base, head)
+    errors += shrink_errors(base_all.get(DRAFT_KEY, {}), head_all.get(DRAFT_KEY, {}),
+                            draft_shrink_allowed(), tag="_draft ")
     for e in errors:
         print(f"PIN SHRANK {e}")
     if not errors:

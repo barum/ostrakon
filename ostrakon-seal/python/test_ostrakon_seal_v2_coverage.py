@@ -182,3 +182,26 @@ class TestAnonymousBound:
                                     max_anonymous_stanzas=0)):
             assert _outcome(fn) == "InvalidFormat"
         assert dec.calls == 0
+
+
+class TestV1CrossRejectionEnvelope:
+    """The frozen v1 records `v2_profile1_envelope_rejected` /
+    `_decrypt_rejected` in conformance/vectors/invalid.json carry a pinned v2
+    draft-00 envelope (TSEAL-00103). The v1 generator checks only its structure
+    and that v1 rejects it; this v2 DRAFT test checks that it still opens under
+    the current v2 reference. It may change (or be dropped) with the v2 draft
+    before V2.12; the frozen v1 records never do."""
+
+    def test_pinned_envelope_opens_under_v2_draft(self):
+        import json
+        from pathlib import Path
+
+        path = Path(__file__).resolve().parent.parent / "conformance" / "vectors" / "invalid.json"
+        recs = {r["name"]: r for r in json.loads(path.read_text())}
+        dec = recs["v2_profile1_envelope_decrypt_rejected"]
+        env = bytes.fromhex(dec["envelope_hex"])
+        assert env == bytes.fromhex(recs["v2_profile1_envelope_rejected"]["envelope_hex"])
+        ident = v.Identity.from_seed(v.PROFILE_MLKEM1024, bytes.fromhex(dec["private_key_seed_hex"]))
+        msg, res = v.open_envelope(env, ident, b"")
+        assert msg == b"OstrakonSeal v2 envelope: every v1 decoder must reject variant 0x06"
+        assert res.profile == v.PROFILE_MLKEM1024 and res.nrecip == 1 and res.signer == "unsigned"

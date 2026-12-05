@@ -112,5 +112,9 @@ pk  ostrakon-seal/typescript/test_ostrakon_seal_v2.ts   p-?384   # TSEAL-00095: 
 # point check of the profile 0x02 P-384 half).
 pk  ostrakon-seal/java/src/test-v2/java/com/ostrakon/seal/OstrakonSealV2Test.java   p384   # TSEAL-00103: skipped profile 0x02 record names
 pk  tools/invariants/run_canaries.py                    p384   # TSEAL-00103: the v2-p384-point canary invariant id
+# TSEAL-00103: real P-384 operations in tests only — profile 0x02 test custodians (the P-384 half of an
+# MLKEM1024-P384 key, beside the ML-KEM-1024 custodian) that count custodian calls for the tagged cap and I2.
+pk  ostrakon-seal/go/v2/coverage_tseal00103_test.go     p-?384|ecdh   # TSEAL-00103: profile 0x02 test custodian beside ML-KEM-1024
+pk  ostrakon-seal/python/test_ostrakon_seal_v2_coverage.py  p-?384|secp384r1|ellipticcurvepublickey|asymmetric\s+import\s+ec|ecdh   # TSEAL-00103: profile 0x02 test custodian (P-384 key agreement beside ML-KEM-1024)
 # --- Short symmetric keys: published known-answer tests only ---
 sym common/c/test_common.c                              key\[20\]   # HMAC-SHA3-256 KAT, key = 0x0b * 20 (RFC 4231 test-case-1 shape)

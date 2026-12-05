@@ -790,8 +790,9 @@ def gen_open_should_fail_tseal00103(keys: Keys, add, bases: dict) -> None:
          p384_off_curve),
         ("p2_enc_mlkem_half_flip", "tagged, one bit of the ML-KEM-1024 half of HPKE_ENC flipped", 0,
          lambda e: _flip(e, 100)),
-        ("p2_enc_p384_half_flip", "tagged, one bit of the P-384 x-coordinate flipped", 0,
-         lambda e: _flip(e, v.MLKEM1024_CT_LEN + 10)),
+        ("p2_enc_p384_half_flip", "tagged, one bit of the P-384 x-coordinate flipped, which moves the "
+         "point off the curve (the I2 check; _other_point covers a valid but wrong point)", 0,
+         p384_x_flip_off_curve),
         ("p2_enc_p384_half_other_point", "tagged, the P-384 half replaced by another valid point (the "
          "ephemeral of another encapsulation)", 0, p384_other_point(H)),
     ):
@@ -822,7 +823,9 @@ def gen_open_should_fail_tseal00103(keys: Keys, add, bases: dict) -> None:
     for name, LEN in PADME_OVERFLOW_LENS:
         add(f"padding_len_{name}", f"PADDED, 16-byte payload plaintext, LEN = {name.replace('_', ' ')}",
             raw_envelope(LEN.to_bytes(8, "big") + bytes(8), [pk("A")], AD, flags=v.FLAG_PADDED), A,
-            "DECRYPT_FAILED", 16)   # as padding_*: the authenticated chunk may be released, at most len(P)
+            "DECRYPT_FAILED", 8)   # len(P) - 8: the body of the authenticated single chunk may be
+        # released before the framing check fails (review record, open question for the external review:
+        # the check could run before the single final chunk is released, making the bound 0)
 
     # Signer trailer structure (gap 6, SPEC-v2.md 9.3).
     kA = keys.kid("A")
@@ -872,6 +875,12 @@ PADME_OVERFLOW_LENS = (
     ("2_63", 1 << 63),
     ("2_53_plus_1", (1 << 53) + 1),
 )
+
+
+def p384_x_flip_off_curve(enc: bytes) -> bytes:
+    out = _flip(enc, v.MLKEM1024_CT_LEN + 10)
+    assert not v._valid_p384_enc(out)
+    return out
 
 
 def p384_other_point(H: v.Identity):
