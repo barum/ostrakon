@@ -20,9 +20,12 @@ Both are conformance-only ports (D4) over the C reference; neither gains wire be
   five keygen entries must leave traced memory flat (a leak was ~1.7 KB per call).
 - **GIL released (`seal-c-family-9`).** Keygen, `encrypt()` and `decrypt()` run the C library with the GIL
   released, so other Python threads keep running (the audit measured a 6 s stall of a 1 ms ticker during
-  a 96 MiB encrypt). The GIL is released only when every input buffer is read-only (`bytes`, read-only
-  `memoryview`). For a writable exporter (`bytearray`, writable `mmap`/`memoryview`) the call keeps the
-  GIL, so no Python thread can change the bytes while the C library reads them more than once; the Python
+  a 96 MiB encrypt). The GIL is released only when every input is an exact `bytes` object (checked with
+  `PyBytes_CheckExact` on the buffer's exporter). `Py_buffer.readonly` is not used as the test: a read-only
+  `memoryview` over a `bytearray` reports read-only, yet another thread can still change the `bytearray`
+  in place during the call. Every other exporter (`bytearray`, `mmap`, `bytes` subclasses, any
+  `memoryview`) keeps the GIL, so no Python thread can change the bytes while the C library reads them
+  more than once (commitment pass and AEAD passes see the same bytes); the Python
   reference gets the same guarantee by copying with `bytes()`, which this binding avoids for multi-GiB
   inputs. The C library keeps no shared mutable state on these paths.
 - **Argument handling (`seal-c-family-9`), as in the Python reference.** `counter` outside `0..0xFFFF` and
@@ -87,7 +90,8 @@ C++ API: unchanged signatures; an envelope shorter than 16 bytes throws `Invalid
   value the caller passed.
 - Code catching `OverflowError` from `encrypt()`/`generate_keypair()` should catch `InvalidLength` /
   `UnknownSuite` (or `OstrakonSealError`).
-- Multithreaded callers get parallelism only for read-only inputs; pass `bytes` rather than `bytearray`.
+- Multithreaded callers get parallelism only when every input is an exact `bytes` object; pass `bytes`
+  rather than `bytearray` or a `memoryview` (read-only views included).
 
 ## Test plan
 
@@ -95,7 +99,9 @@ C++ API: unchanged signatures; an envelope shorter than 16 bytes throws `Invalid
   — all PASS (count in the PR description). Run against the extension from `origin/main`, the new test
   file fails every new `t92:*` group except the keygen leak (already fixed), plus every KAT loop that
   passes `suite=`. With the GIL release disabled, `t92:gil_released_encrypt` and
-  `t92:gil_released_decrypt` fail (stall ≈ the whole call).
+  `t92:gil_released_decrypt` fail (stall ≈ the whole call). With the release keyed on
+  `Py_buffer.readonly` instead of exact `bytes`, `t92:readonly_view_keeps_gil_decrypt` and
+  `t92:readonly_view_keeps_gil_encrypt` fail.
 - `make -C ostrakon-seal/cpp test` — all PASS, including `empty_and_short_envelope_invalid_length`.
 - `make -C ostrakon-seal/c test` — unchanged, PASS.
 - `bash tools/check/all.sh lint validators`, `tools/scripts/check-vector-freeze.sh origin/main`.
@@ -108,9 +114,11 @@ No data or key format is affected.
 
 ## Security considerations
 
-- The GIL release must not let input bytes change under the C library: it is released only for read-only
-  buffers. A C thread outside Python mutating a read-only exporter's memory is out of scope, as for every
-  CPython extension.
+- The GIL release must not let input bytes change under the C library: it is released only when every
+  input is an exact, immutable `bytes` object. A read-only flag is not immutability: a read-only
+  `memoryview` can still be changed through its base object (e.g. a `bytearray`) by any Python thread, so
+  such views keep the GIL. Callers must not mutate inputs during a call from native code that does not
+  hold the GIL; that is out of scope, as for every CPython extension.
 - No new error class reaches the authentication path: `DecryptionError` stays the single class for
   every authentication failure; the new `BadKey` on a suite mismatch is decided on the public suite byte
   before decapsulation, as in the Python reference and the C library.

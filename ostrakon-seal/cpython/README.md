@@ -51,11 +51,14 @@ Argument and error handling follow the Python reference (TSEAL-00084):
   re-tagged envelope then fails authentication as `DecryptionError`). On `encrypt()` the key's suite
   class is its length.
 
-**Threads.** Keygen, `encrypt()` and `decrypt()` release the GIL while the C library runs, provided
-every input buffer is read-only (`bytes`, a read-only `memoryview`). For a writable buffer
-(`bytearray`, a writable `mmap` or `memoryview`) the call keeps the GIL, so no Python thread can
-change the bytes while the C library reads them; the Python reference gets the same guarantee by
-copying.
+**Threads.** Keygen, `encrypt()` and `decrypt()` release the GIL while the C library runs only
+when every input is an exact `bytes` object, which is immutable. Any other buffer (`bytearray`,
+`mmap`, a `bytes` subclass, and every `memoryview`, read-only ones included) keeps the GIL for the
+whole call, so no Python thread can change the bytes while the C library reads them more than once;
+the Python reference gets the same guarantee by copying. A read-only `memoryview` is not enough: its
+base object (for example a `bytearray`) can still be changed in place by another thread. Pass
+`bytes` to get parallelism. Memory written by native code that does not hold the GIL is outside what
+the binding can prevent; callers must not mutate inputs that way during a call.
 
 ## Exceptions
 

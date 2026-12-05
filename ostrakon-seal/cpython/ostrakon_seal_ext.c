@@ -130,11 +130,17 @@ static int int_in_range(PyObject *obj, unsigned long long max, const char *what,
  * AEAD work. The C library keeps no shared mutable state on these paths
  * (the clock override exists only in test-seam builds).
  *
- * The GIL is released only when every input buffer is read-only (bytes, a
- * read-only memoryview, ...). For a writable exporter (bytearray, a writable
- * mmap or memoryview) the call keeps the GIL, so no Python thread can change
- * the bytes while the C library reads them more than once (the AD and the
- * envelope regions are each read by both the AEAD and the commitment). The
+ * The GIL is released only when every input buffer is exported by an exact
+ * `bytes` object (PyBytes_CheckExact on Py_buffer.obj), which is immutable.
+ * Py_buffer.readonly is NOT enough: a read-only memoryview over a bytearray
+ * (memoryview(ba).toreadonly()) has readonly=1, yet any Python thread can
+ * still change the bytearray in place while the C library runs (the export
+ * only blocks resizing). Every other exporter (bytearray, mmap, memoryview
+ * of any kind, bytes subclasses, other buffer objects) keeps the GIL for the
+ * whole call, so no Python thread can change the bytes while the C library
+ * reads them more than once (the AD and the envelope regions are each read
+ * by both the AEAD and the commitment). Native threads that write the
+ * memory without the GIL are outside what any binding can prevent. The
  * Python reference gets the same guarantee by copying with bytes(); this
  * binding avoids the copy, which for a 4 GiB input would double the memory.
  * ------------------------------------------------------------------------- */
@@ -156,7 +162,11 @@ static void release_opt(Py_buffer *b) {
     if (buf_given(b)) PyBuffer_Release(b);
 }
 
-static int buf_readonly(const Py_buffer *b) { return !buf_given(b) || b->readonly; }
+/* True when the buffer is absent or exported by an exact, immutable `bytes`
+ * object: only then may the call run without the GIL (see "GIL" above). */
+static int buf_immutable(const Py_buffer *b) {
+    return !buf_given(b) || PyBytes_CheckExact(b->obj);
+}
 
 /* ---------------------------------------------------------------------------
  * Keys (TSEAL-00056): the seed is the only private-key form this binding
@@ -218,7 +228,7 @@ static PyObject *pair_tuple(const uint8_t *seed, size_t seed_len,
 static PyObject *pair_from_seed_buf(uint8_t suite, Py_buffer *seed_buf, const char *where) {
     uint8_t pk[OSTRAKON_SEAL_HYBRID_PK_BYTES];
     size_t pk_len = 0;
-    PyThreadState *ts = release_gil_if(buf_readonly(seed_buf));
+    PyThreadState *ts = release_gil_if(buf_immutable(seed_buf));
     int rc = pk_from_seed(suite, (const uint8_t *) seed_buf->buf, (size_t) seed_buf->len,
                           pk, &pk_len);
     reacquire_gil(ts);
@@ -363,8 +373,8 @@ static PyObject *py_encrypt(PyObject *self, PyObject *args, PyObject *kwds) {
     uint8_t *out_ptr = (uint8_t *) PyBytes_AS_STRING(out_obj);
     size_t out_len = out_cap;
     int rc;
-    PyThreadState *ts = release_gil_if(buf_readonly(&pt_buf) && buf_readonly(&pk_buf)
-                                       && buf_readonly(&ad_buf));
+    PyThreadState *ts = release_gil_if(buf_immutable(&pt_buf) && buf_immutable(&pk_buf)
+                                       && buf_immutable(&ad_buf));
     if (is_hybrid) {
         ostrakon_seal_pub_hybrid_t pub;
         pub.suite = OSTRAKON_SEAL_SUITE_HYBRID_X25519_MLKEM1024_AESGCM;
@@ -472,8 +482,8 @@ static PyObject *py_decrypt(PyObject *self, PyObject *args, PyObject *kwds) {
     ostrakon_seal_priv_hybrid_t priv_h = {0};
     const char *where = "decrypt";
     int rc;
-    PyThreadState *ts = release_gil_if(buf_readonly(&env_buf) && buf_readonly(&sk_buf)
-                                       && buf_readonly(&ad_buf));
+    PyThreadState *ts = release_gil_if(buf_immutable(&env_buf) && buf_immutable(&sk_buf)
+                                       && buf_immutable(&ad_buf));
     if (is_hybrid) {
         rc = legacy_expanded
             ? ostrakon_seal_priv_hybrid_from_expanded_legacy(

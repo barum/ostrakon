@@ -223,8 +223,8 @@ def _t92_checks(sk, pk, env):
     except Exception as e:
         print(f"FAIL t92:suite_key: {type(e).__name__}: {e}"); fails += 1
 
-    # seal-c-family-9: encrypt and decrypt release the GIL for read-only
-    # inputs, so a Python thread keeps running during a long operation. The
+    # seal-c-family-9: encrypt and decrypt release the GIL when every input
+    # is an exact `bytes` object, so a Python thread keeps running during a long operation. The
     # ticker records the longest gap between two of its iterations while the
     # call runs; with the GIL held that gap is the whole call.
     try:
@@ -253,6 +253,13 @@ def _t92_checks(sk, pk, env):
         try:
             e_big, d_enc, s_enc = longest_stall(lambda: tseal.encrypt(big, pk))
             pt_big, d_dec, s_dec = longest_stall(lambda: tseal.decrypt(e_big, sk))
+            # A read-only memoryview over a bytearray has readonly=1, but the
+            # bytearray can still be changed in place by another thread: the
+            # call must keep the GIL for it (the stall is the whole call).
+            ro_view = memoryview(bytearray(e_big)).toreadonly()
+            pt_ro, d_ro, s_ro = longest_stall(lambda: tseal.decrypt(ro_view, sk))
+            ro_pt = memoryview(bytearray(big)).toreadonly()
+            _, d_roe, s_roe = longest_stall(lambda: tseal.encrypt(ro_pt, pk))
         finally:
             stop.set()
             t.join()
@@ -261,6 +268,11 @@ def _t92_checks(sk, pk, env):
                            f"t92:gil_released_encrypt (stall {s_enc*1e3:.1f} ms of {d_enc*1e3:.1f} ms)")
         fails += assert_eq(s_dec < d_dec / 2, True,
                            f"t92:gil_released_decrypt (stall {s_dec*1e3:.1f} ms of {d_dec*1e3:.1f} ms)")
+        fails += assert_eq(pt_ro == big, True, "t92:readonly_view_roundtrip")
+        fails += assert_eq(s_ro >= d_ro / 2, True,
+                           f"t92:readonly_view_keeps_gil_decrypt (stall {s_ro*1e3:.1f} ms of {d_ro*1e3:.1f} ms)")
+        fails += assert_eq(s_roe >= d_roe / 2, True,
+                           f"t92:readonly_view_keeps_gil_encrypt (stall {s_roe*1e3:.1f} ms of {d_roe*1e3:.1f} ms)")
         # A writable input keeps the GIL (no mid-call mutation) but works.
         fails += assert_eq(tseal.decrypt(bytearray(e_big), sk) == big, True,
                            "t92:writable_input_roundtrip")
