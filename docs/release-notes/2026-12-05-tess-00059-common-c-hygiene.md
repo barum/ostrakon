@@ -60,8 +60,12 @@ stale) bytes as key material; and every HMAC / HKDF call left key-derived bytes 
 `K ⊕ opad`, the sponge state, `T(i)`) in dead stack frames, where a later memory disclosure (core
 dump, swap, an unrelated over-read) could recover them. After: the length is rejected before any
 arithmetic and the function writes nothing; all of those stack copies are zeroed before return.
-The caller's own key, PRK and output buffers remain the caller's to wipe (OstrakonSeal's C
-reference already `OPENSSL_cleanse`s them). The wipe adds the same work on every call, so it does
+The caller's own key, PRK and output buffers remain the caller's to wipe. OstrakonSeal's C
+reference `OPENSSL_cleanse`s the `K_aead` / `K_commit` outputs and `ss_mlkem`, but **not** the
+PRK: `derive_session_keys` in `ostrakon-seal/c/ostrakon_seal.c` keeps `prk[32]` on
+its stack and returns on both the success and error paths without wiping it. That gap is outside
+this common/c change and is recorded as an OstrakonSeal follow-up (a `TSEAL` ticket: cleanse
+`prk` on every return path of `derive_session_keys`). The wipe adds the same work on every call, so it does
 not change the OstrakonSeal constant-time decrypt profile (`tools/ct/memcheck.sh`); that evidence
 needs Valgrind, which this PR's author machine lacks, so the manual `ct-evidence` job should be
 dispatched once on this branch.
