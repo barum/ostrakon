@@ -50,7 +50,7 @@ release conditions. Items only the owner can close:
 | Item | State 2026-12-05 | Record |
 |------|------------------|--------|
 | Counsel's export-control determination (15 CFR 742.15(b)) | **Pending counsel**; no notification sent | [docs/export-control.md](../export-control.md) |
-| Trademark search for "Ostrakon" (software and security classes) | **Outstanding** (D2 decided the name, not its clearance) | [rename record](2026-12-04-rename-to-ostrakon.md), [name-clearance](2026-06-10-name-clearance.md) |
+| Trademark search for "Ostrakon" (software and security classes) | **Outstanding** (D2 decided the name, not its clearance). A preliminary knockout search (TESS-00085, 2026-12-05) found no identical class 9/42 US mark but several obstacles (OSTRACON US Reg. 6891914, Ostrakon Software GmbH, an `ostrakon` encryption CLI); counsel's full clearance search remains | [knockout](2026-12-05-ostrakon-trademark-knockout.md), [rename record](2026-12-04-rename-to-ostrakon.md), [name-clearance](2026-06-10-name-clearance.md) |
 | Release-signing key | **None exists.** Releases carry GitHub build-provenance attestations (classical, Sigstore); no maintainer key signs tags or the digest manifest. TPQ.4 plans an ML-DSA-87 manifest-signing key, published in `SECURITY.md`; generating and holding it is the owner's act | [SECURITY.md](../../SECURITY.md) (release provenance row), remediation plan TPQ.4 |
 | Outside reviewer or adopter (gate condition 3) | Not met | table under "Gating decision" |
 
