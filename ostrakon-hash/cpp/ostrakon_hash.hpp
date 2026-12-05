@@ -48,6 +48,16 @@ public:
     using std::runtime_error::runtime_error;
 };
 
+// Generator clock reading outside [0, 2^48 - 1] (e.g. a pre-1970 clock), or
+// counter exhaustion at the maximum timestamp (TESS-00054, THASH-00016).
+// The generator state is left unchanged. Mirrors Python ClockRangeError,
+// Go ErrClockRange, Rust OstrakonHashError::ClockRange and C
+// OSTRAKON_HASH_E_CLOCK_RANGE.
+class ClockRangeError : public OstrakonHashError {
+public:
+    using OstrakonHashError::OstrakonHashError;
+};
+
 struct OstrakonHash {
     std::array<std::uint8_t, kSize> bytes{};
     auto operator<=>(const OstrakonHash&) const noexcept = default;
@@ -56,21 +66,36 @@ struct OstrakonHash {
 namespace detail {
 
 #ifdef OSTRAKON_HASH_TEST_HOOKS
-// Test-only clock override, compiled only with OSTRAKON_HASH_TEST_HOOKS
-// defined (TESS-00062).
-inline std::uint64_t& test_now_ms_override() noexcept {
-    static std::uint64_t v = UINT64_MAX;
-    return v;
+// Test-only clock, compiled only with OSTRAKON_HASH_TEST_HOOKS defined
+// (TESS-00062). Every clock read calls through a function pointer, so a test
+// clock that moves between reads is never folded into a constant, even at
+// -O3 (THASH-00016, mirroring the C hook of TID-00031).
+using test_clock_fn = std::int64_t (*)(void* ctx);
+struct TestClock {
+    test_clock_fn fn = nullptr;
+    void* ctx = nullptr;
+    std::int64_t frozen = 0;
+};
+inline TestClock& test_clock() noexcept {
+    static TestClock c;
+    return c;
+}
+inline std::int64_t frozen_clock(void* ctx) noexcept {
+    return static_cast<TestClock*>(ctx)->frozen;
 }
 #endif
 
-inline std::uint64_t now_ms() noexcept {
+// Signed Unix milliseconds, floored: a pre-1970 clock reads negative and the
+// generator rejects it with ClockRangeError instead of wrapping it to a
+// year-10889 unsigned value (TESS-00054).
+inline std::int64_t now_ms() noexcept {
 #ifdef OSTRAKON_HASH_TEST_HOOKS
-    auto override_v = test_now_ms_override();
-    if (override_v != UINT64_MAX) return override_v;
+    auto& tc = test_clock();
+    if (tc.fn != nullptr) return tc.fn(tc.ctx);
 #endif
     using namespace std::chrono;
-    return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
+    return static_cast<std::int64_t>(
+        floor<milliseconds>(system_clock::now().time_since_epoch()).count());
 }
 
 inline void put_be48(std::uint8_t* p, std::uint64_t v) noexcept {
@@ -108,9 +133,26 @@ inline bool ct_equal(const std::uint8_t* a, const std::uint8_t* b, std::size_t n
 } // namespace detail
 
 #ifdef OSTRAKON_HASH_TEST_HOOKS
-// Test-only clock override (TESS-00062: only with OSTRAKON_HASH_TEST_HOOKS).
-inline void set_now_ms_for_testing(std::uint64_t value_ms) noexcept {
-    detail::test_now_ms_override() = value_ms;
+// Test-only clock hooks (TESS-00062: only with OSTRAKON_HASH_TEST_HOOKS).
+// Not thread-safe: set them before any generator call.
+//
+// set_clock_for_testing(fn, ctx): every clock read calls fn(ctx); fn may
+// return any signed ms value (negative = pre-1970). fn = nullptr restores
+// the wall clock.
+inline void set_clock_for_testing(detail::test_clock_fn fn, void* ctx) noexcept {
+    auto& tc = detail::test_clock();
+    tc.fn = fn;
+    tc.ctx = ctx;
+}
+// set_now_ms_for_testing(v): frozen clock at v (signed ms).
+inline void set_now_ms_for_testing(std::int64_t value_ms) noexcept {
+    auto& tc = detail::test_clock();
+    tc.frozen = value_ms;
+    set_clock_for_testing(&detail::frozen_clock, &tc);
+}
+// reset_clock_for_testing(): back to the wall clock.
+inline void reset_clock_for_testing() noexcept {
+    set_clock_for_testing(nullptr, nullptr);
 }
 #endif
 
@@ -159,28 +201,43 @@ public:
     }
 #endif
 
+    // Never blocks (TESS-00054, whitepaper sec03 "Counter", THASH-00016):
+    // one clock read per call; a reading at or behind last_ts stays on
+    // last_ts and increments the counter; counter exhaustion borrows
+    // last_ts + 1 with counter 0 (no spin, no second clock read). Throws
+    // ClockRangeError, state unchanged, for a reading < 0 or >= 2^48, or for
+    // exhaustion at 2^48 - 1.
     [[nodiscard]] OstrakonHash next(const std::uint8_t* content, std::size_t n) {
         std::array<std::uint8_t, kTailBytes> tail{};
         detail::shake256(content, n, tail.data(), kTailBytes);
 
-        std::uint64_t ts = detail::now_ms();
+        const std::int64_t now = detail::now_ms();
+        if (now < 0 || static_cast<std::uint64_t>(now) > kMaxTimestampMs) {
+            throw ClockRangeError("clock reading " + std::to_string(now)
+                                  + " ms outside [0, 2^48 - 1]");
+        }
+        std::uint64_t ts = static_cast<std::uint64_t>(now);
         std::uint16_t counter;
         {
             std::lock_guard guard(m_);
-            if (ts < l_) ts = l_;
-            if (ts == l_) {
+            if (ts > l_) {
+                counter = 0;
+            } else {
+                ts = l_;
                 std::uint32_t next = static_cast<std::uint32_t>(c_) + 1u;
                 if (next > kMaxCounter) {
-                    do { ts = detail::now_ms(); } while (ts <= l_);
-                    c_ = 0;
+                    if (l_ >= kMaxTimestampMs) {
+                        throw ClockRangeError(
+                            "counter exhausted at the maximum 48-bit timestamp");
+                    }
+                    ts = l_ + 1;
+                    counter = 0;
                 } else {
-                    c_ = static_cast<std::uint16_t>(next);
+                    counter = static_cast<std::uint16_t>(next);
                 }
-            } else {
-                c_ = 0;
             }
             l_ = ts;
-            counter = c_;
+            c_ = counter;
         }
 
         OstrakonHash out;
@@ -189,6 +246,18 @@ public:
         detail::put_be16(out.bytes.data() + kCounterOffset, counter);
         std::memcpy(out.bytes.data() + kTailOffset, tail.data(), kTailBytes);
         return out;
+    }
+
+    // Milliseconds by which last_ts is ahead of the clock now:
+    // max(0, last_ts - now). Non-zero after a backward clock step or sustained
+    // counter exhaustion; callers may alarm on it. Reads the clock once.
+    [[nodiscard]] std::uint64_t lead_ms() const {
+        const std::int64_t now = detail::now_ms();
+        std::lock_guard guard(m_);
+        if (now >= 0 && static_cast<std::uint64_t>(now) >= l_) return 0;
+        // l_ <= 2^48 - 1 and now >= INT64_MIN, so the true difference fits in
+        // 64 unsigned bits; modular subtraction yields it exactly.
+        return l_ - static_cast<std::uint64_t>(now);
     }
 
     [[nodiscard]] OstrakonHash next(std::string_view content) {

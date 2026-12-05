@@ -19,6 +19,15 @@ make build
 make test
 ```
 
+## Generator
+
+`OstrakonHashGenerator.next` never blocks (TESS-00054, THASH-00016): one clock read per call; counter
+exhaustion emits at `last_ts + 1`, counter 0. A clock reading outside [0, 2^48 − 1], or exhaustion at
+2^48 − 1, throws `OstrakonHashGenerator.ClockRangeException` (an `IllegalStateException`, distinct from the
+`IllegalArgumentException` of `hashAt` and the decoders) with the state unchanged. `leadMs()` returns
+`max(0, last_ts − now)` for alarming. The test clock `setClockForTesting(LongSupplier)` is
+package-private.
+
 ## Install / consumption
 
 The artifact is **publish-ready but not on Maven Central** — publication is gated on the name-clearance

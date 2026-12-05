@@ -56,6 +56,17 @@ export class UnknownVariantError extends OstrakonHashError {
   }
 }
 
+/**
+ * The generator's clock reading is outside [0, 2^48 - 1] (e.g. a pre-1970
+ * clock), or the counter is exhausted at the maximum timestamp. The generator
+ * state is left unchanged (TESS-00054, THASH-00016). Mirrors Python
+ * `ClockRangeError`, Go `ErrClockRange`, Rust `OstrakonHashError::ClockRange`
+ * and C `OSTRAKON_HASH_E_CLOCK_RANGE`.
+ */
+export class ClockRangeError extends OstrakonHashError {
+  constructor(msg: string) { super(msg); this.name = "ClockRangeError"; }
+}
+
 // The clock lives in the internal module ./clock.ts (TESS-00062): its test
 // override is not exported from this entry point.
 
@@ -123,28 +134,54 @@ export class Generator {
     this.counter = counter;
   }
 
+  /**
+   * Never blocks (TESS-00054, whitepaper sec03 "Counter", THASH-00016): one
+   * clock read per call; a reading at or behind last_ts stays on last_ts and
+   * increments the counter; counter exhaustion borrows last_ts + 1 with
+   * counter 0 (no spin, no second clock read).
+   *
+   * @throws ClockRangeError — the reading is not an integer in
+   *   [0, 2^48 - 1], or the counter is exhausted at 2^48 - 1; state unchanged.
+   */
   newId(content: Uint8Array): Uint8Array {
     const tail = shake256(content);
-    let ts = nowMs();
-    if (ts < this.lastTs) ts = this.lastTs;
-    if (ts === this.lastTs) {
-      const next = this.counter + 1;
-      if (next > MAX_COUNTER) {
-        while (nowMs() <= this.lastTs) { /* spin */ }
-        ts = nowMs();
-        this.counter = 0;
-      } else {
-        this.counter = next;
-      }
+    const now = nowMs();
+    if (!Number.isInteger(now) || now < 0 || now > MAX_TIMESTAMP_MS) {
+      throw new ClockRangeError(`clock reading ${now} ms outside [0, ${MAX_TIMESTAMP_MS}]`);
+    }
+    let ts: number;
+    let counter: number;
+    if (now > this.lastTs) {
+      ts = now;
+      counter = 0;
     } else {
-      this.counter = 0;
+      ts = this.lastTs;
+      counter = this.counter + 1;
+      if (counter > MAX_COUNTER) {
+        if (this.lastTs >= MAX_TIMESTAMP_MS) {
+          throw new ClockRangeError("counter exhausted at the maximum 48-bit timestamp");
+        }
+        ts = this.lastTs + 1;
+        counter = 0;
+      }
     }
     this.lastTs = ts;
+    this.counter = counter;
 
     const out = new Uint8Array(SIZE_BYTES);
-    writeHeader(out, ts, this.counter);
+    writeHeader(out, ts, counter);
     out.set(tail, TAIL_OFFSET);
     return out;
+  }
+
+  /**
+   * Milliseconds by which last_ts is ahead of the clock now:
+   * `max(0, last_ts - now)`. Non-zero after a backward clock step or
+   * sustained counter exhaustion; callers may alarm on it. Reads the clock
+   * once.
+   */
+  leadMs(): number {
+    return Math.max(0, this.lastTs - nowMs());
   }
 }
 
