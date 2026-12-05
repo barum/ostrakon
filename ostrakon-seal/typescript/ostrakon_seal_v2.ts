@@ -1565,7 +1565,9 @@ async function readExact(src: RandomAccessSource, offset: number, n: number): Pr
     if (n === 0) return new Uint8Array(0);
     const b = await src.readAt(offset, n);
     if (!(b instanceof Uint8Array) || b.length !== n) throw new DecryptionError();
-    return b;
+    // A copy: the source's view could be changed (a SharedArrayBuffer, or a
+    // buffer the source reuses) between the tag check and the decryption.
+    return b.slice();
 }
 
 /**
@@ -1588,7 +1590,9 @@ async function readExact(src: RandomAccessSource, offset: number, n: number): Pr
  * read is DecryptionError too, and the caller must treat the envelope as
  * invalid. Bytes already returned came from chunks whose tags verified.
  * Calls are serialised internally, so concurrent readAt() calls are safe.
- * close() wipes the payload key and base nonce (best effort in JavaScript).
+ * close() refuses every unfinished and later read (InvalidFormat) and wipes
+ * the payload key and base nonce once the queued reads have settled (best
+ * effort in JavaScript); see close().
  *
  * `recipientKid` is the kid of the identity that opened the stanza (for an
  * epoch identity, its bundle's IDENTITY_KID). It is reported only: no
@@ -1649,6 +1653,10 @@ export class RandomAccessReader {
     async [RA_CHUNK](i: number): Promise<Uint8Array> {
         const n = i === this.nChunks - 1 ? this.finalLen : SEALED_CHUNK;
         const sealed = await readExact(this.src, this.chunksStart + i * SEALED_CHUNK, n);
+        // close() may have run while the source read was pending: its wipe
+        // waits for this read, but the read must not continue (refuse, never
+        // data). Re-checked after every await, before the key is used.
+        if (this.closed) throw new InvalidFormat("reader is closed");
         const pt = openChunk(this.key, this.baseNonce, i, sealed);
         this[RA_PAD](i, pt);
         return pt;
@@ -1720,10 +1728,19 @@ export class RandomAccessReader {
         return p;
     }
 
-    /** Wipes the payload key and base nonce; every later read is InvalidFormat. */
+    /**
+     * Closes the reader at once: every read not yet finished is refused with
+     * InvalidFormat (a read whose source call is pending is refused when that
+     * call returns, before any decryption; it never resolves with data), and
+     * every later read is InvalidFormat. The payload key and base nonce are
+     * wiped through the read queue, after the reads queued before close()
+     * have settled, so no read ever runs with a wiped key (as Go's Close takes
+     * the reader's mutex). Wiping is best effort in JavaScript.
+     */
     close(): void {
         this.closed = true;
-        wipe(this.key, this.baseNonce);
+        const w = (): void => wipe(this.key, this.baseNonce);
+        this.queue = this.queue.then(w, w);
     }
 }
 
@@ -1811,26 +1828,30 @@ export async function openRandomAccess(src: Uint8Array | RandomAccessSource, ide
         // a cut inside the final tag.
         if (finalLen < AEAD_TAG_LEN || full >= MAX_CHUNKS) throw new DecryptionError();
         const pLen = full * CHUNK_SIZE + finalLen - AEAD_TAG_LEN;
-        const final = await r[RA_CHUNK](full);                                            // the final chunk, first
         let bodyStart = 0;
         let bodyLen = pLen;
         let padStart: number | null = null;
-        if (h.flags & FLAG_PADDED) {
-            if (pLen < 8) throw new DecryptionError();
-            const first = full === 0 ? final : await r[RA_CHUNK](0);
-            const blen = beBigint(first.subarray(0, 8));
-            // SPEC-v2.md 9.2 in bigint: LEN <= len(P) - 8, then len(P) = padme(8 + LEN).
-            const p = BigInt(pLen);
-            if (blen > p - 8n || p !== padmeBig(8n + blen)) throw new DecryptionError();
-            bodyStart = 8;
-            bodyLen = Number(blen);
-            padStart = 8 + bodyLen;
-            r[RA_SET](0, 0, padStart);
-            r[RA_PAD](0, first);                                                // padding in chunks already read
-            r[RA_PAD](full, final);
-            if (full !== 0) wipe(first);
+        let final: Uint8Array | null = null;
+        let first: Uint8Array | null = null;
+        try {
+            final = await r[RA_CHUNK](full);                                          // the final chunk, first
+            if (h.flags & FLAG_PADDED) {
+                if (pLen < 8) throw new DecryptionError();
+                first = full === 0 ? final : await r[RA_CHUNK](0);
+                const blen = beBigint(first.subarray(0, 8));
+                // SPEC-v2.md 9.2 in bigint: LEN <= len(P) - 8, then len(P) = padme(8 + LEN).
+                const p = BigInt(pLen);
+                if (blen > p - 8n || p !== padmeBig(8n + blen)) throw new DecryptionError();
+                bodyStart = 8;
+                bodyLen = Number(blen);
+                padStart = 8 + bodyLen;
+                r[RA_SET](0, 0, padStart);
+                r[RA_PAD](0, first);                                            // padding in chunks already read
+                r[RA_PAD](full, final);
+            }
+        } finally {
+            wipe(final, first);                                                 // every path, success included
         }
-        wipe(final);
         let msgLen = bodyLen;
         if (r.signed) {
             if (bodyLen < TRAILER_MIN_LEN) throw new SignerError("signer trailer too short");

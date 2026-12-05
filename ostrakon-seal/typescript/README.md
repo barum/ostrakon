@@ -113,8 +113,9 @@ loops), so long-term signer and epoch identity keys are the most exposed.
   `open_random_access`, Go `OpenRandomAccess` and Rust `open_random_access`, TSEAL-00099):
   `await openRandomAccess(src, identities, expectedAd, { maxAnonymousStanzas })` returns a
   `RandomAccessReader` with `readAt(offset, length)` (async, calls serialised), `messageLength`,
-  `signed`, `profile`, `flags`, `tsMs`, `ad`, `nrecip`, `recipientKid` and `close()` (wipes the payload
-  key, best effort). `src` is a `Uint8Array` (copied) or a `RandomAccessSource`
+  `signed`, `profile`, `flags`, `tsMs`, `ad`, `nrecip`, `recipientKid` and `close()`, which refuses
+  every unfinished and later read with `InvalidFormat` (a read pending on its source is refused when
+  the source returns, never answered) and wipes the payload key behind the queued reads (best effort). `src` is a `Uint8Array` (copied) or a `RandomAccessSource`
   `{ size, readAt(offset, length) }`; `randomAccessFileSource(fileHandle)` wraps a
   `fs.promises.FileHandle`. Before it resolves, opening steps 1–7 (header MAC, AD, payload commitment)
   and the final chunk (its position from the envelope length, so truncation and extension fail) are

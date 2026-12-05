@@ -16,7 +16,12 @@ record by op. This change adds it with the same semantics, and the test now runs
   `maxAnonymousStanzas` (undefined = 1 024, `0` refuses every anonymous envelope, as the full open).
 - `RandomAccessReader`: `readAt(offset, length)` (async; calls are serialised, so concurrent calls
   are safe), `messageLength`, `signed`, `profile`, `flags`, `tsMs`, `ad`, `nrecip`, `recipientKid`,
-  and `close()` (wipes the payload key and base nonce, best effort; later reads are `InvalidFormat`).
+  and `close()`. `close()` takes effect at once: every unfinished read is refused with `InvalidFormat`
+  (a read whose source call is pending is refused when that call returns, before any decryption;
+  it never resolves with data), and so is every later read. The payload key and base nonce are wiped
+  through the read queue once the reads queued before `close()` have settled, so no read ever runs
+  with a wiped key (the counterpart of Go's `Close`, which takes the reader's mutex). Wiping is best
+  effort in JavaScript.
 - `MAX_RANDOM_ACCESS_READ = 16 MiB`: the single-read bound SPEC §11 allows a port to set, the same
   value as Rust's `MAX_RANDOM_ACCESS_READ` (TSEAL-00102).
 
@@ -67,17 +72,20 @@ fail, and the source must stay unchanged while the reader is used.
     and an object source, with the rules of `tools/conformance/python/seal_v2_range_ops.py` (expected
     fields, every read, the `fail_read` record's error class and the spent reader);
     `ALLOWED_SKIP_OPS` is removed;
-  - six new `TSEAL-00105` tests: every flag combination at sizes around the chunk boundary against
+  - seven new `TSEAL-00105` tests: every flag combination at sizes around the chunk boundary against
     `openEnvelope`, through a `Uint8Array` and a `FileHandle` source; option and argument errors and
     the 16 MiB bound (not spending the reader); `maxAnonymousStanzas` (undefined, 2, 1, 0, −1, 1.5);
     the tagged-mode bound, a middle-chunk flip, chunk reorder, truncation and extension at open, a
-    source that shrinks after open, a source that throws; non-zero padding in an unread chunk (random
+    source that shrinks after open, a source that throws; `close()` while a source read is pending
+    (a chunk forged under the all-zero key and nonce, an honest envelope, and the second chunk of a
+    two-chunk read) must reject with `InvalidFormat`, never resolve (this test fails against the
+    first revision of this PR, which wiped the key at once); non-zero padding in an unread chunk (random
     access opens and reads elsewhere, the read touching it fails, a full open rejects) and a length
     prefix that breaks the Padmé rule; concurrent reads;
   - the Python interop test now does random access both ways: TypeScript reads Python's envelopes
     (every flag set, five ranges, tampered copy rejected) and Python's `open_random_access` reads
     TypeScript's (through the existing `range` op of `go/v2/testdata/py_interop.py`).
-  Ran with `OSTRAKON_SEAL_V2_INTEROP=require`: 42 v2 tests pass.
+  Ran with `OSTRAKON_SEAL_V2_INTEROP=require`: 43 v2 tests pass.
 - `bash tools/check/all.sh --langs typescript unit`, `bash tools/check/all.sh lint validators`
   (actionlint not installed locally), `bash tools/check/all.sh packaging`.
 - No vector, generator, runner or `expected.json` change (TypeScript has no seal runner).
@@ -103,8 +111,16 @@ of `range.json` in the TypeScript test; no envelope, key or vector changes.
 - **Opener bounds.** The same `openHeader` as the full open, so `MAX_TAGGED_CANDIDATES` and
   `maxAnonymousStanzas` apply unchanged; a single read is capped at 16 MiB, so one call never
   allocates more than that plus one chunk.
+- **Close during a read (PR review finding).** The first revision of this change wiped the payload
+  key and nonce in place inside `close()`, while a read whose source call was pending went on to
+  decrypt with the all-zero key and nonce: a chunk an attacker sealed under that key would have been
+  returned as authenticated plaintext. Now `close()` only marks the reader closed and queues the
+  wipe behind the pending reads, and every chunk read re-checks the flag after its source call and
+  before the key is used, so a pending read is refused (`InvalidFormat`), never answered. Source
+  bytes are copied before the tag check (a source could otherwise change a shared buffer between
+  check and use), and the plaintext of the chunks read at open is wiped on every path.
 - **Key hygiene / side channels.** The file key is wiped after the payload keys are derived and on
-  every failure; `close()` and any failure at open wipe the payload key and base nonce (best effort:
-  JavaScript may have copied them). The TypeScript port is **not verified constant-time**; the
+  every failure; `close()` and any failure at open wipe the payload key and base nonce once queued
+  reads settle (best effort: JavaScript may have copied them). The TypeScript port is **not verified constant-time**; the
   side-channel disclaimer applies unchanged.
 - No new dependency (`@noble/ciphers` AES-256-GCM and `node:fs/promises` were already used).

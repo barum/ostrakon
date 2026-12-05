@@ -52,6 +52,7 @@ import {
 import { ChunkOpener, ChunkWriter, cobblestoneKeys, hpkeOpenBase } from "./ostrakon_seal_v2_core.js";
 import * as core from "./ostrakon_seal_v2_core.js";
 import { ml_kem1024 } from "@noble/post-quantum/ml-kem.js";
+import { gcm } from "@noble/ciphers/aes.js";
 
 const V2_DIR = "../conformance/vectors-v2-draft";
 const UPSTREAM_DIR = "../../tools/upstream-vectors/data";
@@ -1302,6 +1303,50 @@ test("TSEAL-00105 random access: padding checked only in chunks it reads", async
     P[8 + LEN + 3] = 0;
     P.set(core.beBytes(100, 8), 0);                       // padme(108) = 112, not 196 608
     await assert.rejects(openRandomAccess(handEnvelope({ pks: [pk], flags: v2.FLAG_PADDED, P }), a, AD), DecryptionError);
+});
+
+test("TSEAL-00105 random access: close() during a pending source read refuses the read, never returns data", async () => {
+    const a = Identity.generate();
+    const m = new Uint8Array(3 * CHUNK_SIZE + 5).fill(0x41);
+    const env = seal(m, a.publicKey, AD);
+    const hl = inspect(env).headerLength;
+    const chunk = (i: number) => hl + 56 + i * (CHUNK_SIZE + 16);
+    // Chunk 1 replaced by one sealed under the all-zero key and nonce 0 XOR 1:
+    // a read that went on with a wiped key would accept it.
+    const evil = gcm(new Uint8Array(32), core.chunkNonce(new Uint8Array(12), 1)).encrypt(new Uint8Array(CHUNK_SIZE).fill(0x45));
+    const forged = env.slice();
+    forged.set(evil, chunk(1));
+    assert.throws(() => openEnvelope(forged, a, AD), DecryptionError);
+    for (const [name, data, off] of [
+        ["forged chunk", forged, CHUNK_SIZE], ["honest envelope", env, CHUNK_SIZE],
+        ["second chunk of a two-chunk read", env, CHUNK_SIZE - 4],
+    ] as [string, Uint8Array, number][]) {
+        let hook: (() => void) | null = null;
+        let reads = 0;
+        const src: RandomAccessSource = {
+            size: data.length,
+            readAt: async (o, n) => {
+                await new Promise((res) => setImmediate(res));
+                // Close on the source call that serves the last chunk this read touches.
+                if (hook !== null && ++reads === (off === CHUNK_SIZE ? 1 : 2)) {
+                    const h = hook;
+                    hook = null;
+                    h();
+                }
+                return data.slice(o, o + n);
+            },
+        };
+        const r = await openRandomAccess(src, a, AD);
+        hook = () => r.close();
+        const p = r.readAt(off, 8);
+        await assert.rejects(p, InvalidFormat, `${name}: a read pending at close() must be refused, not answered`);
+        await assert.rejects(r.readAt(0, 1), InvalidFormat, `${name}: a read after close`);
+    }
+    // close() with no read pending, and twice: later reads are refused.
+    const r2 = await openRandomAccess(env, a, AD);
+    r2.close();
+    r2.close();
+    await assert.rejects(r2.readAt(0, 1), InvalidFormat);
 });
 
 test("TSEAL-00105 random access: concurrent reads are serialised and all verified", async () => {
