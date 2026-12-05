@@ -8,6 +8,17 @@ variants). The whitepaper at [../latex/](../latex/) is normative; the Python ref
 **Support status:** **Conformance-only** port for OstrakonID. Tier, checked platforms, minimum toolchain and review status are in the
 [support table](../../SECURITY.md#support-table) (the single source of truth).
 
+## API contract (TID-00033)
+
+- Errors: `OstrakonId.OstrakonIdError` (an `IllegalArgumentException`) with subclasses
+  `InvalidEncodingError` (length, character, non-ASCII, pad bits) and `UnknownVariantError`
+  (variant byte other than `0x01` / `0x02`), mirroring the Python reference. `HLCGenerator.HLCDriftError`
+  is separate.
+- `new HLCGenerator(maxDriftMs)`: `0` means the normative 60 000 ms; `[1, 60 000]` tightens it; anything
+  else is rejected.
+- `OstrakonId` never exposes its internal array: `toBytes()` returns a copy.
+- Generators always use a fresh platform `SecureRandom`; there is no constructor taking a caller's RNG.
+
 ## Build / test / bench
 
 ```bash

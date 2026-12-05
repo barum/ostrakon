@@ -232,7 +232,7 @@ public final class ConformanceRunner {
             if (p.timestampMs() != wantTs) return new Result(false, "ts mismatch");
             if ((p.counter() & 0xFFFF) != wantCtr) return new Result(false, "counter mismatch");
             byte[] rnd = new byte[32];
-            System.arraycopy(p.bytesNoCopy(), 9, rnd, 0, 32);
+            System.arraycopy(p.toBytes(), 9, rnd, 0, 32);
             String gotRand = bytesToHex(rnd);
             if (!gotRand.equals(wantRand)) return new Result(false, "random got=" + gotRand + " want=" + wantRand);
             return new Result(true, "");
@@ -253,7 +253,7 @@ public final class ConformanceRunner {
     static Result opDecodeB64(String rec) {
         try {
             OstrakonId p = Codec.decodeBase64Url(getStr(rec, "input_str"));
-            String got = bytesToHex(p.bytesNoCopy());
+            String got = bytesToHex(p.toBytes());
             String want = getStr(rec, "expected_hex");
             if (!got.equals(want)) return new Result(false, "got=" + got + " want=" + want);
             return new Result(true, "");
@@ -274,7 +274,7 @@ public final class ConformanceRunner {
     static Result opDecodeCrockford(String rec) {
         try {
             OstrakonId p = Codec.decodeCrockford(getStr(rec, "input_str"));
-            String got = bytesToHex(p.bytesNoCopy());
+            String got = bytesToHex(p.toBytes());
             String want = getStr(rec, "expected_hex");
             if (!got.equals(want)) return new Result(false, "got=" + got + " want=" + want);
             return new Result(true, "");

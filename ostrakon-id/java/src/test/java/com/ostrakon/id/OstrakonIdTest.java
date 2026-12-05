@@ -32,7 +32,11 @@ public class OstrakonIdTest {
         run("hlc_observe_decoded_drift_rejected", OstrakonIdTest::testHLCObserveDecodedDriftRejected);
         run("hlc_drift_bound_relax_rejected",     OstrakonIdTest::testHLCDriftBoundRelaxRejected);
         run("hlc_drift_bound_stricter_allowed",   OstrakonIdTest::testHLCDriftBoundStricterAllowed);
-        run("b64_decode_rejects_unknown_variant",       OstrakonIdTest::testB64DecodeRejectsUnknownVariant);
+        run("hlc_drift_bound_zero_is_default",    OstrakonIdTest::testHLCDriftBoundZeroIsDefault);
+        run("error_taxonomy",                     OstrakonIdTest::testErrorTaxonomy);
+        run("internal_bytes_not_exposed",         OstrakonIdTest::testInternalBytesNotExposed);
+        run("no_caller_supplied_rng",             OstrakonIdTest::testNoCallerSuppliedRng);
+        run("b64_decode_rejects_unknown_variant",      OstrakonIdTest::testB64DecodeRejectsUnknownVariant);
         run("crockford_decode_rejects_unknown_variant", OstrakonIdTest::testCrockfordDecodeRejectsUnknownVariant);
         run("standard_clock_regression_clamps",     OstrakonIdTest::testStandardClockRegressionClamps);
         run("standard_regression_exhaust_monotonic", OstrakonIdTest::testStandardRegressionExhaustMonotonic);
@@ -84,7 +88,7 @@ public class OstrakonIdTest {
         try {
             new OstrakonId(bad);
             throw new AssertionError("expected rejection of variant 0x05");
-        } catch (IllegalArgumentException expected) {
+        } catch (OstrakonId.UnknownVariantError expected) {
             // ok
         }
     }
@@ -204,7 +208,7 @@ public class OstrakonIdTest {
         try {
             a.nextObserving(standard);
             throw new AssertionError("expected Standard-variant observation rejection");
-        } catch (IllegalArgumentException expected) { }
+        } catch (OstrakonId.UnknownVariantError expected) { }
         long[] after = a.currentHLC();
         assertTrue(before[0] == after[0] && before[1] == after[1],
                    "rejected observation moved the HLC state");
@@ -232,19 +236,19 @@ public class OstrakonIdTest {
 
     private static void testHLCDriftBoundRelaxRejected() {
         // The normative 60 000 ms bound may be tightened, never relaxed.
-        long[] invalid = { 60_001L, 120_000L, 0L, -1L };
+        long[] invalid = { 60_001L, 120_000L, -1L, Long.MIN_VALUE };
         for (long bound : invalid) {
             try {
-                new HLCGenerator(new java.security.SecureRandom(), bound);
+                new HLCGenerator(bound);
                 throw new AssertionError("expected rejection of maxDriftMs=" + bound);
             } catch (IllegalArgumentException expected) { }
         }
         // The normative default itself is accepted.
-        new HLCGenerator(new java.security.SecureRandom(), HLCGenerator.DEFAULT_MAX_DRIFT_MS);
+        new HLCGenerator(HLCGenerator.DEFAULT_MAX_DRIFT_MS);
     }
 
     private static void testHLCDriftBoundStricterAllowed() {
-        HLCGenerator strict = new HLCGenerator(new java.security.SecureRandom(), 30_000L);
+        HLCGenerator strict = new HLCGenerator(30_000L);
         try {
             strict.nextObserving(System.currentTimeMillis() + 45_000L, 0);
             throw new AssertionError("expected stricter-bound rejection at +45s");
@@ -252,6 +256,90 @@ public class OstrakonIdTest {
         strict.nextObserving(System.currentTimeMillis() + 10_000L, 0);   // within 30s: ok
         HLCGenerator dflt = new HLCGenerator();
         dflt.nextObserving(System.currentTimeMillis() + 45_000L, 0);     // within normative 60s: ok
+    }
+
+    // TID-00033: 0 means the normative default, as in the spec and the C reference.
+    private static void testHLCDriftBoundZeroIsDefault() {
+        HLCGenerator zero = new HLCGenerator(0L);
+        zero.nextObserving(System.currentTimeMillis() + 45_000L, 0);     // within 60s: ok
+        try {
+            zero.nextObserving(System.currentTimeMillis() + 120_000L, 0);
+            throw new AssertionError("expected drift rejection at +120s with bound 0 (= default)");
+        } catch (HLCGenerator.HLCDriftError expected) { }
+    }
+
+    // TID-00033: the error taxonomy mirrors the Python reference.
+    private static void testErrorTaxonomy() {
+        byte[] raw = new byte[41];
+        raw[6] = 0x04;
+        try {
+            new OstrakonId(raw);
+            throw new AssertionError("expected UnknownVariantError");
+        } catch (OstrakonId.UnknownVariantError e) {
+            assertTrue(e instanceof OstrakonId.OstrakonIdError, "UnknownVariantError not an OstrakonIdError");
+            assertTrue(e instanceof IllegalArgumentException, "OstrakonIdError not an IllegalArgumentException");
+        }
+        try {
+            new OstrakonId(new byte[40]);
+            throw new AssertionError("expected InvalidEncodingError for 40 bytes");
+        } catch (OstrakonId.InvalidEncodingError e) {
+            assertTrue(e instanceof OstrakonId.OstrakonIdError, "InvalidEncodingError not an OstrakonIdError");
+        }
+        try {
+            new OstrakonId(null);
+            throw new AssertionError("expected InvalidEncodingError for null");
+        } catch (OstrakonId.InvalidEncodingError expected) { }
+        String c = Codec.encodeCrockford(new StandardGenerator().next());
+        try {
+            Codec.decodeCrockford("İ" + c.substring(1));   // non-ASCII dotted capital I
+            throw new AssertionError("expected InvalidEncodingError for non-ASCII Crockford");
+        } catch (OstrakonId.InvalidEncodingError expected) { }
+        try {
+            Codec.decodeCrockford(null);
+            throw new AssertionError("expected InvalidEncodingError for null Crockford");
+        } catch (OstrakonId.InvalidEncodingError expected) { }
+        // HLC drift is not an argument error.
+        assertTrue(!IllegalArgumentException.class.isAssignableFrom(HLCGenerator.HLCDriftError.class),
+            "HLCDriftError must not be an IllegalArgumentException");
+    }
+
+    // TID-00033: no public path to the internal array; the constructor copies.
+    private static void testInternalBytesNotExposed() {
+        try {
+            java.lang.reflect.Method m = OstrakonId.class.getDeclaredMethod("bytesNoCopy");
+            assertTrue(!java.lang.reflect.Modifier.isPublic(m.getModifiers()),
+                "bytesNoCopy must not be public");
+        } catch (NoSuchMethodException e) {
+            // removed entirely: also fine
+        }
+        for (java.lang.reflect.Method m : OstrakonId.class.getMethods()) {
+            if (m.getReturnType() == byte[].class) {
+                assertTrue(m.getName().equals("toBytes"),
+                    "unexpected public byte[] accessor: " + m.getName());
+            }
+        }
+        byte[] raw = new StandardGenerator().next().toBytes();
+        OstrakonId id = new OstrakonId(raw);
+        raw[6] = 0x05;                      // mutate the caller's array after construction
+        assertTrue(id.variant() == OstrakonId.VARIANT_STANDARD, "constructor did not copy its input");
+        byte[] out = id.toBytes();
+        out[6] = 0x05;                      // mutate the returned copy
+        assertTrue(id.variant() == OstrakonId.VARIANT_STANDARD, "toBytes returned the internal array");
+    }
+
+    // TID-00033: no public constructor accepts a caller-supplied SecureRandom.
+    private static void testNoCallerSuppliedRng() {
+        Class<?>[] gens = { StandardGenerator.class, SynchronizedStandardGenerator.class, HLCGenerator.class };
+        for (Class<?> g : gens) {
+            for (java.lang.reflect.Constructor<?> k : g.getDeclaredConstructors()) {
+                // Only primitive configuration (the HLC drift bound) may be
+                // passed in; an object parameter could smuggle in a seeded RNG.
+                for (Class<?> p : k.getParameterTypes()) {
+                    assertTrue(p.isPrimitive(),
+                        g.getSimpleName() + " has a constructor taking " + p.getName());
+                }
+            }
+        }
     }
 
     private static final byte[] UNKNOWN_VARIANTS = { 0x00, 0x03, 0x05, (byte) 0xFF };
@@ -265,7 +353,7 @@ public class OstrakonIdTest {
                 Codec.decodeBase64Url(s);
                 throw new AssertionError(String.format(
                     "expected b64 decode rejection of variant 0x%02X", v));
-            } catch (IllegalArgumentException expected) { }
+            } catch (OstrakonId.UnknownVariantError expected) { }
         }
     }
 
@@ -278,7 +366,7 @@ public class OstrakonIdTest {
                 Codec.decodeCrockford(s);
                 throw new AssertionError(String.format(
                     "expected Crockford decode rejection of variant 0x%02X", v));
-            } catch (IllegalArgumentException expected) { }
+            } catch (OstrakonId.UnknownVariantError expected) { }
         }
     }
 
@@ -400,7 +488,7 @@ public class OstrakonIdTest {
         try {
             Codec.decodeBase64Url("tooshort");
             throw new AssertionError("expected length rejection");
-        } catch (IllegalArgumentException expected) { }
+        } catch (OstrakonId.InvalidEncodingError expected) { }
     }
 
     private static void testDecoderRejectsBadChar() {
@@ -411,7 +499,7 @@ public class OstrakonIdTest {
         try {
             Codec.decodeBase64Url(bad);
             throw new AssertionError("expected character rejection");
-        } catch (IllegalArgumentException expected) { }
+        } catch (OstrakonId.InvalidEncodingError expected) { }
     }
 
     private static void testDecoderRejectsBadPad() {
@@ -425,7 +513,7 @@ public class OstrakonIdTest {
         try {
             Codec.decodeBase64Url(bad);
             throw new AssertionError("expected pad-bit rejection");
-        } catch (IllegalArgumentException expected) { }
+        } catch (OstrakonId.InvalidEncodingError expected) { }
     }
 
     private static void testTimestampExtraction() {

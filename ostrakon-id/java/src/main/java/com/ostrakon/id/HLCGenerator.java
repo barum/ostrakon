@@ -48,24 +48,34 @@ public class HLCGenerator {
     private long l = 0L;   // logical time, ms-grained
     private int  c = 0;    // 16-bit logical counter
 
+    /** HLC generator with the normative 60,000 ms drift bound. */
     public HLCGenerator() {
-        this(new SecureRandom(), DEFAULT_MAX_DRIFT_MS);
+        this(DEFAULT_MAX_DRIFT_MS);
     }
 
     /**
-     * @param maxDriftMs drift bound in milliseconds; MUST be in
-     *        {@code [1, DEFAULT_MAX_DRIFT_MS]}. Values below 60,000 ms tighten
-     *        the bound locally; values above the normative 60,000 ms are
-     *        rejected with {@link IllegalArgumentException}.
+     * @param maxDriftMs drift bound in milliseconds. {@code 0} means the
+     *        normative default {@link #HLC_MAX_DRIFT_MS}, as in the spec and the
+     *        C reference (TID-00033). Values in {@code [1, HLC_MAX_DRIFT_MS]}
+     *        tighten the bound locally; negative values and values above the
+     *        normative 60,000 ms are rejected with
+     *        {@link IllegalArgumentException}.
+     *
+     * <p>The random tail always comes from a fresh platform {@link SecureRandom}
+     * (OS-seeded); there is deliberately no constructor taking a caller's
+     * {@code SecureRandom}, which could be seeded into a deterministic stream.
      */
-    public HLCGenerator(SecureRandom rng, long maxDriftMs) {
+    public HLCGenerator(long maxDriftMs) {
+        if (maxDriftMs == 0) {
+            maxDriftMs = HLC_MAX_DRIFT_MS;
+        }
         if (maxDriftMs < 1 || maxDriftMs > DEFAULT_MAX_DRIFT_MS) {
             throw new IllegalArgumentException(
-                "maxDriftMs must be in [1, " + DEFAULT_MAX_DRIFT_MS + "] ms: the normative "
-                + "HLC drift bound may be tightened locally but never relaxed (got "
+                "maxDriftMs must be 0 (default) or in [1, " + DEFAULT_MAX_DRIFT_MS + "] ms: the "
+                + "normative HLC drift bound may be tightened locally but never relaxed (got "
                 + maxDriftMs + ")");
         }
-        this.rng = rng;
+        this.rng = new SecureRandom();
         this.maxDriftMs = maxDriftMs;
     }
 
@@ -94,8 +104,9 @@ public class HLCGenerator {
      * reference's {@code new(observe=...)} (TID-00032). Only the timestamp
      * and counter fields are merged.
      *
-     * @throws IllegalArgumentException if {@code peer} is null or not an HLC
-     *         ID; the generator state is unchanged.
+     * @throws IllegalArgumentException if {@code peer} is null, or
+     *         {@link OstrakonId.UnknownVariantError} (a subclass) if it is not
+     *         an HLC ID; the generator state is unchanged.
      * @throws HLCDriftError if the observed HLC is more than {@code maxDriftMs}
      *         ahead of the local physical clock.
      */
@@ -104,7 +115,7 @@ public class HLCGenerator {
             throw new IllegalArgumentException("observed OstrakonId must not be null");
         }
         if (peer.variant() != OstrakonId.VARIANT_HLC) {
-            throw new IllegalArgumentException(
+            throw new OstrakonId.UnknownVariantError(
                 "observed OstrakonId must carry the HLC variant 0x02, got 0x"
                 + String.format("%02X", peer.variant() & 0xFF));
         }

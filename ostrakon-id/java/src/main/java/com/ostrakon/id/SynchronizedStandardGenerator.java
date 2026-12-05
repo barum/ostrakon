@@ -1,7 +1,5 @@
 package com.ostrakon.id;
 
-import java.security.SecureRandom;
-
 /**
  * Internally synchronized convenience wrapper around {@link StandardGenerator}.
  *
@@ -12,16 +10,13 @@ import java.security.SecureRandom;
  * be shared across threads while preserving per-generator strict monotonicity.
  *
  * <p>For high-throughput single-thread hot paths, prefer the plain
- * {@link StandardGenerator}.
+ * {@link StandardGenerator}. Like the base class, it draws its random tail
+ * from a fresh platform {@code SecureRandom} only (TID-00033).
  */
 public final class SynchronizedStandardGenerator extends StandardGenerator {
 
     public SynchronizedStandardGenerator() {
         super();
-    }
-
-    public SynchronizedStandardGenerator(SecureRandom rng) {
-        super(rng);
     }
 
     /** Generates the next Standard OstrakonID, serialized on {@code this}. */
