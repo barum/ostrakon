@@ -77,6 +77,12 @@ pk  ostrakon-seal/rust/src/v2/mod.rs                    p-?384   # TSEAL-00069: 
 pk  ostrakon-seal/rust/src/v2/tests.rs                  p-?384   # TSEAL-00069: tests that profile 0x02 MLKEM1024-P384 is refused
 pk  ostrakon-seal/rust/tests/v2_interop.rs              p-?384   # TSEAL-00069: Python-made profile 0x02 MLKEM1024-P384 envelope parses, opens as BadKey
 pk  ostrakon-seal/rust/tests/v2_interop.py              p-?384   # TSEAL-00069: Python seals one profile 0x02 MLKEM1024-P384 envelope for the Rust check
+# TSEAL-00081 (V2.9): decapsulator identities. The P-384 half of profile 0x02 MLKEM1024-P384 held by a custodian
+# beside the ML-KEM-1024 custodian; the KMS example test also names classical-only TLS groups (x25519, secp384r1)
+# only to prove the post-quantum channel check refuses them. P-384 / those group names only.
+pk  ostrakon-seal/python/test_ostrakon_seal_v2_decapsulator.py  p-?384|secp384r1|ellipticcurvepublickey|asymmetric\s+import\s+ec|ecdh   # TSEAL-00081: v2 profile 0x02 custodian tests (P-384 key agreement beside ML-KEM-1024)
+pk  ostrakon-seal/examples/kms/aws_kms.py              p-?384|secp384r1|ellipticcurvepublickey|asymmetric\s+import\s+ec|ecdh   # TSEAL-00081: example P-384 custodian (AWS KMS key agreement) for v2 profile 0x02 beside an ML-KEM-1024 custodian
+pk  ostrakon-seal/examples/kms/test_kms_examples.py    p-?384|secp384r1|asymmetric\s+import\s+ec|ecdh|x25519   # TSEAL-00081: fake KMS holds the P-384 half of a v2 profile 0x02 key beside ML-KEM-1024; x25519/secp384r1 appear as classical TLS groups the channel check must refuse
 
 # --- Short symmetric keys: published known-answer tests only ---
 sym common/c/test_common.c                              key\[20\]   # HMAC-SHA3-256 KAT, key = 0x0b * 20 (RFC 4231 test-case-1 shape)

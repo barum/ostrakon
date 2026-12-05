@@ -10,8 +10,8 @@
 > seal data you need to keep with an implementation of this draft.
 >
 > The Python reference [python/ostrakon_seal_v2.py](python/ostrakon_seal_v2.py) (V2.2, TSEAL-00065)
-> implements this text except profile `0x02` seed import and
-> decapsulator identities (section 14); see its module docstring. The Go port
+> implements this text except profile `0x02` seed import; decapsulator identities (section 14)
+> since TSEAL-00081 (V2.9); see its module docstring. The Go port
 > [go/v2/](go/v2/) (V2.4, TSEAL-00068) implements this text and interoperates with the Python
 > reference. Epoch bundles (section 13) are implemented in Python and Go since TSEAL-00078 (V2.8),
 > not yet in Rust. The Rust port [rust/src/v2/](rust/src/v2/) (V2.5, TSEAL-00069)
@@ -654,10 +654,13 @@ decapsulator contract (TSEAL-00059, whitepaper §11) to v2 without changing it.
   is an ordinary failed candidate (`DecryptionError` if no other candidate opens), the class a local
   key gives, and never a retryable `CustodyError`. Profile `0x01` needs no such check: ML-KEM
   decapsulation of a correctly sized ciphertext does not fail.
-- Implementation note (TSEAL-00065): a library whose single-shot HPKE takes only a private-key
-  object (Python `cryptography` 51 is one) cannot route the KEM step to a custodian. Such a port
-  needs either upstream support or the RFC 9180 key schedule written over the library's KEM,
-  HKDF and AEAD primitives, which is the route V2.5 takes in Rust.
+- Implementation note (TSEAL-00065, TSEAL-00081): a library whose single-shot HPKE takes only a
+  private-key object (Python `cryptography` 51 is one) cannot route the KEM step to a custodian. Such
+  a port needs either upstream support or the RFC 9180 key schedule written over the library's KEM,
+  HKDF and AEAD primitives. The Python reference takes the second route for decapsulator identities
+  only (TSEAL-00081), and for profile `0x02` computes the draft-ietf-hpke-pq combiner
+  `SHA3-256(ss_PQ ‖ ss_T ‖ ct_T ‖ ek_T ‖ "MLKEM1024-P384")` over an ML-KEM-1024 custodian and a P-384
+  key-agreement custodian, the split Go's `crypto/hpke` uses.
 - Tags mean at most one remote call per tag-matching stanza; anonymous envelopes cost one call per
   stanza (section 6.3). Rate-limit at the custodian.
 - Back ends (AWS KMS, Google Cloud KMS, PKCS#11) are examples outside the library. A remote back end
@@ -908,6 +911,12 @@ paid review scoped to this file and V2.11).
 - [docs/remediation-plan-2026-12-04.md](../docs/remediation-plan-2026-12-04.md), Phase 3A.
 
 ## 24. Change log
+
+**TSEAL-00081 (2026-12-05), decapsulator identities in the Python reference (V2.9, TPQ.3).** No byte
+of the format changes. Python implements section 14 (`Identity.from_decapsulator`; profile `0x02`
+takes an ML-KEM-1024 custodian and a P-384 key-agreement custodian, as in Go). Section 14's
+implementation note now records the route taken. Example back ends and the post-quantum channel check
+are in [docs/kms-decapsulator.md](docs/kms-decapsulator.md) and `examples/kms/`.
 
 **TSEAL-00078 (2026-12-05), epoch bundles implemented (V2.8).** No byte of the format changes.
 Python and Go implement section 13 as written (I1: epoch seeds are fresh CSPRNG draws; I7: the epoch
