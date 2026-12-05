@@ -46,7 +46,9 @@ prefix so they never collide with v1 ops in the same runner):
                                                 0x02 identity on a 0x01 envelope), the
                                                 MAC-failure stop, Padme length-prefix
                                                 overflow, trailer structure, AD edge cases
-                                                and truncation corners
+                                                and truncation corners; since TSEAL-00108
+                                                padding in chunk 0 with an empty final
+                                                chunk and the Padme rule alone
   inspect.json           v2_inspect, v2_inspect_should_fail
   rewrap.json            v2_rewrap_then_open, v2_rewrap_should_fail
   seal.json              v2_seal_open (seal through the public API, then open),
@@ -68,8 +70,11 @@ prefix so they never collide with v1 ops in the same runner):
                          opening (SPEC-v2.md 11, TSEAL-00099): reads inside, across
                          and past chunk boundaries, padded and signed messages,
                          truncation and extension at open, a tampered middle chunk
-                         that fails only the read touching it; reads and fail_read
-                         sit under each record's "range" object
+                         that fails only the read touching it; since TSEAL-00108
+                         crafted payloads (padding over several chunks, padding in
+                         chunk 0 with an empty final chunk, trailer structure, the
+                         Padme rule alone, PADDED payloads under 8 bytes); reads and
+                         fail_read sit under each record's "range" object
 
 NOT written by this script but checked by --check (file set + Python runner):
 
@@ -97,6 +102,11 @@ Modes:
   --write    rewrite every file in the directory (all records regenerated)
   --write --only FILE [--only FILE ...]
              rewrite only the named files (the others keep their bytes)
+  --write --append [--only FILE ...]
+             keep every shipped record byte for byte and append only the
+             generator's records the shipped file lacks (TSEAL-00108); they
+             must come last in the generator's order and carry no
+             envelope_segments
   --check    the shipped files hold exactly the generator's record names, every
              harness file passes the Python runner, and the unit KATs replay
              (the 4 GiB one only with --slow)
@@ -768,6 +778,26 @@ def gen_open_should_fail(keys: Keys, shared: dict) -> list:
 
     # --- TSEAL-00103 coverage (internal AI review, deferred section) ------
     gen_open_should_fail_tseal00103(keys, add, bases)
+
+    # --- TSEAL-00108: full-open counterparts of two range.json crafted cases.
+    # Self-contained envelopes (no envelope_segments), so --append can add
+    # them to a shipped file.
+    def add_plain(name, desc, env, kind, released=0):
+        recs.append(fail_record(name, desc, env, [A], AD, kind, released))
+
+    body_b = msg(15992, "full crafted b")
+    P = bytearray(padded_plaintext(body_b))
+    assert len(P) == CHUNK
+    P[16100] = 0x80
+    add_plain("padding_nonzero_chunk0_final_empty", "PADDED, len(P) = 16 384 (empty final chunk), non-zero padding "
+              "byte in chunk 0", raw_envelope(bytes(P), [pk("A")], AD, flags=v.FLAG_PADDED), "DECRYPT_FAILED",
+              len(body_b))
+    P = bytearray(1024)
+    P[:8] = (10).to_bytes(8, "big")
+    P[8:18] = bytes(range(8, 18))
+    add_plain("padding_not_padme_zero_padding", "PADDED, LEN = 10, zero padding, len(P) = 1 024 != padme(18): the "
+              "Padme length rule alone", raw_envelope(bytes(P), [pk("A")], AD, flags=v.FLAG_PADDED),
+              "DECRYPT_FAILED", 10)
     return recs
 
 
@@ -1673,7 +1703,7 @@ def gen_range(keys: Keys) -> list:
                                   "flags": r.flags, "nrecip": r.nrecip,
                                   "recipient_kid_hex": r.recipient_kid.hex()}})
 
-    def bad(name, desc, env, kind, opener=A, ad=AD, m=None, spans=(), fail_read=None):
+    def bad(name, desc, env, kind, opener=A, ad=AD, m=None, spans=(), fail_read=None, use_segments=True):
         openers = opener if isinstance(opener, list) else [opener]
         rec = {"name": name, "op": "v2_open_range_should_fail", "description": desc, "envelope_hex": env.hex(),
                "identities": [ident(o) for o in openers], "expected_ad_hex": ad.hex(), "error_kind": kind}
@@ -1694,7 +1724,7 @@ def gen_range(keys: Keys) -> list:
             except v.SealV2Error as e:
                 assert ERROR_KIND[type(e).__name__] == kind, (name, type(e).__name__)
             rec["range"] = {"reads": reads, "fail_read": {"offset": fail_read[0], "length": fail_read[1]}}
-        segs = segments(env, {"unsigned_4_chunks": env_big}) if len(env) > 2 * E else None
+        segs = segments(env, {"unsigned_4_chunks": env_big}) if use_segments and len(env) > 2 * E else None
         if segs is not None:
             del rec["envelope_hex"]
             rec = {k: rec[k] for k in ("name", "op", "description")} | {"envelope_segments": segs} | rec
@@ -1776,6 +1806,84 @@ def gen_range(keys: Keys) -> list:
     bad("structure_no_identity", "no identity at all", env_big, "BAD_KEY", opener=[])
     ok("read_offset_int64_max", "a read at offset 2^63 - 1 (offset + length overflows a signed 64-bit sum): "
        "clamped, empty", env_big, big, A, [(0, 3), ((1 << 63) - 1, 16)])
+
+    # --- TSEAL-00108: crafted payloads from the C port's mutation testing --
+    # (test_random_access_crafted in ostrakon-seal/c/test_ostrakon_seal_v2.c).
+    # Every envelope is self-contained (no envelope_segments), so these
+    # records can be appended to a shipped range.json with --append.
+    def crafted(P, flags):
+        return raw_envelope(P, [pk("A")], AD, flags=flags, ts=TS)
+
+    # (a) Padding over more than one chunk. LEN = 2^20 - 7, so 8 + LEN =
+    # 2^20 + 1 and len(P) = padme(2^20 + 1) = 66 x 16 384: chunk 66 (final)
+    # is empty, padding fills chunk 64 from offset 1 and all of chunk 65. Open
+    # reads only chunks 0 and 66, so non-zero padding in chunk 64 or 65 is not
+    # seen there; a read touching chunk 64 must check it.
+    len_a = (1 << 20) - 7
+    assert v.padme(8 + len_a) == 66 * CHUNK
+    body_a = msg(len_a, "range crafted a")
+    P = bytearray(padded_plaintext(body_a))
+    P[64 * CHUNK + 100] = 0x01
+    bad("crafted_padding_nonzero_middle_chunk", "PADDED, LEN = 2^20 - 7 (padding spans chunks 64-65, the final "
+        "chunk 66 is empty), non-zero padding byte in chunk 64: the open and reads not touching chunk 64 succeed, "
+        "the read of the last message byte fails and spends the reader", crafted(bytes(P), v.FLAG_PADDED),
+        "DECRYPT_FAILED", m=body_a, spans=[(0, 10), (10 * CHUNK, 50), (64 * CHUNK - 8 - 10, 10)],
+        fail_read=(len_a - 1, 1), use_segments=False)
+    # The companion case (non-zero padding only in chunk 65, never read, never
+    # checked) stays a C unit test: a second 1 MiB envelope would double the
+    # file for a no-over-rejection check.
+
+    # (b) len(P) = 16 384: the final chunk (index 1) is empty and the padding
+    # sits in chunk 0, which open reads separately. LEN = 15 992.
+    len_b = 15992
+    assert v.padme(8 + len_b) == CHUNK
+    body_b = msg(len_b, "range crafted b")
+    P = bytearray(padded_plaintext(body_b))
+    P[16100] = 0x80
+    bad("crafted_padding_nonzero_chunk0_final_empty", "PADDED, len(P) = 16 384 (empty final chunk), non-zero "
+        "padding byte in chunk 0: checked at open", crafted(bytes(P), v.FLAG_PADDED), "DECRYPT_FAILED",
+        use_segments=False)
+    P[16100] = 0
+    ok("crafted_padding_chunk0_final_empty", "PADDED, len(P) = 16 384 (empty final chunk), zero padding: opens",
+       crafted(bytes(P), v.FLAG_PADDED), body_b, A, [(0, 10), (len_b - 5, 10)])
+
+    # (c) Signer-trailer structure, BODY = M || SIGNER_KID || KIDS (48 N) ||
+    # N (2) || SIG (4 627), with a patterned body: each case breaks one rule.
+    def trailer_body(bl, n):
+        b = bytearray((i * 7 + 3) & 0xFF for i in range(bl))
+        if bl >= v.MLDSA87_SIG_LEN + 2:
+            b[bl - v.MLDSA87_SIG_LEN - 2: bl - v.MLDSA87_SIG_LEN] = n.to_bytes(2, "big")
+        return bytes(b)
+
+    fixed_t = v.TRAILER_FIXED_LEN
+    assert v.TRAILER_MIN_LEN == fixed_t + v.KEY_ID_LEN == 4725
+    for name, bl, n, desc in [
+        ("crafted_signed_n1025", 100 + fixed_t + 48 * 1025, 1025, "trailer N = 1 025, body long enough for it"),
+        ("crafted_signed_n2_body_4725", 4725, 2, "trailer N = 2, 4 725 <= body < 4 677 + 48 N"),
+        ("crafted_signed_n1_body_4724", 4724, 1, "trailer N = 1, body 4 724 (< the 4 725-byte minimum)"),
+        ("crafted_signed_body_100", 100, 1, "body 100 bytes (< the minimum, N unreadable)"),
+    ]:
+        bad(name, f"SIGNED, crafted body: {desc}", crafted(trailer_body(bl, n), v.FLAG_SIGNED), "SIGNER_ERROR",
+            use_segments=False)
+    b = trailer_body(4735, 1)
+    ok("crafted_signed_n1_body_4735", "SIGNED, crafted body of 4 735 bytes with N = 1: the message is the first "
+       "10 bytes (the signature is not verified by random access)", crafted(b, v.FLAG_SIGNED), b[:10], A,
+       [(0, 10), (5, 100)])
+    b = trailer_body(fixed_t + 48 * 1024, 1024)
+    ok("crafted_signed_n1024_exact", "SIGNED, crafted body of exactly 4 677 + 48 x 1 024 bytes with N = 1 024: "
+       "empty message", crafted(b, v.FLAG_SIGNED), b"", A, [(0, 10)])
+
+    # (d) The Padme rule alone: LEN = 10, every later byte zero (the padding
+    # check passes) but len(P) = 1 024 != padme(18) = 18. Then PADDED payloads
+    # shorter than the 8-byte prefix.
+    P = bytearray(1024)
+    P[:8] = (10).to_bytes(8, "big")
+    P[8:18] = bytes(range(8, 18))
+    bad("crafted_padded_not_padme_zero_padding", "PADDED, LEN = 10, zero padding, len(P) = 1 024 != padme(18): "
+        "the Padme length rule alone", crafted(bytes(P), v.FLAG_PADDED), "DECRYPT_FAILED", use_segments=False)
+    for n in range(8):
+        bad(f"crafted_padded_short_{n}", f"PADDED, payload plaintext of {n} bytes (0xFF): shorter than the 8-byte "
+            "length prefix", crafted(b"\xff" * n, v.FLAG_PADDED), "DECRYPT_FAILED", use_segments=False)
     return recs
 
 
@@ -1875,6 +1983,10 @@ def main() -> int:
                     help="with --write: rewrite only this file (repeatable)")
     ap.add_argument("--slow", action="store_true",
                     help="with --write: (re)compute the 2^32 + 17-byte synthetic KAT (minutes)")
+    ap.add_argument("--append", action="store_true",
+                    help="with --write: keep every shipped record byte for byte and append only the "
+                         "generator's records whose names the shipped file lacks (they must come last in "
+                         "the generator's order and be self-contained: no envelope_segments)")
     args = ap.parse_args()
     if args.check:
         return check(args.slow)
@@ -1883,7 +1995,24 @@ def main() -> int:
         if args.only and f not in args.only:
             continue
         p = OUT / f
-        text = dump(recs)
+        if args.append and p.exists():
+            shipped = json.loads(p.read_text())
+            sn = [r["name"] for r in shipped]
+            if [r["name"] for r in recs[:len(sn)]] != sn:
+                raise SystemExit(f"--append: {f}: shipped records are not a prefix of the generator's")
+            new = recs[len(sn):]
+            if any("envelope_segments" in r for r in new):
+                raise SystemExit(f"--append: {f}: a new record uses envelope_segments")
+            recs = shipped + new
+            text = p.read_text().rstrip("\n")
+            assert text.endswith("]")
+            if new:
+                text = text[:-1].rstrip("\n") + ",\n" + dump(new)[2:]
+            else:
+                text += "\n"
+            assert json.loads(text) == recs
+        else:
+            text = dump(recs)
         if args.write:
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(text)

@@ -1607,7 +1607,8 @@ static void test_range_vectors(void) {
         free(env);
         free(ad);
     }
-    CHECK(records == 34, "range.json: %d records, want 34", records);
+    /* 34 records (TSEAL-00099/00103) + 18 crafted-payload records (TSEAL-00108). */
+    CHECK(records == 52, "range.json: %d records, want 52", records);
     jv_free(file);
     free(text);
 }
