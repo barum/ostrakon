@@ -26,9 +26,10 @@
 > profile `0x02`), including epoch bundles and decapsulator identities; its seal runner consumes the
 > same vectors. Random-access opening (section 11, "Random access") is implemented in Python, Go and
 > Rust since TSEAL-00099 (Python `open_random_access`, Go `OpenRandomAccess`, Rust
-> `open_random_access`) and in TypeScript since TSEAL-00105 (`openRandomAccess`), with range-open
-> draft vectors in `conformance/vectors-v2-draft/range.json`; the Java and C ports open the payload
-> front to back. Where an implementation and
+> `open_random_access`), in TypeScript since TSEAL-00105 (`openRandomAccess`) and in C since
+> TSEAL-00104 (`ostrakon_seal_v2_open_random_access`), with range-open draft vectors in
+> `conformance/vectors-v2-draft/range.json`; the Java port opens the payload front to back.
+> Where an implementation and
 > this text disagree, this text wins until the freeze; after the freeze the rule in
 > [CLAUDE.md](CLAUDE.md) (whitepaper, then Python) applies, and the whitepaper chapter is generated
 > from this file.

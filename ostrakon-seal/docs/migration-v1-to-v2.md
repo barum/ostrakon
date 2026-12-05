@@ -48,7 +48,7 @@ stays v1.
 | v2 profile `0x02` | yes, including the 32-byte seed import and export (TSEAL-00098) | yes, including seed import | yes, including seed import (TSEAL-00097) | **not implemented**: envelopes parse, every `0x02` key is `UNSUPPORTED` |
 | v2 decapsulator (KMS/HSM) identities | yes (`Identity.from_decapsulator`, TSEAL-00081) | yes (`NewDecapsulatorIdentity`, `NewHybridDecapsulatorIdentity`) | yes (`Identity::from_decapsulator`, TSEAL-00097) | yes, profile `0x01` (`ostrakon_seal_v2_identity_from_decapsulator`) |
 | v2 epoch bundles (forward secrecy) | yes (TSEAL-00078) | yes (TSEAL-00078) | yes (TSEAL-00082) | yes, profile `0x01` |
-| v2 random-access opening | yes (TSEAL-00099) | yes (TSEAL-00099) | yes (TSEAL-00099) | no |
+| v2 random-access opening | yes (TSEAL-00099) | yes (TSEAL-00099) | yes (TSEAL-00099) | yes (TSEAL-00104) |
 | `reseal_v1_to_v2` | **yes** (`ostrakon_seal_migrate`, this task) | not yet | not yet | no |
 
 (TSEAL-00074 wrote the Python, Go and Rust columns; their later rows are brought up to date here and

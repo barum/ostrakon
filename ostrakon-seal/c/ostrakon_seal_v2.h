@@ -29,7 +29,13 @@
  * Not here: profile 0x02 (HPKE KEM 0x0051). Its envelopes parse (inspect
  * works, and an identity list without a profile 0x02 identity is BAD_KEY on
  * open), but every call that needs a profile 0x02 key returns
- * OSTRAKON_SEAL_V2_E_UNSUPPORTED. Random-access opening is not implemented.
+ * OSTRAKON_SEAL_V2_E_UNSUPPORTED.
+ *
+ * Random-access opening (SPEC-v2 11 "Random access", TSEAL-00104; the C
+ * counterpart of TSEAL-00099 in Python, Go and Rust):
+ * ostrakon_seal_v2_open_random_access over a read-at callback or a buffer,
+ * then ostrakon_seal_v2_random_access_read. It never verifies or reports a
+ * signer; see the section "Random-access opening" below.
  *
  * TSEAL-00102 (fixes from an internal AI adversarial review of the v2 draft,
  * not an external review): tagged-mode bound OSTRAKON_SEAL_V2_MAX_TAGGED_CANDIDATES,
@@ -358,6 +364,136 @@ int ostrakon_seal_v2_open(const uint8_t *envelope, size_t envelope_len,
                           uint8_t **msg, size_t *msg_len,
                           ostrakon_seal_v2_open_result *result);
 
+/* ----- Random-access opening (section 11 "Random access", TSEAL-00104) -----
+ *
+ * Reads part of the message without reading the whole payload. Same
+ * semantics as Python open_random_access, Go OpenRandomAccess and Rust
+ * open_random_access (TSEAL-00099).
+ *
+ * ostrakon_seal_v2_open_random_access runs, before it returns a reader,
+ * opening steps 1-7 exactly as a full open (structure, stanza, header MAC
+ * compared in constant time before any payload byte, AD compared in constant
+ * time, payload commitment), then fixes the payload length from the envelope
+ * length and verifies the final chunk at that position (which rejects
+ * truncation, including a cut at a chunk boundary, and extension), and
+ * locates the message: with FLAGS.PADDED it verifies chunk 0, the length
+ * prefix and the Padme length rule and checks that the padding bytes of the
+ * chunks read so far are zero; with FLAGS.SIGNED it reads the trailer's
+ * recipient count N from the end of the body so the message length excludes
+ * the trailer. Errors: INVALID_FORMAT, BAD_KEY, NO_MATCHING_RECIPIENT,
+ * CUSTODY, DECRYPT_FAILED (every authentication failure, one class), and
+ * SIGNER only for a malformed trailer length (N outside 1..1 024, or a body
+ * too short for it); locally also INVALID_ARG (NULL `rd` / `out`, NULL
+ * identities or AD with a non-zero count, too many identities), IO (the
+ * read-at callback failed) and INTERNAL (allocation or OpenSSL failure).
+ *
+ * ostrakon_seal_v2_random_access_read then verifies and decrypts only the
+ * chunks a range touches (each with its own nonce; padding bytes in them must
+ * be zero) and copies only bytes of chunks whose tag verified.
+ *
+ * What random access does NOT give (SPEC-v2 11):
+ *   - No signer. The signature, the recipient binding and the kid order are
+ *     never checked and no signer is reported; there is deliberately no
+ *     trusted_signers, require_signer or recipient_kid option. A signed
+ *     envelope read this way has no sender authentication and no forwarding
+ *     detection: it is equivalent to an unsigned one. Use ostrakon_seal_v2_open
+ *     or ostrakon_seal_v2_open_stream for either.
+ *   - No completeness. Bytes never read are not checked: non-zero padding in
+ *     an unread chunk or a malformed trailer signature go unnoticed.
+ *   - A failed read (DECRYPT_FAILED) SPENDS the reader: every later read
+ *     returns DECRYPT_FAILED, and the caller MUST treat the envelope as
+ *     invalid. Bytes returned earlier came from chunks whose tags verified.
+ *
+ * Read bound: one read may ask for at most
+ * OSTRAKON_SEAL_V2_RANDOM_ACCESS_MAX_READ bytes (16 MiB, as Rust); a larger
+ * `len` is INVALID_FORMAT before any chunk is read and does not spend the
+ * reader. Read in a loop for more.
+ *
+ * Source: the envelope occupies offsets [0, envelope_len) of the read-at
+ * source and MUST NOT change while the reader is used (a source that became
+ * shorter makes the read DECRYPT_FAILED; a changed chunk fails its tag).
+ *
+ * Thread safety: a reader is NOT safe for concurrent use (a read updates its
+ * spent state and uses scratch buffers); serialise calls on one reader.
+ * Free it with ostrakon_seal_v2_random_access_free, which wipes the payload
+ * key, base nonce and scratch plaintext.
+ */
+#define OSTRAKON_SEAL_V2_RANDOM_ACCESS_MAX_READ ((size_t)1 << 24)
+
+/* Read up to `len` bytes at absolute offset `off` of the source into `buf`.
+ * Return 0 and set *got (fewer than `len` only at the end of the source;
+ * short reads are retried), or non-zero on error (reported as E_IO, which
+ * does not spend the reader). The callback MUST NOT call back into the
+ * reader it serves (no ostrakon_seal_v2_random_access_read or _free from
+ * inside it): the reader is mid-read and its scratch buffers are in use. */
+typedef int (*ostrakon_seal_v2_read_at_fn)(void *ctx, uint64_t off, uint8_t *buf, size_t len, size_t *got);
+
+typedef struct ostrakon_seal_v2_random_access_st ostrakon_seal_v2_random_access;
+
+typedef struct {
+    /* Anonymous bound, as in ostrakon_seal_v2_open_options (SPEC-v2 6.3,
+     * TSEAL-00102): NULL (the default) means 1 024; *n >= 1 refuses an
+     * anonymous envelope with NRECIP > *n; *n == 0 refuses every anonymous
+     * envelope (INVALID_FORMAT). Borrowed; read only during the open call. */
+    const size_t *max_anonymous_stanzas;
+} ostrakon_seal_v2_random_access_options;
+
+void ostrakon_seal_v2_random_access_options_init(ostrakon_seal_v2_random_access_options *opts);
+
+typedef struct {
+    uint8_t profile;
+    uint16_t flags;
+    uint64_t ts_ms;                   /* sender's clock as written; never a trusted time */
+    uint16_t nrecip;
+    /* The kid of the identity that opened the stanza (its IDENTITY_KID for
+     * an epoch identity). UNCHECKED: no recipient binding is verified, so
+     * nothing says the sender addressed this kid. */
+    uint8_t recipient_kid[OSTRAKON_SEAL_V2_KEY_ID_BYTES];
+    uint64_t message_length;          /* len(M): padding prefix and trailer excluded */
+    int is_signed;                    /* FLAGS.SIGNED only: no signer was verified */
+    const uint8_t *ad;                /* borrowed; valid while the reader lives */
+    size_t ad_len;
+} ostrakon_seal_v2_random_access_info;
+
+/* Open the envelope of `envelope_len` bytes behind `rd` for random access.
+ * `identities` and `expected_ad` are used during this call only; `rd_ctx`
+ * is borrowed and must outlive the reader. `opts` may be NULL. On success
+ * *out is a new reader; on failure *out is NULL. Errors: INVALID_FORMAT,
+ * BAD_KEY, NO_MATCHING_RECIPIENT, CUSTODY, DECRYPT_FAILED, SIGNER (see
+ * above), INVALID_ARG (NULL `rd` or `out`; NULL identities or expected AD
+ * with a non-zero count; n_identities above SIZE_MAX / 1 024), IO (the
+ * callback failed) and INTERNAL (allocation or OpenSSL failure). The
+ * callback must not re-enter the reader being opened or any reader over the
+ * same state. */
+int ostrakon_seal_v2_open_random_access(ostrakon_seal_v2_read_at_fn rd, void *rd_ctx, uint64_t envelope_len,
+                                        const ostrakon_seal_v2_identity *const *identities, size_t n_identities,
+                                        const uint8_t *expected_ad, size_t expected_ad_len,
+                                        const ostrakon_seal_v2_random_access_options *opts,
+                                        ostrakon_seal_v2_random_access **out);
+/* The same over an envelope in memory. The buffer is BORROWED, not copied:
+ * it must stay unchanged and outlive the reader. */
+int ostrakon_seal_v2_open_random_access_buffer(const uint8_t *envelope, size_t envelope_len,
+                                               const ostrakon_seal_v2_identity *const *identities, size_t n_identities,
+                                               const uint8_t *expected_ad, size_t expected_ad_len,
+                                               const ostrakon_seal_v2_random_access_options *opts,
+                                               ostrakon_seal_v2_random_access **out);
+
+/* Copy message bytes [offset, offset + len) into `buf`, clamped to the end
+ * of the message (an offset at or past the end gives *got = 0, OK). On any
+ * error *got is 0 and no message byte is left in `buf` (bytes a failed read
+ * had copied are wiped). Errors:
+ * INVALID_ARG (NULL reader / got, or NULL buf with len > 0), INVALID_FORMAT
+ * (len above OSTRAKON_SEAL_V2_RANDOM_ACCESS_MAX_READ; the reader stays
+ * usable), DECRYPT_FAILED (a chunk failed its tag or padding check, or the
+ * source became shorter; the reader is spent), IO, INTERNAL. */
+int ostrakon_seal_v2_random_access_read(ostrakon_seal_v2_random_access *ra, uint64_t offset,
+                                        uint8_t *buf, size_t len, size_t *got);
+/* The header fields (authenticated by the header MAC) and the message length. */
+void ostrakon_seal_v2_random_access_get_info(const ostrakon_seal_v2_random_access *ra,
+                                             ostrakon_seal_v2_random_access_info *out);
+/* Wipes the payload key, base nonce and scratch buffers. NULL is a no-op. */
+void ostrakon_seal_v2_random_access_free(ostrakon_seal_v2_random_access *ra);
+
 /* ----- Re-wrapping (section 12) ----- */
 
 /* Opening steps 1-5 plus the payload commitment (step 7), then the same file
@@ -516,6 +652,15 @@ int ostrakon_seal_v2_test_seal_fixed(const uint8_t *msg, size_t msg_len,
                                      const ostrakon_seal_v2_seal_options *opts,
                                      const ostrakon_seal_v2_test_fixed *fixed,
                                      uint8_t **out, size_t *out_len);
+/* A genuine header (TS 0, FLAGS = `flags`, one recipient), stanza, header
+ * MAC and payload commitment over the caller's raw payload plaintext P
+ * (padding prefix, padding and signer trailer, if any, are the caller's
+ * bytes), chunked as a sealer does (TSEAL-00104: crafted payloads for the
+ * random-access tests). *out is malloc'd (free with
+ * ostrakon_seal_v2_free_buffer). */
+int ostrakon_seal_v2_test_seal_payload(const uint8_t *p, size_t p_len, const ostrakon_seal_v2_recipient *recipient,
+                                       const uint8_t *ad, size_t ad_len, uint16_t flags,
+                                       uint8_t **out, size_t *out_len);
 /* RFC 9180 SealBase with ML-KEM encapsulation randomness `ikme` (32 bytes);
  * out = enc || ct. Returns OK or an error code. */
 int ostrakon_seal_v2_test_hpke_seal(const uint8_t *pk, size_t pk_len, const uint8_t ikme[32],

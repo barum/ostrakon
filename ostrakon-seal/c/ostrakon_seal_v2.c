@@ -1547,6 +1547,330 @@ int ostrakon_seal_v2_open(const uint8_t *envelope, size_t envelope_len,
 }
 
 /* ---------------------------------------------------------------------------
+ * Random-access opening (section 11 "Random access", TSEAL-00104). Mirrors
+ * open_random_access in ../python/ostrakon_seal_v2.py and OpenRandomAccess
+ * in ../go/v2/random_access.go step for step.
+ * ------------------------------------------------------------------------- */
+
+struct ostrakon_seal_v2_random_access_st {
+    ostrakon_seal_v2_read_at_fn rd;
+    void *rd_ctx;
+    const uint8_t *buf;            /* the borrowed envelope (buffer variant) */
+    uint64_t buf_len;
+    cobble_t k;                    /* payload key, base nonce (commitment unused) */
+    uint64_t chunks_start, n_chunks;
+    size_t final_len;              /* sealed length of the final chunk */
+    uint64_t p_len;
+    int padded;
+    uint64_t pad_start, msg_start;
+    int failed;
+    uint8_t *sealed;               /* SEALED_CHUNK scratch */
+    uint8_t *pt;                   /* CHUNK scratch: the last chunk decrypted */
+    ostrakon_seal_v2_random_access_info info;
+    uint8_t *ad;
+};
+
+void ostrakon_seal_v2_random_access_options_init(ostrakon_seal_v2_random_access_options *o) {
+    if (o) memset(o, 0, sizeof(*o));
+}
+
+void ostrakon_seal_v2_random_access_free(ostrakon_seal_v2_random_access *ra) {
+    if (!ra) return;
+    if (ra->pt) OPENSSL_clear_free(ra->pt, CHUNK);
+    OPENSSL_free(ra->sealed);
+    OPENSSL_free(ra->ad);
+    OPENSSL_clear_free(ra, sizeof(*ra));
+}
+
+void ostrakon_seal_v2_random_access_get_info(const ostrakon_seal_v2_random_access *ra,
+                                             ostrakon_seal_v2_random_access_info *out) {
+    if (!out) return;
+    if (!ra) { memset(out, 0, sizeof(*out)); return; }
+    *out = ra->info;
+}
+
+/* Read exactly n bytes at `off` (looping over short reads); *got < n only at
+ * the end of the source. */
+static int ra_read_exact(ostrakon_seal_v2_read_at_fn rd, void *ctx, uint64_t off, uint8_t *b, size_t n, size_t *got) {
+    *got = 0;
+    while (*got < n) {
+        size_t g = 0;
+        if (rd(ctx, off + *got, b + *got, n - *got, &g) != 0) return OSTRAKON_SEAL_V2_E_IO;
+        if (g == 0) break;
+        if (g > n - *got) return OSTRAKON_SEAL_V2_E_IO;
+        *got += g;
+    }
+    return OSTRAKON_SEAL_V2_OK;
+}
+
+static int ra_buffer_read_at(void *ctx, uint64_t off, uint8_t *b, size_t n, size_t *got) {
+    const ostrakon_seal_v2_random_access *ra = ctx;
+    *got = 0;
+    if (off >= ra->buf_len) return 0;
+    uint64_t left = ra->buf_len - off;
+    size_t take = (uint64_t)n < left ? n : (size_t)left;
+    if (take) memcpy(b, ra->buf + off, take);
+    *got = take;
+    return 0;
+}
+
+/* The sequential view open_header reads: [pos, end) of the read-at source. */
+typedef struct {
+    ostrakon_seal_v2_read_at_fn rd;
+    void *ctx;
+    uint64_t pos, end;
+} ra_seq_t;
+
+static int ra_seq_read(void *ctx, uint8_t *b, size_t cap, size_t *got) {
+    ra_seq_t *s = ctx;
+    *got = 0;
+    uint64_t left = s->end - s->pos;
+    size_t n = (uint64_t)cap < left ? cap : (size_t)left;
+    if (n == 0) return 0;
+    size_t g = 0;
+    if (s->rd(s->ctx, s->pos, b, n, &g) != 0 || g > n) return -1;
+    s->pos += g;
+    *got = g;
+    return 0;
+}
+
+/* 1 if the bytes of chunk i's plaintext at payload offsets >= pad_start are
+ * all zero. Authenticated plaintext: may branch. */
+static int ra_padding_zero(const uint8_t *p, size_t n, uint64_t i, uint64_t pad_start) {
+    uint64_t base = i * CHUNK, lo = pad_start > base ? pad_start - base : 0;
+    unsigned acc = 0;
+    for (uint64_t x = lo; x < n; x++) acc |= p[x];
+    return acc == 0;
+}
+
+/* Verify and decrypt chunk i into `out` (CHUNK bytes); *n_out is its
+ * plaintext length. Padding bytes in it must be zero once pad_start is known. */
+static int ra_chunk(ostrakon_seal_v2_random_access *ra, uint64_t i, uint8_t *out, size_t *n_out) {
+    *n_out = 0;
+    size_t n = i == ra->n_chunks - 1 ? ra->final_len : SEALED_CHUNK;
+    uint64_t off = ra->chunks_start + i * (uint64_t)SEALED_CHUNK;
+    size_t got = 0;
+    int rc = ra_read_exact(ra->rd, ra->rd_ctx, off, ra->sealed, n, &got);
+    if (rc) return rc;
+    if (got != n) return OSTRAKON_SEAL_V2_E_DECRYPT_FAILED;          /* the source shrank */
+    uint8_t nonce[12];
+    chunk_nonce(&ra->k, i, nonce);
+    unsigned chunk_ok = 0;
+    if (!gcm_open(ra->k.key, nonce, NULL, 0, ra->sealed, n - GCM_TAG, ra->sealed + n - GCM_TAG, out, &chunk_ok)) {
+        OPENSSL_cleanse(out, n - GCM_TAG);
+        return OSTRAKON_SEAL_V2_E_INTERNAL;
+    }
+    OSTRAKON_CT_DECLASSIFY(&chunk_ok, sizeof(chunk_ok));
+    if (!chunk_ok) { OPENSSL_cleanse(out, n - GCM_TAG); return OSTRAKON_SEAL_V2_E_DECRYPT_FAILED; }
+    OSTRAKON_CT_DECLASSIFY(out, n - GCM_TAG);
+    if (ra->padded && !ra_padding_zero(out, n - GCM_TAG, i, ra->pad_start)) {
+        OPENSSL_cleanse(out, n - GCM_TAG);
+        return OSTRAKON_SEAL_V2_E_DECRYPT_FAILED;
+    }
+    *n_out = n - GCM_TAG;
+    return OSTRAKON_SEAL_V2_OK;
+}
+
+/* Copy payload plaintext bytes [start, start + len) into dst, every touched
+ * chunk verified. */
+static int ra_read_p(ostrakon_seal_v2_random_access *ra, uint8_t *dst, uint64_t start, size_t len) {
+    if (len == 0) return OSTRAKON_SEAL_V2_OK;
+    uint64_t end = start + len;
+    size_t w = 0;
+    for (uint64_t i = start / CHUNK; i <= (end - 1) / CHUNK; i++) {
+        size_t n = 0;
+        int rc = ra_chunk(ra, i, ra->pt, &n);
+        if (rc) return rc;
+        uint64_t base = i * CHUNK;
+        uint64_t lo = start > base ? start - base : 0, hi = end - base < n ? end - base : n;
+        if (hi > lo) {
+            memcpy(dst + w, ra->pt + lo, (size_t)(hi - lo));
+            w += (size_t)(hi - lo);
+        }
+        OPENSSL_cleanse(ra->pt, n);
+    }
+    return w == len ? OSTRAKON_SEAL_V2_OK : OSTRAKON_SEAL_V2_E_DECRYPT_FAILED;
+}
+
+static int ra_open_impl(ostrakon_seal_v2_random_access *ra, uint64_t envelope_len,
+                        const ostrakon_seal_v2_identity *const *ids, size_t n_ids,
+                        const uint8_t *expected_ad, size_t expected_ad_len, size_t max_anon) {
+    ra_seq_t seq = { ra->rd, ra->rd_ctx, 0, envelope_len };
+    src_t s = { ra_seq_read, &seq };
+    header_t h;
+    uint8_t fk[FK_LEN];
+    size_t opened = 0;
+    int rc = open_header(&s, ids, n_ids, max_anon, &h, fk, &opened);                  /* steps 1-5 */
+    if (rc) return rc;   /* open_header wiped fk and freed h */
+    uint8_t *first = NULL;
+    /* Step 6: lengths are public; the bytes compared in constant time. */
+    unsigned ad_ok = expected_ad_len == h.ad_len && ct_eq(h.ad, expected_ad, h.ad_len);
+    if (!ad_ok) { rc = OSTRAKON_SEAL_V2_E_DECRYPT_FAILED; goto done; }
+    uint8_t head[SALT_LEN + COMMIT_LEN], context[64];                                 /* step 7 */
+    size_t got = 0;
+    if ((rc = read_full(&s, head, sizeof(head), &got)) != 0) goto done;
+    if (got != sizeof(head)) { rc = OSTRAKON_SEAL_V2_E_DECRYPT_FAILED; goto done; }
+    if (!payload_context(h.fixed, h.ad, h.ad_len, context) || !cobble_keys(fk, head, context, sizeof(context), &ra->k)) {
+        rc = OSTRAKON_SEAL_V2_E_INTERNAL;
+        goto done;
+    }
+    OPENSSL_cleanse(fk, sizeof(fk));
+    unsigned ra_commit_match = ct_eq(head + SALT_LEN, ra->k.commitment, COMMIT_LEN);
+    OSTRAKON_CT_DECLASSIFY(&ra_commit_match, sizeof(ra_commit_match));
+    if (!ra_commit_match) { rc = OSTRAKON_SEAL_V2_E_DECRYPT_FAILED; goto done; }
+
+    /* Fix the payload length from the envelope length (random access step 2):
+     * no room for a short final chunk (an empty chunk area, a cut at a chunk
+     * boundary, a cut inside the final tag) or too many chunks: DECRYPT_FAILED. */
+    ra->chunks_start = seq.pos;
+    uint64_t c_len = envelope_len - ra->chunks_start;
+    uint64_t full = c_len / SEALED_CHUNK;
+    size_t fin = (size_t)(c_len % SEALED_CHUNK);
+    if (fin < GCM_TAG || full >= OSTRAKON_SEAL_V2_MAX_CHUNKS) { rc = OSTRAKON_SEAL_V2_E_DECRYPT_FAILED; goto done; }
+    ra->n_chunks = full + 1;
+    ra->final_len = fin;
+    ra->p_len = full * CHUNK + (fin - GCM_TAG);
+
+    size_t final_n = 0, first_n = 0;
+    if ((rc = ra_chunk(ra, full, ra->pt, &final_n)) != 0) goto done;                  /* the final chunk, first */
+    uint64_t body_start = 0, body_len = ra->p_len;
+    if (h.flags & OSTRAKON_SEAL_V2_FLAG_PADDED) {
+        if (ra->p_len < 8) { rc = OSTRAKON_SEAL_V2_E_DECRYPT_FAILED; goto done; }
+        const uint8_t *chunk0 = ra->pt;
+        if (full != 0) {
+            first = OPENSSL_malloc(CHUNK);
+            if (!first) { rc = OSTRAKON_SEAL_V2_E_INTERNAL; goto done; }
+            if ((rc = ra_chunk(ra, 0, first, &first_n)) != 0) goto done;
+            chunk0 = first;
+        }
+        uint64_t blen = get_be(chunk0, 8);
+        /* Written so that 8 + blen is never computed before it is known not
+         * to overflow; then len(P) = padme(8 + LEN). */
+        if (blen > ra->p_len - 8 || ostrakon_seal_v2_padme(8 + blen) != ra->p_len) {
+            rc = OSTRAKON_SEAL_V2_E_DECRYPT_FAILED;
+            goto done;
+        }
+        body_start = 8;
+        body_len = blen;
+        ra->padded = 1;
+        ra->pad_start = 8 + blen;
+        /* Padding in the chunks already read. */
+        if (!ra_padding_zero(ra->pt, final_n, full, ra->pad_start)
+            || (first && !ra_padding_zero(first, first_n, 0, ra->pad_start))) {
+            rc = OSTRAKON_SEAL_V2_E_DECRYPT_FAILED;
+            goto done;
+        }
+    }
+    OPENSSL_cleanse(ra->pt, CHUNK);
+    uint64_t msg_len = body_len;
+    if (h.flags & OSTRAKON_SEAL_V2_FLAG_SIGNED) {
+        /* Section 9.3 step 1, structure only: the signature is NOT verified. */
+        if (body_len < TRAILER_MIN) { rc = OSTRAKON_SEAL_V2_E_SIGNER; goto done; }
+        uint8_t nb[2];
+        if ((rc = ra_read_p(ra, nb, body_start + body_len - MLDSA_SIG - 2, 2)) != 0) goto done;
+        uint64_t n = get_be(nb, 2);
+        if (n < 1 || n > MAX_RECIP) { rc = OSTRAKON_SEAL_V2_E_SIGNER; goto done; }
+        uint64_t tlen = TRAILER_FIXED + KID_LEN * n;
+        if (body_len < tlen) { rc = OSTRAKON_SEAL_V2_E_SIGNER; goto done; }
+        msg_len = body_len - tlen;
+    }
+    ra->msg_start = body_start;
+    ra->info.profile = h.profile;
+    ra->info.flags = h.flags;
+    ra->info.ts_ms = h.ts_ms;
+    ra->info.nrecip = h.nrecip;
+    memcpy(ra->info.recipient_kid, identity_recipient_kid(ids[opened]), KID_LEN);
+    ra->info.message_length = msg_len;
+    ra->info.is_signed = (h.flags & OSTRAKON_SEAL_V2_FLAG_SIGNED) != 0;
+    ra->ad = h.ad;                 /* ownership moves to the reader */
+    h.ad = NULL;
+    ra->info.ad = ra->ad;
+    ra->info.ad_len = h.ad_len;
+    rc = OSTRAKON_SEAL_V2_OK;
+done:
+    OPENSSL_cleanse(fk, sizeof(fk));
+    if (first) OPENSSL_clear_free(first, CHUNK);
+    if (ra->pt) OPENSSL_cleanse(ra->pt, CHUNK);
+    header_free(&h);
+    return rc;
+}
+
+static int ra_open(ostrakon_seal_v2_read_at_fn rd, void *rd_ctx, const uint8_t *buf, uint64_t envelope_len,
+                   const ostrakon_seal_v2_identity *const *ids, size_t n_ids,
+                   const uint8_t *expected_ad, size_t expected_ad_len,
+                   const ostrakon_seal_v2_random_access_options *o, ostrakon_seal_v2_random_access **out) {
+    if (!out) return OSTRAKON_SEAL_V2_E_INVALID_ARG;
+    *out = NULL;
+    if ((!ids && n_ids) || (!expected_ad && expected_ad_len)) return OSTRAKON_SEAL_V2_E_INVALID_ARG;
+    if (n_ids > SIZE_MAX / MAX_RECIP) return OSTRAKON_SEAL_V2_E_INVALID_ARG;   /* review B9 */
+    for (size_t i = 0; i < n_ids; i++) if (!ids[i]) return OSTRAKON_SEAL_V2_E_INVALID_ARG;
+    /* Anonymous bound (6.3): NULL is the default 1 024; 0 refuses all. */
+    size_t max_anon = (o && o->max_anonymous_stanzas) ? *o->max_anonymous_stanzas : MAX_RECIP;
+    ostrakon_seal_v2_random_access *ra = OPENSSL_zalloc(sizeof(*ra));
+    if (!ra) return OSTRAKON_SEAL_V2_E_INTERNAL;
+    ra->sealed = OPENSSL_malloc(SEALED_CHUNK);
+    ra->pt = OPENSSL_zalloc(CHUNK);   /* zeroed: no byte past a short chunk is ever uninitialised */
+    if (!ra->sealed || !ra->pt) { ostrakon_seal_v2_random_access_free(ra); return OSTRAKON_SEAL_V2_E_INTERNAL; }
+    if (buf) {
+        ra->buf = buf;
+        ra->buf_len = envelope_len;
+        ra->rd = ra_buffer_read_at;
+        ra->rd_ctx = ra;
+    } else {
+        ra->rd = rd;
+        ra->rd_ctx = rd_ctx;
+    }
+    int rc = ra_open_impl(ra, envelope_len, ids, n_ids, expected_ad, expected_ad_len, max_anon);
+    if (rc) { ostrakon_seal_v2_random_access_free(ra); return rc; }
+    *out = ra;
+    return OSTRAKON_SEAL_V2_OK;
+}
+
+int ostrakon_seal_v2_open_random_access(ostrakon_seal_v2_read_at_fn rd, void *rd_ctx, uint64_t envelope_len,
+                                        const ostrakon_seal_v2_identity *const *identities, size_t n_identities,
+                                        const uint8_t *expected_ad, size_t expected_ad_len,
+                                        const ostrakon_seal_v2_random_access_options *opts,
+                                        ostrakon_seal_v2_random_access **out) {
+    if (out) *out = NULL;
+    if (!rd) return OSTRAKON_SEAL_V2_E_INVALID_ARG;
+    return ra_open(rd, rd_ctx, NULL, envelope_len, identities, n_identities, expected_ad, expected_ad_len, opts, out);
+}
+
+int ostrakon_seal_v2_open_random_access_buffer(const uint8_t *envelope, size_t envelope_len,
+                                               const ostrakon_seal_v2_identity *const *identities, size_t n_identities,
+                                               const uint8_t *expected_ad, size_t expected_ad_len,
+                                               const ostrakon_seal_v2_random_access_options *opts,
+                                               ostrakon_seal_v2_random_access **out) {
+    static const uint8_t empty[1] = { 0 };
+    if (out) *out = NULL;
+    if (!envelope && envelope_len) return OSTRAKON_SEAL_V2_E_INVALID_ARG;
+    return ra_open(NULL, NULL, envelope ? envelope : empty, envelope_len, identities, n_identities,
+                   expected_ad, expected_ad_len, opts, out);
+}
+
+int ostrakon_seal_v2_random_access_read(ostrakon_seal_v2_random_access *ra, uint64_t offset,
+                                        uint8_t *buf, size_t len, size_t *got) {
+    if (got) *got = 0;
+    if (!ra || !got || (!buf && len)) return OSTRAKON_SEAL_V2_E_INVALID_ARG;
+    if (ra->failed) return OSTRAKON_SEAL_V2_E_DECRYPT_FAILED;
+    /* SPEC-v2 11 step 4: a port MAY bound one read; above the bound,
+     * INVALID_FORMAT before any chunk is read, and the reader stays usable. */
+    if (len > OSTRAKON_SEAL_V2_RANDOM_ACCESS_MAX_READ) return OSTRAKON_SEAL_V2_E_INVALID_FORMAT;
+    uint64_t msg_len = ra->info.message_length;
+    uint64_t start = offset < msg_len ? offset : msg_len;
+    uint64_t end = (uint64_t)len > msg_len - start ? msg_len : start + len;   /* no overflow */
+    size_t n = (size_t)(end - start);
+    int rc = ra_read_p(ra, buf, ra->msg_start + start, n);
+    if (rc) {
+        if (n) OPENSSL_cleanse(buf, n);    /* nothing of a partial read is left behind */
+        if (rc == OSTRAKON_SEAL_V2_E_DECRYPT_FAILED) ra->failed = 1;    /* the reader is spent */
+        return rc;
+    }
+    *got = n;
+    return OSTRAKON_SEAL_V2_OK;
+}
+
+/* ---------------------------------------------------------------------------
  * Sealing (section 10)
  * ------------------------------------------------------------------------- */
 
@@ -2292,6 +2616,62 @@ int ostrakon_seal_v2_test_seal_fixed(const uint8_t *msg, size_t msg_len,
     if (!fixed) return OSTRAKON_SEAL_V2_E_INVALID_ARG;
     fixed_t seam = { fixed->file_key, fixed->salt, fixed->order, fixed->stanzas, fixed->signature };
     return seal_oneshot(msg, msg_len, recipients, n_recipients, ad, ad_len, profile, opts, &seam, out, out_len);
+}
+
+/* A genuine header and payload commitment over a caller-crafted payload
+ * plaintext P (TSEAL-00104): non-zero padding, bad length prefixes and bad
+ * trailer counts that no conforming sealer writes. */
+int ostrakon_seal_v2_test_seal_payload(const uint8_t *p, size_t p_len, const ostrakon_seal_v2_recipient *recipient,
+                                       const uint8_t *ad, size_t ad_len, uint16_t flags,
+                                       uint8_t **out, size_t *out_len) {
+    if (!out || !out_len || !recipient || (!p && p_len) || (!ad && ad_len) || ad_len > MAX_AD
+        || (flags & ~FLAGS_KNOWN) || recipient->profile != OSTRAKON_SEAL_V2_PROFILE_MLKEM1024)
+        return OSTRAKON_SEAL_V2_E_INVALID_ARG;
+    *out = NULL;
+    *out_len = 0;
+    const ostrakon_seal_v2_recipient *rs[1] = { recipient };
+    uint8_t fixed16[FIXED_LEN], fk[FK_LEN], mac[MAC_LEN], salt[SALT_LEN], context[64];
+    put_be(fixed16, 0, 6);
+    fixed16[6] = OSTRAKON_SEAL_V2_VARIANT;
+    fixed16[7] = OSTRAKON_SEAL_V2_PROFILE_MLKEM1024;
+    put_be(fixed16 + 8, flags, 2);
+    put_be(fixed16 + 10, ad_len, 4);
+    put_be(fixed16 + 14, 1, 2);
+    uint8_t stanza[OSTRAKON_SEAL_V2_P1_STANZA_BYTES];
+    cobble_t ck;
+    memset(&ck, 0, sizeof(ck));
+    memdst_t md;
+    chunkw_t w;
+    memset(&w, 0, sizeof(w));
+    int rc = memdst_reserve(&md, p_len + p_len / 16 + 8192);
+    if (rc) return rc;
+    dst_t d = { mem_write, &md };
+    if ((rc = rng_priv(fk, FK_LEN)) != 0) goto done;
+    if ((rc = make_stanzas(fk, rs, 1, fixed16, (flags & OSTRAKON_SEAL_V2_FLAG_ANONYMOUS) != 0, NULL, stanza)) != 0)
+        goto done;
+    if ((rc = rng_pub(salt, SALT_LEN)) != 0) goto done;
+    if (!header_mac(fk, fixed16, stanza, sizeof(stanza), ad, ad_len, mac) || !payload_context(fixed16, ad, ad_len, context)
+        || !cobble_keys(fk, salt, context, sizeof(context), &ck)) {
+        rc = OSTRAKON_SEAL_V2_E_INTERNAL;
+        goto done;
+    }
+    if ((rc = write_all(&d, fixed16, FIXED_LEN)) || (rc = write_all(&d, stanza, sizeof(stanza)))
+        || (rc = write_all(&d, mac, MAC_LEN)) || (rc = write_all(&d, ad, ad_len))
+        || (rc = write_all(&d, salt, SALT_LEN)) || (rc = write_all(&d, ck.commitment, COMMIT_LEN))) goto done;
+    w.d = &d;
+    w.k = &ck;
+    w.buf = OPENSSL_malloc(CHUNK);
+    w.out = OPENSSL_malloc(SEALED_CHUNK);
+    if (!w.buf || !w.out) { rc = OSTRAKON_SEAL_V2_E_INTERNAL; goto done; }
+    if ((rc = chunkw_write(&w, p, p_len)) != 0 || (rc = chunkw_emit(&w)) != 0) goto done;
+    rc = memdst_take(&md, out, out_len);
+done:
+    OPENSSL_cleanse(fk, sizeof(fk));
+    OPENSSL_cleanse(&ck, sizeof(ck));
+    if (w.buf) OPENSSL_clear_free(w.buf, CHUNK);
+    OPENSSL_free(w.out);
+    if (rc) memdst_free(&md);
+    return rc;
 }
 
 int ostrakon_seal_v2_test_hpke_seal(const uint8_t *pk, size_t pk_len, const uint8_t ikme[32],
