@@ -329,6 +329,26 @@ func TestDecodeUnknownVariant(t *testing.T) {
 	}
 }
 
+// TestDecodeRejectsOstrakonHashShapes: an OstrakonHash value (73 bytes, variant
+// 0x03 at offset 6) and its 41-byte prefix never decode as an OstrakonID. The
+// buffers are built here; the OstrakonHash module has no dependency on this
+// one and this one none on it (TID-00037, T8.11).
+func TestDecodeRejectsOstrakonHashShapes(t *testing.T) {
+	id, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var h [73]byte
+	copy(h[:], id[:])
+	h[6] = 0x03
+	if _, err := Decode(h[:]); !errors.Is(err, ErrInvalidLength) {
+		t.Fatalf("73-byte OstrakonHash-shaped buffer: got %v, want ErrInvalidLength", err)
+	}
+	if _, err := Decode(h[:SizeBytes]); !errors.Is(err, ErrUnknownVariant) {
+		t.Fatalf("41-byte OstrakonHash prefix: got %v, want ErrUnknownVariant", err)
+	}
+}
+
 func TestStringDecodeUnknownVariant(t *testing.T) {
 	id, err := New()
 	if err != nil {

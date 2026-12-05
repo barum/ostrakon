@@ -39,6 +39,11 @@ cost arithmetic, and when *not* to use it: [docs/positioning.md](docs/positionin
   2 bits of the final character) must be zero. Crockford decode is **not a bijection**:
   case and the `I`/`L`/`O` aliases give one ID many accepted spellings. Compare, dedupe,
   index or sign the 41-byte value or the re-encoded canonical string, never raw input text.
+- **Storage** (whitepaper § "Storage and ordered keys", TID-00037): a sorted or indexed column holds
+  the 41-byte binary value (PostgreSQL `bytea` with `CHECK (octet_length(id) = 41)`, MySQL
+  `BINARY(41)`, SQLite `BLOB`). Crockford text sorts correctly only as canonical upper case under a
+  byte-order collation; Base64URL text never does. An ID used as a credential is stored only as
+  `SHA-256(id)`: [docs/capability-threat-model.md](docs/capability-threat-model.md).
 
 ## Tree
 
@@ -125,6 +130,12 @@ cd python && python bench.py
 cd go && go test ./...
 cd go && go run ./cmd/bench   # published figures; `go test -bench=. -benchmem` also reports allocations
 ```
+
+From another module: `go get github.com/barum/ostrakon/ostrakon-id/go@<commit>` (a `ostrakon-id/go/vX.Y.Z`
+tag once one exists), or a `replace` directive pointing at a checkout. The module has no requirement
+on any sibling Ostrakon module, so its tests and a consumer's `go mod tidy` resolve without `go.work`
+(TID-00037); `packaging:go-consumption` checks it from a clean directory
+([distribution posture](../docs/decisions/2026-06-10-distribution-posture.md#how-to-consume-today-each-path-checked-from-a-clean-directory)).
 
 ### Rust
 ```bash

@@ -22,10 +22,36 @@ Closes audit finding `packaging-api-5`. This section is the one statement of wha
 | Draft GitHub releases from [release.yml](../../.github/workflows/release.yml) | Checksummed artefacts of one dispatch: Rust crates, Python sdists and wheels, npm tarballs, jars, the conformance-vector kit; Tier 1 ones attested | **Drafts only**; un-drafting one is a publication and needs the gate below |
 | Git tags | — | **None.** First tag is `0.9.0` for Tier 1 packages, under T10.7 |
 | crates.io, PyPI | Tier 1 packages `ostrakon-id`, `ostrakon-hash`, `ostrakon-seal` | **Not published, names not reserved.** Planned channel, through trusted publishing (commented stanzas in `release.yml`) once the gate holds |
-| Go module proxy | `github.com/barum/ostrakon/<project>/go` (the hub path; the `go.mod` files declare it) | **Not consumable by version** until a path-prefixed tag (`<project>/go/vX.Y.Z`) exists; `go get …@<commit>` works today because the hub is public |
-| npm | TypeScript packages (conformance-only ports) | **Not planned** |
+| Go module proxy | `github.com/barum/ostrakon/<project>/go` (the hub path; the `go.mod` files declare it) | **Not consumable by version** until a path-prefixed tag (`<project>/go/vX.Y.Z`) exists; `go get …@<commit>` works today because the hub is public. Since TID-00037 no module requires an unresolvable sibling (`ostrakon-hash/go` used to require `ostrakon-id/go v0.0.0` for one test), and `packaging:go-consumption` installs all three from a clean directory (see below) |
+| npm | TypeScript packages (conformance-only ports) | **Not planned.** Consume the tarball (see below); a git-URL install does not work (TID-00037) |
 | Maven Central | Java jars (conformance-only ports), coordinates `io.github.barum:ostrakon-{id,hash,seal}` | **Not planned.** The groupId is `io.github.barum` (name-clearance §5) since TESS-00073; the Java package names stay `com.ostrakon.*` |
 | PyPI (CPython extensions) | — | **Not planned**; build-from-checkout only |
+
+### How to consume today (each path checked from a clean directory)
+
+Corrected 2026-12-05 (TID-00037, remediation T8.11; findings `ci-release-supply-9`,
+`namespace-architecture-11`). These are the only documented ways to depend on the Go and npm ports
+from outside this repository; CI installs each one in a new directory with no `go.work` and no
+repository `node_modules`.
+
+- **Go.** `go get github.com/barum/ostrakon/<project>/go@<commit>` today, `@vX.Y.Z` once the
+  path-prefixed tag `<project>/go/vX.Y.Z` exists. The three modules have no requirement on each other
+  (each module's tests resolve with `GOWORK=off`), so `go mod tidy` in a consumer resolves.
+  To build against a local checkout instead, add
+  `replace github.com/barum/ostrakon/<project>/go => /path/to/checkout/<project>/go` to the consumer's
+  `go.mod`. Check: `packaging:go-consumption`
+  ([tools/release/check_go_consumption.py](../../tools/release/check_go_consumption.py)) publishes the
+  checkout's modules to a throwaway `file://` module proxy at the `versions.toml` version, then
+  `go get`, `go mod tidy`, `go build`, `go run` and `go vet` a consumer of each module alone and of all
+  three together; it also runs `go vet ./...` with `GOWORK=off` in every module.
+- **npm.** Install the tarball: the `ostrakon-{id,hash,seal}-X.Y.Z.tgz` of a draft release, or one
+  built from a checkout with `cd <project>/typescript && npm ci && npm pack` (the `prepare` script
+  compiles `dist/`), then `npm install /path/to/<project>-X.Y.Z.tgz`. `npm install <git url>` does not
+  work: the repository root has no `package.json` and npm cannot install a subdirectory of a git
+  repository. Installing the package directory itself (`npm install /path/to/<project>/typescript`)
+  links it and works only after `npm ci && npm run build` in that directory. Check:
+  `packaging:artifacts` (TESS-00069) builds each tarball with `npm ci && npm pack` and installs and
+  imports all three in a new directory (OstrakonSeal: one round trip).
 
 ### What is not published, on purpose
 
@@ -104,7 +130,7 @@ name clearance alone). Until all three hold, the only distribution channels are:
 | Python (×3 reference dirs) | `pyproject.toml` + console scripts `tessera-id` / `tessera-hash` (the seal CLI was deleted, TSEAL-00062), `__version__`; no `py.typed` (flat modules; corrected 2026-12-05) | `pip install -e tessera-id/python` (etc.) from checkout; `python3 <dir>/cli.py` works uninstalled |
 | CPython extensions (×2) | `pyproject.toml` metadata coexisting with `setup.py` (extension definition); **build-from-checkout only** — sources reach outside the package dir, so sdists/wheels would be broken (cibuildwheel restructure = TP-092 backlog) | `python3 setup.py build_ext --inplace` from a full checkout |
 | Rust (×3 crates) | `license`/`description`/`repository`/`readme`/`keywords`/`categories` metadata; shared `[profile.release]` at the workspace root; `cargo package` (verified, 2026-12-05) clean; conformance runner is `publish = false` | path or git dependency (see per-crate READMEs) |
-| TypeScript (×3 packages) | `license`/`repository`/`files`/`exports` + `prepare` script (git installs build `dist/`); conformance runner is `"private": true` | `npm install <git url>` or vendored checkout; `npm pack` produces working tarballs |
+| TypeScript (×3 packages) | `license`/`repository`/`files`/`exports` + `prepare` script (git installs build `dist/`); conformance runner is `"private": true` | ~~`npm install <git url>`~~ (never worked: no root `package.json`; corrected by TID-00037) or vendored checkout; `npm pack` produces working tarballs |
 | Java (×3) | Maven `pom.xml` (groupId `com.tessera` at the time; `io.github.barum` since TESS-00073; jar packaging, Apache-2.0); raw-javac Makefiles still work | `mvn -q package` (runs the tests since 2026-12-05) → local jar; no Central coordinates published |
 | C (×3 + common) | `make install` targets (headers → `$(PREFIX)/include/tessera`, static libs, pkg-config `.pc` generated from `.pc.in`) | `make install PREFIX=... [DESTDIR=...]` then `pkg-config --cflags --libs tessera-id` (etc.) |
 | C++ (×3) | header `make install` into `$(PREFIX)/include/tessera` (links the sibling C static libs where needed) | install or vendor the single header |

@@ -6,8 +6,6 @@ import (
 	"bytes"
 	"errors"
 	"testing"
-
-	ostrakonid "github.com/barum/ostrakon/ostrakon-id/go"
 )
 
 func TestOstrakonHashSize(t *testing.T) {
@@ -73,20 +71,27 @@ func TestOstrakonHashDecodeUnknownVariant(t *testing.T) {
 	}
 }
 
+// TestOstrakonHashCrossRejectOstrakonID: OstrakonID-shaped buffers (41 bytes,
+// variant 0x01 or 0x02 at offset 6) never decode as OstrakonHash, and a 73-byte
+// buffer carrying an OstrakonID variant byte is UNKNOWN_VARIANT. The buffers are
+// built here so this module needs no OstrakonID dependency and its tests
+// resolve outside go.work (TID-00037, T8.11); the reverse direction is
+// TestDecodeRejectsOstrakonHashShapes in ostrakon-id/go.
 func TestOstrakonHashCrossRejectOstrakonID(t *testing.T) {
-	// OstrakonID buffer must not decode as OstrakonHash.
-	p, _ := ostrakonid.New()
-	if _, err := Decode(p[:]); err == nil {
-		t.Fatal("Decode accepted a 41-byte OstrakonID buffer")
-	}
-	// OstrakonHash buffer must not decode as OstrakonID.
 	g := &Generator{}
 	h := mustNew(t, g, []byte("x"))
-	if _, err := ostrakonid.Decode(h[:]); err == nil {
-		t.Fatal("ostrakonid.Decode accepted a 73-byte OstrakonHash buffer")
-	}
-	if _, err := ostrakonid.Decode(h[:41]); err == nil {
-		t.Fatal("ostrakonid.Decode accepted a 41-byte OstrakonHash prefix")
+	for _, v := range []byte{0x01, 0x02} {
+		var id [41]byte
+		copy(id[:], h[:41])
+		id[6] = v
+		if _, err := Decode(id[:]); err == nil {
+			t.Fatalf("Decode accepted a 41-byte OstrakonID-shaped buffer (variant 0x%02x)", v)
+		}
+		bad := h
+		bad[6] = v
+		if _, err := Decode(bad[:]); !errors.Is(err, ErrUnknownVariant) {
+			t.Fatalf("variant 0x%02x in a 73-byte buffer: got %v, want ErrUnknownVariant", v, err)
+		}
 	}
 }
 

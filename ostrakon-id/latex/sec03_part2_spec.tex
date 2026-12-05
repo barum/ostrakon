@@ -154,7 +154,7 @@ procedure new_hlc(observe = none):
 
 \subsection{Text encodings}
 
-OstrakonID defines two text encodings. Both round-trip cleanly to the same 41-byte binary form and neither uses padding. They differ in their behavior under string sort: Crockford Base32 \citep{crockford} is ASCII-sort-preserving (sorting the strings as text gives generation-time order), while canonical Base64URL is sort-preserving only when its bytes are compared, not when its text is compared as ASCII. The reason is that the RFC 4648 §5 alphabet \citep{rfc4648} (\code{A--Z}, \code{a--z}, \code{0--9}, \code{-}, \code{\_}) maps alphabet values 0..63 to ASCII codepoints that are not monotonic --- \code{A--Z} (65..90), \code{a--z} (97..122), \code{0--9} (48..57), \code{-} (45), \code{\_} (95) interleave, so a string-level ASCII sort produces an order different from the underlying byte order. Crockford's alphabet (\code{0--9} then \code{A--Z} minus \code{I/L/O/U}) is monotonic in ASCII and so its strings sort identically to their decoded bytes. Choose accordingly: machine-to-machine paths use Base64URL and sort the bytes (or simply preserve insertion order); human-facing or text-sorted columns use Crockford.
+OstrakonID defines two text encodings. Both round-trip cleanly to the same 41-byte binary form and neither uses padding. They differ in their behavior under string sort: Crockford Base32 \citep{crockford} is ASCII-sort-preserving (sorting the strings as text gives generation-time order), while canonical Base64URL is sort-preserving only when its bytes are compared, not when its text is compared as ASCII. The reason is that the RFC 4648 §5 alphabet \citep{rfc4648} (\code{A--Z}, \code{a--z}, \code{0--9}, \code{-}, \code{\_}) maps alphabet values 0..63 to ASCII codepoints that are not monotonic --- \code{A--Z} (65..90), \code{a--z} (97..122), \code{0--9} (48..57), \code{-} (45), \code{\_} (95) interleave, so a string-level ASCII sort produces an order different from the underlying byte order. Crockford's alphabet (\code{0--9} then \code{A--Z} minus \code{I/L/O/U}) is monotonic in ASCII and so its strings sort identically to their decoded bytes. Choose accordingly: machine-to-machine paths use Base64URL and sort the decoded bytes; human-facing text uses Crockford. Database columns follow the storage rule in \S\ref{sec:storage}.
 
 \subsubsection{Canonical: Base64URL (55 characters)}
 
@@ -172,6 +172,21 @@ The Crockford form is intended for use cases where humans handle the identifier 
 Both text decoders --- the 55-character Base64URL decoder and the 66-character Crockford Base32 decoder --- MUST validate the variant byte of the decoded 41-byte value and MUST reject any value other than \code{0x01} or \code{0x02} with the unknown-variant error \emph{at decode time}. Variant validation is part of decode, not a separate post-decode step: a conformant text decoder never returns a 41-byte buffer whose variant byte it does not own.
 
 \emph{Non-normative remark:} combined with the padding-bit guards above, decode-time variant validation makes every accepted string decode to exactly one valid OstrakonID, and the encoders emit exactly one canonical string per OstrakonID, so \emph{decode(encode(id)) = id} always holds. The Base64URL decoder is a bijection between canonical 55-character strings and valid OstrakonIDs. \textbf{The Crockford decoder is not a bijection}: it is case-insensitive and folds the confusables \code{I}/\code{L} to \code{1} and \code{O} to \code{0}, so one OstrakonID has many accepted Crockford spellings: every letter may appear in either case, every \code{1} also as \code{I}, \code{i}, \code{L} or \code{l}, and every \code{0} also as \code{O} or \code{o}. For example, the lower-cased form of a canonical string, with each \code{1} written as \code{l} and each \code{0} as \code{o}, decodes to the same OstrakonID. Consumers that compare, deduplicate, index or sign OstrakonIDs in text form MUST first canonicalize (decode, then re-encode) or compare the 41-byte binary value; comparing raw Crockford input strings treats aliases of one ID as different IDs.
+
+\subsection{Storage and ordered keys}
+\label{sec:storage}
+
+The time order of OstrakonIDs is the byte order of their 41-byte binary values. A database column that sorts, indexes or paginates OstrakonIDs therefore SHOULD hold the binary value:
+
+\begin{itemize}
+  \item PostgreSQL: \code{bytea} with \code{CHECK (octet\_length(id) = 41)} (\code{bytea} takes no length modifier, so \code{BYTEA(41)} is not valid PostgreSQL); \code{bytea} compares bytewise.
+  \item MySQL and MariaDB: \code{BINARY(41)}.
+  \item SQLite: \code{BLOB} (compared with \code{memcmp}), with \code{CHECK (length(id) = 41)}.
+\end{itemize}
+
+The 66-character Crockford form is an ordered key in one case only: every stored value is the canonical upper-case encoder output, and the column compares bytes (PostgreSQL \code{COLLATE "C"}, MySQL a \code{\_bin} collation or \code{BINARY}/\code{VARBINARY}, SQLite \code{COLLATE BINARY}). A locale collation, a case-insensitive collation or a column that also holds lower-case or confusable spellings (\code{I}, \code{L}, \code{O}, which decode but are not encoder output) does not sort in generation order, and the last two let one OstrakonID occupy several rows. The 55-character Base64URL form MUST NOT be used as an ordered key: its alphabet is not monotonic in ASCII, so a text column orders it differently from the bytes (\code{CHAR(55)} is a transport field, not a sort key).
+
+\code{tools/scripts/check\_id\_ordering.py} checks this rule on every merge: IDs from the reference generators, stored in SQLite, sort in generation order as \code{BLOB} and as byte-collated upper-case Crockford (\code{ORDER BY} and keyset pagination), and its negative controls confirm that Base64URL text and mixed-case Crockford do not. Whether a stored OstrakonID may be a credential, and how to store one that is, is a separate question: \code{ostrakon-id/docs/capability-threat-model.md}.
 
 \subsection{OstrakonHash --- sibling content-identifier format (variant \code{0x03})}
 \label{sec:ostrakon_hash}

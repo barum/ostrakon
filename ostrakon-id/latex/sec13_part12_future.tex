@@ -16,7 +16,7 @@ OstrakonID v1 is meant to be a stable, deployable specification. The directions 
 
 \textbf{IETF standardization.} OstrakonID is currently a community specification. Filing an Internet-Draft and seeking IETF review for eventual RFC status is the natural next step; the path through the Identifiers area (alongside RFC 9562) takes 18--36 months and is contingent on community uptake.
 
-\textbf{Native database support.} Several major database engines (PostgreSQL, MySQL, SQLite, BigQuery, Snowflake) added native UUIDv7 column types in 2024--2026. A natural next step is to seek similar native OstrakonID support: a 41-byte/55-char column type, prefix-locality index optimizations, accessor functions for timestamp/variant/counter, and a generator function that avoids the application-side round-trip.
+\textbf{Native database support.} Several major database engines (PostgreSQL, MySQL, SQLite, BigQuery, Snowflake) added native UUIDv7 column types in 2024--2026. A natural next step is to seek similar native OstrakonID support: a native 41-byte column type that sorts bytewise, prefix-locality index optimizations, accessor functions for timestamp/variant/counter, and a generator function that avoids the application-side round-trip.
 
 \textbf{Hardware acceleration.} The bulk of generation cost is the CSPRNG syscall. Offloading to a hardware RNG (\code{RDRAND}/\code{RDSEED}, Intel SGX, AMD SEV, vectorized HRNGs) can drive generation rates above the syscall floor for workloads where the CSPRNG is genuinely the bottleneck.
 

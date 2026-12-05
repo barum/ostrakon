@@ -24,6 +24,12 @@ go test -bench=. -benchmem  # microbenchmarks
 
 Tests read `../conformance/vectors/*.json` at runtime; run from `ostrakon-seal/go/`.
 
+From another module: `go get github.com/barum/ostrakon/ostrakon-seal/go@<commit>` (a `ostrakon-seal/go/vX.Y.Z`
+tag once one exists), or a `replace` directive pointing at a checkout. The module has no requirement
+on any sibling Ostrakon module, so its tests and a consumer's `go mod tidy` resolve without `go.work`
+(TID-00037); `packaging:go-consumption` checks it from a clean directory
+([distribution posture](../../docs/decisions/2026-06-10-distribution-posture.md#how-to-consume-today-each-path-checked-from-a-clean-directory)).
+
 ## ML-KEM key encoding
 
 Go's `crypto/mlkem` exposes `DecapsulationKey1024.Bytes()` as the **64-byte FIPS 203 seed** (d || z), not the expanded 3168-byte private key. The conformance vectors emit both forms:

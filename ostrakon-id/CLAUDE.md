@@ -34,6 +34,11 @@ These are checked by tests in every language. Breaking them in one implementatio
 
 If a change is meant to alter any of the above, it is a spec change: update [latex/](latex/) AND every **Tier 1** port in lockstep.
 
+## Storage and dependencies
+
+- **Storage rule (TID-00037, whitepaper `sec:storage`).** An ordered/indexed column holds the 41-byte binary value (`bytea` + `CHECK (octet_length(id) = 41)` — `BYTEA(41)` is not valid PostgreSQL — `BINARY(41)`, `BLOB`); Crockford only as canonical upper case under a byte-order collation; Base64URL never as an ordered key. Checked in `verdict` by `tools/scripts/check_id_ordering.py` (`validator:id-ordering`, SQLite, with Base64URL and mixed-case Crockford as negative controls). An ID is a public **key** by default; using one as a **credential** means storing only `SHA-256(id)`, never logging it or using it as AD ([docs/capability-threat-model.md](docs/capability-threat-model.md)). Do not reintroduce `CHAR(55)`/`BYTEA(41)` advice.
+- **Rust runtime dependencies are `base64` and `getrandom` only (TID-00037).** `serde_json` is a dev-dependency (vector tests); do not add parser or serialization crates to `[dependencies]`.
+
 ## Port tiers
 
 Tier 1 (receives new behaviour): **Python, Go, Rust, C**. Conformance-only (no new behaviour; must keep passing the frozen vectors): C++, TypeScript, Java, CPython ext. Full table: [../SECURITY.md#support-table](../SECURITY.md#support-table).

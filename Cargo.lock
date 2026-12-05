@@ -480,9 +480,7 @@ version = "0.9.0"
 dependencies = [
  "base64",
  "getrandom",
- "hex",
  "ostrakon-id",
- "serde",
  "serde_json",
 ]
 
