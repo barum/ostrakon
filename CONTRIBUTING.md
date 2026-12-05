@@ -70,11 +70,11 @@ bash tools/check/all.sh --langs "python go" unit harness     # a narrower local 
 ```
 
 Run the full verdict locally before pushing any wire/encoding/generator change (the `lint` stage
-needs actionlint and shellcheck). CI runs the same script in `.github/workflows/conformance.yml`,
+needs actionlint and shellcheck). CI runs the same script in `.github/workflows/conformance.yml`, which runs only when dispatched by hand
+(`gh workflow run conformance.yml --ref <branch>`; no workflow runs automatically, TESS-00081),
 and its `verdict` job is the one required check: it is red unless lint and validators (including
 the vector-freeze check against the merge base), every port's unit suite, the full eight-language
-conformance harness (no skips, no `continue-on-error`) and, on PRs touching `tools/**` or
-`.github/**`, the seeded-fault self-test (`tools/check/selftest.sh`) all pass. A check that cannot be
+conformance harness (no skips, no `continue-on-error`) and the seeded-fault self-test (`tools/check/selftest.sh`) all pass. A check that cannot be
 green yet is listed in `tools/check/known_red.txt` with a ticket and an expiry; nothing else is
 excused. A red verdict blocks merge — no exceptions.
 

@@ -16,8 +16,7 @@
 
 [![conformance](https://github.com/barum/ostrakon/actions/workflows/conformance.yml/badge.svg?branch=main)](https://github.com/barum/ostrakon/actions/workflows/conformance.yml)
 
-The conformance badge tracks the cross-language gate, which runs on every push and pull request
-to `main`. The per-language suites (python, c, cpp, go, rust, typescript, java, cpython-extension,
+The conformance badge tracks the cross-language gate, which runs only when dispatched by hand (no GitHub Actions workflow runs automatically, TESS-00081). The per-language suites (python, c, cpp, go, rust, typescript, java, cpython-extension,
 ostrakon-seal, latex) are manual-dispatch workflows — see the
 [Actions tab](https://github.com/barum/ostrakon/actions) for their latest runs.
 

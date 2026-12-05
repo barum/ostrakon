@@ -1,7 +1,10 @@
 name: conformance
 
 # The merge gate (TESS-00006 restored it; TESS-00040 / T1.3 made it complete).
-# Runs on every PR, every push to main, and manual dispatch. Every blocking job
+# Manual dispatch only (owner rule, 2026-12-05: no GitHub Actions run
+# automatically). Dispatch it on a PR branch (`gh workflow run conformance.yml
+# --ref <branch>`); the run's check results attach to that branch's head commit,
+# which is what branch protection reads. Every blocking job
 # calls tools/check/all.sh, so CI and a local `bash tools/check/all.sh` run the
 # same checks. The `verdict` job aggregates every job below and is the one
 # required status check on `main` (branch protection switched to it on
@@ -9,17 +12,14 @@ name: conformance
 # The per-language and OstrakonSeal workflows stay manual-only (per-OS and
 # per-toolchain matrices, cost control).
 on:
-  pull_request:
-  push:
-    branches: [main]
-  workflow_dispatch:
+  workflow_dispatch:   # manual only — owner rule (TESS-00081): no push, PR or schedule triggers
 
 permissions:
   contents: read
 
 concurrency:
   group: conformance-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
   PYTHONDONTWRITEBYTECODE: "1"
@@ -66,6 +66,10 @@ jobs:
           set -euo pipefail
           if [ "$EVENT" = "pull_request" ]; then
             base="$(git merge-base "origin/$BASE_REF" HEAD)"
+          elif [ "$EVENT" = "workflow_dispatch" ] &&
+               base="$(git merge-base origin/main HEAD 2>/dev/null)" &&
+               [ "$base" != "$(git rev-parse HEAD)" ]; then
+            : # dispatched on a branch: compare against where it left main
           elif [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ] &&
                git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
             base="$BEFORE"
@@ -167,8 +171,8 @@ jobs:
         run: bash tools/check/all.sh harness
 
   # T1.5: plant faults in a scratch copy and require all.sh to turn red for each.
-  # Runs on PRs that touch tools/** or .github/** and on manual dispatch; on
-  # other events the job passes without running (the scope step says why).
+  # Runs in full on every dispatch (the scope step's path filter applied only to
+  # the retired pull_request trigger, TESS-00081).
   selftest:
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -224,8 +228,8 @@ jobs:
   # T7.6 / TESS-00052: canary mutants for the Tier 1 ports (Python, Go, Rust,
   # C). Each anchored mutant in tools/invariants/canaries.toml breaks one
   # security invariant and must be killed by a listed test or vector. Runs on
-  # PRs that touch a port, common/, tools/, the Cargo workspace or .github/,
-  # and on manual dispatch; on other events it passes without running.
+  # every dispatch (its path filter applied only to the retired pull_request
+  # trigger, TESS-00081).
   canaries:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -405,9 +409,9 @@ jobs:
   # TSEAL-00073 / V2.6: OstrakonSeal v2 draft cross-port matrix. Python, Go and
   # Rust each seal through their public API and all three open (profile 0x01;
   # Rust defers 0x02), plus the Go <-> Python interop test with
-  # OSTRAKON_SEAL_V2_INTEROP=require, so it can no longer skip. Runs on PRs that
-  # touch ostrakon-seal/, the runners under tools/conformance/, the Cargo
-  # workspace or .github/, and on manual dispatch; on other events it passes
+  # OSTRAKON_SEAL_V2_INTEROP=require, so it can no longer skip. Runs on every
+  # dispatch (its path filter applied only to the retired pull_request trigger,
+  # TESS-00081); it never passes
   # without running.
   seal-v2-matrix:
     runs-on: ubuntu-latest
@@ -460,9 +464,8 @@ jobs:
 
   # TMARK-00015 / T4.8: the statistical OstrakonMark Python tests (about 80 of
   # the suite's ~100 CPU-seconds, marked `slow` in ostrakon-mark/python/conftest.py)
-  # that `unit (python)` deselects. Runs on every push to main, on manual dispatch
-  # and on PRs that touch ostrakon-mark/, tools/check/ or .github/; on other PRs it
-  # passes without running.
+  # that `unit (python)` deselects. Runs on every dispatch (its path
+  # filter applied only to the retired pull_request trigger, TESS-00081).
   mark-slow:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -505,9 +508,9 @@ jobs:
   # (verified crates, npm tarballs, jars with their tests, sdists and wheels, the
   # vector kit), lint them (LICENSE/NOTICE inside, no bench/fuzz/test programs,
   # versions from tools/release/versions.toml) and smoke-test them in clean
-  # environments (console scripts from the installed wheels). Runs on PRs that
-  # touch a released package, LICENSE/NOTICE, tools/release/, the Cargo workspace
-  # or .github/, and on manual dispatch; on other events it passes without running.
+  # environments (console scripts from the installed wheels). Runs on every
+  # dispatch (its path filter applied only to the retired pull_request trigger,
+  # TESS-00081).
   packaging:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -570,8 +573,16 @@ jobs:
     needs: [lint, unit, cross-language, selftest, canaries, advisories, seal-v2-matrix, mark-slow, packaging]
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # A dispatched run's check runs are not linked to the pull request, so branch
+    # protection cannot see them (TESS-00081). The job therefore also writes a
+    # commit status named `verdict` on the commit it checked; branch protection
+    # reads commit statuses by commit, whatever started the workflow.
+    permissions:
+      contents: read
+      statuses: write
     steps:
       - name: Aggregate
+        id: aggregate
         env:
           LINT: ${{ needs.lint.result }}
           UNIT: ${{ needs.unit.result }}
@@ -602,3 +613,17 @@ jobs:
             exit 1
           fi
           echo "verdict GREEN"
+      - name: Publish the verdict as a commit status
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          OUTCOME: ${{ steps.aggregate.outcome }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          if [ "$OUTCOME" = "success" ]; then state=success; desc="all blocking jobs green"; else state=failure; desc="a blocking job did not succeed"; fi
+          gh api --method POST "repos/$REPO/statuses/$SHA" \
+            -f state="$state" -f context=verdict -f description="$desc" -f target_url="$RUN_URL" >/dev/null
+          echo "commit status verdict=$state on $SHA"
