@@ -61,7 +61,7 @@ different namespace at a different offset and is unrelated to the draft variant 
 | `0x02` | ML-KEM-1024 + ChaCha20-Poly1305 + commitment tag + HKDF-SHA3-256 | assigned | v1.0 |
 | `0x03` | Earmarked for ML-KEM-1024 + AEGIS-128L; evaluated and deferred (PQCK-00020) | reserved-future | — |
 | `0x04`–`0x05` | — | reserved-future | — |
-| `0x06` | X25519 + ML-KEM-1024 hybrid + AES-256-GCM + commitment tag + HKDF-SHA3-256 | assigned | v1.2 |
+| `0x06` | X25519 + ML-KEM-1024 hybrid + AES-256-GCM + commitment tag + HKDF-SHA3-256 — **frozen legacy** (never changed; successor v2 profile `0x02`, [decision record](docs/decisions/2026-12-05-seal-hybrid-0x06-frozen-legacy.md), TSEAL-00086) | assigned | v1.2 |
 | `0x07` | HQC contingency: ML-KEM-1024+HQC hybrid or HQC-only (TSEAL-00048); allocated only on HQC FIPS finalization or a Module-LWE confidence loss | reserved | — |
 | `0x08`–`0xFF` | — | reserved-future | — |
 
