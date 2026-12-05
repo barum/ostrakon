@@ -97,6 +97,59 @@ int main(void) {
     check(ostrakon_hash_verify(pq, (const uint8_t *)"hello", 5) == 1, "verify(correct content)");
     check(ostrakon_hash_verify(pq, (const uint8_t *)"hellO", 5) == 0, "verify(wrong content)");
 
+    /* Keccak rate boundaries through the OstrakonHash API (THASH-00017,
+     * c-family-id-hash-12): content of k*136 - 1, k*136 and k*136 + 1 bytes
+     * (SHAKE-256 rate = 136) for k = 1, 2, 3, 10. Byte i of the n-byte
+     * message is (i + n) mod 256, the message of
+     * tools/upstream-vectors/data/local-shake-256-rate-boundary.txt;
+     * expected tails from Python hashlib.shake_256. */
+    {
+        static const struct { size_t n; const char *tail; } rb[] = {
+            {  135, "cf1c99355430c4c745c054643c36e4dba4f4f8558a0a7679b189d592d79a2c01"
+                    "73ae67b728ae8af2e93be586e4b20d2e07ee6d8d3e505a9f2809db9e851e60e2" },
+            {  136, "3b06d149d8a3b3374465b3f6e043cc2440e53e943a52849e76600f076471894d"
+                    "ba4fddc9332992f2eba14e0dc7174ba4a4129d5a7f76eaa4a4ab4c3e02771bee" },
+            {  137, "80de21921b8dbc1b1fa9e9fe26153215a43fc2620840b68ba39ab00deb2eef3b"
+                    "9b00fb5186ef5f6922b5739631124cf7a5cd9bb2cc35b03dd81a90a946afe124" },
+            {  271, "b64cdbc4e14e284ac1d1e6d32cfa6c8bff376356d5cc9272a8bd8dd7e68ea560"
+                    "b24acd13236f148910fa5bcb3d1df838f96b71f944474af69f52801e2480f543" },
+            {  272, "a4c813b671d4fe9bb1f5f5e62f078bdae7dffff8738eb18b395dfa68816fe346"
+                    "63bbf4af2a52461461eff674e4600520eea4e0d8ac738226fbb9886f31ad4ff9" },
+            {  273, "d6789ae91842c2402e460e29df2649f6e562b7d140982a68baad173648aef63e"
+                    "2fde2882a883c732152c5555508a45ca19c349162ae546c86bbec4403d557b1e" },
+            {  407, "88dfb76b470004cd359c1c869d92495ea4eafa1e9400c9159dbd9083e85ceabb"
+                    "ae8723107437f05f34f3561140fcb0acb856cadc2fa6995d04fc18bdf0844611" },
+            {  408, "e190a4ba13b13c873234644cbd2c0c1f3139576ed7c8d45f50d5f67d2d2418fb"
+                    "c90217cfc78eef140cac3c8cda9934a3961800c72a97332ed5fca77a1c467f57" },
+            {  409, "d0efc6f3e1cb66f3c654a105905badee9ea10aef117854cf8defb5e2d140d716"
+                    "a9c3e0382aa8a85d93dcfe63517151e21b88dc6be478bd3ee17e1ae5c3a87e28" },
+            { 1359, "b0538927e1901f91f51d741449259479b93de2818a232468d833da77171efa4a"
+                    "f8abb6a8d21eee27015499c21009e35d5cfdc286fc7cea7d4db8a3391908d669" },
+            { 1360, "031324a78ff7f926fb7005be4190c0c197e8192d2f72b174e80a7067f481d25d"
+                    "7327e515d5e46026961e81285e1d90a1b7fe452941431c4df8d15a4b251a7af9" },
+            { 1361, "3879e2950b168976c2c978ecf900255ea6c917380193800ae5c55a013a44ab30"
+                    "81a45e2f446f790f1fbb7d88fa150fca3f113eeb8173ae6f088242338d5b1ff9" },
+        };
+        static uint8_t msg[1361];
+        int only_ok = 1, at_ok = 1, verify_ok = 1, verify_short_ok = 1;
+        for (size_t k = 0; k < sizeof(rb) / sizeof(rb[0]); ++k) {
+            size_t n = rb[k].n;
+            for (size_t i = 0; i < n; ++i) msg[i] = (uint8_t)((i + n) & 0xFF);
+            uint8_t tail[64], full[OSTRAKON_HASH_SIZE_BYTES];
+            ostrakon_hash_hash_only(msg, n, tail);
+            if (!hex_eq(tail, rb[k].tail, 64)) only_ok = 0;
+            if (ostrakon_hash_hash_at(msg, n, 1700000000000ULL, 7, full) != OSTRAKON_HASH_OK ||
+                !hex_eq(full + OSTRAKON_HASH_TAIL_OFFSET, rb[k].tail, 64)) at_ok = 0;
+            if (ostrakon_hash_verify(full, msg, n) != 1) verify_ok = 0;
+            /* One byte short crosses back over the boundary: must not verify. */
+            if (ostrakon_hash_verify(full, msg, n - 1) != 0) verify_short_ok = 0;
+        }
+        check(only_ok, "hash_only matches hashlib at k*136-1, k*136, k*136+1 (k=1,2,3,10)");
+        check(at_ok, "hash_at tail matches hashlib at every rate boundary");
+        check(verify_ok, "verify accepts the content at every rate boundary");
+        check(verify_short_ok, "verify rejects the content one byte short at every rate boundary");
+    }
+
     /* Round-trip Base64URL and Crockford. */
     char b64[OSTRAKON_HASH_ENCODED_LEN_B64];
     ostrakon_hash_encode_b64url(pq, b64);

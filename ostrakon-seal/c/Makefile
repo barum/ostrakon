@@ -82,10 +82,10 @@ LDFLAGS += $(OPENSSL_LDFLAGS) $(OPENSSL_RPATH)
 # callers that use the primitives directly (the conformance runner).
 all: ostrakon_seal.o hkdf_sha3.o test_ostrakon_seal
 
-hkdf_sha3.o: $(COMMON)/hkdf_sha3.c $(COMMON)/hkdf_sha3.h
+hkdf_sha3.o: $(COMMON)/hkdf_sha3.c $(COMMON)/hkdf_sha3.h $(COMMON)/keccak_f1600.h
 	$(CC) $(CFLAGS) -c $(COMMON)/hkdf_sha3.c -o hkdf_sha3.o
 
-ostrakon_seal.o: ostrakon_seal.c ostrakon_seal.h $(COMMON)/hkdf_sha3.h $(COMMON)/hkdf_sha3.c
+ostrakon_seal.o: ostrakon_seal.c ostrakon_seal.h $(COMMON)/hkdf_sha3.h $(COMMON)/hkdf_sha3.c $(COMMON)/keccak_f1600.h
 	$(CC) $(CFLAGS) -c ostrakon_seal.c -o ostrakon_seal.o
 
 # The unit-test binary links a separate build of the library with
@@ -94,7 +94,7 @@ ostrakon_seal.o: ostrakon_seal.c ostrakon_seal.h $(COMMON)/hkdf_sha3.h $(COMMON)
 # ostrakon_seal_set_now_ms_for_testing (TESS-00062). The library
 # (ostrakon_seal.o, libostrakon_seal.a), the bindings and the conformance
 # runner are always built without it, so nothing shipped can reach them.
-ostrakon_seal_testseams.o: ostrakon_seal.c ostrakon_seal.h $(COMMON)/hkdf_sha3.h $(COMMON)/hkdf_sha3.c
+ostrakon_seal_testseams.o: ostrakon_seal.c ostrakon_seal.h $(COMMON)/hkdf_sha3.h $(COMMON)/hkdf_sha3.c $(COMMON)/keccak_f1600.h
 	$(CC) $(CFLAGS) -DOSTRAKON_SEAL_TEST_SEAMS -c ostrakon_seal.c -o ostrakon_seal_testseams.o
 
 test_ostrakon_seal: test_ostrakon_seal.c ostrakon_seal_testseams.o
@@ -153,7 +153,7 @@ FUZZ_TIME   ?= 60
 FUZZ_RUNS   ?= 50000
 PYTHON      ?= python3
 
-fuzz_decrypt: fuzz_decrypt.c ostrakon_seal.c ostrakon_seal.h $(COMMON)/hkdf_sha3.c
+fuzz_decrypt: fuzz_decrypt.c ostrakon_seal.c ostrakon_seal.h $(COMMON)/hkdf_sha3.c $(COMMON)/keccak_f1600.h
 	$(FUZZ_CC) $(FUZZ_CFLAGS) -I$(COMMON) -I. $(OPENSSL_CFLAGS) \
 	    fuzz_decrypt.c ostrakon_seal.c \
 	    -o fuzz_decrypt $(OPENSSL_LDFLAGS) $(OPENSSL_RPATH)

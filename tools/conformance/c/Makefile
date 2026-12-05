@@ -52,7 +52,7 @@ ostrakon_id.o: $(OSTRAKON_ID_DIR)/ostrakon_id.c $(OSTRAKON_ID_DIR)/ostrakon_id.h
 ostrakon_hash.o: $(OSTRAKON_HASH_DIR)/ostrakon_hash.c $(OSTRAKON_HASH_DIR)/ostrakon_hash.h $(COMMON)/keccak.h
 	$(CC) $(CFLAGS) -c $(OSTRAKON_HASH_DIR)/ostrakon_hash.c -o ostrakon_hash.o
 
-keccak.o: $(COMMON)/keccak.c $(COMMON)/keccak.h
+keccak.o: $(COMMON)/keccak.c $(COMMON)/keccak.h $(COMMON)/keccak_f1600.h
 	$(CC) $(CFLAGS) -c $(COMMON)/keccak.c -o keccak.o
 
 # PQCK-00018: ostrakon_id.c now depends on ostrakon_csprng from common/c/random.c.
@@ -64,10 +64,10 @@ conformance_runner: conformance_runner.c ostrakon_id.o ostrakon_hash.o keccak.o 
 
 # ostrakon_seal.c compiles hkdf_sha3.c into itself with internal linkage
 # (TSEAL-00075); hkdf_sha3.o below supplies the runner's own HMAC calls.
-ostrakon_seal.o: $(OSTRAKON_SEAL_DIR)/ostrakon_seal.c $(OSTRAKON_SEAL_DIR)/ostrakon_seal.h $(COMMON)/hkdf_sha3.h $(COMMON)/hkdf_sha3.c
+ostrakon_seal.o: $(OSTRAKON_SEAL_DIR)/ostrakon_seal.c $(OSTRAKON_SEAL_DIR)/ostrakon_seal.h $(COMMON)/hkdf_sha3.h $(COMMON)/hkdf_sha3.c $(COMMON)/keccak_f1600.h
 	$(CC) $(CFLAGS) $(OPENSSL_CFLAGS) -c $(OSTRAKON_SEAL_DIR)/ostrakon_seal.c -o ostrakon_seal.o
 
-hkdf_sha3.o: $(COMMON)/hkdf_sha3.c $(COMMON)/hkdf_sha3.h
+hkdf_sha3.o: $(COMMON)/hkdf_sha3.c $(COMMON)/hkdf_sha3.h $(COMMON)/keccak_f1600.h
 	$(CC) $(CFLAGS) -c $(COMMON)/hkdf_sha3.c -o hkdf_sha3.o
 
 ostrakon_seal_runner: ostrakon_seal_runner.c ostrakon_seal.o hkdf_sha3.o

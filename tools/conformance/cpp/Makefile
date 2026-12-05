@@ -20,7 +20,7 @@ CXXFLAGS += -DOSTRAKON_ID_TEST_HOOKS
 
 all: conformance_runner
 
-keccak.o: $(COMMON)/keccak.c $(COMMON)/keccak.h
+keccak.o: $(COMMON)/keccak.c $(COMMON)/keccak.h $(COMMON)/keccak_f1600.h
 	$(CC) $(CFLAGS) -c $(COMMON)/keccak.c -o keccak.o
 
 conformance_runner: conformance_runner.cpp $(OSTRAKON_ID_DIR)/ostrakon_id.hpp $(OSTRAKON_HASH_DIR)/ostrakon_hash.hpp keccak.o

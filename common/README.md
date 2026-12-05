@@ -12,16 +12,23 @@ Current shared code:
 
 | File | Purpose | Consumers |
 |------|---------|-----------|
-| `keccak.{h,c}` | Vendored Keccak-f[1600] + SHAKE-256 (FIPS 202) | ostrakon-hash (C, C++, and the OstrakonID CPython extension's OstrakonHash bindings) |
+| `keccak_f1600.h` | **Internal, not installed.** The one Keccak-f[1600] permutation (FIPS 202 Keccak-p[1600, 24], lane-unrolled round body, `static inline`), included by `keccak.c` and `hkdf_sha3.c` (THASH-00017; before it, `hkdf_sha3.c` carried a second copy, audit `seed_hash-3`) | via the two files below |
+| `keccak.{h,c}` | SHAKE-256 (FIPS 202) over `keccak_f1600.h` | ostrakon-hash (C, C++, and the OstrakonID CPython extension's OstrakonHash bindings) |
 | `random.{h,c}` | OS-CSPRNG wrapper (`ostrakon_csprng`) — one source chosen at compile time: `getrandom` (Linux), `getentropy` (Apple/BSD) or `/dev/urandom` (other POSIX); no runtime fallback, no Windows path | ostrakon-id |
-| `hkdf_sha3.{h,c}` | SHA3-256, HMAC-SHA3-256, HKDF-Extract/Expand over SHA3-256 (RFC 5869), with **its own copy** of the Keccak-f permutation | ostrakon-seal |
+| `hkdf_sha3.{h,c}` | SHA3-256, HMAC-SHA3-256, HKDF-Extract/Expand over SHA3-256 (RFC 5869), over `keccak_f1600.h` | ostrakon-seal |
 
 Two C files are below the "more than one consumer" bar today. `random.{h,c}` was extracted for
 OstrakonSeal, whose C port has since moved to OpenSSL's `RAND`; `keccak.{h,c}` is used by OstrakonHash
-alone, because OstrakonSeal's C port takes SHAKE-256 from OpenSSL and `hkdf_sha3.c` carries a second
-Keccak-f permutation rather than calling `keccak.c`. There are therefore two C Keccak permutations to
-review, not one; folding them into one is remediation task T8.13. Only the Java Keccak below is shared
-by two projects.
+alone, because OstrakonSeal's C port takes SHAKE-256 from OpenSSL and `hkdf_sha3.c` includes the shared
+permutation header rather than calling `keccak.c`. Since THASH-00017 there is one C Keccak permutation to
+review, not two. Only the Java Keccak below is shared by two projects.
+
+Why the permutation is a header and not a function exported by `keccak.c`: OstrakonSeal C compiles
+`hkdf_sha3.c` into `ostrakon_seal.c` with internal linkage (TSEAL-00075) so its library exports only
+`ostrakon_seal_*`. A `static inline` permutation keeps that true and leaves every consumer's link line
+unchanged (compiling `hkdf_sha3.c` still needs no `keccak.c`), while the source has exactly one
+permutation to audit. The unrolled round body is about 2× faster than the former looped forms under
+gcc -O3 (SHAKE-256 and SHA3-256 alike); under clang SHAKE-256 is unchanged and SHA3-256 about 2×.
 
 `hkdf_sha3` contract (TESS-00059):
 
@@ -36,7 +43,8 @@ by two projects.
   state (padded key, ipad/opad, sponge state, inner digest, HKDF `T(i)` and its scratch buffer) with a
   wipe the compiler cannot elide (memset through a volatile function pointer plus a GCC/Clang memory
   barrier). Callers still own and wipe their own key, PRK and output buffers.
-- `make -C common/c test` also runs the self-tests under ASan + UBSan (`make sanitize`).
+- `make -C common/c test` also runs the self-tests and the upstream KATs under ASan + UBSan
+  (`make sanitize`; KATs added by THASH-00017).
 
 There is no shared wire-header file. The only field common to every Ostrakon wire form is the variant
 byte at offset 6; its allocations live in [../REGISTRY.md](../REGISTRY.md). The former
@@ -80,8 +88,8 @@ pinned subsets in [../tools/upstream-vectors/data/](../tools/upstream-vectors/da
 
 | Code | Upstream set |
 |------|--------------|
-| `common/c/keccak.c` (`ostrakon_id_shake256`) | NIST ACVP SHAKE-256: AFT and VOT (byte-aligned, messages up to 1360 bytes: every length 0..135 and a few k·136 + small lengths, **no exact multiple of the 136-byte rate**), and the 100-checkpoint Monte Carlo test; plus the local, **non-upstream** `local-shake-256-rate-boundary.txt` (messages and outputs of k·136 − 1, k·136, k·136 + 1 bytes; expected values from `hashlib.shake_256`, cross-checked against pycryptodome) for the exact-rate absorb and squeeze |
-| `common/c/hkdf_sha3.c` (`ostrakon_sha3_256`, its own Keccak copy) | NIST ACVP SHA3-256: AFT (lengths 0..136, so one exact-rate block, and multi-block up to 1360 bytes) and the Monte Carlo test |
+| `common/c/keccak.c` (`ostrakon_id_shake256`; the shared permutation) | NIST ACVP SHAKE-256: AFT and VOT (byte-aligned, messages up to 1360 bytes: every length 0..135 and a few k·136 + small lengths, **no exact multiple of the 136-byte rate**), and the 100-checkpoint Monte Carlo test; plus the local, **non-upstream** `local-shake-256-rate-boundary.txt` (messages and outputs of k·136 − 1, k·136, k·136 + 1 bytes; expected values from `hashlib.shake_256`, cross-checked against pycryptodome) for the exact-rate absorb and squeeze |
+| `common/c/hkdf_sha3.c` (`ostrakon_sha3_256`, the same permutation since THASH-00017) | NIST ACVP SHA3-256: AFT (lengths 0..136, so one exact-rate block, and multi-block up to 1360 bytes) and the Monte Carlo test |
 | `common/c/hkdf_sha3.c` (`ostrakon_hmac_sha3_256`) | Wycheproof `hmac_sha3_256` (all 174 records, valid and invalid, full and truncated tags) |
 | `common/java` `Keccak.shake256` | NIST ACVP SHAKE-256, same subset as C, plus the same local rate-boundary file |
 

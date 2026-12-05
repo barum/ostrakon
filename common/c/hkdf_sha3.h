@@ -3,11 +3,11 @@
 /*
  * hkdf_sha3.h — HMAC-SHA3-256 and HKDF (RFC 5869) over the SHA-3 family.
  *
- * Self-contained: hkdf_sha3.c carries its own copy of the Keccak-f[1600]
- * permutation and does not call `common/c/keccak.{h,c}` (whose
- * `ostrakon_id_shake256` exposes only the SHAKE-256 XOF). It derives SHA3-256
- * (fixed output, suffix 0x06) from that copy and composes HMAC and HKDF on
- * top. Folding the two permutations into one is remediation task T8.13.
+ * Built on the one Keccak-f[1600] permutation in common/c (the internal
+ * `keccak_f1600.h`, shared with `keccak.c`'s SHAKE-256 since THASH-00017):
+ * hkdf_sha3.c derives SHA3-256 (fixed-output, suffix 0x06) over it and
+ * composes HMAC and HKDF on top. Compiling hkdf_sha3.c needs only this
+ * directory on the include path; it does not link keccak.c.
  *
  * New for ostrakon_seal v1 (PQCK-00002). Used for K_session derivation in the
  * OstrakonSeal KDF schedule:

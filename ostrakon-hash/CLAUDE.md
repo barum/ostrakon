@@ -19,7 +19,7 @@ When sources disagree, the whitepaper wins, then Python, then C.
 These are checked by tests in every language. Breaking them in one implementation is a bug:
 
 - **Hash primitive**: SHAKE-256 (Keccak-f[1600]) with the digest length specified by the variant.
-- **Vendored Keccak**: every C/C++/Java implementation uses the Keccak code under [../common/](../common/) (`common/c/keccak.c`, used by OstrakonHash alone; `common/java` Keccak, shared with OstrakonSeal's Java port) — do not re-vendor a second copy inside the project. Go takes SHAKE-256 from `golang.org/x/crypto/sha3` (a module, not stdlib) and Rust from the RustCrypto `sha3` crate.
+- **Vendored Keccak**: every C/C++/Java implementation uses the Keccak code under [../common/](../common/) (`common/c/keccak.c`, used by OstrakonHash alone; `common/java` Keccak, shared with OstrakonSeal's Java port) — do not re-vendor a second copy inside the project. In C there is exactly one Keccak-f[1600] permutation, the internal `common/c/keccak_f1600.h`, used by both `keccak.c` (SHAKE-256) and `hkdf_sha3.c` (SHA3-256) since THASH-00017. Go takes SHAKE-256 from `golang.org/x/crypto/sha3` (a module, not stdlib) and Rust from the RustCrypto `sha3` crate.
 - **Canonical encodings**: Base64URL (no padding) and Crockford Base32 (ASCII only — non-ASCII input is rejected *before* any case folding, THASH-00009; case-insensitive, `I/L→1`, `O→0` confusables accepted on decode). Encoded lengths are fixed per variant and must match conformance vectors exactly.
 - **Variant discipline**: any unknown variant byte is a decode error (the equivalent of `OSTRAKON_HASH_E_UNKNOWN_VARIANT`).
 - **Identity is the tail** (THASH-00010, whitepaper `sec:wire-identity`): the 64-byte tail is the content identity and the only deduplication key; never compare whole 73-byte values to dedupe. The 9-byte header is an unauthenticated creation receipt. Tier 1 ports expose `same_content(a, b)` (Python, Rust; Rust also `OstrakonHash::same_content`) and `SameContent(a, b)` (Go), which validate both inputs and compare tails only. Multihash form of the tail: `0x19 0x40 ‖ tail`.
@@ -62,8 +62,8 @@ Benchmarks: only Python has one (`cd ostrakon-hash/benchmarks && python3 bench.p
 | Go          | `cd ostrakon-hash/go && go test ./...`                                 |
 | Rust        | `cd ostrakon-hash/rust && cargo test --release`                        |
 | TypeScript  | `cd ostrakon-hash/typescript && npm install && npm test`               |
-| C           | `cd ostrakon-hash/c && make test`                                      |
-| C++         | `cd ostrakon-hash/cpp && make test`                                    |
+| C           | `cd ostrakon-hash/c && make test` (plain, then ASan+UBSan — THASH-00017; `make test-plain` for the first only) |
+| C++         | `cd ostrakon-hash/cpp && make test` (plain, then ASan+UBSan — THASH-00017) |
 | Java        | `cd ostrakon-hash/java && make test`                                   |
 | CPython ext | `cd ostrakon-id/cpython && python3 setup.py build_ext --inplace && python3 test_ostrakon_id_ext.py` (the `ostrakon_hash_*` bindings live in `ostrakon_id_ext`) |
 
