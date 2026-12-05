@@ -8,6 +8,7 @@ whitepaper, repo-wide doc/git hygiene. Per-project changes live in
 reference the former PQToolkit / PQID / PQHash / PQCrypt names are a historical
 ledger — kept verbatim; see TESS-00001 for the rename.)
 
+- 2026-12-05 — [TESS-00079 — Differential fuzzer: Crockford confusable-folding and bad-alphabet mutations implemented (the docs claimed them), OstrakonSeal v1 decrypt-side structural-mutation leg across the Tier 1 seal runners, SKIP/count/stderr hardening, and a bounded gated run as `harness:differential-fuzz` in `all.sh` (fix)](2026-12-05-tess-00079-differential-fuzz.md)
 - 2026-12-05 — [TESS-00082 — Remove Dependabot: `.github/dependabot.yml` deleted, dependency refreshes are manual and batched (`check-latest.sh`, manual `latest` job); invariant-7 crypto-pin moves stay `sec(...)` PRs; vulnerability alerts and the blocking advisory scan remain (chore)](2026-12-05-tess-00082-remove-dependabot.md)
 - 2026-12-05 — [TESS-00083 — ML-DSA-87 release-signing key provisioned (seed only in the repository secret, public key and key id committed) (sec)](2026-12-05-tess-00083-release-signing-key.md)
 - 2026-12-05 — [TESS-00081 — Every GitHub Actions workflow is manual-only: `conformance.yml` loses its pull-request and push triggers, `scorecard.yml` its schedule; dispatched branch runs compare against the merge base with `main` (chore)](2026-12-05-tess-00081-manual-only-actions.md)
