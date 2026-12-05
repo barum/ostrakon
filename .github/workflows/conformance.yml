@@ -325,7 +325,7 @@ jobs:
   # runs the unit suites and the harness on the newest toolchains, so a breaking
   # upstream release shows here the day it ships. verdict does not wait for it
   # (merge latency); its outcome is a job summary plus ::warning:: annotations.
-  # Dependabot (.github/dependabot.yml) delivers the fixes.
+  # Fixes are manual refresh PRs (TESS-00082; no Dependabot).
   latest:
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -392,7 +392,7 @@ jobs:
           echo "latest leg:    $LEG"
           echo "behind latest: $LAG"
           if [ "$LEG" != "success" ]; then
-            echo "::warning::latest leg: the newest upstream releases break the build or tests (non-blocking; fix via the Dependabot PR or pin with a ticket)"
+            echo "::warning::latest leg: the newest upstream releases break the build or tests (non-blocking; fix with a manual refresh PR or pin with a ticket)"
           fi
           if [ "$LAG" != "success" ]; then
             echo "::warning::check-latest: something lags its newest release (non-blocking; see this job's summary)"

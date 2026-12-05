@@ -3,7 +3,7 @@ name: ostrakon-security
 description: This skill should be used when the user wants to "do a security review", "audit ostrakon for vulnerabilities", "check CSPRNG usage", "review variant byte handling", "audit HLC drift handling", "check for timing side-channels", "review supply-chain dependencies", "review FFI boundaries", "audit Crockford decode for malleability", "assess post-quantum claims", "audit OstrakonSeal", "review the UtC commitment construction", "audit the hybrid suite 0x06", "review ML-KEM-1024 library choices", "audit OstrakonMark tag comparisons", "check the constant-time evidence", "run the canaries", or any security-focused review, threat-model question, or hardening request that spans OstrakonID, OstrakonHash, OstrakonSeal and/or OstrakonMark in the ostrakon monorepo.
 version: 1.10.0
 created: 2026-05-20T00:00:00Z
-updated: 2026-12-05T07:32:06Z
+updated: 2026-12-05T08:44:02Z
 ---
 
 # ostrakon-security — Security review and hardening playbook
@@ -88,7 +88,7 @@ Verify dependency manifests:
 
 Flag any new transitive dep that touches randomness, parsing, or network.
 
-**Automation (TESS-00065, [docs/supply-chain.md](../../../docs/supply-chain.md)).** `bash tools/check/all.sh advisories` runs [tools/scripts/check-advisories.sh](../../../tools/scripts/check-advisories.sh) (pip-audit, cargo audit, govulncheck, npm audit over every committed lockfile; blocking `advisories` job). An accepted advisory needs an entry in [tools/check/advisory-ignores.txt](../../../tools/check/advisory-ignores.txt) with a ticket, an expiry and why it is unreachable or unfixable. `bash tools/scripts/check-latest.sh` lists every pin, lock, toolchain and action behind its newest release (non-blocking `latest` job, which also runs the suites on the newest releases). Dependabot's `crypto` groups move invariant-7 sources: review such a PR as a `sec(...)` change (retitle, update invariant 7, release note with Security considerations).
+**Automation (TESS-00065, [docs/supply-chain.md](../../../docs/supply-chain.md)).** `bash tools/check/all.sh advisories` runs [tools/scripts/check-advisories.sh](../../../tools/scripts/check-advisories.sh) (pip-audit, cargo audit, govulncheck, npm audit over every committed lockfile; blocking `advisories` job). An accepted advisory needs an entry in [tools/check/advisory-ignores.txt](../../../tools/check/advisory-ignores.txt) with a ticket, an expiry and why it is unreachable or unfixable. `bash tools/scripts/check-latest.sh` lists every pin, lock, toolchain and action behind its newest release (non-blocking `latest` job, which also runs the suites on the newest releases). Dependency refreshes are manual (TESS-00082, no Dependabot): a refresh that moves an invariant-7 source is a `sec(...)` change (update invariant 7, release note with Security considerations).
 
 ### 7. FFI and unsafe code
 

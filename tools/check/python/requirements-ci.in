@@ -7,8 +7,8 @@
 #   cd tools/check/python && uv pip compile requirements-ci.in --universal \
 #     --python-version 3.11 --generate-hashes --emit-index-annotation \
 #     -o requirements-ci-lock.txt
-# Dependabot (.github/dependabot.yml, pip ecosystem) refreshes the pins in the
-# lock; tools/scripts/check-latest.sh reports any that lag PyPI.
+# Refreshes are manual (TESS-00082): rerun the command above when refreshing;
+# tools/scripts/check-latest.sh reports any pin that lags PyPI.
 -r ../../../ostrakon-seal/python/requirements-generator.txt
 -r ../../../ostrakon-mark/python/requirements.txt
 -r ../../../ostrakon-id/python/requirements-dev.txt

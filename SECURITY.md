@@ -190,10 +190,10 @@ security-report-worthy, not just classic memory-safety or crypto breaks:
   `crypto/mlkem`, `crypto/ecdh`, `crypto/hpke` and `crypto/mldsa`, the generator-only `kyber-py`,
   etc.; the authoritative list is security invariant 7 in [CLAUDE.md](CLAUDE.md)). Supply-chain
   automation (TESS-00065, [docs/supply-chain.md](docs/supply-chain.md)): every lockfile is committed;
-  Dependabot opens daily update PRs, with the invariant-7 sources in separate `crypto` groups that are
-  merged as `sec(...)` changes; the blocking `advisories` job scans every lockfile (pip-audit,
-  cargo audit, govulncheck, npm audit), with accepted advisories only in
-  [tools/check/advisory-ignores.txt](tools/check/advisory-ignores.txt) (ticket and expiry); the
+  dependency refreshes are made by hand in batches (TESS-00082), and a refresh that moves an
+  invariant-7 source is merged as a `sec(...)` change; GitHub vulnerability alerts are on; the
+  blocking `advisories` job scans every lockfile (pip-audit, cargo audit, govulncheck, npm audit),
+  with accepted advisories only in [tools/check/advisory-ignores.txt](tools/check/advisory-ignores.txt) (ticket and expiry); the
   non-blocking `latest` job reports anything behind its newest release and runs the suites on the
   newest releases.
 - **Post-quantum invariant breaks** — any classical-only public-key primitive outside an
