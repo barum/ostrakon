@@ -8,9 +8,14 @@
  * Uses Java 24+ stdlib (tested on JDK 24 and 27, no JVM flags needed):
  *   - javax.crypto.KEM (JEP 452, ML-KEM-1024 via SunJCE)
  *   - javax.crypto.Cipher AES/GCM/NoPadding and ChaCha20-Poly1305
- *   - java.security.MessageDigest SHA3-256
- *   - javax.crypto.Mac HmacSHA3-256
+ *   - java.security.MessageDigest SHA3-256 (SUN), with HMAC-SHA3-256 written over it
  * plus SHAKE-256 from the shared com.ostrakon.common.Keccak (../../common/java).
+ * Every JCA object is taken from the named JDK provider (SunJCE, or SUN for
+ * SHA3-256 and the OS CSPRNG), never from whichever provider is registered
+ * first (TSEAL-00079). Residual: SunJCE's own ML-KEM code looks up SHA3-256
+ * and SHA3-512 by name inside keygen and encapsulation (JDK behaviour this
+ * port cannot change), so those two hashes inside ML-KEM can still come from
+ * a provider registered ahead of SUN.
  *
  * No external dependencies. No "Kyber" naming leaks: the SunJCE service is
  * registered as "ML-KEM-1024" and we use that name throughout.
@@ -22,6 +27,7 @@ package com.ostrakon.seal;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
 import java.security.*;
 import java.security.spec.*;
 import java.util.Arrays;
@@ -45,13 +51,18 @@ public final class OstrakonSeal {
     public static final int    MAX_KEM_CT_LEN           = 4096;
     public static final int    MAX_AD_LEN               = 65_536;
     public static final long   MAX_PLAINTEXT            = 4L * 1024 * 1024 * 1024;
+    /** Largest 48-bit header timestamp, 2^48 − 1 ms. */
+    public static final long   MAX_TIMESTAMP_MS         = (1L << 48) - 1;
+    /** Largest 16-bit header counter. */
+    public static final int    MAX_COUNTER              = 0xFFFF;
 
-    // frozen v1 wire tags — not rebrandable names (hashed into the envelope; must stay verbatim)
-    private static final byte[] SALT_LABEL     = "pqcrypt v1 header".getBytes();     // frozen v1 wire tag — not a rebrandable name
-    private static final byte[] INFO_AEAD_KEY  = "pqcrypt v1 aead k".getBytes();     // frozen v1 wire tag — not a rebrandable name
-    private static final byte[] INFO_AEAD_NONCE= "pqcrypt v1 aead n".getBytes();     // frozen v1 wire tag — not a rebrandable name
-    private static final byte[] INFO_COMMIT_KEY= "pqcrypt v1 commit".getBytes();     // frozen v1 wire tag — not a rebrandable name
-    private static final byte[] INFO_TIMING_PAD= "pqcrypt v1 timing pad".getBytes(); // frozen v1 wire tag — not a rebrandable name
+    // frozen v1 wire tags — not rebrandable names (hashed into the envelope; must stay verbatim).
+    // Encoded as US-ASCII, never the platform default charset (TSEAL-00079, seal-ts-java-12).
+    private static final byte[] SALT_LABEL     = "pqcrypt v1 header".getBytes(StandardCharsets.US_ASCII);     // frozen v1 wire tag — not a rebrandable name
+    private static final byte[] INFO_AEAD_KEY  = "pqcrypt v1 aead k".getBytes(StandardCharsets.US_ASCII);     // frozen v1 wire tag — not a rebrandable name
+    private static final byte[] INFO_AEAD_NONCE= "pqcrypt v1 aead n".getBytes(StandardCharsets.US_ASCII);     // frozen v1 wire tag — not a rebrandable name
+    private static final byte[] INFO_COMMIT_KEY= "pqcrypt v1 commit".getBytes(StandardCharsets.US_ASCII);     // frozen v1 wire tag — not a rebrandable name
+    private static final byte[] INFO_TIMING_PAD= "pqcrypt v1 timing pad".getBytes(StandardCharsets.US_ASCII); // frozen v1 wire tag — not a rebrandable name
 
     // Test-only clock override (null = wall clock). Package-private
     // (TESS-00062): only the unit tests in this package can set it.
@@ -64,6 +75,60 @@ public final class OstrakonSeal {
     private static long nowMs() {
         Long o = clockOverride;
         return o == null ? System.currentTimeMillis() : o;
+    }
+
+    // ---- JCA providers (TSEAL-00079, finding seal-ts-java-2) ---------------
+    //
+    // Every JCA object is requested from a named JDK provider object, never
+    // by algorithm name alone: a provider registered ahead of the JDK ones
+    // (BouncyCastle at position 1, say) would otherwise silently supply the
+    // ML-KEM, AEAD, HMAC, digest and randomness. The provider objects are
+    // checked to be the JDK's own classes in the java.base module (or
+    // jdk.crypto.mscapi for the Windows randomness source), so a third-party
+    // provider that merely registers under the name "SunJCE" is refused.
+    // Missing or substituted providers fail closed with OstrakonSealError.
+
+    private static Provider jdkProvider(String name, String className, String module) {
+        Provider p = Security.getProvider(name);
+        if (p == null || !p.getClass().getName().equals(className)
+                || p.getClass().getModule() == null
+                || !module.equals(p.getClass().getModule().getName())) {
+            throw new OstrakonSealError("JDK provider " + name + " (" + className
+                + ") is not installed; refusing to use another provider");
+        }
+        return p;
+    }
+
+    /** SunJCE: ML-KEM-1024 (KEM, KeyPairGenerator, KeyFactory), AES-GCM, ChaCha20-Poly1305. */
+    static Provider sunJce() {
+        return jdkProvider("SunJCE", "com.sun.crypto.provider.SunJCE", "java.base");
+    }
+
+    /** SUN: SHA3-256 and the NativePRNG randomness source. */
+    static Provider sun() {
+        return jdkProvider("SUN", "sun.security.provider.Sun", "java.base");
+    }
+
+    /**
+     * The OS CSPRNG: {@code NativePRNGNonBlocking} from SUN on Unix-like
+     * systems (reads {@code /dev/urandom} / {@code getrandom}), or
+     * {@code Windows-PRNG} from SunMSCAPI ({@code BCryptGenRandom}) on
+     * Windows. No userspace-PRNG fallback: if neither is available this
+     * throws, and no key or envelope is produced (umbrella security
+     * invariant 1).
+     */
+    static SecureRandom osRandom() {
+        try {
+            return SecureRandom.getInstance("NativePRNGNonBlocking", sun());
+        } catch (NoSuchAlgorithmException e) {
+            // Not a Unix-like platform; try the Windows OS source.
+        }
+        try {
+            Provider ms = jdkProvider("SunMSCAPI", "sun.security.mscapi.SunMSCAPI", "jdk.crypto.mscapi");
+            return SecureRandom.getInstance("Windows-PRNG", ms);
+        } catch (NoSuchAlgorithmException | OstrakonSealError e) {
+            throw new OstrakonSealError("no OS CSPRNG available (NativePRNGNonBlocking / Windows-PRNG)");
+        }
     }
 
     // ---- Errors ------------------------------------------------------------
@@ -102,6 +167,15 @@ public final class OstrakonSeal {
     public static class DecryptionError extends OstrakonSealError {
         public DecryptionError() { super("envelope failed authentication"); }
     }
+    /**
+     * A sender context read a clock value outside [0, 2^48 − 1] ms, or
+     * exhausted the counter at the maximum timestamp (TESS-00054, whitepaper
+     * sec03). Raised before any KEM/AEAD work; the context state is
+     * unchanged. Mirrors Python / TypeScript {@code ClockRangeError}.
+     */
+    public static class ClockRangeError extends OstrakonSealError {
+        public ClockRangeError(String m) { super(m); }
+    }
 
     // ---- Keys --------------------------------------------------------------
 
@@ -112,13 +186,42 @@ public final class OstrakonSeal {
             this.bytes = Arrays.copyOf(bytes, bytes.length);
             this.suite = suite;
         }
+        /**
+         * Import a recipient public key. {@link BadKey} for a wrong length or
+         * an ML-KEM-1024 encapsulation key that is not canonically encoded
+         * (a 12-bit coefficient ≥ q = 3329, the FIPS 203 §7.2 check);
+         * {@code encrypt()} repeats the check (TESS-00053).
+         */
         public static PublicKey fromBytes(byte[] pk, byte suite) {
             checkSuite(suite);
-            if (pk.length != MLKEM1024_PK_BYTES) {
-                throw new OstrakonSealError("public key must be 1568 bytes");
-            }
+            checkPublicKeyBytes(pk);
             return new PublicKey(pk, suite);
         }
+    }
+
+    private static void checkPublicKeyBytes(byte[] pk) {
+        if (pk == null || pk.length != MLKEM1024_PK_BYTES) {
+            throw new BadKey("public key must be 1568 bytes");
+        }
+        // ek = ByteEncode_12(t) (1536 B) || rho (32 B); only t is range-checked.
+        if (!canonical12(pk, 0, MLKEM1024_DKPKE_BYTES)) {
+            throw new BadKey("ML-KEM-1024 public key is not canonically encoded (coefficient >= q)");
+        }
+    }
+
+    /**
+     * True iff every 12-bit little-endian coefficient packed in
+     * {@code b[off, off+len)} (FIPS 203 ByteEncode_12: 3 bytes per 2
+     * coefficients) is below q = 3329. Branch-free over the data.
+     */
+    private static boolean canonical12(byte[] b, int off, int len) {
+        int bad = 0;
+        for (int i = off; i + 2 < off + len; i += 3) {
+            int c0 = (b[i] & 0xff) | ((b[i + 1] & 0x0f) << 8);
+            int c1 = ((b[i + 1] & 0xff) >>> 4) | ((b[i + 2] & 0xff) << 4);
+            bad |= ((3328 - c0) >>> 31) | ((3328 - c1) >>> 31);
+        }
+        return bad == 0;
     }
 
     /**
@@ -132,10 +235,15 @@ public final class OstrakonSeal {
      * PKCS#8 (JDK 25.0.4 and later by default) — the standard JCA API offers no
      * way to obtain the expanded form there, and none is needed: decapsulation
      * uses the provider key object held internally.
+     *
+     * <p>The seed is the only interchange form (TSEAL-00056, TSEAL-00079):
+     * persist {@link #seed} and re-import it with {@link #importKeypair}.
+     * {@link #bytes} is an in-memory form; an expanded-only key loads only
+     * through {@link #importExpandedLegacy}, and such a key has an empty seed.
      */
     public static final class PrivateKey {
         public final byte[] bytes;    // 3168-byte expanded form, or empty (see class doc)
-        public final byte[] seed;     // 64-byte d || z, or empty when imported from an expanded key only
+        public final byte[] seed;     // 64-byte d || z, or empty for a legacy expanded-only key
         public final byte suite;
         private final java.security.PrivateKey jdkKey;  // provider key used for decapsulation
         PrivateKey(byte[] bytes, byte[] seed, byte suite, java.security.PrivateKey jdkKey) {
@@ -160,17 +268,14 @@ public final class OstrakonSeal {
 
     /**
      * Generate a fresh keypair: a 64-byte seed from the OS CSPRNG
-     * ({@link SecureRandom}), expanded with {@link #generateKeypairFromSeed}.
-     * The returned private key carries that seed.
+     * ({@link #osRandom}; no userspace fallback), expanded with
+     * {@link #generateKeypairFromSeed}. The returned private key carries that
+     * seed.
      */
     public static KeyPair generateKeypair(byte suite) {
         checkSuite(suite);
         byte[] seed = new byte[MLKEM1024_SEED_BYTES];
-        try {
-            SecureRandom.getInstanceStrong().nextBytes(seed);
-        } catch (NoSuchAlgorithmException e) {
-            new SecureRandom().nextBytes(seed);
-        }
+        osRandom().nextBytes(seed);
         try {
             return generateKeypairFromSeed(seed, suite);
         } finally {
@@ -199,12 +304,14 @@ public final class OstrakonSeal {
     public static KeyPair generateKeypairFromSeed(byte[] seed, byte suite) {
         checkSuite(suite);
         if (seed == null || seed.length != MLKEM1024_SEED_BYTES) {
-            throw new OstrakonSealError("seed must be 64 bytes");
+            // BadKey, as in every other port: a 3168-byte expanded key passed
+            // here is refused (TSEAL-00056, key_interchange.json).
+            throw new BadKey("seed must be 64 bytes (an expanded key loads only through importExpandedLegacy)");
         }
         java.security.KeyPair jkp;
         OneShotRandom src = new OneShotRandom(seed);
         try {
-            KeyPairGenerator g = KeyPairGenerator.getInstance("ML-KEM-1024");
+            KeyPairGenerator g = KeyPairGenerator.getInstance("ML-KEM-1024", sunJce());
             g.initialize(new NamedParameterSpec("ML-KEM-1024"), src);
             jkp = g.generateKeyPair();
         } catch (GeneralSecurityException | IllegalStateException e) {
@@ -230,57 +337,107 @@ public final class OstrakonSeal {
     }
 
     /**
-     * Import a keypair from its seed, its expanded 3168-byte decapsulation
-     * key, or both.
+     * Default private-key import: the 64-byte seed is required (TSEAL-00056,
+     * TSEAL-00079). An expanded 3168-byte decapsulation key may be passed
+     * beside it and must belong to it.
      *
      * <ul>
      *   <li>seed only: same as {@link #generateKeypairFromSeed}.</li>
-     *   <li>expanded only: the key is imported as PKCS#8 (expanded form, which
-     *       every supported JDK accepts); the public key is the {@code ek}
-     *       embedded at offset 1536 (FIPS 203 §7.2).</li>
-     *   <li>both: the keypair is derived from the seed and the expanded key
-     *       must belong to it, or {@link BadKey} is thrown.</li>
+     *   <li>seed and expanded: the keypair is derived from the seed and the
+     *       expanded key must belong to it, or {@link BadKey} is thrown.</li>
+     *   <li>expanded only (seed {@code null}): {@link BadKey}. Keys issued
+     *       as expanded keys load only through the explicitly named
+     *       {@link #importExpandedLegacy}.</li>
      * </ul>
      */
     public static KeyPair importKeypair(byte[] seed, byte[] expandedSk, byte suite) {
         checkSuite(suite);
         if (expandedSk != null && expandedSk.length != MLKEM1024_SK_BYTES) {
-            throw new OstrakonSealError("expanded sk must be 3168 bytes");
+            throw new BadKey("expanded sk must be 3168 bytes");
         }
-        if (seed != null) {
-            KeyPair kp = generateKeypairFromSeed(seed, suite);
-            if (expandedSk == null) return kp;
-            if (kp.priv.bytes.length == MLKEM1024_SK_BYTES) {
-                if (!MessageDigest.isEqual(kp.priv.bytes, expandedSk)) {
-                    throw new BadKey("expanded sk does not match the seed");
-                }
-                return kp;
-            }
-            // Seed-only JDK: the dk_pke part cannot be read back, so check the
-            // public parts directly and dk_pke functionally (one encapsulation
-            // decapsulated by both keys must agree).
-            if (!expandedMatches(expandedSk, kp.pub.bytes, seed)) {
+        if (seed == null) {
+            throw new BadKey(expandedSk == null
+                ? "importKeypair needs the 64-byte seed"
+                : "expanded-only private key: the seed is the only interchange form; "
+                  + "use importExpandedLegacy to decrypt old envelopes, then re-issue the key");
+        }
+        KeyPair kp = generateKeypairFromSeed(seed, suite);
+        if (expandedSk == null) return kp;
+        if (kp.priv.bytes.length == MLKEM1024_SK_BYTES) {
+            if (!MessageDigest.isEqual(kp.priv.bytes, expandedSk)) {
                 throw new BadKey("expanded sk does not match the seed");
             }
-            java.security.PrivateKey jExpanded = importExpanded(expandedSk);
-            byte[][] ct = new byte[1][];
-            byte[] ss = mlkemEncaps(kp.pub.bytes, ct);
-            if (!MessageDigest.isEqual(ss, mlkemDecaps(jExpanded, ct[0]))
-                    || !MessageDigest.isEqual(ss, mlkemDecaps(kp.priv.jdkKey, ct[0]))) {
-                throw new BadKey("expanded sk does not match the seed");
-            }
-            return new KeyPair(new PrivateKey(expandedSk, seed, suite, kp.priv.jdkKey), kp.pub);
+            return kp;
         }
-        if (expandedSk == null) {
-            throw new OstrakonSealError("importKeypair needs a seed or an expanded sk");
+        // Seed-only JDK: the dk_pke part cannot be read back, so check the
+        // public parts directly and dk_pke functionally (one encapsulation
+        // decapsulated by both keys must agree).
+        if (!expandedMatches(expandedSk, kp.pub.bytes, seed)) {
+            throw new BadKey("expanded sk does not match the seed");
         }
-        java.security.PrivateKey jpriv = importExpanded(expandedSk);
-        byte[] pk = Arrays.copyOfRange(expandedSk, MLKEM1024_DKPKE_BYTES,
-                                       MLKEM1024_DKPKE_BYTES + MLKEM1024_PK_BYTES);
+        java.security.PrivateKey jExpanded;
+        try {
+            jExpanded = importExpanded(expandedSk);
+        } catch (OstrakonSealError e) {
+            throw new BadKey("expanded sk does not match the seed");
+        }
+        byte[][] ct = new byte[1][];
+        byte[] ss = mlkemEncaps(kp.pub.bytes, ct);
+        if (!MessageDigest.isEqual(ss, mlkemDecaps(jExpanded, ct[0]))
+                || !MessageDigest.isEqual(ss, mlkemDecaps(kp.priv.jdkKey, ct[0]))) {
+            throw new BadKey("expanded sk does not match the seed");
+        }
+        return new KeyPair(new PrivateKey(expandedSk, seed, suite, kp.priv.jdkKey), kp.pub);
+    }
+
+    /**
+     * LEGACY: load an expanded 3168-byte ML-KEM-1024 decapsulation key
+     * ({@code dk_pke || ek || H(ek) || z}, FIPS 203 §7.2) issued before
+     * TSEAL-00056, only to decrypt envelopes already sealed to it. Mirrors C
+     * {@code ostrakon_seal_priv_from_expanded_legacy}, C++
+     * {@code from_expanded_legacy} and TypeScript
+     * {@code privateKeyFromExpandedLegacy}.
+     *
+     * <p>Enforces the FIPS 203 hash check ({@code SHA3-256(ek)} equals the
+     * stored {@code H(ek)}) and the canonical encoding of {@code dk_pke} and
+     * {@code ek} (every 12-bit coefficient below q = 3329, the keys OpenSSL
+     * accepts in the C reference; finding seal-kem-input-validation-8), else
+     * {@link BadKey}. The returned private key has an empty {@code seed};
+     * re-issue such keys from a fresh seed. The public key is the {@code ek}
+     * embedded at offset 1536.
+     */
+    public static KeyPair importExpandedLegacy(byte[] expandedSk, byte suite) {
+        checkSuite(suite);
+        if (expandedSk == null || expandedSk.length != MLKEM1024_SK_BYTES) {
+            throw new BadKey("expanded sk must be 3168 bytes");
+        }
+        int o = MLKEM1024_DKPKE_BYTES;
+        byte[] ek = Arrays.copyOfRange(expandedSk, o, o + MLKEM1024_PK_BYTES);
+        byte[] h  = Arrays.copyOfRange(expandedSk, o + MLKEM1024_PK_BYTES, o + MLKEM1024_PK_BYTES + 32);
+        if (!MessageDigest.isEqual(sha3_256(ek), h)) {
+            throw new BadKey("expanded key fails the FIPS 203 hash check");
+        }
+        if (!canonical12(expandedSk, 0, MLKEM1024_DKPKE_BYTES) || !canonical12(ek, 0, MLKEM1024_DKPKE_BYTES)) {
+            throw new BadKey("expanded key is not canonically encoded");
+        }
+        java.security.PrivateKey jpriv;
+        try {
+            jpriv = importExpanded(expandedSk);
+        } catch (OstrakonSealError e) {
+            throw new BadKey("expanded key refused by the ML-KEM provider: " + e.getMessage());
+        }
         return new KeyPair(
             new PrivateKey(expandedSk, null, suite, jpriv),
-            new PublicKey(pk, suite)
+            new PublicKey(ek, suite)
         );
+    }
+
+    private static byte[] sha3_256(byte[] in) {
+        try {
+            return MessageDigest.getInstance("SHA3-256", sun()).digest(in);
+        } catch (NoSuchAlgorithmException e) {
+            throw new OstrakonSealError("SHA3-256 not available: " + e.getMessage());
+        }
     }
 
     /**
@@ -332,12 +489,7 @@ public final class OstrakonSeal {
         byte[] ek = Arrays.copyOfRange(expanded, o, o + MLKEM1024_PK_BYTES);
         byte[] h  = Arrays.copyOfRange(expanded, o + MLKEM1024_PK_BYTES, o + MLKEM1024_PK_BYTES + 32);
         byte[] z  = Arrays.copyOfRange(expanded, MLKEM1024_SK_BYTES - 32, MLKEM1024_SK_BYTES);
-        byte[] hEk;
-        try {
-            hEk = MessageDigest.getInstance("SHA3-256").digest(ek);
-        } catch (NoSuchAlgorithmException e) {
-            throw new OstrakonSealError("SHA3-256 not available: " + e.getMessage());
-        }
+        byte[] hEk = sha3_256(ek);
         boolean ok = MessageDigest.isEqual(ek, pk);
         ok &= MessageDigest.isEqual(h, hEk);
         ok &= MessageDigest.isEqual(z, Arrays.copyOfRange(seed, 32, 64));
@@ -490,7 +642,7 @@ public final class OstrakonSeal {
         System.arraycopy(PKCS8_EXPANDED_HEADER, 0, enc, 0, PKCS8_EXPANDED_HEADER.length);
         System.arraycopy(rawSk, 0, enc, PKCS8_EXPANDED_HEADER.length, MLKEM1024_SK_BYTES);
         try {
-            KeyFactory kf = KeyFactory.getInstance("ML-KEM-1024");
+            KeyFactory kf = KeyFactory.getInstance("ML-KEM-1024", sunJce());
             return kf.generatePrivate(new PKCS8EncodedKeySpec(enc));
         } catch (GeneralSecurityException e) {
             throw new OstrakonSealError("ML-KEM expanded key import: " + e.getMessage());
@@ -503,17 +655,27 @@ public final class OstrakonSeal {
         byte[] enc = new byte[X509_HEADER_LEN + MLKEM1024_PK_BYTES];
         System.arraycopy(X509_HEADER_BYTES, 0, enc, 0, X509_HEADER_LEN);
         System.arraycopy(rawPk, 0, enc, X509_HEADER_LEN, MLKEM1024_PK_BYTES);
-        KeyFactory kf = KeyFactory.getInstance("ML-KEM-1024");
+        KeyFactory kf = KeyFactory.getInstance("ML-KEM-1024", sunJce());
         return kf.generatePublic(new X509EncodedKeySpec(enc));
     }
 
     // ---- ML-KEM Encaps / Decaps via JCA ------------------------------------
 
     private static byte[] mlkemEncaps(byte[] pk, byte[][] kemCtOut) {
+        java.security.PublicKey jpub;
         try {
-            java.security.PublicKey jpub = x509ToPublicKey(pk);
-            KEM kem = KEM.getInstance("ML-KEM-1024");
-            KEM.Encapsulator enc = kem.newEncapsulator(jpub);
+            jpub = x509ToPublicKey(pk);
+        } catch (GeneralSecurityException e) {
+            // The provider refused the recipient key: BadKey, like every
+            // other recipient-key failure (TESS-00053).
+            throw new BadKey("ML-KEM-1024 public key refused: " + e.getMessage());
+        }
+        try {
+            KEM kem = KEM.getInstance("ML-KEM-1024", sunJce());
+            // Encapsulation randomness from the OS CSPRNG, named explicitly:
+            // with no SecureRandom the provider would take the JCA default,
+            // which a provider registered first could supply (seal-ts-java-2).
+            KEM.Encapsulator enc = kem.newEncapsulator(jpub, null, osRandom());
             KEM.Encapsulated out = enc.encapsulate();
             kemCtOut[0] = out.encapsulation();
             return out.key().getEncoded();
@@ -524,7 +686,7 @@ public final class OstrakonSeal {
 
     private static byte[] mlkemDecaps(java.security.PrivateKey jpriv, byte[] kemCt) {
         try {
-            KEM kem = KEM.getInstance("ML-KEM-1024");
+            KEM kem = KEM.getInstance("ML-KEM-1024", sunJce());
             KEM.Decapsulator dec = kem.newDecapsulator(jpriv);
             return dec.decapsulate(kemCt).getEncoded();
         } catch (GeneralSecurityException e) {
@@ -655,14 +817,48 @@ public final class OstrakonSeal {
         return Keccak.shake256(in, outLen);
     }
 
-    private static byte[] hmacSha3_256(byte[] key, byte[] msg) {
-        try {
-            Mac mac = Mac.getInstance("HmacSHA3-256");
-            mac.init(new SecretKeySpec(key, "HmacSHA3-256"));
-            return mac.doFinal(msg);
-        } catch (GeneralSecurityException e) {
-            throw new OstrakonSealError("HmacSHA3-256: " + e.getMessage());
+    // HMAC-SHA3-256 (RFC 2104; SHA3-256 block size = rate = 136 bytes) over
+    // the SUN provider's SHA3-256. Written out rather than taken from the
+    // SunJCE "HmacSHA3-256" Mac because SunJCE's HmacCore looks its digest up
+    // by name alone (MessageDigest.getInstance("SHA3-256")), so a provider
+    // registered first would supply the hash inside the KDF and the UtC
+    // commitment (TSEAL-00079, seal-ts-java-2). Pinned by commitment.json and
+    // every decrypt vector.
+    private static final int SHA3_256_BLOCK = 136;
+
+    private static final class HmacSha3 {
+        private final MessageDigest inner, outer;
+        HmacSha3(byte[] key) {
+            try {
+                inner = MessageDigest.getInstance("SHA3-256", sun());
+                outer = MessageDigest.getInstance("SHA3-256", sun());
+            } catch (NoSuchAlgorithmException e) {
+                throw new OstrakonSealError("SHA3-256 not available: " + e.getMessage());
+            }
+            byte[] k = key.length > SHA3_256_BLOCK ? inner.digest(key) : key;
+            byte[] ipad = new byte[SHA3_256_BLOCK];
+            byte[] opad = new byte[SHA3_256_BLOCK];
+            for (int i = 0; i < SHA3_256_BLOCK; i++) {
+                byte b = i < k.length ? k[i] : 0;
+                ipad[i] = (byte) (b ^ 0x36);
+                opad[i] = (byte) (b ^ 0x5c);
+            }
+            inner.update(ipad);
+            outer.update(opad);
+            Arrays.fill(ipad, (byte) 0);
+            Arrays.fill(opad, (byte) 0);
         }
+        void update(byte[] m) { inner.update(m); }
+        byte[] doFinal() {
+            outer.update(inner.digest());
+            return outer.digest();
+        }
+    }
+
+    private static byte[] hmacSha3_256(byte[] key, byte[] msg) {
+        HmacSha3 mac = new HmacSha3(key);
+        mac.update(msg);
+        return mac.doFinal();
     }
 
     private static byte[] hkdfExtract(byte[] salt, byte[] ikm) {
@@ -727,18 +923,22 @@ public final class OstrakonSeal {
     }
 
     // ---- AEAD dispatch -----------------------------------------------------
+    //
+    // GCM and ChaCha20-Poly1305 with an explicit nonce draw no randomness, but
+    // Cipher.init without a SecureRandom would still create the JCA default
+    // one (first-registered provider), so the OS CSPRNG is passed explicitly.
 
     private static byte[] aeadEncrypt(byte suite, byte[] key, byte[] nonce, byte[] aad, byte[] pt) {
         try {
             Cipher c;
             if (suite == SUITE_MLKEM1024_AESGCM) {
-                c = Cipher.getInstance("AES/GCM/NoPadding");
+                c = Cipher.getInstance("AES/GCM/NoPadding", sunJce());
                 c.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(key, "AES"),
-                    new GCMParameterSpec(AEAD_TAG_BYTES * 8, nonce));
+                    new GCMParameterSpec(AEAD_TAG_BYTES * 8, nonce), osRandom());
             } else if (suite == SUITE_MLKEM1024_CHACHA) {
-                c = Cipher.getInstance("ChaCha20-Poly1305");
+                c = Cipher.getInstance("ChaCha20-Poly1305", sunJce());
                 c.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(key, "ChaCha20"),
-                    new IvParameterSpec(nonce));
+                    new IvParameterSpec(nonce), osRandom());
             } else {
                 throw new UnknownSuite(suite & 0xff);
             }
@@ -753,13 +953,13 @@ public final class OstrakonSeal {
         try {
             Cipher c;
             if (suite == SUITE_MLKEM1024_AESGCM) {
-                c = Cipher.getInstance("AES/GCM/NoPadding");
+                c = Cipher.getInstance("AES/GCM/NoPadding", sunJce());
                 c.init(Cipher.DECRYPT_MODE, new SecretKeySpec(key, "AES"),
-                    new GCMParameterSpec(AEAD_TAG_BYTES * 8, nonce));
+                    new GCMParameterSpec(AEAD_TAG_BYTES * 8, nonce), osRandom());
             } else if (suite == SUITE_MLKEM1024_CHACHA) {
-                c = Cipher.getInstance("ChaCha20-Poly1305");
+                c = Cipher.getInstance("ChaCha20-Poly1305", sunJce());
                 c.init(Cipher.DECRYPT_MODE, new SecretKeySpec(key, "ChaCha20"),
-                    new IvParameterSpec(nonce));
+                    new IvParameterSpec(nonce), osRandom());
             } else {
                 return null;
             }
@@ -776,17 +976,12 @@ public final class OstrakonSeal {
     // conformance/vectors/commitment.json to the library's own commitment
     // code (TSEAL-00067).
     static byte[] utcCommit(byte[] kCommit, byte[] header, byte[] kemCt, byte[] ad, byte[] aeadCt) {
-        try {
-            Mac mac = Mac.getInstance("HmacSHA3-256");
-            mac.init(new SecretKeySpec(kCommit, "HmacSHA3-256"));
-            mac.update(header);
-            mac.update(kemCt);
-            mac.update(ad);
-            mac.update(aeadCt);
-            return mac.doFinal();
-        } catch (GeneralSecurityException e) {
-            throw new OstrakonSealError("HmacSHA3-256: " + e.getMessage());
-        }
+        HmacSha3 mac = new HmacSha3(kCommit);
+        mac.update(header);
+        mac.update(kemCt);
+        mac.update(ad);
+        mac.update(aeadCt);
+        return mac.doFinal();
     }
 
     private static boolean ctEq(byte[] a, byte[] b) {
@@ -801,9 +996,42 @@ public final class OstrakonSeal {
 
     // ---- Encrypt / Decrypt -------------------------------------------------
 
+    /**
+     * Encrypt with the header timestamp and counter taken from the
+     * module-level {@link SenderContext}, so successive envelopes from this
+     * process carry monotonic (timestamp, counter) pairs — the default path,
+     * as in Python and TypeScript (TSEAL-00079, finding seal-ts-java-11).
+     */
+    public static byte[] encrypt(byte[] pt, PublicKey recipient, byte suite, byte[] ad) {
+        return encryptWith(pt, recipient, suite, ad, null, null, DefaultSender.INSTANCE);
+    }
+
+    /**
+     * Encrypt with an explicit header counter (and timestamp; {@code null}
+     * reads the clock once). For KAT reproduction and callers that run their
+     * own sender discipline; everyone else should use
+     * {@link #encrypt(byte[], PublicKey, byte, byte[])} or a
+     * {@link SenderContext}. {@link InvalidLength} for a counter outside
+     * [0, {@link #MAX_COUNTER}] or a timestamp outside
+     * [0, {@link #MAX_TIMESTAMP_MS}] (they used to be masked into the header).
+     */
     public static byte[] encrypt(byte[] pt, PublicKey recipient, byte suite, byte[] ad,
                                   Long tsMs, int counter) {
+        if (counter < 0 || counter > MAX_COUNTER) {
+            throw new InvalidLength("counter outside [0, 0xffff]");
+        }
+        return encryptWith(pt, recipient, suite, ad, tsMs, counter, null);
+    }
+
+    private static final class DefaultSender {
+        static final SenderContext INSTANCE = new SenderContext(SUITE_MLKEM1024_AESGCM);
+    }
+
+    private static byte[] encryptWith(byte[] pt, PublicKey recipient, byte suite, byte[] ad,
+                                      Long tsMs, Integer counter, SenderContext sender) {
         checkSuite(suite);
+        if (pt == null) throw new NullPointerException("pt");
+        if (ad == null) throw new NullPointerException("ad");
         if (recipient == null) throw new BadKey("recipient public key is null");
         // Suite/key consistency (whitepaper sec02, sec09). Reject a recipient
         // key whose suite tag does not match the requested suite — structural
@@ -814,17 +1042,31 @@ public final class OstrakonSeal {
                 "recipient public key suite 0x%02x != requested suite 0x%02x",
                 recipient.suite & 0xff, suite & 0xff));
         }
+        // Recipient key validity (TESS-00053): PublicKey.bytes is a public
+        // array a caller can change after import, so check it every time.
+        checkPublicKeyBytes(recipient.bytes);
         if (ad.length > MAX_AD_LEN) throw new InvalidLength("ad too large");
         if (pt.length > MAX_PLAINTEXT) throw new InvalidLength("pt too large");
-        long ts = tsMs == null ? nowMs() : tsMs;
-        if (ts >= (1L << 48)) throw new InvalidLength("ts overflow");
+        long ts;
+        int ctr;
+        if (sender != null) {
+            long[] tc = sender.nextTsCtr();   // ClockRangeError before any KEM work
+            ts = tc[0];
+            ctr = (int) tc[1];
+        } else {
+            ts = tsMs == null ? nowMs() : tsMs;
+            ctr = counter;
+            if (ts < 0 || ts > MAX_TIMESTAMP_MS) {
+                throw new InvalidLength("timestamp outside [0, 2^48 - 1] ms");
+            }
+        }
 
         byte[][] kemCtOut = new byte[1][];
         byte[] ss = mlkemEncaps(recipient.bytes, kemCtOut);
         byte[] kemCt = kemCtOut[0];
 
         byte[] header = new byte[HEADER_BYTES];
-        packHeader(header, ts, VARIANT_SEAL, suite, counter, MLKEM1024_CT_BYTES, ad.length);
+        packHeader(header, ts, VARIANT_SEAL, suite, ctr, MLKEM1024_CT_BYTES, ad.length);
 
         SessionKeys sk = deriveSessionKeys(header, ss);
         byte[] aad = concat(header, kemCt, ad);
@@ -924,9 +1166,17 @@ public final class OstrakonSeal {
     /**
      * Stateful, internally-locked source of monotonic (timestamp_ms,
      * counter) pairs. Use it when issuing many envelopes from the same
-     * logical sender. Mirrors Go's {@code SenderContext} shape: same-ms
-     * issues increment the 16-bit counter; a counter wrap within one
-     * millisecond bumps the timestamp by 1 ms to stay monotonic.
+     * logical sender. Follows the whitepaper sec03 rule exactly
+     * (TESS-00054, as Python and TypeScript): one clock read per envelope; a
+     * reading later than the last timestamp is used with counter 0;
+     * otherwise the context stays on the last timestamp with counter + 1, and
+     * on counter exhaustion borrows last + 1 with counter 0 (it never blocks
+     * during a backward clock step). A reading outside [0, 2^48 − 1], or
+     * exhaustion at the maximum timestamp, raises {@link ClockRangeError}
+     * before any KEM/AEAD work with the state unchanged.
+     *
+     * <p>{@link OstrakonSeal#encrypt(byte[], PublicKey, byte, byte[])} uses a
+     * module-level instance of this class.
      *
      * <p>Counter semantics: the per-envelope {@code K_session} is fresh (new
      * KEM encapsulation per envelope), so CTR is informational —
@@ -946,23 +1196,47 @@ public final class OstrakonSeal {
             this.suite = suite;
         }
 
-        private synchronized long[] nextTsCtr() {
+        // Package-private so the unit suite can drive counter exhaustion
+        // without 65 536 KEM operations; not public API.
+        synchronized long[] nextTsCtr() {
             long now = nowMs();
-            if (now > lastTs) {
-                lastTs = now;
-                counter = 0;
-            } else {
-                counter = (counter + 1) & 0xFFFF;
-                if (counter == 0) lastTs++;  // wrapped within the same ms
+            if (now < 0 || now > MAX_TIMESTAMP_MS) {
+                throw new ClockRangeError("clock reading " + now + " ms outside [0, " + MAX_TIMESTAMP_MS + "]");
             }
-            return new long[] { lastTs, counter };
+            long ts;
+            int ctr;
+            if (now > lastTs) {
+                ts = now;
+                ctr = 0;
+            } else {
+                ts = lastTs;
+                ctr = counter + 1;
+                if (ctr > MAX_COUNTER) {
+                    if (lastTs >= MAX_TIMESTAMP_MS) {
+                        throw new ClockRangeError("counter exhausted at the maximum 48-bit timestamp");
+                    }
+                    ts = lastTs + 1;
+                    ctr = 0;
+                }
+            }
+            lastTs = ts;
+            counter = ctr;
+            return new long[] { ts, ctr };
         }
 
-        /** Convenience wrapper pulling a monotonic ts/counter pair from the
-         *  context — mirrors Go's {@code (*SenderContext).Encrypt}. */
+        /**
+         * Milliseconds by which the last issued timestamp is ahead of the
+         * clock now ({@code max(0, lastTs − now)}); non-zero after a backward
+         * clock step or sustained counter exhaustion. Callers may alarm on it.
+         */
+        public synchronized long leadMs() {
+            return Math.max(0L, lastTs - nowMs());
+        }
+
+        /** Encrypt under this context's suite with the next monotonic
+         *  (timestamp, counter) pair — mirrors Go's {@code (*SenderContext).Encrypt}. */
         public byte[] encrypt(byte[] pt, PublicKey pub, byte[] ad) {
-            long[] tc = nextTsCtr();
-            return OstrakonSeal.encrypt(pt, pub, suite, ad, tc[0], (int) tc[1]);
+            return encryptWith(pt, pub, suite, ad, null, null, this);
         }
     }
 }

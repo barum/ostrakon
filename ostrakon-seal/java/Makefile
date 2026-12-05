@@ -1,7 +1,7 @@
 # OstrakonSeal Java reference implementation
 #
 # Uses Java 24+ stdlib (javax.crypto.KEM ML-KEM-1024, AES-GCM,
-# ChaCha20-Poly1305, MessageDigest SHA3-256, Mac HmacSHA3-256) plus
+# ChaCha20-Poly1305, MessageDigest SHA3-256 with HMAC written over it) plus
 # com.ostrakon.common.Keccak (SHAKE-256) from ../../common/java/.
 # No external dependencies (no BouncyCastle). Runs on JDK 24 through 27
 # without JVM flags (TSEAL-00052).

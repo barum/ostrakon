@@ -8,6 +8,7 @@
 package com.ostrakon.seal;
 
 import java.io.*;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
 import com.ostrakon.seal.OstrakonSeal;
@@ -46,6 +47,17 @@ public class OstrakonSealTest {
         testKATKeyInterchange();
         testKATPeekHeaderFile();
         testKATCommitment();
+        // TSEAL-00079 (T9.5 + T6.2 Java follow-up)
+        testSeedOnlyDefaultImport();
+        testExpandedLegacyEntry();
+        testKATUpstreamImport();
+        testKATEncryptFile();
+        testNamedProviders();
+        testWireLabelsAscii();
+        testDefaultEncryptMonotonic();
+        testExplicitRangeChecks();
+        testSenderContextRule();
+        testPublicKeyCanonical();
 
         System.out.println();
         System.out.println("Total: " + gPass + " pass, " + gFail + " fail");
@@ -390,9 +402,13 @@ public class OstrakonSealTest {
             byte[] env = hex(str(r, "envelope_hex"));
             byte[] ad = hex(str(r, "expected_ad_hex"));
             byte[] pt = hex(str(r, "expected_plaintext_hex"));
-            KeyPair kp = OstrakonSeal.importKeypair(null, sk, (byte) suite);
+            // Default entry (seed) and the legacy expanded entry must both
+            // open every record (TSEAL-00079).
+            KeyPair kp = keyFor(r, (byte) suite);
+            KeyPair legacy = OstrakonSeal.importExpandedLegacy(sk, (byte) suite);
             byte[] got = OstrakonSeal.decrypt(env, kp.priv, ad);
-            if (!Arrays.equals(got, pt)) {
+            if (!Arrays.equals(got, pt) || !Arrays.equals(OstrakonSeal.decrypt(env, legacy.priv, ad), pt)
+                    || !Arrays.equals(legacy.pub.bytes, kp.pub.bytes) || legacy.priv.seed.length != 0) {
                 System.out.println("FAIL kat:" + str(r, "name")); gFail++;
             } else {
                 System.out.println("PASS kat:" + str(r, "name")); gPass++;
@@ -409,7 +425,7 @@ public class OstrakonSealTest {
             byte[] sk = hex(str(r, "private_key_hex"));
             byte[] env = hex(str(r, "envelope_hex"));
             byte[] ad = hex(str(r, "expected_ad_hex"));
-            KeyPair kp = OstrakonSeal.importKeypair(null, sk, OstrakonSeal.SUITE_MLKEM1024_AESGCM);
+            KeyPair kp = keyFor(r, OstrakonSeal.SUITE_MLKEM1024_AESGCM);
             String op = str(r, "op");
             boolean ok;
             if ("decrypt".equals(op)) {
@@ -481,7 +497,7 @@ public class OstrakonSealTest {
                     // the conformance runners; DECRYPT_FAILED records must
                     // raise exactly DecryptionError (TSEAL-00067).
                     byte suite = r.containsKey("suite") ? (byte) lng(r, "suite") : OstrakonSeal.SUITE_MLKEM1024_AESGCM;
-                    KeyPair kp = OstrakonSeal.importKeypair(null, hex(skHex), suite);
+                    KeyPair kp = keyFor(r, suite);
                     byte[] ad = hex(str(r, "expected_ad_hex"));
                     boolean authClass = "DECRYPT_FAILED".equals(str(r, "error_kind"));
                     ok = false;
@@ -509,7 +525,7 @@ public class OstrakonSealTest {
         // collapses into the single authentication-class error.
         //
         // The secret key is rebuilt from the record's expanded private_key_hex
-        // via importKeypair(null, expandedSk, suite) here; the seed-derived
+        // via the legacy entry importExpandedLegacy(expandedSk, suite) here; the seed-derived
         // path for the same record is covered by testKATSeedRecords
         // (TSEAL-00052).
         String json = slurp("../conformance/vectors/kyberslash_regression.json");
@@ -520,7 +536,7 @@ public class OstrakonSealTest {
             long suite = lng(r, "suite");
             byte[] env = hex(str(r, "envelope_hex"));
             byte[] ad = hex(str(r, "expected_ad_hex"));
-            KeyPair kp = OstrakonSeal.importKeypair(null, sk, (byte) suite);
+            KeyPair kp = OstrakonSeal.importExpandedLegacy(sk, (byte) suite);
             boolean ok = false;
             try {
                 OstrakonSeal.decrypt(env, kp.priv, ad);
@@ -710,10 +726,9 @@ public class OstrakonSealTest {
      * key_interchange.json with the record semantics of the C/Go/Rust/Python
      * conformance runners. Java has no hybrid suite (TSEAL-00033): the hybrid
      * seed record is checked on its ML-KEM-1024 half only, and the hybrid
-     * expanded-key record is not applicable. Java's own seed-only port (BadKey
-     * class for a non-seed, retiring the expanded-only importKeypair path) is
-     * a separate T6.2 PR; here the expanded record is asserted to be refused
-     * by the seed entry, whatever the error class.
+     * must-reject records must be refused as UnknownSuite. Since TSEAL-00079
+     * the default import is seed-only: the expanded-only record must be
+     * exactly BadKey from both generateKeypairFromSeed and importKeypair.
      */
     static void testKATKeyInterchange() throws Exception {
         int n = 0;
@@ -741,20 +756,28 @@ public class OstrakonSealTest {
                         break;
                     }
                     case "private_key_import_should_fail": {
+                        byte[] sk = hex(str(r, "private_key_hex"));
                         if (hybrid) {
-                            System.out.println("SKIP " + name + " (Java has no suite 0x06)");
-                            continue;
+                            ok = throwsExactly(UnknownSuite.class,
+                                () -> OstrakonSeal.generateKeypairFromSeed(sk, (byte) 6))
+                                && throwsExactly(UnknownSuite.class,
+                                () -> OstrakonSeal.importKeypair(null, sk, (byte) 6));
+                            break;
                         }
-                        try { OstrakonSeal.generateKeypairFromSeed(hex(str(r, "private_key_hex")), suite); }
-                        catch (OstrakonSealError e) { ok = true; }
+                        ok = "BAD_KEY".equals(str(r, "error_kind"))
+                            && throwsExactly(BadKey.class, () -> OstrakonSeal.generateKeypairFromSeed(sk, suite))
+                            && throwsExactly(BadKey.class, () -> OstrakonSeal.importKeypair(null, sk, suite));
                         break;
                     }
                     case "keypair_import_should_fail": {
                         if (hybrid) {
                             // The TSEAL-00067 hybrid record differs only in the
-                            // classical half, which Java does not implement.
-                            System.out.println("SKIP " + name + " (Java has no suite 0x06)");
-                            continue;
+                            // classical half, which Java does not implement:
+                            // the seed entry refuses the suite outright.
+                            byte[] seed = hex(str(r, "private_key_seed_hex"));
+                            ok = throwsExactly(UnknownSuite.class,
+                                () -> OstrakonSeal.generateKeypairFromSeed(seed, (byte) 6));
+                            break;
                         }
                         KeyPair kp = OstrakonSeal.generateKeypairFromSeed(hex(str(r, "private_key_seed_hex")), suite);
                         ok = !Arrays.equals(kp.pub.bytes, hex(str(r, "public_key_hex")));
@@ -855,5 +878,399 @@ public class OstrakonSealTest {
             n++;
         }
         expect(n >= 6, "kat_commitment_count (" + n + ")");
+    }
+
+    // --- TSEAL-00079: T9.5 Java port + T6.2 Java follow-up -----------------------
+
+    interface Thrower { void run() throws Exception; }
+
+    /** True iff {@code body} throws an instance of exactly {@code cls}. */
+    static boolean throwsExactly(Class<? extends Throwable> cls, Thrower body) {
+        try {
+            body.run();
+            return false;
+        } catch (Throwable t) {
+            if (t.getClass() != cls) System.out.println("  got " + t);
+            return t.getClass() == cls;
+        }
+    }
+
+    /** Key for a vector record through the default (seed) entry. */
+    static KeyPair keyFor(Map<String, Object> r, byte suite) {
+        String seedHex = str(r, "private_key_seed_hex");
+        if (seedHex == null || seedHex.isEmpty()) {
+            throw new IllegalStateException("record " + str(r, "name") + " has no seed");
+        }
+        return OstrakonSeal.importKeypair(hex(seedHex), null, suite);
+    }
+
+    static void testSeedOnlyDefaultImport() {
+        final byte s = OstrakonSeal.SUITE_MLKEM1024_AESGCM;
+        KeyPair kp = OstrakonSeal.generateKeypair(s);
+        byte[] expanded = kp.priv.bytes.length == OstrakonSeal.MLKEM1024_SK_BYTES ? kp.priv.bytes : null;
+        if (expanded == null) {
+            // Seed-only JDK: take a frozen expanded key instead.
+            try {
+                Map<String, Object> r = parseRecords(slurp("../conformance/vectors/decrypt.json")).get(0);
+                expanded = hex(str(r, "private_key_hex"));
+            } catch (IOException e) { throw new UncheckedIOException(e); }
+        }
+        final byte[] exp = expanded;
+        expect(throwsExactly(BadKey.class, () -> OstrakonSeal.importKeypair(null, exp, s)),
+               "default_import_expanded_only_badkey");
+        expect(throwsExactly(BadKey.class, () -> OstrakonSeal.generateKeypairFromSeed(exp, s)),
+               "seed_entry_expanded_badkey");
+        expect(throwsExactly(BadKey.class, () -> OstrakonSeal.generateKeypairFromSeed(new byte[63], s)),
+               "seed_entry_short_seed_badkey");
+        expect(throwsExactly(BadKey.class, () -> OstrakonSeal.importKeypair(null, null, s)),
+               "default_import_no_material_badkey");
+        expect(throwsExactly(BadKey.class, () -> OstrakonSeal.importKeypair(kp.priv.seed, new byte[100], s)),
+               "default_import_wrong_length_expanded_badkey");
+        KeyPair back = OstrakonSeal.importKeypair(kp.priv.seed, null, s);
+        byte[] env = OstrakonSeal.encrypt("seed".getBytes(StandardCharsets.US_ASCII), kp.pub, s, new byte[0]);
+        expect(Arrays.equals(OstrakonSeal.decrypt(env, back.priv, new byte[0]),
+                             "seed".getBytes(StandardCharsets.US_ASCII)),
+               "default_import_seed_roundtrip");
+    }
+
+    static void testExpandedLegacyEntry() throws Exception {
+        Map<String, Object> r = parseRecords(slurp("../conformance/vectors/decrypt.json")).get(0);
+        byte suite = (byte) lng(r, "suite");
+        byte[] sk = hex(str(r, "private_key_hex"));
+        KeyPair legacy = OstrakonSeal.importExpandedLegacy(sk, suite);
+        expect(legacy.priv.seed.length == 0
+               && Arrays.equals(legacy.pub.bytes, Arrays.copyOfRange(sk, 1536, 1536 + 1568))
+               && Arrays.equals(OstrakonSeal.decrypt(hex(str(r, "envelope_hex")), legacy.priv,
+                                                     hex(str(r, "expected_ad_hex"))),
+                                hex(str(r, "expected_plaintext_hex"))),
+               "legacy_expanded_decrypts");
+        byte[] badHash = sk.clone();
+        badHash[1536 + 1568] ^= 1;  // stored H(ek)
+        expect(throwsExactly(BadKey.class, () -> OstrakonSeal.importExpandedLegacy(badHash, suite)),
+               "legacy_rejects_hash_mismatch");
+        byte[] badEk = sk.clone();
+        badEk[1536 + 5] ^= 1;  // ek no longer hashes to H(ek)
+        expect(throwsExactly(BadKey.class, () -> OstrakonSeal.importExpandedLegacy(badEk, suite)),
+               "legacy_rejects_ek_tamper");
+        byte[] nonCanon = sk.clone();
+        nonCanon[0] = (byte) 0xff;
+        nonCanon[1] |= 0x0f;  // first dk_pke coefficient = 4095 >= q
+        expect(throwsExactly(BadKey.class, () -> OstrakonSeal.importExpandedLegacy(nonCanon, suite)),
+               "legacy_rejects_noncanonical_dk_pke");
+        expect(throwsExactly(BadKey.class,
+                   () -> OstrakonSeal.importExpandedLegacy(hex(str(r, "private_key_seed_hex")), suite)),
+               "legacy_rejects_seed");
+        expect(throwsExactly(BadKey.class, () -> OstrakonSeal.importExpandedLegacy(null, suite)),
+               "legacy_rejects_null");
+        expect(throwsExactly(UnknownSuite.class, () -> OstrakonSeal.importExpandedLegacy(sk, (byte) 6)),
+               "legacy_rejects_suite_0x06");
+    }
+
+    /**
+     * upstream_import.json (Wycheproof cases, TESS-00053): seed records derive
+     * the pinned public keys; malformed decapsulation keys are BadKey from both
+     * the seed entry and the legacy entry; malformed recipient keys are BadKey
+     * no later than encrypt(); every suite-0x06 record is UnknownSuite here.
+     */
+    static void testKATUpstreamImport() throws Exception {
+        int n = 0;
+        for (Map<String, Object> r : parseRecords(slurp("../conformance/vectors/upstream_import.json"))) {
+            String name = "kat-up:" + str(r, "name");
+            String op = str(r, "op");
+            byte suite = (byte) lng(r, "suite");
+            boolean ok;
+            try {
+                switch (op) {
+                    case "keypair_from_seed":
+                        ok = Arrays.equals(OstrakonSeal.generateKeypairFromSeed(
+                                               hex(str(r, "private_key_seed_hex")), suite).pub.bytes,
+                                           hex(str(r, "expected_public_key_hex")));
+                        break;
+                    case "private_key_import_should_fail": {
+                        byte[] sk = hex(str(r, "private_key_hex"));
+                        ok = throwsExactly(BadKey.class, () -> OstrakonSeal.generateKeypairFromSeed(sk, suite))
+                            && throwsExactly(BadKey.class, () -> OstrakonSeal.importExpandedLegacy(sk, suite));
+                        break;
+                    }
+                    case "encrypt_should_fail":
+                        ok = throwsExactly(suite == 6 ? UnknownSuite.class : BadKey.class,
+                                           () -> encryptRecord(r));
+                        break;
+                    case "decrypt_should_fail":
+                        ok = suite == 6 && throwsExactly(UnknownSuite.class,
+                                () -> OstrakonSeal.peekHeader(hex(str(r, "envelope_hex"))));
+                        break;
+                    default:
+                        System.out.println("  unknown op " + op);
+                        ok = false;
+                }
+            } catch (Exception e) {
+                System.out.println("  " + e);
+                ok = false;
+            }
+            expect(ok, name);
+            n++;
+        }
+        expect(n >= 52, "kat_upstream_import_count (" + n + ")");
+    }
+
+    static byte[] encryptRecord(Map<String, Object> r) {
+        byte pkSuite = (byte) (r.containsKey("public_key_suite") ? lng(r, "public_key_suite") : lng(r, "suite"));
+        PublicKey pub = PublicKey.fromBytes(hex(str(r, "public_key_hex")), pkSuite);
+        return OstrakonSeal.encrypt(hex(str(r, "plaintext_hex")), pub, (byte) lng(r, "suite"),
+                                    hex(str(r, "ad_hex")), lng(r, "timestamp_ms"), (int) lng(r, "counter"));
+    }
+
+    /**
+     * encrypt.json (TSEAL-00063) through the explicit-counter entry: header
+     * fields, exact length, on-wire AD, a fresh KEM ciphertext per call and a
+     * seed-key decrypt; encrypt_should_fail records with exactly the pinned
+     * error class.
+     */
+    static void testKATEncryptFile() throws Exception {
+        int n = 0;
+        for (Map<String, Object> r : parseRecords(slurp("../conformance/vectors/encrypt.json"))) {
+            String name = "kat-enc:" + str(r, "name");
+            boolean ok;
+            try {
+                if ("encrypt".equals(str(r, "op"))) {
+                    byte suite = (byte) lng(r, "suite");
+                    byte[] pt = hex(str(r, "plaintext_hex"));
+                    byte[] ad = hex(str(r, "ad_hex"));
+                    byte[] e1 = encryptRecord(r);
+                    byte[] e2 = encryptRecord(r);
+                    DecodedHeader h = OstrakonSeal.peekHeader(e1);
+                    ok = h.timestampMs == lng(r, "timestamp_ms") && h.counter == lng(r, "counter")
+                        && h.suite == (suite & 0xff) && h.variant == 4 && h.kemCtLen == 1568
+                        && h.adLen == ad.length
+                        && e1.length == OstrakonSeal.envelopeSize(pt.length, ad.length)
+                        && Arrays.equals(OstrakonSeal.peekAd(e1), ad)
+                        && !Arrays.equals(Arrays.copyOfRange(e1, 16, 16 + 1568), Arrays.copyOfRange(e2, 16, 16 + 1568))
+                        && Arrays.equals(OstrakonSeal.decrypt(e1, keyFor(r, suite).priv, ad), pt)
+                        && Arrays.equals(OstrakonSeal.decrypt(e2, keyFor(r, suite).priv, ad), pt);
+                } else {
+                    String kind = str(r, "error_kind");
+                    Class<? extends Throwable> cls = "BAD_KEY".equals(kind) ? BadKey.class
+                        : "UNKNOWN_SUITE".equals(kind) ? UnknownSuite.class
+                        : "INVALID_LEN".equals(kind) ? InvalidLength.class : null;
+                    ok = cls != null && throwsExactly(cls, () -> encryptRecord(r));
+                }
+            } catch (Exception e) {
+                System.out.println("  " + e);
+                ok = false;
+            }
+            expect(ok, name);
+            n++;
+        }
+        expect(n >= 18, "kat_encrypt_count (" + n + ")");
+    }
+
+    /**
+     * A provider registered ahead of the JDK providers must never be asked
+     * for anything (seal-ts-java-2). The fake offers every algorithm the port
+     * uses plus default SecureRandom; any instantiation is recorded and
+     * refused. Also: an impostor provider registered under the name "SunJCE"
+     * is refused rather than used.
+     */
+    static void testNamedProviders() {
+        final boolean[] touched = { false };
+        final Set<String> residual = new TreeSet<>();
+        java.security.Provider fake = new java.security.Provider("OstrakonFakeFirst", "1.0", "test") {
+            private static final long serialVersionUID = 1L;
+            {
+                String[][] svcs = {
+                    { "KEM", "ML-KEM-1024" }, { "KEM", "ML-KEM" },
+                    { "KeyPairGenerator", "ML-KEM-1024" }, { "KeyPairGenerator", "ML-KEM" },
+                    { "KeyFactory", "ML-KEM-1024" }, { "KeyFactory", "ML-KEM" },
+                    { "Cipher", "AES/GCM/NoPadding" }, { "Cipher", "ChaCha20-Poly1305" },
+                    { "Mac", "HmacSHA3-256" }, { "MessageDigest", "SHA3-256" }, { "MessageDigest", "SHA3-512" },
+                    { "MessageDigest", "SHAKE128" }, { "MessageDigest", "SHAKE256" }, { "MessageDigest", "SHAKE128-LEN" },
+                    { "MessageDigest", "SHAKE256-LEN" }, { "MessageDigest", "SHA-256" },
+                    { "SecureRandom", "NativePRNGNonBlocking" }, { "SecureRandom", "DRBG" },
+                    { "SecureRandom", "FakeDefault" },
+                };
+                for (String[] s : svcs) {
+                    putService(new java.security.Provider.Service(this, s[0], s[1], "no.such.Class", null, null) {
+                        @Override public Object newInstance(Object p) throws java.security.NoSuchAlgorithmException {
+                            // Known residual: SunJCE's ML-KEM code looks up
+                            // SHA3-256 / SHA3-512 by name itself. Anything
+                            // else reaching this provider is a failure.
+                            boolean mlkemInternal = false;
+                            for (StackTraceElement f : new Throwable().getStackTrace()) {
+                                if (f.getClassName().equals("com.sun.crypto.provider.ML_KEM")) mlkemInternal = true;
+                            }
+                            String what = getType() + " " + getAlgorithm();
+                            if (mlkemInternal && getType().equals("MessageDigest")) {
+                                residual.add(what);
+                            } else {
+                                touched[0] = true;
+                                new Throwable("fake provider asked for " + what).printStackTrace(System.out);
+                            }
+                            throw new java.security.NoSuchAlgorithmException("fake provider refuses");
+                        }
+                    });
+                }
+            }
+        };
+        java.security.Security.insertProviderAt(fake, 1);
+        boolean ok;
+        try {
+            for (byte s : new byte[] { OstrakonSeal.SUITE_MLKEM1024_AESGCM, OstrakonSeal.SUITE_MLKEM1024_CHACHA }) {
+                KeyPair kp = OstrakonSeal.generateKeypair(s);
+                byte[] pt = "provider".getBytes(StandardCharsets.US_ASCII);
+                byte[] env = OstrakonSeal.encrypt(pt, kp.pub, s, new byte[0]);
+                if (!Arrays.equals(OstrakonSeal.decrypt(env, kp.priv, new byte[0]), pt)) touched[0] = true;
+                Map<String, Object> r = parseRecords(slurp("../conformance/vectors/decrypt.json")).get(0);
+                OstrakonSeal.importExpandedLegacy(hex(str(r, "private_key_hex")), (byte) lng(r, "suite"));
+            }
+            ok = !touched[0];
+            System.out.println("  JDK-internal ML-KEM digest lookups (documented residual): " + residual);
+        } catch (Exception e) {
+            System.out.println("  " + e);
+            ok = false;
+        } finally {
+            java.security.Security.removeProvider(fake.getName());
+        }
+        expect(ok, "named_providers_ignore_first_registered");
+
+        // Impostor named "SunJCE": remove the real one, register the
+        // impostor, require refusal, restore the real one at its position.
+        java.security.Provider real = java.security.Security.getProvider("SunJCE");
+        int pos = Arrays.asList(java.security.Security.getProviders()).indexOf(real) + 1;
+        java.security.Provider impostor = new java.security.Provider("SunJCE", "99", "impostor") {
+            private static final long serialVersionUID = 1L;
+        };
+        java.security.Security.removeProvider("SunJCE");
+        boolean refused;
+        try {
+            java.security.Security.insertProviderAt(impostor, pos);
+            refused = throwsExactly(OstrakonSealError.class, OstrakonSeal::sunJce);
+        } finally {
+            java.security.Security.removeProvider("SunJCE");
+            java.security.Security.insertProviderAt(real, pos);
+        }
+        expect(refused && OstrakonSeal.sunJce() == real, "named_providers_refuse_impostor");
+    }
+
+    /** Frozen wire labels are US-ASCII bytes, never the platform charset (seal-ts-java-12). */
+    static void testWireLabelsAscii() throws Exception {
+        String[][] labels = {
+            { "SALT_LABEL", "pqcrypt v1 header" }, { "INFO_AEAD_KEY", "pqcrypt v1 aead k" },
+            { "INFO_AEAD_NONCE", "pqcrypt v1 aead n" }, { "INFO_COMMIT_KEY", "pqcrypt v1 commit" },
+            { "INFO_TIMING_PAD", "pqcrypt v1 timing pad" },
+        };
+        boolean ok = true;
+        for (String[] l : labels) {
+            java.lang.reflect.Field f = OstrakonSeal.class.getDeclaredField(l[0]);
+            f.setAccessible(true);
+            ok &= Arrays.equals((byte[]) f.get(null), l[1].getBytes(StandardCharsets.US_ASCII));
+        }
+        // No charset-less String.getBytes() anywhere in the library source.
+        String src = slurp("src/main/java/com/ostrakon/seal/OstrakonSeal.java");
+        ok &= !src.contains(".getBytes()");
+        expect(ok, "wire_labels_us_ascii");
+    }
+
+    static boolean after(DecodedHeader a, DecodedHeader b) {
+        return b.timestampMs > a.timestampMs || (b.timestampMs == a.timestampMs && b.counter > a.counter);
+    }
+
+    /** encrypt(pt, pub, suite, ad) takes (ts, ctr) from a module-level sender (seal-ts-java-11). */
+    static void testDefaultEncryptMonotonic() {
+        KeyPair kp = OstrakonSeal.generateKeypair(OstrakonSeal.SUITE_MLKEM1024_CHACHA);
+        OstrakonSeal.setNowMsForTesting(1_700_000_000_000L);
+        boolean ok = true;
+        try {
+            DecodedHeader prev = null;
+            for (int i = 0; i < 4; i++) {
+                byte[] env = OstrakonSeal.encrypt(new byte[] { (byte) i }, kp.pub,
+                                                  OstrakonSeal.SUITE_MLKEM1024_CHACHA, new byte[0]);
+                DecodedHeader h = OstrakonSeal.peekHeader(env);
+                if (prev != null && !after(prev, h)) ok = false;
+                if (i > 0 && h.counter == 0) ok = false;  // same ms: counter must move
+                prev = h;
+            }
+        } finally {
+            OstrakonSeal.setNowMsForTesting(null);
+        }
+        expect(ok, "default_encrypt_monotonic_sender");
+    }
+
+    static void testExplicitRangeChecks() {
+        KeyPair kp = OstrakonSeal.generateKeypair(OstrakonSeal.SUITE_MLKEM1024_AESGCM);
+        final byte s = OstrakonSeal.SUITE_MLKEM1024_AESGCM;
+        byte[] pt = { 1 };
+        expect(throwsExactly(InvalidLength.class, () -> OstrakonSeal.encrypt(pt, kp.pub, s, new byte[0], 1L, -1)),
+               "explicit_counter_negative_invalid_len");
+        expect(throwsExactly(InvalidLength.class, () -> OstrakonSeal.encrypt(pt, kp.pub, s, new byte[0], 1L, 0x10000)),
+               "explicit_counter_overflow_invalid_len");
+        expect(throwsExactly(InvalidLength.class, () -> OstrakonSeal.encrypt(pt, kp.pub, s, new byte[0], -1L, 0)),
+               "explicit_timestamp_negative_invalid_len");
+        expect(throwsExactly(InvalidLength.class,
+                   () -> OstrakonSeal.encrypt(pt, kp.pub, s, new byte[0], OstrakonSeal.MAX_TIMESTAMP_MS + 1, 0)),
+               "explicit_timestamp_overflow_invalid_len");
+        DecodedHeader h = OstrakonSeal.peekHeader(OstrakonSeal.encrypt(pt, kp.pub, s, new byte[0],
+                OstrakonSeal.MAX_TIMESTAMP_MS, OstrakonSeal.MAX_COUNTER));
+        expect(h.timestampMs == OstrakonSeal.MAX_TIMESTAMP_MS && h.counter == 0xFFFF, "explicit_max_ts_counter");
+    }
+
+    /** Whitepaper sec03 sender rule (TESS-00054), as in Python and TypeScript. */
+    static void testSenderContextRule() {
+        final long t = 1_700_000_000_000L;
+        SenderContext ctx = new SenderContext(OstrakonSeal.SUITE_MLKEM1024_AESGCM);
+        try {
+            OstrakonSeal.setNowMsForTesting(t);
+            long[] a = ctx.nextTsCtr();
+            long[] b = ctx.nextTsCtr();
+            OstrakonSeal.setNowMsForTesting(t - 5);   // backward step: stay on t
+            long[] c = ctx.nextTsCtr();
+            long lead = ctx.leadMs();
+            expect(a[0] == t && a[1] == 0 && b[0] == t && b[1] == 1 && c[0] == t && c[1] == 2 && lead == 5,
+                   "sender_rule_same_ms_and_backward_step");
+
+            OstrakonSeal.setNowMsForTesting(-1L);
+            boolean neg = throwsExactly(ClockRangeError.class, ctx::nextTsCtr);
+            OstrakonSeal.setNowMsForTesting(OstrakonSeal.MAX_TIMESTAMP_MS + 1);
+            boolean big = throwsExactly(ClockRangeError.class, ctx::nextTsCtr);
+            OstrakonSeal.setNowMsForTesting(t);
+            long[] d = ctx.nextTsCtr();   // state unchanged by the refusals
+            expect(neg && big && d[0] == t && d[1] == 3, "sender_rule_clock_range_error_state_unchanged");
+
+            // Exhaustion within one ms borrows last + 1 with counter 0.
+            long[] last = d;
+            for (int i = 4; i <= 0xFFFF; i++) last = ctx.nextTsCtr();
+            long[] borrowed = ctx.nextTsCtr();
+            expect(last[0] == t && last[1] == 0xFFFF && borrowed[0] == t + 1 && borrowed[1] == 0
+                   && ctx.leadMs() == 1, "sender_rule_exhaustion_borrows");
+
+            // Exhaustion at the maximum timestamp is a ClockRangeError.
+            SenderContext top = new SenderContext(OstrakonSeal.SUITE_MLKEM1024_AESGCM);
+            OstrakonSeal.setNowMsForTesting(OstrakonSeal.MAX_TIMESTAMP_MS);
+            for (int i = 0; i <= 0xFFFF; i++) top.nextTsCtr();
+            expect(throwsExactly(ClockRangeError.class, top::nextTsCtr), "sender_rule_exhaustion_at_max_ts");
+
+            // encrypt() through a context surfaces ClockRangeError before any KEM work.
+            KeyPair kp = OstrakonSeal.generateKeypair(OstrakonSeal.SUITE_MLKEM1024_AESGCM);
+            OstrakonSeal.setNowMsForTesting(-7L);
+            expect(throwsExactly(ClockRangeError.class, () -> ctx.encrypt(new byte[1], kp.pub, new byte[0])),
+                   "sender_encrypt_clock_range_error");
+        } finally {
+            OstrakonSeal.setNowMsForTesting(null);
+        }
+    }
+
+    /** Recipient key validity (TESS-00053): BadKey at import and again at encrypt. */
+    static void testPublicKeyCanonical() {
+        final byte s = OstrakonSeal.SUITE_MLKEM1024_AESGCM;
+        KeyPair kp = OstrakonSeal.generateKeypair(s);
+        byte[] bad = kp.pub.bytes.clone();
+        bad[0] = (byte) 0x01;
+        bad[1] = (byte) ((bad[1] & 0xf0) | 0x0d);  // first coefficient = 0xd01 = 3329 = q
+        expect(throwsExactly(BadKey.class, () -> PublicKey.fromBytes(bad, s)), "pubkey_coefficient_eq_q_badkey");
+        expect(throwsExactly(BadKey.class, () -> PublicKey.fromBytes(new byte[1567], s)), "pubkey_short_badkey");
+        PublicKey ok = PublicKey.fromBytes(kp.pub.bytes, s);
+        System.arraycopy(bad, 0, ok.bytes, 0, 2);   // mutate after import
+        expect(throwsExactly(BadKey.class, () -> OstrakonSeal.encrypt(new byte[1], ok, s, new byte[0])),
+               "encrypt_rechecks_pubkey_badkey");
     }
 }
