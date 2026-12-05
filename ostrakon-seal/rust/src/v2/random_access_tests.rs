@@ -120,6 +120,24 @@ fn round_trip_every_flag_combination() {
     }
 }
 
+/// Profile 0x02 (MLKEM1024-P384, TSEAL-00097) opens through the random-access
+/// path like profile 0x01; a key of the other profile is BadKey, as for `open`.
+#[test]
+fn profile2_random_access() {
+    let h = Identity::from_seed(PROFILE_MLKEM1024_P384, &[7u8; 32]).unwrap();
+    let n = 2 * CHUNK_SIZE + 33;
+    let m = rand(n);
+    let env = seal(&m, &[h.public_key()], AD, PROFILE_MLKEM1024_P384, &SealOptions::default()).unwrap();
+    let mut r = ra(&env, &h, AD).unwrap();
+    assert_eq!(r.profile(), PROFILE_MLKEM1024_P384);
+    assert_eq!(r.message_length(), n as u64);
+    assert_eq!(r.recipient_kid(), h.key_id());
+    for (off, len) in [(0, n), (CHUNK_SIZE - 2, 4), (n - 3, 10)] {
+        assert_eq!(r.read_at(off as u64, len).unwrap(), clamp(&m, off, len));
+    }
+    assert_eq!(class(&ra(&env, &id(1), AD)), "BadKey");
+}
+
 #[test]
 fn open_failures() {
     let (a, b) = (id(1), id(2));
