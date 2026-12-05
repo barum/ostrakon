@@ -96,6 +96,13 @@ bench: bench_ostrakon_seal
 test-large: test_ostrakon_seal
 	OSTRAKON_SEAL_LARGE_TESTS=1 ./test_ostrakon_seal
 
+# --- Constant-time evidence (TSEAL-00064) ------------------------------------
+# Valgrind Memcheck with secrets marked undefined (calibrated by two planted
+# leaks) plus callgrind instruction counts across failure classes. Needs
+# Valgrind; opt-in, not part of `make test`. See tools/ct/memcheck.sh.
+ct:
+	bash ../../tools/ct/memcheck.sh
+
 # ILP32 checks. check-ilp32 needs only a multilib-capable compiler driver
 # (freestanding headers): it asserts OSTRAKON_SEAL_MAX_PLAINTEXT is 2^32 where
 # size_t is 32 bits (it was 0 before TSEAL-00051). build-ilp32 compiles the
@@ -160,4 +167,4 @@ clean:
 	rm -f *.o *.a ostrakon-seal.pc test_ostrakon_seal bench_ostrakon_seal fuzz_decrypt
 	rm -rf fuzz_corpus fuzz_decrypt.dSYM crash-* leak-* timeout-* oom-*
 
-.PHONY: all test test-large check-ilp32 build-ilp32 bench clean install fuzz_decrypt fuzz fuzz-seeds
+.PHONY: all test test-large ct check-ilp32 build-ilp32 bench clean install fuzz_decrypt fuzz fuzz-seeds

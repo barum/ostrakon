@@ -127,6 +127,25 @@ jobs:
       - name: Build and run ostrakon-seal/cpp tests
         run: cd ostrakon-seal/cpp && make test
 
+  ct-evidence:
+    # TSEAL-00064 (T7.7): constant-time evidence for the C decrypt path that can
+    # fail. Valgrind Memcheck with the decapsulated secrets marked undefined,
+    # calibrated by two planted leaks that must be reported, then callgrind
+    # instruction counts across failure classes (<= 0.5 % spread at 1 KiB and
+    # 1 MiB). Dispatch-only like every job in this workflow; not in all.sh
+    # because Valgrind is not a baseline dependency.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-openssl
+      - name: Install Valgrind
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends valgrind
+      - name: tools/ct/memcheck.sh
+        run: bash tools/ct/memcheck.sh
+
   go:
     runs-on: ${{ matrix.os }}
     strategy:

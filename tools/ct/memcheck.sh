@@ -1,0 +1,194 @@
+#!/usr/bin/env bash
+# tools/ct/memcheck.sh — constant-time evidence for the OstrakonSeal C decrypt
+# path that can fail (TSEAL-00064, remediation task T7.7).
+#
+# Three steps, each of which turns the run red:
+#
+#   1. memcheck     Build tools/ct/ct_harness.c against ostrakon-seal/c/ostrakon_seal.c
+#                   with the analysis hooks on (the decapsulated shared secrets are
+#                   marked "undefined"; only the final verdict is declassified) and
+#                   run it under Valgrind Memcheck: ct_eq, decrypt_verdict,
+#                   HMAC-SHA3-256 and HKDF-SHA3-256 on secret inputs, then a full
+#                   decrypt of every failure class for suites 0x01, 0x02 and 0x06.
+#                   Any secret-dependent branch or index in this repository's code
+#                   is an error. One OpenSSL-internal site is suppressed
+#                   (tools/ct/openssl.supp explains it).
+#   2. calibration  Two planted leaks, applied to a copy of ostrakon_seal.c, MUST each
+#                   be reported at the planted site (open_after_kem):
+#                     early-return  return as soon as the commitment check fails;
+#                     memcmp        compare the commitment tag with memcmp().
+#                   If either is not reported, step 1 proves nothing and the run fails.
+#   3. callgrind    Instruction counts of one decrypt per failure class (bad commit,
+#                   bad AEAD tag, bad AEAD ciphertext, bad nonce, bad AD, bad header,
+#                   bad ML-KEM ciphertext, bad X25519 ephemeral) at 1 KiB and 1 MiB
+#                   per suite. The spread across failure classes must stay within
+#                   CT_TOLERANCE_PCT (default 0.5 %) of the smallest count. The
+#                   success count is printed for reference (success differs from
+#                   failure by public work: failure wipes the output buffer).
+#
+# Usage:
+#   bash tools/ct/memcheck.sh                # all three steps
+#   bash tools/ct/memcheck.sh memcheck       # steps 1 and 2 only (~10 s)
+#   bash tools/ct/memcheck.sh callgrind      # step 3 only (~30 s)
+#
+# Environment:
+#   VALGRIND          valgrind command (default: `valgrind` on PATH)
+#   VALGRIND_INCLUDE  directory holding valgrind/memcheck.h (default: pkg-config
+#                     valgrind, else <valgrind prefix>/include)
+#   OPENSSL_PREFIX    OpenSSL 3.5+ install prefix (default: pkg-config openssl)
+#   CC                C compiler (default: cc)
+#   CT_TOLERANCE_PCT  callgrind tolerance in percent (default: 0.5)
+#
+# Not part of tools/check/all.sh: it needs Valgrind, which is not a baseline
+# dependency of the repository. It runs as the manual `ct-evidence` job of
+# .github/workflows/ostrakon-seal.yml. Linux x86-64/arm64 only (Valgrind).
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$HERE/../.." && pwd)"
+MODE="${1:-all}"
+case "$MODE" in
+  all|memcheck|callgrind) ;;
+  -h|--help) sed -n '2,45p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  *) echo "memcheck.sh: unknown mode '$MODE' (all|memcheck|callgrind)" >&2; exit 2 ;;
+esac
+TOL="${CT_TOLERANCE_PCT:-0.5}"
+
+# --- Tools -------------------------------------------------------------------------
+read -r -a VALGRIND_CMD <<<"${VALGRIND:-valgrind}"
+command -v "${VALGRIND_CMD[0]}" >/dev/null 2>&1 || {
+  echo "memcheck.sh: valgrind not found (install it, or set VALGRIND)" >&2; exit 1; }
+if [ -z "${VALGRIND_INCLUDE:-}" ]; then
+  if command -v pkg-config >/dev/null 2>&1 && pkg-config --exists valgrind; then
+    VALGRIND_INCLUDE="$(pkg-config --variable=includedir valgrind)"
+  else
+    VALGRIND_INCLUDE="$(cd "$(dirname "$(command -v "${VALGRIND_CMD[0]}")")/.." && pwd)/include"
+  fi
+fi
+[ -f "$VALGRIND_INCLUDE/valgrind/memcheck.h" ] || {
+  echo "memcheck.sh: $VALGRIND_INCLUDE/valgrind/memcheck.h not found (set VALGRIND_INCLUDE)" >&2; exit 1; }
+
+if [ -n "${OPENSSL_PREFIX:-}" ]; then
+  OSSL_CFLAGS="-I$OPENSSL_PREFIX/include"
+  OSSL_LIBDIR="$OPENSSL_PREFIX/lib"
+  [ -d "$OSSL_LIBDIR" ] || OSSL_LIBDIR="$OPENSSL_PREFIX/lib64"
+else
+  OSSL_CFLAGS="$(pkg-config --cflags openssl)"
+  OSSL_LIBDIR="$(pkg-config --variable=libdir openssl)"
+fi
+export LD_LIBRARY_PATH="$OSSL_LIBDIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/ostrakon_ct.XXXXXX")"
+trap 'rm -rf "$WORK"' EXIT
+SEAL_C="$ROOT/ostrakon-seal/c/ostrakon_seal.c"
+
+# Production-like optimisation, with debug info for the stack traces.
+# -fno-builtin-memcmp keeps the planted memcmp leak a real library call.
+build() {  # build <seal source> <output>
+  # shellcheck disable=SC2086  # OSSL_CFLAGS is a flag list
+  "${CC:-cc}" -O3 -g -std=c11 -Wall -Wextra -Werror -fno-builtin-memcmp \
+    -I"$VALGRIND_INCLUDE" -I"$ROOT/ostrakon-seal/c" -I"$ROOT/common/c" $OSSL_CFLAGS \
+    -DOSTRAKON_CT_SEAL_SRC="\"$1\"" \
+    "$HERE/ct_harness.c" "$ROOT/common/c/hkdf_sha3.c" \
+    -o "$2" -L"$OSSL_LIBDIR" -lcrypto
+}
+
+run_memcheck() {  # run_memcheck <binary> <log>; prints valgrind's exit code
+  local rc=0
+  "${VALGRIND_CMD[@]}" --tool=memcheck --error-exitcode=99 --num-callers=30 \
+    --suppressions="$HERE/openssl.supp" "$1" memcheck >"$2" 2>&1 || rc=$?
+  echo "$rc"
+}
+
+FAILED=0
+
+# --- 1. memcheck --------------------------------------------------------------------
+if [ "$MODE" != "callgrind" ]; then
+  echo "== 1. memcheck: secrets marked undefined, decrypt verdict declassified"
+  build "$SEAL_C" "$WORK/ct_clean"
+  rc="$(run_memcheck "$WORK/ct_clean" "$WORK/clean.log")"
+  if [ "$rc" = "0" ]; then
+    echo "ok   clean build: $(grep -o 'ERROR SUMMARY: .*' "$WORK/clean.log")"
+  else
+    echo "FAIL clean build: valgrind exit $rc"
+    sed 's/^/  | /' "$WORK/clean.log" | tail -n 120
+    FAILED=1
+  fi
+
+  # --- 2. calibration -----------------------------------------------------------------
+  echo "== 2. calibration: planted leaks must be reported"
+  ANCHOR='    unsigned commit_match = ct_eq(commit_wire, expected_commit, OSTRAKON_SEAL_COMMIT_BYTES) & commit_compute_ok;'
+  [ "$(grep -cxF "$ANCHOR" "$SEAL_C")" = "1" ] || {
+    echo "FAIL calibration anchor not found exactly once in $SEAL_C:"
+    echo "     $ANCHOR"
+    exit 1; }
+  plant() {  # plant <name> <awk program>; writes $WORK/<name>.c
+    awk -v anchor="$ANCHOR" "$2" "$SEAL_C" >"$WORK/$1.c"
+    if cmp -s "$SEAL_C" "$WORK/$1.c"; then
+      echo "FAIL planted leak '$1' did not change the source"; exit 1
+    fi
+  }
+  # Leak 1: early return on commitment mismatch.
+  plant early-return '{ print } $0 == anchor { print "    if (!commit_match) { *out_len = 0; return OSTRAKON_SEAL_E_DECRYPT_FAILED; }" }'
+  # Leak 2: memcmp on the commitment tag.
+  plant memcmp '$0 == anchor { sub(/ct_eq\(commit_wire, expected_commit, OSTRAKON_SEAL_COMMIT_BYTES\)/, "(unsigned)(memcmp(commit_wire, expected_commit, OSTRAKON_SEAL_COMMIT_BYTES) == 0)") } { print }'
+  for leak in early-return memcmp; do
+    build "$WORK/$leak.c" "$WORK/ct_$leak"
+    rc="$(run_memcheck "$WORK/ct_$leak" "$WORK/$leak.log")"
+    if [ "$rc" = "99" ] && grep -q 'Conditional jump or move depends on uninitialised value' "$WORK/$leak.log" \
+       && grep -q 'open_after_kem' "$WORK/$leak.log"; then
+      echo "ok   planted leak '$leak' reported: $(grep -o 'ERROR SUMMARY: .*' "$WORK/$leak.log")"
+    else
+      echo "FAIL planted leak '$leak' NOT reported at open_after_kem (valgrind exit $rc)"
+      sed 's/^/  | /' "$WORK/$leak.log" | tail -n 60
+      FAILED=1
+    fi
+  done
+fi
+
+# --- 3. callgrind -------------------------------------------------------------------
+if [ "$MODE" != "memcheck" ]; then
+  echo "== 3. callgrind: instruction counts per failure class (tolerance ${TOL} %)"
+  [ -x "$WORK/ct_clean" ] || build "$SEAL_C" "$WORK/ct_clean"
+  mkdir -p "$WORK/cg"
+  if ! "${VALGRIND_CMD[@]}" --tool=callgrind --collect-atstart=no \
+       --callgrind-out-file="$WORK/cg/out.%p" "$WORK/ct_clean" callgrind >"$WORK/cg.log" 2>&1; then
+    echo "FAIL callgrind run"; sed 's/^/  | /' "$WORK/cg.log" | tail -n 40; exit 1
+  fi
+  for f in "$WORK"/cg/out.*.*; do
+    label="$(sed -n 's/^desc: Trigger: Client Request: //p' "$f" | head -n 1)"
+    total="$(awk '/^(summary|totals):/ { print $2; exit }' "$f")"
+    [ -n "$label" ] && [ -n "$total" ] && printf '%s %s\n' "$label" "$total"
+  done | sort >"$WORK/counts"
+  [ -s "$WORK/counts" ] || { echo "FAIL no callgrind dumps parsed"; exit 1; }
+  printf '     %-14s %8s %14s %14s %9s %9s\n' "suite/size" "classes" "min Ir" "max Ir" "spread%" "ok-vs-min%"
+  if ! awk -v tol="$TOL" '
+    { split($1, k, "/"); g = k[1] "/" k[2]; cls = k[3]; n = $2 + 0
+      groups[g] = 1
+      if (cls == "ok") { okc[g] = n; next }
+      cnt[g]++
+      if (!(g in mn) || n < mn[g]) { mn[g] = n; mnc[g] = cls }
+      if (!(g in mx) || n > mx[g]) { mx[g] = n; mxc[g] = cls } }
+    END {
+      bad = 0
+      for (g in groups) {
+        spread = 100 * (mx[g] - mn[g]) / mn[g]
+        okd = (g in okc) ? 100 * (okc[g] - mn[g]) / mn[g] : 0
+        flag = (spread <= tol) ? "ok  " : "FAIL"
+        if (spread > tol) bad = 1
+        printf "%s %-14s %8d %14d %14d %9.4f %9.4f  (min %s, max %s)\n", flag, g, cnt[g], mn[g], mx[g], spread, okd, mnc[g], mxc[g]
+      }
+      exit bad
+    }' "$WORK/counts" | sort -k2,2; then
+    FAILED=1
+  fi
+  # 3 suites x 2 sizes x (ok + 7 failure classes), plus bad_x25519 for 0x06 at 2 sizes.
+  [ "$(wc -l <"$WORK/counts")" -eq 50 ] || {
+    echo "FAIL expected 50 callgrind dumps, got $(wc -l <"$WORK/counts")"; FAILED=1; }
+fi
+
+if [ "$FAILED" -ne 0 ]; then
+  echo "memcheck.sh: RED"
+  exit 1
+fi
+echo "memcheck.sh: GREEN"

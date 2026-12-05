@@ -753,10 +753,16 @@ export function decrypt(env: Uint8Array, priv: PrivateKey, expectedAd: Uint8Arra
     const pt = aeadDecrypt(h.suite, sk.kAead, nonceWire, ctTag, aad);
     const aeadOk = pt !== null;
 
+    // TSEAL-00064: NOT VERIFIED CONSTANT-TIME. JavaScript gives no timing
+    // guarantee, and the @noble/ciphers AEADs verify the tag before they
+    // decrypt, so which check failed shows in the timing for large payloads
+    // (finding seal-ts-java-7). Permitted by whitepaper §9 ("failure class is
+    // determined by attacker-chosen bytes"); no measurement backs this port.
     if (ssOk && nonceMatch && adMatch && commitMatch && aeadOk) {
         return pt!;
     }
-    // Synthetic-key timing pad
+    // Synthetic-key schedule: non-normative since TSEAL-00064; kept, it
+    // changes no output.
     deriveSyntheticKeys(headerBytes);
     throw new DecryptionError();
 }

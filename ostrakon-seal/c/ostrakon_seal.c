@@ -35,6 +35,20 @@
 #include <string.h>
 #include <time.h>
 
+/* Constant-time analysis hooks (TSEAL-00064). No-ops in every normal build.
+ * tools/ct/ct_harness.c #includes this file with both macros defined to
+ * Valgrind client requests: OSTRAKON_CT_SECRET marks a buffer's bytes
+ * "undefined" right after it is produced from secret key material, so
+ * Memcheck reports any branch or memory index that depends on it, and
+ * OSTRAKON_CT_DECLASSIFY marks the one place where a secret-derived value
+ * becomes public on purpose: the final decrypt verdict. */
+#ifndef OSTRAKON_CT_SECRET
+#  define OSTRAKON_CT_SECRET(p, n) ((void)(p), (void)(n))
+#endif
+#ifndef OSTRAKON_CT_DECLASSIFY
+#  define OSTRAKON_CT_DECLASSIFY(p, n) ((void)(p), (void)(n))
+#endif
+
 /* TSEAL-00051: the plaintext cap is exactly 2^32 on every target, including
  * ILP32 where size_t is 32 bits (the old size_t expression wrapped to 0). */
 _Static_assert(OSTRAKON_SEAL_MAX_PLAINTEXT == 4294967296ULL,
@@ -107,7 +121,9 @@ static const uint8_t SALT_LABEL[]     = "pqcrypt v1 header";       /* 17 B; froz
 static const uint8_t INFO_AEAD_KEY[]  = "pqcrypt v1 aead k";       /* 17 B; frozen v1 wire tag — not a rebrandable name */
 static const uint8_t INFO_AEAD_NONCE[]= "pqcrypt v1 aead n";       /* 17 B; frozen v1 wire tag — not a rebrandable name */
 static const uint8_t INFO_COMMIT_KEY[]= "pqcrypt v1 commit";       /* 17 B; frozen v1 wire tag — not a rebrandable name */
-static const uint8_t INFO_TIMING_PAD[]= "pqcrypt v1 timing pad";   /* 21 B; frozen v1 wire tag — not a rebrandable name */
+/* "pqcrypt v1 timing pad" (frozen v1 wire tag — not a rebrandable name) is
+ * no longer used here: the synthetic-key timing pad was dropped in
+ * TSEAL-00064 (whitepaper sec09, "Constant-time discipline"). */
 
 /* String lengths excluding the NUL terminator. */
 #define LBL_LEN(buf) (sizeof(buf) - 1)
@@ -658,14 +674,21 @@ static int aead_decrypt(uint8_t suite,
     if (evp_update_chunked(ctx, 0, pt, ct, ct_len, &written) != 0) goto done;
     if (EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_AEAD_SET_TAG,
                             OSTRAKON_SEAL_AEAD_TAG_BYTES, (void *)tag) != 1) goto done;
-    /* Final returns 0 on tag mismatch; this is the constant-time guard.
-     * Both AEADs are stream modes, so Final writes nothing; give it a
-     * scratch buffer when pt is NULL (ct_len == 0). */
-    if (EVP_DecryptFinal_ex(ctx, pt ? pt + written : final_scratch, &len) != 1
-        || len != 0) goto done;
-    /* Never report success with an unwritten plaintext region. */
-    if (written != ct_len) goto done;
-    rc = 0;
+    /* Final returns 0 on tag mismatch (OpenSSL compares the tag with
+     * CRYPTO_memcmp). Both AEADs are stream modes, so Final writes nothing;
+     * give it a scratch buffer when pt is NULL (ct_len == 0).
+     *
+     * TSEAL-00064: the tag verdict is secret-derived, so it is folded into
+     * the return value without a branch; the caller combines it into the
+     * single decrypt verdict. The setup `goto done` exits above depend only
+     * on public inputs (allocation, cipher choice, lengths). */
+    {
+        int fin = EVP_DecryptFinal_ex(ctx, pt ? pt + written : final_scratch, &len);
+        /* Never report success with an unwritten plaintext region. */
+        rc = (int)(((unsigned)(fin == 1) & (unsigned)(len == 0)
+                    & (unsigned)(written == ct_len)) - 1u);
+        /* rc == 0 on success, -1 (all bits set) on failure. */
+    }
 done:
     EVP_CIPHER_CTX_free(ctx);
     return rc;
@@ -693,37 +716,6 @@ static int derive_session_keys(const uint8_t header_bytes[OSTRAKON_SEAL_HEADER_B
                                ss_mlkem, OSTRAKON_SEAL_MLKEM1024_SS_BYTES, prk);
 
     /* K_aead, NONCE, K_commit via HKDF-Expand */
-    if (ostrakon_hkdf_sha3_256_expand(prk,
-            INFO_AEAD_KEY, LBL_LEN(INFO_AEAD_KEY),
-            k_aead, 32) != 0) return -1;
-    if (ostrakon_hkdf_sha3_256_expand(prk,
-            INFO_AEAD_NONCE, LBL_LEN(INFO_AEAD_NONCE),
-            nonce, OSTRAKON_SEAL_AEAD_NONCE_BYTES) != 0) return -1;
-    if (ostrakon_hkdf_sha3_256_expand(prk,
-            INFO_COMMIT_KEY, LBL_LEN(INFO_COMMIT_KEY),
-            k_commit, 32) != 0) return -1;
-    return 0;
-}
-
-/* Same shape but for the structural-failure synthetic-key path. Keeps
- * decrypt-path timing flat — see whitepaper sec09 and python/_synthetic_decrypt_keys. */
-static int derive_synthetic_keys(const uint8_t header_bytes[OSTRAKON_SEAL_HEADER_BYTES],
-                                 uint8_t k_aead[32],
-                                 uint8_t nonce[OSTRAKON_SEAL_AEAD_NONCE_BYTES],
-                                 uint8_t k_commit[32]) {
-    uint8_t salt_input[LBL_LEN(SALT_LABEL) + OSTRAKON_SEAL_HEADER_BYTES + LBL_LEN(INFO_TIMING_PAD)];
-    size_t off = 0;
-    memcpy(salt_input + off, SALT_LABEL, LBL_LEN(SALT_LABEL)); off += LBL_LEN(SALT_LABEL);
-    memcpy(salt_input + off, header_bytes, OSTRAKON_SEAL_HEADER_BYTES); off += OSTRAKON_SEAL_HEADER_BYTES;
-    memcpy(salt_input + off, INFO_TIMING_PAD, LBL_LEN(INFO_TIMING_PAD)); off += LBL_LEN(INFO_TIMING_PAD);
-    uint8_t salt[32];
-    if (shake256(salt_input, off, salt, sizeof(salt)) != 0) return -1;
-
-    uint8_t prk_zero_ikm[32] = {0};
-    uint8_t prk[OSTRAKON_SHA3_256_DIGEST_BYTES];
-    ostrakon_hkdf_sha3_256_extract(salt, sizeof(salt),
-                               prk_zero_ikm, sizeof(prk_zero_ikm), prk);
-
     if (ostrakon_hkdf_sha3_256_expand(prk,
             INFO_AEAD_KEY, LBL_LEN(INFO_AEAD_KEY),
             k_aead, 32) != 0) return -1;
@@ -782,17 +774,117 @@ static int utc_commit(const uint8_t k_commit[32],
 /* ---------------------------------------------------------------------------
  * Constant-time byte compare
  *
- * Returns 1 iff a[0..n-1] == b[0..n-1]. No early exit. The two-buffer
- * variant requires equal length; the caller compares lengths separately
- * and feeds zero-padded data on mismatch (we sidestep this by running the
- * equal-length comparison against a synthetic equal-length buffer when
- * the lengths differ).
+ * Returns 1 iff a[0..n-1] == b[0..n-1], else 0. No early exit, and no
+ * branch on the data: the accumulated difference is turned into the 0/1
+ * result arithmetically (TSEAL-00064; tools/ct/memcheck.sh checks it with
+ * the inputs marked secret). Lengths are public; callers compare them
+ * separately.
  * ------------------------------------------------------------------------- */
 
-static int ct_eq(const uint8_t *a, const uint8_t *b, size_t n) {
-    uint8_t diff = 0;
-    for (size_t i = 0; i < n; i++) diff |= (uint8_t)(a[i] ^ b[i]);
-    return diff == 0 ? 1 : 0;
+static unsigned ct_eq(const uint8_t *a, const uint8_t *b, size_t n) {
+    uint32_t diff = 0;
+    for (size_t i = 0; i < n; i++) diff |= (uint32_t)(a[i] ^ b[i]);
+    /* diff is in [0, 255]: diff - 1 wraps to 0xFFFFFFFF only when diff == 0. */
+    return (unsigned)(((diff - 1u) >> 8) & 1u);
+}
+
+/* The single decrypt verdict (TSEAL-00064). Every input is a 0/1 flag; some
+ * are derived from secret material (the nonce, commitment and AEAD-tag
+ * checks). They are combined with bitwise AND only — no short-circuit — and
+ * the combined bit is the one value that is declassified and branched on. */
+static unsigned decrypt_verdict(unsigned ss_ok, unsigned kdf_ok,
+                                unsigned nonce_match, unsigned ad_match,
+                                unsigned commit_match, unsigned aead_ok) {
+    unsigned ok = ss_ok & kdf_ok & nonce_match & ad_match & commit_match
+                & aead_ok & 1u;
+    OSTRAKON_CT_DECLASSIFY(&ok, sizeof(ok));
+    return ok;
+}
+
+/* Shared tail of ostrakon_seal_decrypt and ostrakon_seal_decrypt_hybrid,
+ * after decapsulation: key schedule, nonce check, AD check, UtC commitment,
+ * AEAD decrypt, one verdict. Every check runs on every call; which checks
+ * fail changes no work done here (callgrind evidence: tools/ct/memcheck.sh).
+ * `ss` is the 32-byte session secret (ML-KEM shared secret, or the hybrid
+ * combiner output); `ss_ok` is 0 when decapsulation itself failed. */
+static int open_after_kem(uint8_t suite,
+                          const uint8_t header_bytes[OSTRAKON_SEAL_HEADER_BYTES],
+                          const uint8_t ss[OSTRAKON_SEAL_MLKEM1024_SS_BYTES],
+                          unsigned ss_ok,
+                          const uint8_t *kem_ct, size_t kem_ct_len,
+                          const uint8_t *ad, size_t ad_len,
+                          const uint8_t *expected_ad, size_t expected_ad_len,
+                          const uint8_t *nonce_wire,
+                          const uint8_t *aead_ct, size_t aead_ct_len,
+                          const uint8_t *aead_tag,
+                          const uint8_t *commit_wire,
+                          uint8_t *out, size_t *out_len) {
+    /* Derive keys. derive_session_keys fails only on an OpenSSL allocation
+     * error (public); on failure the zeroed keys still run every check. */
+    uint8_t k_aead[32] = {0}, derived_nonce[OSTRAKON_SEAL_AEAD_NONCE_BYTES] = {0};
+    uint8_t k_commit[32] = {0};
+    unsigned kdf_ok = (unsigned)(derive_session_keys(header_bytes, ss,
+                                     k_aead, derived_nonce, k_commit) == 0);
+
+    /* Wire nonce must equal the deterministic derivation. */
+    unsigned nonce_match = ct_eq(nonce_wire, derived_nonce,
+                                 OSTRAKON_SEAL_AEAD_NONCE_BYTES);
+
+    /* AD: lengths are public; on a length mismatch compare the wire AD with
+     * itself so the same number of bytes is compared. */
+    unsigned ad_len_match = (unsigned)(ad_len == expected_ad_len);
+    unsigned ad_match = ct_eq(ad, ad_len_match ? expected_ad : ad, ad_len)
+                      & ad_len_match;
+
+    /* UtC commitment. utc_commit fails only on malloc failure (public). */
+    uint8_t expected_commit[OSTRAKON_SEAL_COMMIT_BYTES] = {0};
+    unsigned commit_compute_ok = (unsigned)(utc_commit(k_commit, header_bytes,
+                                        kem_ct, kem_ct_len,
+                                        ad, ad_len,
+                                        aead_ct, aead_ct_len,
+                                        expected_commit) == 0);
+    /* Kept on one line: tools/ct/memcheck.sh anchors its planted leaks here. */
+    unsigned commit_match = ct_eq(commit_wire, expected_commit, OSTRAKON_SEAL_COMMIT_BYTES) & commit_compute_ok;
+
+    /* AEAD decrypt with AAD = header || kem_ct || ad. */
+    size_t aad_len = OSTRAKON_SEAL_HEADER_BYTES + kem_ct_len + ad_len;
+    uint8_t aad_stack[16384];
+    uint8_t *aad_buf = aad_stack;
+    uint8_t *aad_heap = NULL;
+    if (aad_len > sizeof(aad_stack)) {
+        aad_heap = (uint8_t *)malloc(aad_len);
+        if (!aad_heap) {
+            OPENSSL_cleanse(k_aead, sizeof(k_aead));
+            OPENSSL_cleanse(k_commit, sizeof(k_commit));
+            return OSTRAKON_SEAL_E_INTERNAL;
+        }
+        aad_buf = aad_heap;
+    }
+    memcpy(aad_buf, header_bytes, OSTRAKON_SEAL_HEADER_BYTES);
+    memcpy(aad_buf + OSTRAKON_SEAL_HEADER_BYTES, kem_ct, kem_ct_len);
+    if (ad_len > 0) memcpy(aad_buf + OSTRAKON_SEAL_HEADER_BYTES + kem_ct_len, ad, ad_len);
+
+    unsigned aead_ok = (unsigned)(aead_decrypt(suite, k_aead, nonce_wire,
+                                               aad_buf, aad_len,
+                                               aead_ct, aead_ct_len, aead_tag,
+                                               out) == 0);
+    if (aad_heap) free(aad_heap);
+
+    OPENSSL_cleanse(k_aead, sizeof(k_aead));
+    OPENSSL_cleanse(k_commit, sizeof(k_commit));
+
+    /* One verdict, computed without short-circuit; the only branch on it. */
+    if (decrypt_verdict(ss_ok, kdf_ok, nonce_match, ad_match,
+                        commit_match, aead_ok)) {
+        return OSTRAKON_SEAL_OK;
+    }
+
+    /* Failure: suppress any plaintext written by the AEAD before returning
+     * the single generic error. No synthetic-key "timing pad" runs here
+     * (TSEAL-00064): every failure class has already done the same work. */
+    OPENSSL_cleanse(out, aead_ct_len);
+    *out_len = 0;
+    return OSTRAKON_SEAL_E_DECRYPT_FAILED;
 }
 
 /* ---------------------------------------------------------------------------
@@ -1086,84 +1178,17 @@ int ostrakon_seal_decrypt(const uint8_t *env, size_t env_len,
     }
     if (sk_pkey) EVP_PKEY_free(sk_pkey);
 
-    /* 4. Derive keys (real path). */
-    uint8_t k_aead[32], derived_nonce[OSTRAKON_SEAL_AEAD_NONCE_BYTES], k_commit[32];
-    int kdf_ok = (derive_session_keys(header_bytes, ss_mlkem,
-                                      k_aead, derived_nonce, k_commit) == 0);
+    /* TSEAL-00064: from here on ss_mlkem is secret. */
+    OSTRAKON_CT_SECRET(ss_mlkem, sizeof(ss_mlkem));
 
-    /* 5. Verify wire nonce matches the deterministic derivation. */
-    int nonce_match = ct_eq(nonce_wire, derived_nonce, OSTRAKON_SEAL_AEAD_NONCE_BYTES);
-
-    /* 6. Verify AD length matches. (Equal-length compare follows.) */
-    int ad_len_match = (h.ad_len == expected_ad_len) ? 1 : 0;
-    int ad_match = ad_len_match
-        ? ct_eq(ad, expected_ad, h.ad_len)
-        : 0;
-    if (!ad_len_match) {
-        /* Run an equal-length compare against itself to keep timing flat. */
-        ct_eq(ad, ad, h.ad_len);
-    }
-
-    /* 7. UtC commit verification: compute expected commit, compare. */
-    uint8_t expected_commit[OSTRAKON_SEAL_COMMIT_BYTES];
-    int commit_compute_ok = (utc_commit(k_commit, header_bytes,
-                                        kem_ct, h.kem_ct_len,
-                                        ad, h.ad_len,
-                                        aead_ct, aead_ct_len,
-                                        expected_commit) == 0);
-    int commit_match = commit_compute_ok
-        ? ct_eq(commit_wire, expected_commit, OSTRAKON_SEAL_COMMIT_BYTES)
-        : 0;
-
-    /* 8. AEAD decrypt with AAD = header || kem_ct || ad. */
-    size_t aad_len = OSTRAKON_SEAL_HEADER_BYTES + h.kem_ct_len + h.ad_len;
-    uint8_t aad_stack[16384];
-    uint8_t *aad_buf = aad_stack;
-    uint8_t *aad_heap = NULL;
-    if (aad_len > sizeof(aad_stack)) {
-        aad_heap = (uint8_t *)malloc(aad_len);
-        if (!aad_heap) {
-            OPENSSL_cleanse(k_aead, sizeof(k_aead));
-            OPENSSL_cleanse(k_commit, sizeof(k_commit));
-            OPENSSL_cleanse(ss_mlkem, sizeof(ss_mlkem));
-            return OSTRAKON_SEAL_E_INTERNAL;
-        }
-        aad_buf = aad_heap;
-    }
-    memcpy(aad_buf, header_bytes, OSTRAKON_SEAL_HEADER_BYTES);
-    memcpy(aad_buf + OSTRAKON_SEAL_HEADER_BYTES, kem_ct, h.kem_ct_len);
-    if (h.ad_len > 0) memcpy(aad_buf + OSTRAKON_SEAL_HEADER_BYTES + h.kem_ct_len, ad, h.ad_len);
-
-    int aead_ok = (aead_decrypt(h.suite, k_aead, nonce_wire,
-                                aad_buf, aad_len,
-                                aead_ct, aead_ct_len, aead_tag,
-                                out) == 0);
-    if (aad_heap) free(aad_heap);
-
-    OPENSSL_cleanse(k_aead, sizeof(k_aead));
-    OPENSSL_cleanse(k_commit, sizeof(k_commit));
+    /* 4-9. Key schedule, nonce/AD/commitment/AEAD checks, one verdict. */
+    rc = open_after_kem(h.suite, header_bytes, ss_mlkem, (unsigned)ss_ok,
+                        kem_ct, h.kem_ct_len, ad, h.ad_len,
+                        expected_ad, expected_ad_len,
+                        nonce_wire, aead_ct, aead_ct_len, aead_tag, commit_wire,
+                        out, out_len);
     OPENSSL_cleanse(ss_mlkem, sizeof(ss_mlkem));
-
-    /* 9. Combined success requires every check. */
-    if (ss_ok && kdf_ok && nonce_match && ad_match && commit_match && aead_ok) {
-        return OSTRAKON_SEAL_OK;
-    }
-
-    /* Failure path. Suppress plaintext leak by zeroing the output buffer
-     * before returning the generic error. */
-    OPENSSL_cleanse(out, aead_ct_len);
-    *out_len = 0;
-
-    /* Timing pad on the auth-failure path: run the synthetic-key SCHEDULE
-     * (HKDF derivations, discarded) — the C analogue of
-     * python/_synthetic_decrypt_keys. NOTE: key derivation only; no
-     * synthetic AEAD verify call happens here. Whitepaper §9.2's stronger
-     * wording is reconciled to this implemented behavior (TP-031). */
-    uint8_t syn_k[32], syn_nonce[OSTRAKON_SEAL_AEAD_NONCE_BYTES], syn_commit_key[32];
-    (void)derive_synthetic_keys(header_bytes, syn_k, syn_nonce, syn_commit_key);
-    OPENSSL_cleanse(syn_k, sizeof(syn_k));
-    OPENSSL_cleanse(syn_commit_key, sizeof(syn_commit_key));
-    return OSTRAKON_SEAL_E_DECRYPT_FAILED;
+    return rc;
 }
 
 /* ===========================================================================
@@ -1173,8 +1198,8 @@ int ostrakon_seal_decrypt(const uint8_t *env, size_t env_len,
  *   - KEM_CT on the wire is ml_kem_ct (1568) || x25519_eph_pk (32) = 1600 B.
  *   - The AEAD/commit/nonce schedule is keyed by the SHAKE-256 hybrid-combiner
  *     session secret (hybrid_combine), not the raw ML-KEM shared secret.
- * Everything else (header pack, derive_session_keys, AEAD, UtC, synthetic-key
- * timing pad, constant-time checks) reuses the exact same helpers as 0x01.
+ * Everything else (header pack, derive_session_keys, AEAD, UtC, the single
+ * constant-time verdict in open_after_kem) reuses the same helpers as 0x01.
  * =========================================================================== */
 
 size_t ostrakon_seal_encrypt_hybrid_output_size(size_t pt_len, size_t ad_len) {
@@ -1556,79 +1581,23 @@ int ostrakon_seal_decrypt_hybrid(const uint8_t *env, size_t env_len,
         memset(x_ss, 0, sizeof(x_ss));
     }
 
+    /* TSEAL-00064: from here on both shared secrets are secret. */
+    OSTRAKON_CT_SECRET(ss_mlkem, sizeof(ss_mlkem));
+    OSTRAKON_CT_SECRET(x_ss, sizeof(x_ss));
+
     /* 4. ss_session = combiner(ss_mlkem, x_ss, ml_kem_ct, x_eph_pk). */
-    uint8_t ss_session[OSTRAKON_SEAL_MLKEM1024_SS_BYTES];
+    uint8_t ss_session[OSTRAKON_SEAL_MLKEM1024_SS_BYTES] = {0};
     int combine_ok = (hybrid_combine(ss_mlkem, x_ss, ml_kem_ct, x_eph_pk, ss_session) == 0);
     OPENSSL_cleanse(ss_mlkem, sizeof(ss_mlkem));
     OPENSSL_cleanse(x_ss, sizeof(x_ss));
 
-    /* 5. Derive keys from ss_session. */
-    uint8_t k_aead[32], derived_nonce[OSTRAKON_SEAL_AEAD_NONCE_BYTES], k_commit[32];
-    int kdf_ok = combine_ok
-        && (derive_session_keys(header_bytes, ss_session, k_aead, derived_nonce, k_commit) == 0);
+    /* 5-10. Key schedule, nonce/AD/commitment/AEAD checks, one verdict. */
+    rc = open_after_kem(h.suite, header_bytes, ss_session,
+                        (unsigned)ss_ok & (unsigned)combine_ok,
+                        kem_ct, h.kem_ct_len, ad, h.ad_len,
+                        expected_ad, expected_ad_len,
+                        nonce_wire, aead_ct, aead_ct_len, aead_tag, commit_wire,
+                        out, out_len);
     OPENSSL_cleanse(ss_session, sizeof(ss_session));
-
-    /* 6. Verify wire nonce matches the deterministic derivation. */
-    int nonce_match = ct_eq(nonce_wire, derived_nonce, OSTRAKON_SEAL_AEAD_NONCE_BYTES);
-
-    /* 7. AD length + content. */
-    int ad_len_match = (h.ad_len == expected_ad_len) ? 1 : 0;
-    int ad_match = ad_len_match
-        ? ct_eq(ad, expected_ad, h.ad_len)
-        : 0;
-    if (!ad_len_match) {
-        ct_eq(ad, ad, h.ad_len);
-    }
-
-    /* 8. UtC commit verification. */
-    uint8_t expected_commit[OSTRAKON_SEAL_COMMIT_BYTES];
-    int commit_compute_ok = (utc_commit(k_commit, header_bytes,
-                                        kem_ct, h.kem_ct_len,
-                                        ad, h.ad_len,
-                                        aead_ct, aead_ct_len,
-                                        expected_commit) == 0);
-    int commit_match = commit_compute_ok
-        ? ct_eq(commit_wire, expected_commit, OSTRAKON_SEAL_COMMIT_BYTES)
-        : 0;
-
-    /* 9. AEAD decrypt with AAD = header || kem_ct || ad. */
-    size_t aad_len = OSTRAKON_SEAL_HEADER_BYTES + h.kem_ct_len + h.ad_len;
-    uint8_t aad_stack[16384];
-    uint8_t *aad_buf = aad_stack;
-    uint8_t *aad_heap = NULL;
-    if (aad_len > sizeof(aad_stack)) {
-        aad_heap = (uint8_t *)malloc(aad_len);
-        if (!aad_heap) {
-            OPENSSL_cleanse(k_aead, sizeof(k_aead));
-            OPENSSL_cleanse(k_commit, sizeof(k_commit));
-            return OSTRAKON_SEAL_E_INTERNAL;
-        }
-        aad_buf = aad_heap;
-    }
-    memcpy(aad_buf, header_bytes, OSTRAKON_SEAL_HEADER_BYTES);
-    memcpy(aad_buf + OSTRAKON_SEAL_HEADER_BYTES, kem_ct, h.kem_ct_len);
-    if (h.ad_len > 0) memcpy(aad_buf + OSTRAKON_SEAL_HEADER_BYTES + h.kem_ct_len, ad, h.ad_len);
-
-    int aead_ok = (aead_decrypt(h.suite, k_aead, nonce_wire,
-                                aad_buf, aad_len,
-                                aead_ct, aead_ct_len, aead_tag,
-                                out) == 0);
-    if (aad_heap) free(aad_heap);
-
-    OPENSSL_cleanse(k_aead, sizeof(k_aead));
-    OPENSSL_cleanse(k_commit, sizeof(k_commit));
-
-    /* 10. Combined success requires every check. */
-    if (ss_ok && kdf_ok && nonce_match && ad_match && commit_match && aead_ok) {
-        return OSTRAKON_SEAL_OK;
-    }
-
-    OPENSSL_cleanse(out, aead_ct_len);
-    *out_len = 0;
-
-    uint8_t syn_k[32], syn_nonce[OSTRAKON_SEAL_AEAD_NONCE_BYTES], syn_commit_key[32];
-    (void)derive_synthetic_keys(header_bytes, syn_k, syn_nonce, syn_commit_key);
-    OPENSSL_cleanse(syn_k, sizeof(syn_k));
-    OPENSSL_cleanse(syn_commit_key, sizeof(syn_commit_key));
-    return OSTRAKON_SEAL_E_DECRYPT_FAILED;
+    return rc;
 }

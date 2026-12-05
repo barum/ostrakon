@@ -51,6 +51,7 @@ pk  ostrakon-seal/go/encrypt_kat_test.go               x25519\w*|ecdh   # TSEAL-
 pk  ostrakon-seal/rust/src/encrypt_kat_tests.rs        x25519\w*        # TSEAL-00063: byte-exact encrypt KATs for hybrid 0x06 beside ML-KEM-1024
 pk  tools/conformance/seal_encrypt_judge.py           x25519\w*        # TSEAL-00063: encrypt-direction judge decrypts hybrid 0x06 (X25519 + ML-KEM-1024) envelopes
 pk  tools/upstream-vectors/extract.py                   x25519\w*   # TESS-00053: extracts Wycheproof X25519 low-order points for the hybrid 0x06 BAD_KEY records (beside ML-KEM-1024); parses JSON only, no X25519 operation
+pk  tools/ct/ct_harness.c                           x25519\w*   # TSEAL-00064: constant-time evidence harness drives hybrid 0x06 (X25519 beside ML-KEM-1024)
 
 # --- Short symmetric keys: published known-answer tests only ---
 sym common/c/test_common.c                              key\[20\]   # HMAC-SHA3-256 KAT, key = 0x0b * 20 (RFC 4231 test-case-1 shape)
