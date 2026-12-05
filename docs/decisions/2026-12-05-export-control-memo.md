@@ -73,9 +73,11 @@ All of it is Apache-2.0, free of charge, with no access control, registration or
 | OstrakonID | OS CSPRNG output, no cipher | — | Identifiers |
 | `tools/release/pqsign` | ML-DSA-87 (Go stdlib) | FIPS 204 | Release signatures only |
 
-Third-party cryptography is called, not vendored, except the Keccak permutation under `common/`
-(public domain / MIT origin, see `NOTICE`): OpenSSL 3.5+, RustCrypto crates, Go stdlib,
-`cryptography`/`kyber-py`, SunJCE, `@noble/post-quantum`.
+No third-party cryptographic source is vendored. The repository carries its own Keccak-f[1600]
+permutations, written for it from FIPS 202 and SP 800-185 (`common/c/keccak_f1600.h`,
+`common/java/com/ostrakon/common/Keccak.java`, `ostrakon-mark/typescript/keccak.ts`,
+`ostrakon-mark/python/kmac.py`; see `NOTICE`). All other ports call: OpenSSL 3.5+, RustCrypto
+crates, Go stdlib, `cryptography`/`kyber-py`, SunJCE, `@noble/post-quantum`.
 
 ## 3. The US rules
 
