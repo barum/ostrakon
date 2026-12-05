@@ -29,6 +29,16 @@ What this module implements (SPEC-v2.md section in brackets):
   `Identity.from_epoch_seed` binds an epoch seed to its verified bundle so the
   opener's recipient kid is the bundle's IDENTITY_KID (issue I7);
 * key identifiers [5]; the error classes and their precedence [15];
+* recipient private keys as seeds [3.2]: the 64-byte FIPS 203 seed for
+  profile 0x01 and, since TSEAL-00098, the 32-byte draft-ietf-hpke-pq seed
+  for profile 0x02. `cryptography` 51 exposes no MLKEM1024-P384
+  DeriveKeyPair, so `_mlkem1024_p384_from_seed` expands the seed itself
+  exactly as Go's crypto/hpke `NewPrivateKey` does: one SHAKE-256 stream
+  over the seed (hashlib), its first 64 bytes the ML-KEM-1024 seed
+  (`MLKEM1024PrivateKey.from_seed_bytes`), then 48-byte big-endian P-384
+  scalar candidates read from the same stream until one lies in [1, n-1]
+  (`ec.derive_private_key`). The unit tests check the expansion byte for
+  byte against Go's `sealv2.NewIdentityFromSeed` for many seeds;
 * decapsulator identities [14] (TSEAL-00081, V2.9): `Identity.from_decapsulator`
   takes a recipient public key and a custodian callable (`enc -> shared
   secret`; profile 0x02 also a P-384 key-exchange callable). `cryptography`'s
@@ -40,12 +50,6 @@ What this module implements (SPEC-v2.md section in brackets):
 
 What it does NOT implement yet (each is a later remediation task):
 
-* importing a profile 0x02 private key from its 32-byte seed: `cryptography`
-  51 builds the MLKEM1024-P384 private key only from an ML-KEM-1024 key and a
-  P-384 key and exposes no DeriveKeyPair for the hybrid KEM, so this module
-  can generate profile 0x02 identities in memory but cannot import or export
-  the interchange seed (SPEC-v2.md 3.2). `Identity.from_seed(0x02, ...)` and
-  `Identity.seed()` on a 0x02 identity raise NotImplementedError.
 * random-access opening [11, "Random access"].
 
 All primitives come from `cryptography` >= 51 (HPKE, ML-KEM-1024, P-384,
@@ -81,6 +85,7 @@ except ImportError as _e:  # pragma: no cover - depends on the environment
 
 __all__ = [
     "VARIANT", "PROFILE_MLKEM1024", "PROFILE_MLKEM1024_P384",
+    "MLKEM1024_SEED_LEN", "HYBRID_SEED_LEN",
     "FLAG_SIGNED", "FLAG_ANONYMOUS", "FLAG_PADDED",
     "SealV2Error", "InvalidFormat", "BadKey", "NoMatchingRecipient",
     "CustodyError", "DecryptionError", "SignerError",
@@ -137,6 +142,12 @@ MLKEM1024_PK_LEN = 1_568
 MLKEM1024_SEED_LEN = 64
 MLKEM1024_CT_LEN = 1_568         # ML-KEM-1024 half of a profile 0x02 HPKE_ENC
 P384_POINT_LEN = 97             # SEC 1 uncompressed
+HYBRID_SEED_LEN = 32            # draft-ietf-hpke-pq MLKEM1024-P384 seed (Nsk, SPEC-v2.md 3.2)
+_P384_SCALAR_LEN = 48
+# Order n of the P-384 base point (FIPS 186-5 / SEC 2).
+_P384_ORDER = int(
+    "ffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf"
+    "581a0db248b0a77aecec196accc52973", 16)
 
 # Labels (section 17). New v2 labels; none is a frozen v1 "pqcrypt v1" tag.
 _KEY_ID_LABEL = b"ostrakon key id v1"        # shared with v1 (TSEAL-00058)
@@ -299,13 +310,65 @@ class RecipientPublicKey:
         return f"RecipientPublicKey(profile=0x{self.profile:02x}, kid={key_id(self)[:8].hex()}…)"
 
 
+class _ShakeStream:
+    """Sequential reads from SHAKE-256(data), like Go's sha3.SHAKE Read.
+
+    hashlib's SHAKE has no incremental squeeze, but digest(n) is a prefix of
+    digest(m) for n <= m, so reading the next k bytes is digest(pos + k)
+    sliced. Rejection sampling almost never asks for a second candidate.
+    """
+
+    __slots__ = ("_h", "_pos")
+
+    def __init__(self, data: bytes) -> None:
+        self._h = hashlib.shake_256(data)
+        self._pos = 0
+
+    def read(self, n: int) -> bytes:
+        end = self._pos + n
+        out = self._h.digest(end)[self._pos:]
+        self._pos = end
+        return out
+
+
+def _p384_scalar_from_stream(read) -> int:
+    """The first 48-byte big-endian candidate from `read` that is a valid
+    P-384 private scalar (1 <= k < n). Same rule as Go's P-384 private-key
+    import inside crypto/hpke's hybrid NewPrivateKey: zero and values >= n
+    are skipped, never reduced."""
+    while True:
+        k = int.from_bytes(read(_P384_SCALAR_LEN), "big")
+        if 0 < k < _P384_ORDER:
+            return k
+
+
+def _mlkem1024_p384_from_seed(seed: bytes):
+    """Expand a 32-byte MLKEM1024-P384 (HPKE KEM 0x0051) seed into its
+    ML-KEM-1024 and P-384 private keys (TSEAL-00098).
+
+    draft-ietf-hpke-pq's expansion as Go's crypto/hpke implements it
+    (hybridKEM.NewPrivateKey): s = SHAKE-256(seed); the first 64 bytes of s
+    are the FIPS 203 seed d || z of the ML-KEM-1024 key; then 48-byte
+    candidates are read from the same stream until one is a valid P-384
+    scalar. `cryptography` 51 builds the hybrid key only from the two halves
+    and has no DeriveKeyPair for KEM 0x0051, hence this function.
+    """
+    if len(seed) != HYBRID_SEED_LEN:  # pragma: no cover - callers check first
+        raise BadKey(f"profile 0x02 seed must be {HYBRID_SEED_LEN} bytes")
+    s = _ShakeStream(seed)
+    mk = mlkem.MLKEM1024PrivateKey.from_seed_bytes(s.read(MLKEM1024_SEED_LEN))
+    ek = ec.derive_private_key(_p384_scalar_from_stream(s.read), ec.SECP384R1())
+    return mk, ek
+
+
 class Identity:
     """A recipient private key (what an opener supplies).
 
-    Profile 0x01: imported and exported only as the 64-byte FIPS 203 seed
-    `d || z` (SPEC-v2.md 3.2). Profile 0x02: generated in memory only; the
-    32-byte hybrid seed is not supported by the `cryptography` backend (see
-    the module docstring).
+    Imported and exported only as the seed (SPEC-v2.md 3.2): for profile
+    0x01 the 64-byte FIPS 203 seed `d || z`, for profile 0x02 the 32-byte
+    draft-ietf-hpke-pq MLKEM1024-P384 seed (expanded by
+    `_mlkem1024_p384_from_seed`, TSEAL-00098). Decapsulator identities have
+    no seed.
     """
 
     __slots__ = ("profile", "public_key", "_sk", "_seed", "_epoch_kid", "_decap", "_exchange")
@@ -372,21 +435,29 @@ class Identity:
         if profile == PROFILE_MLKEM1024:
             return cls.from_seed(profile, os.urandom(MLKEM1024_SEED_LEN))
         if profile == PROFILE_MLKEM1024_P384:
-            mk = mlkem.MLKEM1024PrivateKey.from_seed_bytes(os.urandom(MLKEM1024_SEED_LEN))
-            ek = ec.generate_private_key(ec.SECP384R1())
-            sk = hpke.MLKEM1024P384PrivateKey(mk, ek)
-            pk_bytes = (mk.public_key().public_bytes_raw()
-                        + ek.public_key().public_bytes(Encoding.X962, PublicFormat.UncompressedPoint))
-            pub = RecipientPublicKey(profile, pk_bytes)   # parsed: same path as a sender's
-            return cls(profile, sk, pub, None)
+            # As Go's crypto/hpke GenerateKey: a fresh 32-byte seed, expanded.
+            return cls.from_seed(profile, os.urandom(HYBRID_SEED_LEN))
         raise InvalidFormat(f"unknown profile 0x{profile:02x}")
 
     @classmethod
     def from_seed(cls, profile: int, seed: bytes) -> "Identity":
+        """Import a recipient private key from its seed (SPEC-v2.md 3.2).
+
+        Profile 0x01 takes the 64-byte FIPS 203 seed, profile 0x02 the
+        32-byte MLKEM1024-P384 seed; any other length (an expanded key
+        included) is BadKey, an unallocated profile InvalidFormat.
+        """
         if profile == PROFILE_MLKEM1024_P384:
-            raise NotImplementedError(
-                "profile 0x02 seed import needs the MLKEM1024-P384 DeriveKeyPair, "
-                "which cryptography 51 does not expose (SPEC-v2.md 3.2; pending)")
+            seed = bytes(seed)
+            if len(seed) != HYBRID_SEED_LEN:
+                raise BadKey(f"profile 0x02 private key is the {HYBRID_SEED_LEN}-byte seed, "
+                             f"got {len(seed)} bytes")
+            mk, ek = _mlkem1024_p384_from_seed(seed)
+            sk = hpke.MLKEM1024P384PrivateKey(mk, ek)
+            pk_bytes = (mk.public_key().public_bytes_raw()
+                        + ek.public_key().public_bytes(Encoding.X962, PublicFormat.UncompressedPoint))
+            pub = RecipientPublicKey(profile, pk_bytes)   # parsed: same path as a sender's
+            return cls(profile, sk, pub, seed)
         if profile != PROFILE_MLKEM1024:
             raise InvalidFormat(f"unknown profile 0x{profile:02x}")
         seed = bytes(seed)
@@ -420,8 +491,8 @@ class Identity:
     def seed(self) -> bytes:
         if self._decap is not None:
             raise BadKey("a decapsulator identity has no exportable seed (the custodian holds it)")
-        if self._seed is None:
-            raise NotImplementedError("profile 0x02 identities cannot be exported as a seed yet")
+        if self._seed is None:  # pragma: no cover - every local identity keeps its seed
+            raise BadKey("identity has no seed")
         return self._seed
 
     @property
@@ -686,8 +757,8 @@ def issue_epoch_key(identity_key: SignerKey, profile: int = PROFILE_MLKEM1024, *
     The returned identity is already bound to the bundle (its
     `recipient_kid` is the identity kid). Keep its seed only until NOT_AFTER
     plus a grace period, re-wrap what must stay readable to an archive key
-    first (section 12), then destroy it. Profile 0x02 epoch identities stay
-    in memory (no MLKEM1024-P384 seed export in this backend).
+    first (section 12), then destroy it. Both profiles export their seed
+    (32 bytes for profile 0x02, TSEAL-00098).
     """
     if not isinstance(identity_key, SignerKey):
         raise TypeError("identity_key must be a SignerKey (ML-DSA-87)")

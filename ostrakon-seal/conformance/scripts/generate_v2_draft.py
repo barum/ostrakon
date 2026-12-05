@@ -136,7 +136,9 @@ class Keys:
     def __init__(self) -> None:
         self.ids = {k: v.Identity.from_seed(1, _seed(f"identity {k}", 64)) for k in "ABCD"}
         self.signers = {k: v.SignerKey.from_seed(_seed(f"signer {k}", 32)) for k in ("S", "S2")}
-        # Profile 0x02: generated in memory (no seed import in cryptography 51).
+        # Profile 0x02: a fresh key per run, as before TSEAL-00098 (which added
+        # 0x02 seed import); pinning it to a fixed seed would rewrite the draft
+        # vectors, left to the task that adds profile 0x02 open records.
         self.h = v.Identity.generate(v.PROFILE_MLKEM1024_P384)
 
     def pk(self, k):

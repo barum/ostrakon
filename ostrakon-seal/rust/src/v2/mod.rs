@@ -40,9 +40,9 @@
 //!   and `inspect` works, but no `0x02` key can be built here, so sealing
 //!   returns [`Error::Unsupported`] and opening one returns [`Error::BadKey`]
 //!   (no identity of the envelope's profile). Deferred: draft-ietf-hpke-pq
-//!   KEM `0x0051` has no Wycheproof file at the pinned commit and the Python
-//!   reference cannot import or export a `0x02` seed, so a Rust `0x02` could
-//!   not be checked against anything but itself; `0x02` also freezes last
+//!   KEM `0x0051` has no Wycheproof file at the pinned commit (the Python
+//!   reference imports and exports `0x02` seeds since TSEAL-00098, checked
+//!   against the draft-ietf-hpke-pq vector and Go); `0x02` also freezes last
 //!   (owner decision D15).
 //! * decapsulator identities [14] (V2.9), random-access opening [11].
 //!

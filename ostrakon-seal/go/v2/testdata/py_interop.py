@@ -5,12 +5,11 @@
 Driven by ../interop_test.go over stdin/stdout, one JSON object per line in
 each direction. It imports the merged Python reference
 (ostrakon-seal/python/ostrakon_seal_v2.py) and keeps Python identities in
-memory by handle, because the Python reference cannot export a profile 0x02
-private key (SPEC-v2.md 3.2; cryptography 51 has no MLKEM1024-P384 seed
-import). Byte strings travel as hex.
+memory by handle. Seeds of both profiles are returned and imported (profile
+0x02 since TSEAL-00098). Byte strings travel as hex.
 
 Requests (field "op"):
-  gen      {profile}                          -> {handle, pk, seed|null}
+  gen      {profile}                          -> {handle, pk, seed}
   import   {profile, seed}                    -> {handle, pk}
   kid      {profile, pk} | {signer_pk}        -> {kid}
   signer   {seed}                             -> {pk, kid}
@@ -55,8 +54,7 @@ def _op(req):
     op = req["op"]
     if op == "gen":
         ident = v.Identity.generate(req["profile"])
-        seed = ident.seed() if req["profile"] == v.PROFILE_MLKEM1024 else None
-        return {"handle": _handle(ident), "pk": _x(ident.public_key.to_bytes()), "seed": _x(seed)}
+        return {"handle": _handle(ident), "pk": _x(ident.public_key.to_bytes()), "seed": _x(ident.seed())}
     if op == "import":
         ident = v.Identity.from_seed(req["profile"], _h(req["seed"]))
         return {"handle": _handle(ident), "pk": _x(ident.public_key.to_bytes())}

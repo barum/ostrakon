@@ -269,10 +269,10 @@ class TestRoundTrip:
         assert len(seed) == 64
         again = v.Identity.from_seed(1, seed)
         assert again.public_key == ids["A"].public_key
-        with pytest.raises(NotImplementedError):
-            ids["H"].seed()
-        with pytest.raises(NotImplementedError):
-            v.Identity.from_seed(2, bytes(32))
+        # Profile 0x02 (TSEAL-00098): the 32-byte draft-ietf-hpke-pq seed.
+        hseed = ids["H"].seed()
+        assert len(hseed) == v.HYBRID_SEED_LEN == 32
+        assert v.Identity.from_seed(2, hseed).public_key == ids["H"].public_key
 
     def test_streams(self, ids, tmp_path):
         m = os.urandom(3 * CHUNK + 10)
@@ -1096,3 +1096,122 @@ class TestSignedKAT:
         k.public_key._obj.verify(sig, m)
         with pytest.raises(InvalidSignature):
             k.public_key._obj.verify(sig, m[:-1] + bytes([m[-1] ^ 1]))
+
+
+# ---------------------------------------------------------------------------
+# Profile 0x02 seed import and export (TSEAL-00098)
+# ---------------------------------------------------------------------------
+#
+# `cryptography` 51 has no MLKEM1024-P384 DeriveKeyPair, so the module expands
+# the 32-byte seed itself the way Go's crypto/hpke does. Three checks: the
+# draft-ietf-hpke-pq test vector (skRm -> pkRm, and its shared secret through
+# the imported halves), a byte-for-byte comparison with Go's
+# sealv2.NewIdentityFromSeed over many seeds (go/v2/testdata/seedpk, skipped
+# without a Go toolchain unless OSTRAKON_SEAL_V2_INTEROP=require), and the
+# rejection-sampling rule for P-384 scalar candidates.
+
+HPKE_PQ_P384 = Path(__file__).resolve().parent / "testdata" / "hpke_pq_mlkem1024_p384.json"
+GO_SEAL_DIR = REPO / "ostrakon-seal" / "go"
+
+
+def _go_seed_public_keys(lines):
+    """Run go/v2/testdata/seedpk over '<profile> <seed hex>' lines."""
+    import shutil
+    import subprocess
+
+    go = shutil.which("go")
+    if go is None:
+        if os.environ.get("OSTRAKON_SEAL_V2_INTEROP") == "require":
+            pytest.fail("Go toolchain not found (OSTRAKON_SEAL_V2_INTEROP=require)")
+        pytest.skip("Go toolchain not found; set OSTRAKON_SEAL_V2_INTEROP=require to fail instead")
+    out = subprocess.run(
+        [go, "run", "./v2/testdata/seedpk"], cwd=GO_SEAL_DIR, input="".join(l + "\n" for l in lines),
+        capture_output=True, text=True, timeout=600, check=True,
+    )
+    res = out.stdout.split("\n")[:-1]
+    assert len(res) == len(lines), out.stderr
+    return res
+
+
+class TestProfile2Seed:
+    def test_hpke_pq_vector(self):
+        import json
+
+        from cryptography.hazmat.primitives.asymmetric import ec
+
+        rec = json.loads(HPKE_PQ_P384.read_text(encoding="ascii"))
+        assert rec["kem_id"] == 0x0051
+        ident = v.Identity.from_seed(v.PROFILE_MLKEM1024_P384, bytes.fromhex(rec["skRm"]))
+        assert ident.public_key.to_bytes().hex() == rec["pkRm"]
+        assert ident.seed().hex() == rec["skRm"]
+        # The imported halves decapsulate the vector's enc to its shared secret.
+        enc = bytes.fromhex(rec["enc"])
+        ct_pq, ct_t = enc[: v.MLKEM1024_CT_LEN], enc[v.MLKEM1024_CT_LEN:]
+        mk, ek = v._mlkem1024_p384_from_seed(bytes.fromhex(rec["skRm"]))
+        ss_pq = mk.decapsulate(ct_pq)
+        peer = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP384R1(), ct_t)
+        ss_t = ek.exchange(ec.ECDH(), peer)
+        ek_t = bytes.fromhex(rec["pkRm"])[v.MLKEM1024_PK_LEN:]
+        ss = hashlib.sha3_256(ss_pq + ss_t + ct_t + ek_t + b"MLKEM1024-P384").digest()
+        assert ss.hex() == rec["shared_secret"]
+
+    def test_round_trip_through_seed(self):
+        a = v.Identity.generate(v.PROFILE_MLKEM1024_P384)
+        b = v.Identity.from_seed(v.PROFILE_MLKEM1024_P384, a.seed())
+        assert b.public_key == a.public_key and b.seed() == a.seed()
+        env = v.seal(b"hybrid seed", [a.public_key], AD, v.PROFILE_MLKEM1024_P384)
+        assert v.open_envelope(env, b, AD)[0] == b"hybrid seed"
+        env = v.seal(b"other way", [b.public_key], AD, v.PROFILE_MLKEM1024_P384)
+        assert v.open_envelope(env, a, AD)[0] == b"other way"
+
+    def test_deterministic_and_distinct(self):
+        s = bytes(range(32))
+        assert v.Identity.from_seed(2, s).public_key == v.Identity.from_seed(2, bytearray(s)).public_key
+        assert v.Identity.from_seed(2, s).public_key != v.Identity.from_seed(2, bytes(32)).public_key
+
+    @pytest.mark.parametrize("n", [0, 31, 33, 64, 96])
+    def test_wrong_seed_length_is_bad_key(self, n):
+        with pytest.raises(v.BadKey):
+            v.Identity.from_seed(v.PROFILE_MLKEM1024_P384, bytes(n))
+
+    def test_p384_rejection_sampling(self):
+        # A zero candidate and one equal to the group order are skipped (never
+        # reduced), as in Go's crypto/hpke P-384 key import; the next one is taken.
+        n = v._P384_ORDER
+        cands = [bytes(48), n.to_bytes(48, "big"), (n + 1).to_bytes(48, "big"), b"\xff" * 48,
+                 (n - 1).to_bytes(48, "big"), (5).to_bytes(48, "big")]
+        it = iter(cands)
+        assert v._p384_scalar_from_stream(lambda k: next(it)) == n - 1
+        it = iter([bytes(48), (1).to_bytes(48, "big")])
+        assert v._p384_scalar_from_stream(lambda k: next(it)) == 1
+
+    def test_shake_stream_is_sequential(self):
+        s = v._ShakeStream(b"seed")
+        parts = s.read(64) + s.read(48) + s.read(48) + s.read(1)
+        assert parts == hashlib.shake_256(b"seed").digest(161)
+
+    def test_matches_go_for_many_seeds(self):
+        # 512 seeds from a fixed stream, 64 fresh ones, and edge patterns.
+        seeds = [hashlib.shake_256(b"TSEAL-00098 seed %d" % i).digest(32) for i in range(512)]
+        seeds += [os.urandom(32) for _ in range(64)]
+        seeds += [bytes(32), b"\xff" * 32, bytes(range(32))]
+        p1 = [hashlib.shake_256(b"TSEAL-00098 p1 %d" % i).digest(64) for i in range(16)]
+        bad = [(2, bytes(31)), (2, bytes(64)), (1, bytes(32))]
+        lines = ([f"2 {s.hex()}" for s in seeds] + [f"1 {s.hex()}" for s in p1]
+                 + [f"{p} {s.hex()}" for p, s in bad])
+        go = _go_seed_public_keys(lines)
+        want = ([v.Identity.from_seed(2, s).public_key.to_bytes().hex() for s in seeds]
+                + [v.Identity.from_seed(1, s).public_key.to_bytes().hex() for s in p1])
+        for p, s in bad:
+            with pytest.raises(v.BadKey):
+                v.Identity.from_seed(p, s)
+            want.append("ERR BadKey")
+        mism = [i for i, (g, w) in enumerate(zip(go, want)) if g != w]
+        assert not mism, f"{len(mism)} of {len(want)} seeds differ from Go, first at index {mism[0]}"
+
+    def test_epoch_identity_profile2_from_seed(self):
+        S = v.SignerKey.generate()
+        e, b = v.issue_epoch_key(S, v.PROFILE_MLKEM1024_P384, seq=1)
+        assert len(e.seed()) == v.HYBRID_SEED_LEN
+        e2 = v.Identity.from_epoch_seed(e.seed(), b.to_bytes(), S.public_key)
+        assert e2.public_key == e.public_key and e2.epoch_identity_kid == e.epoch_identity_kid
