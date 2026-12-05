@@ -85,10 +85,12 @@ if openssl_lib:
 
 ext = Extension(
     name="ostrakon_seal_ext",
+    # ../c/ostrakon_seal.c #includes common/c/hkdf_sha3.c with internal
+    # linkage (TSEAL-00075), so hkdf_sha3.c is not listed separately
+    # (TSEAL-00084); ../../common/c stays on the include path for it.
     sources=[
         "ostrakon_seal_ext.c",
         "../c/ostrakon_seal.c",
-        "../../common/c/hkdf_sha3.c",
     ],
     include_dirs=include_dirs,
     library_dirs=library_dirs,

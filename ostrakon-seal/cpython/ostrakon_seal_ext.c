@@ -13,7 +13,8 @@
  *   generate_keypair_hybrid() -> (sk_bytes, pk_bytes)            # suite 0x06
  *   generate_keypair_hybrid_from_seed(seed96) -> (sk_bytes, pk_bytes)
  *   encrypt(pt, pk_bytes, suite=0x01, ad=b"", ts_ms=None, counter=0) -> envelope
- *   decrypt(envelope, sk_bytes, expected_ad=b"") -> plaintext
+ *   decrypt(envelope, sk_bytes, expected_ad=b"", legacy_expanded=False,
+ *           suite=None) -> plaintext
  *   peek_header(envelope) -> dict
  *   peek_ad(envelope) -> bytes   (UNAUTHENTICATED until decrypt; TSEAL-00047)
  *   validate(envelope) -> bool
@@ -27,9 +28,11 @@
  * status code: UnknownVariant, UnknownSuite, InvalidLength, DecryptionError,
  * BadKey).
  *
- * Raw key bytes carry no suite tag in this binding, so decrypt() adopts the
- * suite from the envelope header (structural peek) before calling the C
- * library — see py_decrypt (TSEAL-00036).
+ * Raw key bytes carry no suite tag in this binding. decrypt(suite=...) names
+ * the key's suite and gets the Python reference's BadKey on a mismatch;
+ * without it the key adopts the envelope header's suite (TSEAL-00036) — see
+ * py_decrypt. Keygen, encrypt and decrypt release the GIL when every input
+ * buffer is read-only (TSEAL-00084).
  *
  * Hybrid suite 0x06 (TSEAL-00034): the same encrypt()/decrypt() entry points
  * route to the C library's ostrakon_seal_*_hybrid functions when the recipient
@@ -53,7 +56,7 @@ static PyObject *BadKeyError;
 
 static int raise_status(int rc, const char *where) {
     PyObject *exc = OstrakonSealError;
-    const char *msg = "internal error";
+    const char *msg = "unexpected status";
     switch (rc) {
         case OSTRAKON_SEAL_OK:                 return 0;
         case OSTRAKON_SEAL_E_INVALID_LEN:      exc = InvalidLengthError; msg = "invalid length"; break;
@@ -62,12 +65,98 @@ static int raise_status(int rc, const char *where) {
         case OSTRAKON_SEAL_E_DECRYPT_FAILED:   exc = DecryptionError; msg = "envelope failed authentication"; break;
         case OSTRAKON_SEAL_E_RNG:              msg = "CSPRNG failure"; break;
         case OSTRAKON_SEAL_E_BUF_TOO_SMALL:    msg = "output buffer too small"; break;
-        case OSTRAKON_SEAL_E_BAD_KEY:          exc = BadKeyError; msg = "bad key (suite/key mismatch)"; break;
-        default:                              msg = "unknown error"; break;
+        /* BAD_KEY covers a malformed key (wrong length, coefficient >= q,
+         * low-order X25519 half) as well as a suite/key mismatch
+         * (seal-kem-input-validation-6). */
+        case OSTRAKON_SEAL_E_BAD_KEY:          exc = BadKeyError; msg = "bad key"; break;
+        case OSTRAKON_SEAL_E_INTERNAL:         msg = "internal error"; break;
+        default:                               break;
     }
     PyErr_Format(exc, "%s: %s (rc=%d)", where, msg, rc);
     return -1;
 }
+
+/* ---------------------------------------------------------------------------
+ * Argument handling (TSEAL-00084, seal-c-family-9): match the Python
+ * reference. An unallocated suite is UnknownSuite (not OverflowError), a
+ * counter outside 0..0xFFFF or a timestamp outside 0..2^48-1 is
+ * InvalidLength (ostrakon_seal.py _pack_header), never a silent wrap.
+ * ------------------------------------------------------------------------- */
+
+static int suite_allocated(long v) {
+    return v == OSTRAKON_SEAL_SUITE_MLKEM1024_AESGCM
+        || v == OSTRAKON_SEAL_SUITE_MLKEM1024_CHACHA
+        || v == OSTRAKON_SEAL_SUITE_HYBRID_X25519_MLKEM1024_AESGCM;
+}
+
+/* PyArg "O&" converter: an allocated v1 suite byte into a uint8_t. */
+static int convert_suite(PyObject *obj, void *out) {
+    if (!PyLong_Check(obj)) {
+        PyErr_SetString(PyExc_TypeError, "suite must be an int");
+        return 0;
+    }
+    int overflow = 0;
+    long v = PyLong_AsLongAndOverflow(obj, &overflow);
+    if (v == -1 && PyErr_Occurred()) return 0;
+    if (overflow || !suite_allocated(v)) {
+        PyErr_SetString(UnknownSuiteError, "suite is not allocated (v1: 0x01, 0x02, 0x06)");
+        return 0;
+    }
+    *(uint8_t *) out = (uint8_t) v;
+    return 1;
+}
+
+/* An int in [0, max]; anything else in range terms is InvalidLength. */
+static int int_in_range(PyObject *obj, unsigned long long max, const char *what,
+                        unsigned long long *out) {
+    if (!PyLong_Check(obj)) {
+        PyErr_Format(PyExc_TypeError, "%s must be an int", what);
+        return -1;
+    }
+    int overflow = 0;
+    long long v = PyLong_AsLongLongAndOverflow(obj, &overflow);
+    if (v == -1 && PyErr_Occurred()) return -1;
+    if (overflow || v < 0 || (unsigned long long) v > max) {
+        PyErr_Format(InvalidLengthError, "%s must be in 0..%llu", what, max);
+        return -1;
+    }
+    *out = (unsigned long long) v;
+    return 0;
+}
+
+/* ---------------------------------------------------------------------------
+ * GIL (TSEAL-00084, seal-c-family-9). Keygen, encrypt and decrypt run with
+ * the GIL released, so other Python threads keep running during the KEM and
+ * AEAD work. The C library keeps no shared mutable state on these paths
+ * (the clock override exists only in test-seam builds).
+ *
+ * The GIL is released only when every input buffer is read-only (bytes, a
+ * read-only memoryview, ...). For a writable exporter (bytearray, a writable
+ * mmap or memoryview) the call keeps the GIL, so no Python thread can change
+ * the bytes while the C library reads them more than once (the AD and the
+ * envelope regions are each read by both the AEAD and the commitment). The
+ * Python reference gets the same guarantee by copying with bytes(); this
+ * binding avoids the copy, which for a 4 GiB input would double the memory.
+ * ------------------------------------------------------------------------- */
+
+static PyThreadState *release_gil_if(int ok) {
+    return ok ? PyEval_SaveThread() : NULL;
+}
+
+static void reacquire_gil(PyThreadState *ts) {
+    if (ts) PyEval_RestoreThread(ts);
+}
+
+/* A Py_buffer that may be absent (optional argument not given). The test is
+ * `obj`, not `buf`: a zero-length exporter may hand out buf == NULL and
+ * must still be released (seal-c-family-9). */
+static int buf_given(const Py_buffer *b) { return b->obj != NULL; }
+
+static void release_opt(Py_buffer *b) {
+    if (buf_given(b)) PyBuffer_Release(b);
+}
+
+static int buf_readonly(const Py_buffer *b) { return !buf_given(b) || b->readonly; }
 
 /* ---------------------------------------------------------------------------
  * Keys (TSEAL-00056): the seed is the only private-key form this binding
@@ -83,43 +172,73 @@ static size_t seed_len_for(uint8_t suite) {
         : (size_t) OSTRAKON_SEAL_MLKEM1024_SEED_BYTES;
 }
 
-/* Derive pk from `seed` under `suite` and return (seed, pk). */
-static PyObject *pair_from_seed(uint8_t suite, const uint8_t *seed, size_t seed_len,
-                                const char *where) {
+/* Derive the public key from `seed` under `suite` into `pk` (room for
+ * OSTRAKON_SEAL_HYBRID_PK_BYTES), setting *pk_len. Pure C: callable without
+ * the GIL. The expanded private key is wiped before returning. */
+static int pk_from_seed(uint8_t suite, const uint8_t *seed, size_t seed_len,
+                        uint8_t *pk, size_t *pk_len) {
     int rc;
-    PyObject *pk = NULL;
     if (suite == OSTRAKON_SEAL_SUITE_HYBRID_X25519_MLKEM1024_AESGCM) {
         ostrakon_seal_priv_hybrid_t priv = {0};
         ostrakon_seal_pub_hybrid_t  pub = {0};
         rc = ostrakon_seal_keypair_hybrid_from_seed(seed, seed_len, &priv, &pub);
         ostrakon_seal_zeroize_priv_hybrid(&priv);
-        if (rc == OSTRAKON_SEAL_OK)
-            pk = PyBytes_FromStringAndSize((const char *)pub.pk, OSTRAKON_SEAL_HYBRID_PK_BYTES);
+        if (rc == OSTRAKON_SEAL_OK) {
+            memcpy(pk, pub.pk, OSTRAKON_SEAL_HYBRID_PK_BYTES);
+            *pk_len = OSTRAKON_SEAL_HYBRID_PK_BYTES;
+        }
     } else {
         ostrakon_seal_priv_t priv = {0};
         ostrakon_seal_pub_t  pub = {0};
         rc = ostrakon_seal_keypair_from_seed(suite, seed, seed_len, &priv, &pub);
         ostrakon_seal_zeroize_priv(&priv);
-        if (rc == OSTRAKON_SEAL_OK)
-            pk = PyBytes_FromStringAndSize((const char *)pub.pk, OSTRAKON_SEAL_MLKEM1024_PK_BYTES);
+        if (rc == OSTRAKON_SEAL_OK) {
+            memcpy(pk, pub.pk, OSTRAKON_SEAL_MLKEM1024_PK_BYTES);
+            *pk_len = OSTRAKON_SEAL_MLKEM1024_PK_BYTES;
+        }
     }
-    if (rc != OSTRAKON_SEAL_OK) { raise_status(rc, where); return NULL; }
-    if (!pk) return NULL;
-    PyObject *sk = PyBytes_FromStringAndSize((const char *)seed, (Py_ssize_t) seed_len);
-    if (!sk) { Py_DECREF(pk); return NULL; }
-    PyObject *out = PyTuple_Pack(2, sk, pk);
-    Py_DECREF(sk);
-    Py_DECREF(pk);
+    return rc;
+}
+
+/* Build the (seed, pk) tuple. Every path drops its own references: the
+ * tuple holds the only ones (seal-c-family-1, pinned by the refcount test). */
+static PyObject *pair_tuple(const uint8_t *seed, size_t seed_len,
+                            const uint8_t *pk, size_t pk_len) {
+    PyObject *sk_obj = PyBytes_FromStringAndSize((const char *) seed, (Py_ssize_t) seed_len);
+    if (!sk_obj) return NULL;
+    PyObject *pk_obj = PyBytes_FromStringAndSize((const char *) pk, (Py_ssize_t) pk_len);
+    if (!pk_obj) { Py_DECREF(sk_obj); return NULL; }
+    PyObject *out = PyTuple_Pack(2, sk_obj, pk_obj);
+    Py_DECREF(sk_obj);
+    Py_DECREF(pk_obj);
     return out;
 }
 
-/* Fresh seed from the OS CSPRNG, then the keypair it determines. */
+/* Derive pk from a caller's seed buffer under `suite` and return (seed, pk). */
+static PyObject *pair_from_seed_buf(uint8_t suite, Py_buffer *seed_buf, const char *where) {
+    uint8_t pk[OSTRAKON_SEAL_HYBRID_PK_BYTES];
+    size_t pk_len = 0;
+    PyThreadState *ts = release_gil_if(buf_readonly(seed_buf));
+    int rc = pk_from_seed(suite, (const uint8_t *) seed_buf->buf, (size_t) seed_buf->len,
+                          pk, &pk_len);
+    reacquire_gil(ts);
+    if (rc != OSTRAKON_SEAL_OK) { raise_status(rc, where); return NULL; }
+    return pair_tuple((const uint8_t *) seed_buf->buf, (size_t) seed_buf->len, pk, pk_len);
+}
+
+/* Fresh seed from the CSPRNG, then the keypair it determines. */
 static PyObject *fresh_pair(uint8_t suite, const char *where) {
     uint8_t seed[OSTRAKON_SEAL_HYBRID_SEED_BYTES];
+    uint8_t pk[OSTRAKON_SEAL_HYBRID_PK_BYTES];
     size_t n = seed_len_for(suite);
+    size_t pk_len = 0;
+    PyThreadState *ts = release_gil_if(1);
     int rc = ostrakon_seal_generate_seed(suite, seed, n);
-    if (rc != OSTRAKON_SEAL_OK) { raise_status(rc, where); return NULL; }
-    PyObject *out = pair_from_seed(suite, seed, n, where);
+    if (rc == OSTRAKON_SEAL_OK) rc = pk_from_seed(suite, seed, n, pk, &pk_len);
+    reacquire_gil(ts);
+    PyObject *out = NULL;
+    if (rc != OSTRAKON_SEAL_OK) raise_status(rc, where);
+    else out = pair_tuple(seed, n, pk, pk_len);
     OPENSSL_cleanse(seed, sizeof(seed));
     return out;
 }
@@ -128,8 +247,8 @@ static PyObject *fresh_pair(uint8_t suite, const char *where) {
 static PyObject *py_generate_keypair(PyObject *self, PyObject *args, PyObject *kwds) {
     (void)self;
     static char *kwlist[] = {"suite", NULL};
-    unsigned char suite = OSTRAKON_SEAL_SUITE_MLKEM1024_AESGCM;
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|b", kwlist, &suite)) return NULL;
+    uint8_t suite = OSTRAKON_SEAL_SUITE_MLKEM1024_AESGCM;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|O&", kwlist, convert_suite, &suite)) return NULL;
     return fresh_pair(suite, "generate_keypair");
 }
 
@@ -152,10 +271,10 @@ static PyObject *py_keypair_from_seed(PyObject *self, PyObject *args, PyObject *
     (void)self;
     static char *kwlist[] = {"seed", "suite", NULL};
     Py_buffer seed_buf;
-    unsigned char suite = OSTRAKON_SEAL_SUITE_MLKEM1024_AESGCM;
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "y*|b", kwlist, &seed_buf, &suite)) return NULL;
-    PyObject *out = pair_from_seed(suite, (const uint8_t *) seed_buf.buf,
-                                   (size_t) seed_buf.len, "keypair_from_seed");
+    uint8_t suite = OSTRAKON_SEAL_SUITE_MLKEM1024_AESGCM;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "y*|O&", kwlist,
+                                     &seed_buf, convert_suite, &suite)) return NULL;
+    PyObject *out = pair_from_seed_buf(suite, &seed_buf, "keypair_from_seed");
     PyBuffer_Release(&seed_buf);
     return out;
 }
@@ -168,14 +287,16 @@ static PyObject *py_generate_keypair_hybrid_from_seed(PyObject *self, PyObject *
     (void)self;
     Py_buffer seed_buf;
     if (PyObject_GetBuffer(arg, &seed_buf, PyBUF_SIMPLE) != 0) return NULL;
-    PyObject *out = pair_from_seed(OSTRAKON_SEAL_SUITE_HYBRID_X25519_MLKEM1024_AESGCM,
-                                   (const uint8_t *) seed_buf.buf, (size_t) seed_buf.len,
-                                   "generate_keypair_hybrid_from_seed");
+    PyObject *out = pair_from_seed_buf(OSTRAKON_SEAL_SUITE_HYBRID_X25519_MLKEM1024_AESGCM,
+                                       &seed_buf, "generate_keypair_hybrid_from_seed");
     PyBuffer_Release(&seed_buf);
     return out;
 }
 
-/* encrypt(pt, pk_bytes, suite=0x01, ad=b"", ts_ms=None, counter=0) -> envelope */
+/* encrypt(pt, pk_bytes, suite=0x01, ad=b"", ts_ms=None, counter=0) -> envelope
+ *
+ * Check order follows ostrakon_seal.py _encrypt: suite (UnknownSuite), key
+ * (BadKey), plaintext/AD length, then timestamp/counter (InvalidLength). */
 static PyObject *py_encrypt(PyObject *self, PyObject *args, PyObject *kwds) {
     (void)self;
     static char *kwlist[] = {
@@ -184,226 +305,215 @@ static PyObject *py_encrypt(PyObject *self, PyObject *args, PyObject *kwds) {
     Py_buffer pt_buf;
     Py_buffer pk_buf;
     Py_buffer ad_buf = {0};
-    unsigned char suite = OSTRAKON_SEAL_SUITE_MLKEM1024_AESGCM;
+    uint8_t suite = OSTRAKON_SEAL_SUITE_MLKEM1024_AESGCM;
     PyObject *ts_obj = Py_None;
-    unsigned short counter = 0;
-    int ad_given = 0;
+    PyObject *ctr_obj = NULL;
+    PyObject *out_obj = NULL;
 
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "y*y*|by*OH", kwlist,
-                                     &pt_buf, &pk_buf, &suite, &ad_buf, &ts_obj, &counter)) {
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "y*y*|O&y*OO", kwlist,
+                                     &pt_buf, &pk_buf, convert_suite, &suite,
+                                     &ad_buf, &ts_obj, &ctr_obj)) {
         return NULL;
     }
-    ad_given = ad_buf.buf != NULL;
+    const int ad_given = buf_given(&ad_buf);
+    const size_t ad_len = ad_given ? (size_t) ad_buf.len : 0;
+    const uint8_t *ad = ad_given && ad_len > 0 ? (const uint8_t *) ad_buf.buf : NULL;
 
-    /* Hybrid suite 0x06 routes through ostrakon_seal_encrypt_hybrid with a
-     * 1600-byte recipient pk (ml_kem_pk 1568 || x25519_pk 32). The suite is
-     * implied by the hybrid key length, but we also require the caller to
-     * request 0x06 explicitly so a 1600-byte pk passed under a non-hybrid
-     * suite is a hard error rather than a silent reinterpretation. */
+    /* Raw pk bytes carry no suite tag, so suite/key consistency is the key
+     * length: a 1600-byte hybrid key under 0x01/0x02, or a 1568-byte key
+     * under 0x06, is BadKey (the Python reference's pub.suite != suite). */
     int is_hybrid = (suite == OSTRAKON_SEAL_SUITE_HYBRID_X25519_MLKEM1024_AESGCM);
     size_t want_pk = is_hybrid ? (size_t) OSTRAKON_SEAL_HYBRID_PK_BYTES
                                : (size_t) OSTRAKON_SEAL_MLKEM1024_PK_BYTES;
     if ((size_t) pk_buf.len != want_pk) {
-        PyBuffer_Release(&pt_buf);
-        PyBuffer_Release(&pk_buf);
-        if (ad_given) PyBuffer_Release(&ad_buf);
-        PyErr_Format(OstrakonSealError, "pk must be %zu bytes", want_pk);
-        return NULL;
-    }
-    uint64_t ts_ms = UINT64_MAX;
-    if (ts_obj != Py_None) {
-        ts_ms = (uint64_t) PyLong_AsUnsignedLongLong(ts_obj);
-        if (PyErr_Occurred()) {
-            PyBuffer_Release(&pt_buf);
-            PyBuffer_Release(&pk_buf);
-            if (ad_given) PyBuffer_Release(&ad_buf);
-            return NULL;
-        }
+        PyErr_Format(BadKeyError,
+                     "encrypt: recipient public key is %zd bytes; suite 0x%02x needs %zu",
+                     pk_buf.len, (unsigned) suite, want_pk);
+        goto out;
     }
 
     size_t out_cap = is_hybrid
-        ? ostrakon_seal_encrypt_hybrid_output_size((size_t) pt_buf.len, (size_t) (ad_given ? ad_buf.len : 0))
-        : ostrakon_seal_encrypt_output_size((size_t) pt_buf.len, (size_t) (ad_given ? ad_buf.len : 0));
+        ? ostrakon_seal_encrypt_hybrid_output_size((size_t) pt_buf.len, ad_len)
+        : ostrakon_seal_encrypt_output_size((size_t) pt_buf.len, ad_len);
     /* TSEAL-00051: the size predicate returns 0 for a plaintext above 2^32,
      * an AD above 64 KiB, or a size that does not fit in size_t. Refuse
      * those (and anything a bytes object cannot hold) before allocating the
      * output or doing any KEM/AEAD work. */
     if (out_cap == 0 || out_cap > (size_t) PY_SSIZE_T_MAX) {
-        PyBuffer_Release(&pt_buf);
-        PyBuffer_Release(&pk_buf);
-        if (ad_given) PyBuffer_Release(&ad_buf);
         PyErr_SetString(InvalidLengthError,
                         "invalid length (plaintext > 2^32 bytes or AD > 65536 bytes)");
-        return NULL;
+        goto out;
     }
-    PyObject *out_obj = PyBytes_FromStringAndSize(NULL, (Py_ssize_t) out_cap);
-    if (!out_obj) {
-        PyBuffer_Release(&pt_buf);
-        PyBuffer_Release(&pk_buf);
-        if (ad_given) PyBuffer_Release(&ad_buf);
-        return NULL;
+
+    uint64_t ts_ms = UINT64_MAX;   /* the C library reads the clock */
+    if (ts_obj != Py_None) {
+        unsigned long long v;
+        if (int_in_range(ts_obj, (1ULL << 48) - 1, "ts_ms", &v) != 0) goto out;
+        ts_ms = (uint64_t) v;
     }
+    uint16_t counter = 0;
+    if (ctr_obj != NULL) {
+        unsigned long long v;
+        if (int_in_range(ctr_obj, 0xFFFFULL, "counter", &v) != 0) goto out;
+        counter = (uint16_t) v;
+    }
+
+    out_obj = PyBytes_FromStringAndSize(NULL, (Py_ssize_t) out_cap);
+    if (!out_obj) goto out;
+    uint8_t *out_ptr = (uint8_t *) PyBytes_AS_STRING(out_obj);
     size_t out_len = out_cap;
     int rc;
+    PyThreadState *ts = release_gil_if(buf_readonly(&pt_buf) && buf_readonly(&pk_buf)
+                                       && buf_readonly(&ad_buf));
     if (is_hybrid) {
         ostrakon_seal_pub_hybrid_t pub;
         pub.suite = OSTRAKON_SEAL_SUITE_HYBRID_X25519_MLKEM1024_AESGCM;
         memcpy(pub.pk, pk_buf.buf, OSTRAKON_SEAL_HYBRID_PK_BYTES);
         rc = ostrakon_seal_encrypt_hybrid(
-            (const uint8_t *) pt_buf.buf, (size_t) pt_buf.len,
-            &pub,
-            ad_given ? (const uint8_t *) ad_buf.buf : NULL,
-            ad_given ? (size_t) ad_buf.len : 0,
-            ts_ms, counter,
-            (uint8_t *) PyBytes_AS_STRING(out_obj), out_cap, &out_len);
+            (const uint8_t *) pt_buf.buf, (size_t) pt_buf.len, &pub,
+            ad, ad_len, ts_ms, counter, out_ptr, out_cap, &out_len);
     } else {
         ostrakon_seal_pub_t pub;
-        /* Note: the binding takes raw pk bytes that carry no suite tag, so
-         * pub.suite is set from the requested suite — which makes the C
-         * library's pub->suite != suite consistency check vacuous through this
-         * binding. Suite validity itself (unknown suite byte) is still
-         * enforced by ostrakon_seal_encrypt(). */
         pub.suite = suite;
         memcpy(pub.pk, pk_buf.buf, OSTRAKON_SEAL_MLKEM1024_PK_BYTES);
         rc = ostrakon_seal_encrypt(
-            (const uint8_t *) pt_buf.buf, (size_t) pt_buf.len,
-            &pub, suite,
-            ad_given ? (const uint8_t *) ad_buf.buf : NULL,
-            ad_given ? (size_t) ad_buf.len : 0,
-            ts_ms, counter,
-            (uint8_t *) PyBytes_AS_STRING(out_obj), out_cap, &out_len);
+            (const uint8_t *) pt_buf.buf, (size_t) pt_buf.len, &pub, suite,
+            ad, ad_len, ts_ms, counter, out_ptr, out_cap, &out_len);
     }
-    PyBuffer_Release(&pt_buf);
-    PyBuffer_Release(&pk_buf);
-    if (ad_given) PyBuffer_Release(&ad_buf);
+    reacquire_gil(ts);
     if (rc != OSTRAKON_SEAL_OK) {
-        Py_DECREF(out_obj);
+        Py_CLEAR(out_obj);
         raise_status(rc, "encrypt");
-        return NULL;
+        goto out;
     }
     if ((size_t) PyBytes_GET_SIZE(out_obj) != out_len) {
-        _PyBytes_Resize(&out_obj, (Py_ssize_t) out_len);
+        _PyBytes_Resize(&out_obj, (Py_ssize_t) out_len);   /* NULL on failure */
     }
+out:
+    PyBuffer_Release(&pt_buf);
+    PyBuffer_Release(&pk_buf);
+    release_opt(&ad_buf);
     return out_obj;
 }
 
-/* decrypt(envelope, sk_bytes, expected_ad=b"") -> plaintext */
+/* decrypt(envelope, sk_bytes, expected_ad=b"", legacy_expanded=False, suite=None)
+ *     -> plaintext
+ *
+ * Check order follows ostrakon_seal.py decrypt: the header is parsed first
+ * (UnknownVariant / UnknownSuite / InvalidLength, whatever the key), then
+ * suite/key consistency (BadKey), then the key itself, then the envelope
+ * body. Before TSEAL-00084 a 96-byte hybrid seed made every structurally
+ * broken envelope report "sk must be 3168 bytes" (seal-kem-input-validation-6).
+ *
+ * Raw key bytes carry no suite tag. `suite` is the key's suite, as the
+ * Python reference's PrivateKey carries it: when given, an envelope of any
+ * other suite is BadKey before any KEM work (seal-interop-matrix-4). When
+ * omitted, the key adopts the header's suite (TSEAL-00036); the hybrid and
+ * non-hybrid seeds differ in length, so a 0x06 envelope with a 64-byte seed,
+ * or a 0x01/0x02 envelope with a 96-byte seed, is still BadKey, but 0x01
+ * and 0x02 cannot be told apart without `suite` (the same ML-KEM-1024 seed
+ * is valid under both). */
 static PyObject *py_decrypt(PyObject *self, PyObject *args, PyObject *kwds) {
     (void)self;
-    static char *kwlist[] = {"envelope", "sk_bytes", "expected_ad", "legacy_expanded", NULL};
+    static char *kwlist[] = {"envelope", "sk_bytes", "expected_ad", "legacy_expanded",
+                             "suite", NULL};
     Py_buffer env_buf;
     Py_buffer sk_buf;
     Py_buffer ad_buf = {0};
-    int ad_given = 0;
     int legacy_expanded = 0;
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "y*y*|y*p", kwlist,
-                                     &env_buf, &sk_buf, &ad_buf, &legacy_expanded)) return NULL;
-    ad_given = ad_buf.buf != NULL;
+    PyObject *suite_obj = Py_None;
+    PyObject *out_obj = NULL;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "y*y*|y*pO", kwlist,
+                                     &env_buf, &sk_buf, &ad_buf, &legacy_expanded,
+                                     &suite_obj)) return NULL;
+    const int ad_given = buf_given(&ad_buf);
+    const size_t ad_len = ad_given ? (size_t) ad_buf.len : 0;
+    const uint8_t *ad = ad_given && ad_len > 0 ? (const uint8_t *) ad_buf.buf : NULL;
 
-    /* The binding takes raw sk bytes that carry no suite tag, so adopt the
-     * envelope's suite from a structural header peek (TSEAL-00036 / hybrid
-     * TSEAL-00034). The same ML-KEM-1024 keypair is valid under any non-hybrid
-     * v1 suite (see ostrakon_seal_generate_keypair()), so this cannot weaken the
-     * C library's priv->suite != header.suite BadKey check — it only stops the
-     * previous hardcoded 0x01 from rejecting every legitimate suite-0x02
-     * envelope. For a hybrid 0x06 header we route to ostrakon_seal_decrypt_hybrid
-     * with the 3200-byte hybrid private key. If the peek fails structurally
-     * (truncated, unknown variant/suite), keep the non-hybrid 0x01 default and
-     * let ostrakon_seal_decrypt() surface the structural error on its
-     * constant-time path. */
+    uint8_t key_suite = 0;
+    int key_suite_given = suite_obj != Py_None;
+    if (key_suite_given && !convert_suite(suite_obj, &key_suite)) goto out;
+
+    /* 1. Header: structural errors first, independent of the key. */
     ostrakon_seal_header_t hdr = {0};
-    uint8_t peeked_suite = OSTRAKON_SEAL_SUITE_MLKEM1024_AESGCM;
-    int peeked = (ostrakon_seal_peek_header((const uint8_t *) env_buf.buf,
-                                           (size_t) env_buf.len, &hdr) == OSTRAKON_SEAL_OK);
-    if (peeked) peeked_suite = hdr.suite;
-    int is_hybrid = peeked
-        && peeked_suite == OSTRAKON_SEAL_SUITE_HYBRID_X25519_MLKEM1024_AESGCM;
+    int prc = ostrakon_seal_peek_header((const uint8_t *) env_buf.buf,
+                                        (size_t) env_buf.len, &hdr);
+    if (prc != OSTRAKON_SEAL_OK) { raise_status(prc, "decrypt"); goto out; }
 
-    /* TSEAL-00056: sk_bytes is the seed. An expanded key is accepted only
-     * with legacy_expanded=True (keys issued before TSEAL-00056); any other
-     * length, or an expanded key without the flag, is BadKey. */
-    ostrakon_seal_priv_t priv_nh = {0};
-    ostrakon_seal_priv_hybrid_t priv_h = {0};
-    int krc;
-    if (is_hybrid) {
-        krc = legacy_expanded
-            ? ostrakon_seal_priv_hybrid_from_expanded_legacy(
-                  (const uint8_t *) sk_buf.buf, (size_t) sk_buf.len, &priv_h, NULL)
-            : ostrakon_seal_keypair_hybrid_from_seed(
-                  (const uint8_t *) sk_buf.buf, (size_t) sk_buf.len, &priv_h, NULL);
-    } else {
-        /* A structurally broken envelope keeps the 0x01 default (see above);
-         * a non-hybrid suite other than 0x01/0x02 is left for decrypt to
-         * reject, so load the key under 0x01 in that case. */
-        uint8_t key_suite = (peeked_suite == OSTRAKON_SEAL_SUITE_MLKEM1024_CHACHA)
-            ? OSTRAKON_SEAL_SUITE_MLKEM1024_CHACHA : OSTRAKON_SEAL_SUITE_MLKEM1024_AESGCM;
-        krc = legacy_expanded
-            ? ostrakon_seal_priv_from_expanded_legacy(
-                  key_suite, (const uint8_t *) sk_buf.buf, (size_t) sk_buf.len, &priv_nh, NULL)
-            : ostrakon_seal_keypair_from_seed(
-                  key_suite, (const uint8_t *) sk_buf.buf, (size_t) sk_buf.len, &priv_nh, NULL);
-        priv_nh.suite = peeked_suite;
+    /* 2. Suite/key consistency: structural BadKey on the public suite byte. */
+    if (key_suite_given && key_suite != hdr.suite) {
+        PyErr_Format(BadKeyError,
+                     "decrypt: private key suite 0x%02x != envelope header suite 0x%02x",
+                     (unsigned) key_suite, (unsigned) hdr.suite);
+        goto out;
     }
-    PyBuffer_Release(&sk_buf);
-    if (krc != OSTRAKON_SEAL_OK) {
-        ostrakon_seal_zeroize_priv(&priv_nh);
-        ostrakon_seal_zeroize_priv_hybrid(&priv_h);
-        PyBuffer_Release(&env_buf);
-        if (ad_given) PyBuffer_Release(&ad_buf);
-        raise_status(krc, legacy_expanded ? "decrypt (legacy expanded key)" : "decrypt (seed)");
-        return NULL;
-    }
+    const int is_hybrid = hdr.suite == OSTRAKON_SEAL_SUITE_HYBRID_X25519_MLKEM1024_AESGCM;
 
     /* TSEAL-00051: an envelope longer than any well-formed one (2^32-byte
      * plaintext plus maximum header/KEM_CT/AD/nonce/tag/commit) is refused
      * before the output buffer is allocated. The C library additionally
      * rejects any AEAD ciphertext above 2^32 bytes as INVALID_LEN. */
     if ((uint64_t) env_buf.len > OSTRAKON_SEAL_MAX_ENVELOPE_LEN) {
-        ostrakon_seal_zeroize_priv(&priv_nh);
-        ostrakon_seal_zeroize_priv_hybrid(&priv_h);
-        PyBuffer_Release(&env_buf);
-        if (ad_given) PyBuffer_Release(&ad_buf);
         PyErr_SetString(InvalidLengthError, "invalid length (envelope exceeds the v1 maximum)");
-        return NULL;
+        goto out;
     }
 
-    /* Output capacity: envelope size minus the structural overhead. */
+    /* Output capacity: the envelope size bounds the plaintext. */
     size_t cap = (size_t) env_buf.len;
-    PyObject *out_obj = PyBytes_FromStringAndSize(NULL, (Py_ssize_t) cap);
-    if (!out_obj) {
-        ostrakon_seal_zeroize_priv(&priv_nh);
-        ostrakon_seal_zeroize_priv_hybrid(&priv_h);
-        PyBuffer_Release(&env_buf);
-        if (ad_given) PyBuffer_Release(&ad_buf);
-        return NULL;
-    }
+    out_obj = PyBytes_FromStringAndSize(NULL, (Py_ssize_t) cap);
+    if (!out_obj) goto out;
+    uint8_t *out_ptr = (uint8_t *) PyBytes_AS_STRING(out_obj);
     size_t out_len = cap;
+
+    /* 3. Key, then 4. the C library's decrypt (which re-parses the header and
+     * re-checks priv->suite against it). TSEAL-00056: sk_bytes is the seed;
+     * an expanded key loads only with legacy_expanded=True. */
+    ostrakon_seal_priv_t priv_nh = {0};
+    ostrakon_seal_priv_hybrid_t priv_h = {0};
+    const char *where = "decrypt";
     int rc;
+    PyThreadState *ts = release_gil_if(buf_readonly(&env_buf) && buf_readonly(&sk_buf)
+                                       && buf_readonly(&ad_buf));
     if (is_hybrid) {
-        rc = ostrakon_seal_decrypt_hybrid(
-            (const uint8_t *) env_buf.buf, (size_t) env_buf.len,
-            &priv_h,
-            ad_given ? (const uint8_t *) ad_buf.buf : NULL,
-            ad_given ? (size_t) ad_buf.len : 0,
-            (uint8_t *) PyBytes_AS_STRING(out_obj), cap, &out_len);
+        rc = legacy_expanded
+            ? ostrakon_seal_priv_hybrid_from_expanded_legacy(
+                  (const uint8_t *) sk_buf.buf, (size_t) sk_buf.len, &priv_h, NULL)
+            : ostrakon_seal_keypair_hybrid_from_seed(
+                  (const uint8_t *) sk_buf.buf, (size_t) sk_buf.len, &priv_h, NULL);
+        if (rc == OSTRAKON_SEAL_OK) {
+            rc = ostrakon_seal_decrypt_hybrid(
+                (const uint8_t *) env_buf.buf, (size_t) env_buf.len, &priv_h,
+                ad, ad_len, out_ptr, cap, &out_len);
+        } else {
+            where = legacy_expanded ? "decrypt (legacy expanded key)" : "decrypt (seed)";
+        }
     } else {
-        rc = ostrakon_seal_decrypt(
-            (const uint8_t *) env_buf.buf, (size_t) env_buf.len,
-            &priv_nh,
-            ad_given ? (const uint8_t *) ad_buf.buf : NULL,
-            ad_given ? (size_t) ad_buf.len : 0,
-            (uint8_t *) PyBytes_AS_STRING(out_obj), cap, &out_len);
+        rc = legacy_expanded
+            ? ostrakon_seal_priv_from_expanded_legacy(
+                  hdr.suite, (const uint8_t *) sk_buf.buf, (size_t) sk_buf.len, &priv_nh, NULL)
+            : ostrakon_seal_keypair_from_seed(
+                  hdr.suite, (const uint8_t *) sk_buf.buf, (size_t) sk_buf.len, &priv_nh, NULL);
+        if (rc == OSTRAKON_SEAL_OK) {
+            rc = ostrakon_seal_decrypt(
+                (const uint8_t *) env_buf.buf, (size_t) env_buf.len, &priv_nh,
+                ad, ad_len, out_ptr, cap, &out_len);
+        } else {
+            where = legacy_expanded ? "decrypt (legacy expanded key)" : "decrypt (seed)";
+        }
     }
     ostrakon_seal_zeroize_priv(&priv_nh);
     ostrakon_seal_zeroize_priv_hybrid(&priv_h);
-    PyBuffer_Release(&env_buf);
-    if (ad_given) PyBuffer_Release(&ad_buf);
+    reacquire_gil(ts);
     if (rc != OSTRAKON_SEAL_OK) {
-        Py_DECREF(out_obj);
-        raise_status(rc, "decrypt");
-        return NULL;
+        Py_CLEAR(out_obj);
+        raise_status(rc, where);
+        goto out;
     }
-    _PyBytes_Resize(&out_obj, (Py_ssize_t) out_len);
+    _PyBytes_Resize(&out_obj, (Py_ssize_t) out_len);   /* NULL on failure */
+out:
+    PyBuffer_Release(&env_buf);
+    PyBuffer_Release(&sk_buf);
+    release_opt(&ad_buf);
     return out_obj;
 }
 
@@ -492,8 +602,9 @@ static PyMethodDef Methods[] = {
     {"encrypt", (PyCFunction) py_encrypt, METH_VARARGS | METH_KEYWORDS,
      "encrypt(pt, pk_bytes, suite=0x01, ad=b\"\", ts_ms=None, counter=0) -> envelope"},
     {"decrypt", (PyCFunction) py_decrypt, METH_VARARGS | METH_KEYWORDS,
-     "decrypt(envelope, sk_bytes, expected_ad=b\"\", legacy_expanded=False) -> plaintext; "
-     "sk_bytes is the seed unless legacy_expanded=True"},
+     "decrypt(envelope, sk_bytes, expected_ad=b\"\", legacy_expanded=False, suite=None) "
+     "-> plaintext; sk_bytes is the seed unless legacy_expanded=True; suite is the "
+     "key's suite (an envelope of another suite raises BadKey)"},
     {"peek_header", py_peek_header, METH_O,
      "peek_header(envelope) -> dict (structural; does NOT authenticate)"},
     {"peek_ad", py_peek_ad, METH_O,

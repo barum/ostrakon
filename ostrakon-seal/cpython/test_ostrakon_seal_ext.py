@@ -39,6 +39,237 @@ def assert_raises(fn, exc, name):
     return 1
 
 
+_KIND = {
+    "UNKNOWN_VARIANT": tseal.UnknownVariant,
+    "UNKNOWN_SUITE": tseal.UnknownSuite,
+    "INVALID_LEN": tseal.InvalidLength,
+    "BAD_KEY": tseal.BadKey,
+    "DECRYPT_FAILED": tseal.DecryptionError,
+}
+
+
+def assert_exact(fn, exc, name):
+    """Like assert_raises, but the exception's class must be exactly `exc`
+    (a BadKey where DecryptionError is wanted is a failure, even though both
+    subclass OstrakonSealError)."""
+    try:
+        fn()
+    except Exception as e:
+        if type(e) is exc:
+            print(f"PASS {name}")
+            return 0
+        print(f"FAIL {name}: got {type(e).__name__}: {e}, want {exc.__name__}")
+        return 1
+    print(f"FAIL {name}: no exception")
+    return 1
+
+
+def _t92_checks(sk, pk, env):
+    """TSEAL-00084 / remediation T9.2 regressions."""
+    import gc, threading, time, tracemalloc
+    fails = 0
+    H = tseal.SUITE_HYBRID_X25519_MLKEM1024_AESGCM
+
+    # seal-c-family-1: no keygen entry leaks its (seed, pk) objects. A leak
+    # was ~1.7 KB (2.2 KB hybrid) per call; 1000 calls would keep >1.5 MB.
+    seed64 = bytes(range(64))
+    seed96 = bytes(range(96))
+    for label, fn in (
+        ("generate_keypair", lambda: tseal.generate_keypair()),
+        ("generate_keypair_chacha", lambda: tseal.generate_keypair(tseal.SUITE_MLKEM1024_CHACHA)),
+        ("generate_keypair_hybrid", tseal.generate_keypair_hybrid),
+        ("keypair_from_seed", lambda: tseal.keypair_from_seed(seed64)),
+        ("generate_keypair_hybrid_from_seed",
+         lambda: tseal.generate_keypair_hybrid_from_seed(seed96)),
+    ):
+        try:
+            fn()
+            gc.collect()
+            tracemalloc.start()
+            base = tracemalloc.get_traced_memory()[0]
+            for _ in range(1000):
+                fn()
+            gc.collect()
+            grown = tracemalloc.get_traced_memory()[0] - base
+            tracemalloc.stop()
+            fails += assert_eq(grown < 256 * 1024, True, f"t92:no_leak:{label} ({grown} B)")
+        except Exception as e:
+            tracemalloc.stop()
+            print(f"FAIL t92:no_leak:{label}: {type(e).__name__}: {e}"); fails += 1
+
+    # seal-c-family-9: zero-length exporter with a NULL pointer passed as AD
+    # is released (it used to leak one reference per call).
+    try:
+        import ctypes
+        z = (ctypes.c_char * 0).from_address(0)
+        before = sys.getrefcount(z)
+        for _ in range(50):
+            tseal.encrypt(b"x", pk, ad=z)
+        e0 = tseal.encrypt(b"x", pk)
+        for _ in range(50):
+            tseal.decrypt(e0, sk, expected_ad=z)
+        fails += assert_eq(sys.getrefcount(z) - before, 0, "t92:zero_length_ad_released")
+    except Exception as e:
+        print(f"FAIL t92:zero_length_ad_released: {type(e).__name__}: {e}"); fails += 1
+
+    # seal-c-family-9: argument handling matches the Python reference.
+    try:
+        fails += assert_exact(lambda: tseal.encrypt(b"x", pk, counter=70000),
+                              tseal.InvalidLength, "t92:counter_over_16_bits")
+        fails += assert_exact(lambda: tseal.encrypt(b"x", pk, counter=-1),
+                              tseal.InvalidLength, "t92:counter_negative")
+        fails += assert_exact(lambda: tseal.encrypt(b"x", pk, counter=1 << 70),
+                              tseal.InvalidLength, "t92:counter_huge")
+        fails += assert_exact(lambda: tseal.encrypt(b"x", pk, counter="1"),
+                              TypeError, "t92:counter_not_int")
+        e_max = tseal.encrypt(b"x", pk, ts_ms=(1 << 48) - 1, counter=0xFFFF)
+        h = tseal.peek_header(e_max)
+        fails += assert_eq((h["timestamp_ms"], h["counter"]), ((1 << 48) - 1, 0xFFFF),
+                           "t92:ts_counter_max_accepted")
+        fails += assert_exact(lambda: tseal.encrypt(b"x", pk, ts_ms=1 << 48),
+                              tseal.InvalidLength, "t92:ts_over_48_bits")
+        fails += assert_exact(lambda: tseal.encrypt(b"x", pk, ts_ms=-1),
+                              tseal.InvalidLength, "t92:ts_negative")
+        for bad_suite in (0x00, 0x03, 0x07, 0xFF, 0x101, -1):
+            fails += assert_exact(lambda s=bad_suite: tseal.encrypt(b"x", pk, suite=s),
+                                  tseal.UnknownSuite, f"t92:encrypt_suite_{bad_suite}")
+            fails += assert_exact(lambda s=bad_suite: tseal.generate_keypair(s),
+                                  tseal.UnknownSuite, f"t92:keygen_suite_{bad_suite}")
+            fails += assert_exact(lambda s=bad_suite: tseal.keypair_from_seed(seed64, s),
+                                  tseal.UnknownSuite, f"t92:from_seed_suite_{bad_suite}")
+        # Wrong-length recipient keys are BadKey, not the base class.
+        fails += assert_exact(lambda: tseal.encrypt(b"x", pk[:-1]),
+                              tseal.BadKey, "t92:short_pk_badkey")
+        _, pkh = tseal.generate_keypair_hybrid()
+        fails += assert_exact(lambda: tseal.encrypt(b"x", pkh), tseal.BadKey,
+                              "t92:hybrid_pk_under_0x01_badkey")
+        fails += assert_exact(lambda: tseal.encrypt(b"x", pk, suite=H), tseal.BadKey,
+                              "t92:pk_under_0x06_badkey")
+    except Exception as e:
+        print(f"FAIL t92:arguments: {type(e).__name__}: {e}"); fails += 1
+
+    # seal-kem-input-validation-6: with a 96-byte hybrid seed, a structurally
+    # broken envelope reports its structural error, not a key-length error.
+    try:
+        skh, pkh = tseal.generate_keypair_hybrid()
+        env_h = tseal.encrypt(b"structural", pkh, suite=H)
+
+        def mut(off, val):
+            b = bytearray(env_h); b[off] = val; return bytes(b)
+
+        def mut16(off, val):
+            b = bytearray(env_h); b[off:off + 2] = val.to_bytes(2, "big"); return bytes(b)
+
+        def mut32(off, val):
+            b = bytearray(env_h); b[off:off + 4] = val.to_bytes(4, "big"); return bytes(b)
+
+        cases = [
+            ("variant_0x05", mut(6, 0x05), tseal.UnknownVariant),
+            ("variant_0x00", mut(6, 0x00), tseal.UnknownVariant),
+            ("suite_0x07", mut(7, 0x07), tseal.UnknownSuite),
+            ("suite_0x03", mut(7, 0x03), tseal.UnknownSuite),
+            ("empty", b"", tseal.InvalidLength),
+            ("trunc_10", env_h[:10], tseal.InvalidLength),
+            ("trunc_15", env_h[:15], tseal.InvalidLength),
+            ("kem_ct_len_1599", mut16(10, 1599), tseal.InvalidLength),
+            ("kem_ct_len_1568", mut16(10, 1568), tseal.InvalidLength),
+            ("kem_ct_len_0", mut16(10, 0), tseal.InvalidLength),
+            ("ad_len_65537", mut32(12, 65537), tseal.InvalidLength),
+            # A 0x06 envelope re-tagged 0x01 (KEM_CT_LEN still 1600).
+            ("suite_0x06_to_0x01", mut(7, 0x01), tseal.InvalidLength),
+        ]
+        for label, e_b, want in cases:
+            fails += assert_exact(lambda e_b=e_b: tseal.decrypt(e_b, skh), want,
+                                  f"t92:hybrid_key_structural:{label}")
+    except Exception as e:
+        print(f"FAIL t92:hybrid_structural: {type(e).__name__}: {e}"); fails += 1
+
+    # seal-interop-matrix-4: suite= tags the raw key; a mismatch is BadKey,
+    # checked after the header and before any KEM work.
+    try:
+        A, C = tseal.SUITE_MLKEM1024_AESGCM, tseal.SUITE_MLKEM1024_CHACHA
+        env_c = tseal.encrypt(b"chacha", pk, suite=C)
+        fails += assert_eq(tseal.decrypt(env, sk, suite=A), b"hello from CPython ext",
+                           "t92:suite_tag_match_0x01")
+        fails += assert_eq(tseal.decrypt(env_c, sk, suite=C), b"chacha",
+                           "t92:suite_tag_match_0x02")
+        fails += assert_exact(lambda: tseal.decrypt(env, sk, suite=C), tseal.BadKey,
+                              "t92:suite_tag_mismatch_0x02_key_0x01_env")
+        fails += assert_exact(lambda: tseal.decrypt(env_c, sk, suite=A), tseal.BadKey,
+                              "t92:suite_tag_mismatch_0x01_key_0x02_env")
+        # Suite-swap mutant: a 0x01 envelope re-tagged 0x02 is BadKey for a
+        # 0x01 key (it used to be DecryptionError through this binding).
+        swap = bytearray(env); swap[7] = C
+        fails += assert_exact(lambda: tseal.decrypt(bytes(swap), sk, suite=A), tseal.BadKey,
+                              "t92:suite_swap_badkey")
+        fails += assert_exact(lambda: tseal.decrypt(bytes(swap), sk), tseal.DecryptionError,
+                              "t92:suite_swap_untagged_is_auth_class")
+        skh, pkh = tseal.generate_keypair_hybrid()
+        env_h = tseal.encrypt(b"h", pkh, suite=H)
+        fails += assert_exact(lambda: tseal.decrypt(env_h, skh, suite=A), tseal.BadKey,
+                              "t92:suite_tag_mismatch_hybrid_env")
+        fails += assert_exact(lambda: tseal.decrypt(env, skh, suite=H), tseal.BadKey,
+                              "t92:suite_tag_mismatch_hybrid_key")
+        fails += assert_exact(lambda: tseal.decrypt(env_h, sk), tseal.BadKey,
+                              "t92:untagged_64B_seed_on_hybrid_env")
+        fails += assert_exact(lambda: tseal.decrypt(env, skh), tseal.BadKey,
+                              "t92:untagged_96B_seed_on_0x01_env")
+        fails += assert_exact(lambda: tseal.decrypt(env, sk, suite=0x07), tseal.UnknownSuite,
+                              "t92:decrypt_suite_unallocated")
+        # Structural errors still win over the suite tag.
+        badv = bytearray(env); badv[6] = 0x03
+        fails += assert_exact(lambda: tseal.decrypt(bytes(badv), sk, suite=C),
+                              tseal.UnknownVariant, "t92:structural_before_suite_tag")
+    except Exception as e:
+        print(f"FAIL t92:suite_key: {type(e).__name__}: {e}"); fails += 1
+
+    # seal-c-family-9: encrypt and decrypt release the GIL for read-only
+    # inputs, so a Python thread keeps running during a long operation. The
+    # ticker records the longest gap between two of its iterations while the
+    # call runs; with the GIL held that gap is the whole call.
+    try:
+        big = bytes(16 * 1024 * 1024)
+        st = {"last": 0.0, "max": 0.0}
+        stop = threading.Event()
+
+        def ticker():
+            while not stop.is_set():
+                now = time.perf_counter()
+                gap = now - st["last"]
+                if gap > st["max"]:
+                    st["max"] = gap
+                st["last"] = now
+
+        def longest_stall(fn):
+            time.sleep(0.02)
+            st["last"] = time.perf_counter()
+            st["max"] = 0.0
+            t0 = time.perf_counter()
+            out = fn()
+            return out, time.perf_counter() - t0, st["max"]
+
+        t = threading.Thread(target=ticker, daemon=True)
+        t.start()
+        try:
+            e_big, d_enc, s_enc = longest_stall(lambda: tseal.encrypt(big, pk))
+            pt_big, d_dec, s_dec = longest_stall(lambda: tseal.decrypt(e_big, sk))
+        finally:
+            stop.set()
+            t.join()
+        fails += assert_eq(pt_big == big, True, "t92:gil_roundtrip")
+        fails += assert_eq(s_enc < d_enc / 2, True,
+                           f"t92:gil_released_encrypt (stall {s_enc*1e3:.1f} ms of {d_enc*1e3:.1f} ms)")
+        fails += assert_eq(s_dec < d_dec / 2, True,
+                           f"t92:gil_released_decrypt (stall {s_dec*1e3:.1f} ms of {d_dec*1e3:.1f} ms)")
+        # A writable input keeps the GIL (no mid-call mutation) but works.
+        fails += assert_eq(tseal.decrypt(bytearray(e_big), sk) == big, True,
+                           "t92:writable_input_roundtrip")
+    except Exception as e:
+        print(f"FAIL t92:gil: {type(e).__name__}: {e}"); fails += 1
+
+    return fails
+
+
 def main():
     fails = 0
     sk = pk = env = env4 = None
@@ -257,7 +488,8 @@ def main():
         ad_b = _h(r.get("expected_ad_hex", ""))
         want = _h(r["expected_plaintext_hex"])
         try:
-            got = tseal.decrypt(env_b, sk_b, expected_ad=ad_b)
+            # TSEAL-00084: the key is tagged with the record's suite.
+            got = tseal.decrypt(env_b, sk_b, expected_ad=ad_b, suite=r["suite"])
             if got != want:
                 print(f"FAIL kat:{r['name']}: plaintext mismatch"); fails += 1
             else:
@@ -343,9 +575,9 @@ def main():
         sk_b = _h(r["private_key_seed_hex"])
         env_b = _h(r["envelope_hex"])
         ad_b = _h(r.get("expected_ad_hex", ""))
-        fails += assert_raises(lambda env_b=env_b, sk_b=sk_b, ad_b=ad_b:
-                               tseal.decrypt(env_b, sk_b, expected_ad=ad_b),
-                               tseal.DecryptionError, f"kat-ks:{r['name']}")
+        fails += assert_exact(lambda env_b=env_b, sk_b=sk_b, ad_b=ad_b, s=r["suite"]:
+                              tseal.decrypt(env_b, sk_b, expected_ad=ad_b, suite=s),
+                              tseal.DecryptionError, f"kat-ks:{r['name']}")
 
     try:
         ab_recs = json.loads((VEC / "ad_binding.json").read_text())
@@ -414,7 +646,7 @@ def main():
         ad_b = _h(r.get("expected_ad_hex", ""))
         want = _h(r["expected_plaintext_hex"])
         try:
-            got = tseal.decrypt(env_b, sk_b, expected_ad=ad_b)
+            got = tseal.decrypt(env_b, sk_b, expected_ad=ad_b, suite=r["suite"])
             if got != want:
                 print(f"FAIL kat-h:{r['name']}: plaintext mismatch"); fails += 1
             else:
@@ -438,7 +670,7 @@ def main():
         ad_b = _h(r["expected_ad_hex"])
         if r["op"] == "decrypt":
             try:
-                got = tseal.decrypt(env_b, sk_b, expected_ad=ad_b)
+                got = tseal.decrypt(env_b, sk_b, expected_ad=ad_b, suite=r["suite"])
                 want = _h(r["expected_plaintext_hex"])
                 if got != want:
                     print(f"FAIL kat-hab:{r['name']}: plaintext mismatch"); fails += 1
@@ -450,9 +682,9 @@ def main():
             # decrypt_should_fail: wrong AD or flipped X25519 ephemeral ->
             # the single auth-class DecryptionError (never BadKey, never a
             # distinguishing oracle).
-            fails += assert_raises(lambda env_b=env_b, sk_b=sk_b, ad_b=ad_b:
-                                   tseal.decrypt(env_b, sk_b, expected_ad=ad_b),
-                                   tseal.DecryptionError, f"kat-hab:{r['name']}")
+            fails += assert_exact(lambda env_b=env_b, sk_b=sk_b, ad_b=ad_b, s=r["suite"]:
+                                  tseal.decrypt(env_b, sk_b, expected_ad=ad_b, suite=s),
+                                  tseal.DecryptionError, f"kat-hab:{r['name']}")
 
     # hybrid_peek_header.json: structural header peek over a 0x06 header.
     try:
@@ -479,6 +711,33 @@ def main():
                 print(f"FAIL kat-hph:{r['name']}: {h} != {exp}"); fails += 1
         except Exception as e:
             print(f"FAIL kat-hph:{r['name']}: {type(e).__name__}: {e}"); fails += 1
+
+    # --- invalid.json (TSEAL-00084) -------------------------------------------
+    # Same record semantics as the Python seal runner: a record with a key
+    # decrypts under a key tagged with the record's suite (default 0x01) and
+    # must fail with exactly its error_kind; a record without a key goes
+    # through peek_header. bad_key_suite_mismatch needs suite= (the binding's
+    # only way to tag raw key bytes, seal-interop-matrix-4).
+    try:
+        inv_recs = json.loads((VEC / "invalid.json").read_text())
+    except Exception as e:
+        print(f"FAIL kat-inv:invalid.json load: {type(e).__name__}: {e}"); fails += 1
+        inv_recs = []
+    for r in inv_recs:
+        name = f"kat-inv:{r['name']}"
+        env_b = _h(r["envelope_hex"])
+        want = _KIND[r["error_kind"]]
+        if "private_key_seed_hex" in r:
+            fails += assert_exact(lambda r=r, env_b=env_b:
+                                  tseal.decrypt(env_b, _h(r["private_key_seed_hex"]),
+                                                expected_ad=_h(r.get("expected_ad_hex", "")),
+                                                suite=r.get("suite", tseal.SUITE_MLKEM1024_AESGCM)),
+                                  want, name)
+        else:
+            fails += assert_exact(lambda env_b=env_b: tseal.peek_header(env_b), want, name)
+
+    # --- TSEAL-00084 (T9.2): keygen leak, GIL, arguments, errors, suite/key ---
+    fails += _t92_checks(sk, pk, env)
 
     # --- length handling (TSEAL-00051) ---------------------------------------
     # Oversized inputs are anonymous mmaps: lazily committed, so describing a

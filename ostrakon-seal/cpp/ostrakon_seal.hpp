@@ -139,8 +139,14 @@ inline void check_encrypt_lengths(std::size_t pt_len, std::size_t ad_len,
     }
 }
 
+// TSEAL-00084 (seal-interop-matrix-8): an envelope shorter than the 16-byte
+// header -- including an empty vector, whose data() may be nullptr -- is
+// InvalidLength here, before the C library sees the pointer, as in every
+// other port. (The C library also checks the length before the pointer
+// since TSEAL-00075; this keeps the wrapper right on its own.)
 inline void check_envelope_length(std::size_t env_len, const char* where) {
-    if (static_cast<std::uint64_t>(env_len) > kMaxEnvelopeLen) {
+    if (env_len < static_cast<std::size_t>(OSTRAKON_SEAL_HEADER_BYTES) ||
+        static_cast<std::uint64_t>(env_len) > kMaxEnvelopeLen) {
         throw InvalidLength(OSTRAKON_SEAL_E_INVALID_LEN,
                             std::string("ostrakon_seal: invalid length at ") + where);
     }
