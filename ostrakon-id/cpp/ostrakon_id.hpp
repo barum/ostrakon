@@ -9,6 +9,7 @@
 #ifndef OSTRAKON_ID_HPP
 #define OSTRAKON_ID_HPP
 
+#include <algorithm>  // std::min, std::max (seed_id-13: was reached only transitively)
 #include <array>
 #include <cerrno>
 #include <chrono>
@@ -152,7 +153,7 @@ inline void getrandom(std::uint8_t* buf, std::size_t n) {
         off += chunk;
     }
 #else
-#error "Platform CSPRNG not implemented; add /dev/urandom fallback or BCryptGenRandom."
+#error "No OS CSPRNG path for this platform (Linux, macOS, FreeBSD, OpenBSD only; Windows is unsupported, see SECURITY.md)."
 #endif
 }
 

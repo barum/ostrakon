@@ -8,7 +8,7 @@ This part walks through the practical decisions a generator implementation must 
 
 \subsection{The CSPRNG is the bottleneck}
 
-Across every reference implementation, the dominant cost is the call into the operating system's cryptographically-strong PRNG. On Linux this is \code{getrandom(2)}; on macOS and the BSDs, \code{arc4random\_buf(3)} or equivalent; on Windows, \code{BCryptGenRandom} or \code{RtlGenRandom}. The typical cost of one call --- regardless of how few or how many bytes you fetch --- is a few hundred nanoseconds, dominated by the syscall overhead and the kernel-side entropy mixing.
+Across every reference implementation, the dominant cost is the call into the operating system's cryptographically-strong PRNG. On Linux this is \code{getrandom(2)}; on macOS and the BSDs, \code{getentropy(3)} (C, C++) or the runtime's equivalent; on Windows, where only the runtime-based ports run (the C and C++ ports have no Windows CSPRNG path and do not build there), the runtime calls \code{BCryptGenRandom} or an equivalent. The typical cost of one call --- regardless of how few or how many bytes you fetch --- is a few hundred nanoseconds, dominated by the syscall overhead and the kernel-side entropy mixing.
 
 Two practical consequences:
 

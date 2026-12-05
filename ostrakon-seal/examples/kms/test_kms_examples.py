@@ -45,9 +45,18 @@ import pq_channel  # noqa: E402
 AD = b"kms example ad"
 KEY_VERSION = "projects/p/locations/l/keyRings/r/cryptoKeys/k/cryptoKeyVersions/1"
 
+def _has_pq_tls_group() -> bool:
+    # get_groups() exists from Python 3.15 but raises NotImplementedError when
+    # the interpreter is linked against OpenSSL < 3.5 (e.g. some Linux arm64
+    # builds, TESS-00078): that is "no ML-KEM group", not a test error.
+    try:
+        return "SecP384r1MLKEM1024" in ssl.create_default_context().get_groups()
+    except (AttributeError, NotImplementedError):
+        return False
+
+
 pytestmark = pytest.mark.skipif(
-    not hasattr(ssl.SSLContext, "get_groups")
-    or "SecP384r1MLKEM1024" not in ssl.create_default_context().get_groups(),
+    not _has_pq_tls_group(),
     reason="needs Python >= 3.15 on OpenSSL >= 3.5 (ML-KEM TLS groups)")
 
 

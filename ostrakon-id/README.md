@@ -185,7 +185,7 @@ no userspace PRNG fallback is permitted (see normative §3 in the whitepaper).
 |-------------|---------------------------------------------------------|
 | Python      | [`os.urandom`](python/ostrakon_id.py)                          |
 | C           | `getrandom(2)` on Linux, `getentropy(3)` on Apple/BSD, `/dev/urandom` on other POSIX systems (chosen at compile time; no runtime fallback, no Windows path) |
-| C++         | `getrandom(2)` on Linux, `getentropy(3)` on Apple       |
+| C++         | `getrandom(2)` on Linux and FreeBSD, `getentropy(3)` on Apple and OpenBSD; any other platform (Windows included) stops with `#error` — unsupported, see [SECURITY.md](../SECURITY.md#support-table) |
 | Go          | [`crypto/rand.Read`](go/ostrakon_id.go)                        |
 | Rust        | [`getrandom::fill`](rust/src/lib.rs)                    |
 | TypeScript  | `node:crypto.randomFillSync` / `crypto.getRandomValues` |
