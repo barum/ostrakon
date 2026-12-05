@@ -54,5 +54,11 @@ pk  tools/conformance/seal_encrypt_judge.py           x25519\w*        # TSEAL-0
 pk  tools/upstream-vectors/extract.py                   x25519\w*   # TESS-00053: extracts Wycheproof X25519 low-order points for the hybrid 0x06 BAD_KEY records (beside ML-KEM-1024); parses JSON only, no X25519 operation
 pk  tools/ct/ct_harness.c                           x25519\w*   # TSEAL-00064: constant-time evidence harness drives hybrid 0x06 (X25519 beside ML-KEM-1024)
 
+# --- OstrakonSeal v2 DRAFT (variant 0x06 draft, SPEC-v2.md) profile 0x02: HPKE KEM 0x0051 MLKEM1024-P384 ---
+# TSEAL-00065: the P-384 half of the hybrid KEM sits beside ML-KEM-1024 (pyca `cryptography` hpke/ec). P-384 only:
+# P-256, RSA, ECDSA or X25519 in these files must still fail.
+pk  ostrakon-seal/python/ostrakon_seal_v2.py           p-?384|secp384r1|ellipticcurvepublickey|asymmetric\s+import\s+ec   # TSEAL-00065: v2 profile 0x02 MLKEM1024-P384 beside ML-KEM-1024
+pk  ostrakon-seal/python/test_ostrakon_seal_v2.py      p-?384   # TSEAL-00065: tests for v2 profile 0x02 MLKEM1024-P384 beside ML-KEM-1024
+
 # --- Short symmetric keys: published known-answer tests only ---
 sym common/c/test_common.c                              key\[20\]   # HMAC-SHA3-256 KAT, key = 0x0b * 20 (RFC 4231 test-case-1 shape)

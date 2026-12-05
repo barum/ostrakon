@@ -2,6 +2,7 @@
 
 Reverse-chronological. One entry per PR (or per logical change shipped together).
 
+- 2026-12-05 — [TSEAL-00065 — OstrakonSeal v2 draft Python reference `ostrakon_seal_v2.py` on `cryptography` >= 51 (profiles 0x01/0x02, tagged and anonymous stanzas, header MAC, Cobblestone-256 payload checked against Wycheproof, Padmé, ML-DSA-87 trailer, rewrap, inspect); tamper matrix, equivocating sender, byte-identical rewrap and 256 MiB constant-memory tests; SPEC-v2.md clarifications (§24); not packaged, no vectors (sec)](2026-12-05-tseal-00065-v2-python.md)
 - 2026-12-05 — [TSEAL-00066 — OstrakonSeal v2 composition argument (`docs/v2-security-argument.md`, remediation V2.11): assumptions, marked proof/sketch/cited/heuristic steps for confidentiality, commitment and recipient consistency, integrity, downgrade, sender authentication, forward secrecy; non-claims; effect of open questions Q1–Q17; spec issues I1–I7 for the review (sec)](2026-12-05-tseal-00066-v2-security-argument.md)
 
 - 2026-12-05 — [TSEAL-00067 — Missing seal records (T7.2): hybrid 0x06 and suite 0x02 commit-tag / AEAD-tag / nonce / header negatives, tampered private keys, hybrid seed with a foreign X25519 half, ML-KEM coefficient = q (first and last), 16-byte-header commitment records; commitment.json fed to the libraries' own commitment code in C, Go, Rust and Java; TypeScript and Java read peek_header.json (fix)](2026-12-05-tseal-00067-missing-records.md)
