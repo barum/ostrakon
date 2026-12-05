@@ -247,7 +247,7 @@ Exit status: `0` OK, `1` freeze violation, `2` usage or configuration error (for
   the old record there and appending a corrected one under a new name. `[[project_move]]` maps
   pre-rename directories (`tessera-*` to `ostrakon-*`, TESS-00039) so history from before the rename
   still compares. `[[unfrozen]]` marks projects whose vectors are not frozen yet: OstrakonMark is
-  **pre-1.0, unfrozen until T4.7**; its differences are printed as `unfrozen-change` and never fail.
+  **pre-1.0, unfrozen until spec v0.2 is accepted (T4.11)**; its differences are printed as `unfrozen-change` and never fail.
 
 See also: [.claude/skills/ostrakon-conformance/SKILL.md](../../.claude/skills/ostrakon-conformance/SKILL.md),
 [ostrakon-id/conformance/README.md](../../ostrakon-id/conformance/README.md),

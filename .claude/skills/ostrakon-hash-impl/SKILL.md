@@ -1,9 +1,9 @@
 ---
 name: ostrakon-hash-impl
 description: This skill should be used when the user wants to "add an OstrakonHash feature", "port OstrakonHash across languages", "change the OstrakonHash wire format", "add a new OstrakonHash variant", "update OstrakonHash encoders/decoders", "regenerate OstrakonHash benchmarks", "fix an OstrakonHash cross-language mismatch", "audit OstrakonHash invariants", "modify SHAKE-256 handling in OstrakonHash", or any request that touches the OstrakonHash 73-byte layout, SHAKE-256 digest behavior, variant byte 0x03, Base64URL/Crockford encodings, or the polyglot reference implementations under ostrakon-hash/.
-version: 1.5.0
+version: 1.6.0
 created: 2026-05-20T00:00:00Z
-updated: 2026-12-05T03:02:08Z
+updated: 2026-12-05T04:05:54Z
 ---
 
 # ostrakon-hash-impl — Working on the OstrakonHash reference implementations
@@ -30,6 +30,7 @@ Never resolve a cross-language disagreement by changing the spec to match the ou
 7. **Honest strength statement**: SHAKE-256 at d = 512 has capacity 512 (not SHA3-512's 1024); FIPS 202 claims 256-bit collision *and* 256-bit (second-)preimage. Quantum figures are query-model estimates, not bounds (whitepaper `sec:security-estimates`); the 512-bit width is classical margin, not a post-quantum property. Don't reintroduce "post-quantum" framing for OstrakonHash.
 8. **Generator never stalls (TESS-00054, whitepaper sec03 "Counter" and sec06).** One clock read per call; a reading at or behind `last_ts` stays on `last_ts` and increments the counter; counter exhaustion emits at `last_ts + 1`, counter 0 — no spin, no second clock read; a reading `< 0` or `≥ 2^48` raises `ClockRangeError` with state unchanged; exhaustion at `2^48 − 1` raises the same error; `lead_ms()` = `max(0, last_ts − now)`. The Python reference, Go (THASH-00013: `Generator.New` returns `([73]byte, error)` with `ErrClockRange`, plus `LeadMS()`), Rust (THASH-00014: `new_id` returns `Result<OstrakonHash, OstrakonHashError>` with `OstrakonHashError::ClockRange { now_ms }`, plus `lead_ms() -> u64`) and C (TID-00031: `OSTRAKON_HASH_E_CLOCK_RANGE`, `ostrakon_hash_lead_ms()`, function-pointer test clock `ostrakon_hash_set_clock_for_testing` that -O3 cannot hoist; the OstrakonID CPython ext's hash generator wraps it) implement it; the conformance-only ports (C++ `ostrakon_hash.hpp`, TypeScript `ostrakon_hash.ts`, Java `OstrakonHashGenerator`) **still spin** on counter exhaustion — do not copy the spin.
 9. **Test hooks are not production API (TESS-00062).** The clock override exists only in test builds: C `ostrakon_hash_set_clock_for_testing` and the frozen/step setters only with `-DOSTRAKON_HASH_TEST_HOOKS` (the unit test links `ostrakon_hash_testhooks.o`; `libostrakon_hash.a` has none), C++ the same macro, Rust only in unit tests or with the `test-hooks` feature, Go unexported, TypeScript in the internal `clock.ts`. Python and Java have no clock hook. Never add a public clock override.
+10. **Two error groups (THASH-00015, whitepaper `sec06`).** Decode rejections use the closed judge enum `INVALID_ENCODING` (length, alphabet, pad bits, non-ASCII) or `UNKNOWN_VARIANT`. `hash_at` out-of-range arguments are a *range* class, never `InvalidEncoding`: Python `ValueError` (`TypeError` for a non-`int`), C `OSTRAKON_HASH_E_RANGE`, Go `ErrRange`, Rust `OstrakonHashError::Range`, TypeScript `RangeError`. Java (`IllegalArgumentException`) and C++ (`OstrakonHashError`) cannot tell the two apart by type yet (follow-up THASH-00016). The generator clock error (`ClockRangeError` and per-port equivalents) stays separate.
 
 A change that affects any of these is a **spec change**. See "Spec change workflow" below.
 

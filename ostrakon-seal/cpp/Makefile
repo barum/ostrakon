@@ -1,7 +1,7 @@
 # OstrakonSeal C++ wrapper Makefile.
 #
-# Builds against the C reference's object files (../c/ostrakon_seal.o + hkdf_sha3.o)
-# and libcrypto. The C reference is built first via `(cd ../c && make)`.
+# Builds against the C reference's self-contained object (../c/ostrakon_seal_testseams.o,
+# which compiles common/c/hkdf_sha3.c in, TSEAL-00075) and libcrypto. The C reference is built first via `(cd ../c && make)`.
 #
 # Consumption: include ostrakon_seal.hpp (which includes ostrakon_seal.h) and
 # link libostrakon_seal.a + libcrypto (OpenSSL 3.5+). `make install` in ../c

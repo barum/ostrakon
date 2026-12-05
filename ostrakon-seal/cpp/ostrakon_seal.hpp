@@ -5,8 +5,9 @@
 //
 // This header provides idiomatic C++ types (std::vector<std::uint8_t>,
 // std::span, std::string for error messages, RAII for key zeroization)
-// over the C ABI. It links against `ostrakon_seal.o` and `hkdf_sha3.o` from
-// the C reference build, plus libcrypto for OpenSSL 3.5+.
+// over the C ABI. It links against `ostrakon_seal.o` from the C reference
+// build (which compiles hkdf_sha3.c in, TSEAL-00075), plus libcrypto for
+// OpenSSL 3.5+.
 //
 // Authority order: whitepaper -> python/ostrakon_seal.py -> c/ostrakon_seal.h -> THIS
 // HEADER. The C header is the canonical ABI; the C++ wrapper is a thin

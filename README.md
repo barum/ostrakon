@@ -115,8 +115,9 @@ variant byte `0x05`, which appears only in the 16-byte storage record, never in 
 channel.
 
 - Spec: [ostrakon-mark/SPEC.md](ostrakon-mark/SPEC.md) · Rationale: [ostrakon-mark/RATIONALE.md](ostrakon-mark/RATIONALE.md)
-- Implementations: Python reference (`ostrakon-mark/python`, spec v0.2), Rust (`ostrakon-mark/rust`, v0), TypeScript (`ostrakon-mark/typescript`, v0)
-- Vectors: [ostrakon-mark/conformance/vectors/](ostrakon-mark/conformance/vectors/) (pre-1.0, not yet frozen)
+- Whitepaper sources: [ostrakon-mark/latex/](ostrakon-mark/latex/) (TMARK-00013, spec v0.2)
+- Implementations: Python reference (`ostrakon-mark/python`), Rust (`ostrakon-mark/rust`), TypeScript (`ostrakon-mark/typescript`), all on spec v0.2
+- Vectors: [ostrakon-mark/conformance/vectors/](ostrakon-mark/conformance/vectors/) (pre-1.0; set completed by TMARK-00012, frozen when spec v0.2 is accepted)
 - Project CLAUDE.md: [ostrakon-mark/CLAUDE.md](ostrakon-mark/CLAUDE.md)
 - Release notes index: [ostrakon-mark/docs/release-notes/CHANGELOG.md](ostrakon-mark/docs/release-notes/CHANGELOG.md)
 

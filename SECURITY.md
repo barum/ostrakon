@@ -128,7 +128,7 @@ None of the three is verified constant-time ([v2-security-argument.md](ostrakon-
 OstrakonMark is **experimental, pre-1.0**: the v0 accusation math is known invalid (`mark-design-0`,
 `mark-design-1`, remediation Phase 4) and no port implements it any more; the Python reference
 (TMARK-00009), the Rust port (TMARK-00010) and the TypeScript port (TMARK-00011) implement the v0.2
-draft, which is not yet externally reviewed. Reports are welcome, but no advisories are issued for the known
+draft ([SPEC.md](ostrakon-mark/SPEC.md) and the whitepaper source [ostrakon-mark/latex/](ostrakon-mark/latex/), TMARK-00013), which is not yet externally reviewed. Reports are welcome, but no advisories are issued for the known
 Phase 4 issues, and a decoded mark MUST NOT be used as evidence.
 
 ### Non-normative surfaces
@@ -172,7 +172,14 @@ security-report-worthy, not just classic memory-safety or crypto breaks:
   (`cryptography`, RustCrypto `ml-kem`, `ml-dsa` (v2 draft signer, exact pin), `sha2`, `hkdf`,
   `aes-gcm`, `x25519-dalek`, `sha3`, `aes`, OpenSSL, `@noble/post-quantum`, the Go standard library's
   `crypto/mlkem`, `crypto/ecdh`, `crypto/hpke` and `crypto/mldsa`, the generator-only `kyber-py`,
-  etc.; the authoritative list is security invariant 7 in [CLAUDE.md](CLAUDE.md)).
+  etc.; the authoritative list is security invariant 7 in [CLAUDE.md](CLAUDE.md)). Supply-chain
+  automation (TESS-00065, [docs/supply-chain.md](docs/supply-chain.md)): every lockfile is committed;
+  Dependabot opens daily update PRs, with the invariant-7 sources in separate `crypto` groups that are
+  merged as `sec(...)` changes; the blocking `advisories` job scans every lockfile (pip-audit,
+  cargo audit, govulncheck, npm audit), with accepted advisories only in
+  [tools/check/advisory-ignores.txt](tools/check/advisory-ignores.txt) (ticket and expiry); the
+  non-blocking `latest` job reports anything behind its newest release and runs the suites on the
+  newest releases.
 - **Post-quantum invariant breaks** — any classical-only public-key primitive outside an
   allow-listed hybrid path, any symmetric key shorter than 32 bytes, or any property in the
   [post-quantum statement](#post-quantum-statement-per-feature) below that the code does not
