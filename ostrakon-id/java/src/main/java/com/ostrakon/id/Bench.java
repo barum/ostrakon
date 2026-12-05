@@ -2,135 +2,68 @@
 
 package com.ostrakon.id;
 
+import java.util.Arrays;
+import java.util.function.LongSupplier;
+
 /**
  * Benchmark harness. Run via {@code java com.ostrakon.id.Bench}.
  *
- * <p>Methodology matches the other reference implementations: a 10,000-iteration
- * warmup followed by a measurement run sized to take roughly 1 second per case.
- * Reports steady-state ops/sec.
+ * <p>Methodology shared by every OstrakonID and OstrakonHash harness
+ * ({@code ostrakon-id/benchmarks/methodology.md}): single thread; per row, N/10
+ * warm-up calls, then 5 timed trials of N calls on the monotonic wall clock
+ * ({@link System#nanoTime()}); the row reports the median trial. Capture with
+ * {@code tools/bench/capture.sh}.
  */
-public class Bench {
+public final class Bench {
+
+    private static final int TRIALS = 5;
+    private static long sink;
+
+    private Bench() {}
 
     public static void main(String[] args) {
-        System.out.println("OstrakonID Java benchmark");
-        System.out.println("========================");
+        System.out.println("OstrakonID Java benchmarks (single thread, median of 5 trials)");
         System.out.printf("JVM: %s %s%n",
             System.getProperty("java.vm.name"),
             System.getProperty("java.version"));
-        System.out.println();
+        System.out.println("-".repeat(78));
 
-        // Warm up the JIT separately for each generator
-        warmupStandard();
-        warmupHlc();
-        warmupCodec();
-
-        benchStandard();
-        benchHlc();
-        benchEncodeB64();
-        benchDecodeB64();
-        benchEncodeCrockford();
-        benchDecodeCrockford();
-    }
-
-    private static void warmupStandard() {
         StandardGenerator g = new StandardGenerator();
-        for (int i = 0; i < 10_000; i++) g.next();
-    }
+        bench("Standard generation", 1_000_000, () -> g.next().hashCode());
 
-    private static void warmupHlc() {
         HLCGenerator h = new HLCGenerator();
-        for (int i = 0; i < 10_000; i++) h.next();
-    }
+        bench("HLC generation (no observe)", 1_000_000, () -> h.next().hashCode());
 
-    private static void warmupCodec() {
-        StandardGenerator g = new StandardGenerator();
-        for (int i = 0; i < 10_000; i++) {
-            OstrakonId p = g.next();
-            String s = Codec.encodeBase64Url(p);
-            Codec.decodeBase64Url(s);
-            String c = Codec.encodeCrockford(p);
-            Codec.decodeCrockford(c);
+        OstrakonId sample = new StandardGenerator().next();
+        String b64 = Codec.encodeBase64Url(sample);
+        String b32 = Codec.encodeCrockford(sample);
+        bench("encode Base64URL", 5_000_000, () -> Codec.encodeBase64Url(sample).hashCode());
+        bench("encode Crockford Base32", 5_000_000, () -> Codec.encodeCrockford(sample).hashCode());
+        bench("decode Base64URL", 5_000_000, () -> Codec.decodeBase64Url(b64).hashCode());
+        bench("decode Crockford Base32", 5_000_000, () -> Codec.decodeCrockford(b32).hashCode());
+
+        if (sink == 0xDEADBEEFL) {
+            System.out.print(""); // keep the results live (anti dead-code elimination)
         }
     }
 
-    private static void benchStandard() {
-        StandardGenerator g = new StandardGenerator();
-        int n = 1_000_000;
-        long start = System.nanoTime();
-        for (int i = 0; i < n; i++) g.next();
-        long elapsed = System.nanoTime() - start;
-        report("Standard generation", n, elapsed);
-    }
-
-    private static void benchHlc() {
-        HLCGenerator h = new HLCGenerator();
-        int n = 1_000_000;
-        long start = System.nanoTime();
-        for (int i = 0; i < n; i++) h.next();
-        long elapsed = System.nanoTime() - start;
-        report("HLC generation", n, elapsed);
-    }
-
-    private static void benchEncodeB64() {
-        StandardGenerator g = new StandardGenerator();
-        OstrakonId p = g.next();
-        int n = 5_000_000;
-        long start = System.nanoTime();
-        long sink = 0;
-        for (int i = 0; i < n; i++) {
-            sink ^= Codec.encodeBase64Url(p).hashCode();
+    private static void bench(String name, int n, LongSupplier fn) {
+        long acc = 0;
+        for (int i = 0; i < n / 10; i++) {
+            acc ^= fn.getAsLong();
         }
-        long elapsed = System.nanoTime() - start;
-        if (sink == 0xDEADBEEFL) System.out.print("");  // anti-DCE
-        report("Base64URL encode", n, elapsed);
-    }
-
-    private static void benchDecodeB64() {
-        StandardGenerator g = new StandardGenerator();
-        String s = Codec.encodeBase64Url(g.next());
-        int n = 5_000_000;
-        long start = System.nanoTime();
-        long sink = 0;
-        for (int i = 0; i < n; i++) {
-            sink ^= Codec.decodeBase64Url(s).hashCode();
+        double[] rates = new double[TRIALS];
+        for (int t = 0; t < TRIALS; t++) {
+            long start = System.nanoTime();
+            for (int i = 0; i < n; i++) {
+                acc ^= fn.getAsLong();
+            }
+            long elapsed = System.nanoTime() - start;
+            rates[t] = n / (elapsed / 1e9);
         }
-        long elapsed = System.nanoTime() - start;
-        if (sink == 0xDEADBEEFL) System.out.print("");
-        report("Base64URL decode", n, elapsed);
-    }
-
-    private static void benchEncodeCrockford() {
-        StandardGenerator g = new StandardGenerator();
-        OstrakonId p = g.next();
-        int n = 5_000_000;
-        long start = System.nanoTime();
-        long sink = 0;
-        for (int i = 0; i < n; i++) {
-            sink ^= Codec.encodeCrockford(p).hashCode();
-        }
-        long elapsed = System.nanoTime() - start;
-        if (sink == 0xDEADBEEFL) System.out.print("");
-        report("Crockford encode", n, elapsed);
-    }
-
-    private static void benchDecodeCrockford() {
-        StandardGenerator g = new StandardGenerator();
-        String s = Codec.encodeCrockford(g.next());
-        int n = 5_000_000;
-        long start = System.nanoTime();
-        long sink = 0;
-        for (int i = 0; i < n; i++) {
-            sink ^= Codec.decodeCrockford(s).hashCode();
-        }
-        long elapsed = System.nanoTime() - start;
-        if (sink == 0xDEADBEEFL) System.out.print("");
-        report("Crockford decode", n, elapsed);
-    }
-
-    private static void report(String label, long n, long elapsedNanos) {
-        double seconds = elapsedNanos / 1_000_000_000.0;
-        double opsPerSec = n / seconds;
-        System.out.printf("  %-22s  %,12d ops in %5.2f s  ->  %,15.0f ops/sec%n",
-            label, n, seconds, opsPerSec);
+        sink ^= acc;
+        Arrays.sort(rates);
+        double ops = rates[TRIALS / 2];
+        System.out.printf("  %-40s %14.0f ops/sec  %10.1f ns/op%n", name, ops, 1e9 / ops);
     }
 }
