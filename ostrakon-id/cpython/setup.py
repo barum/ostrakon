@@ -36,7 +36,11 @@ ext = Extension(
         "-D_POSIX_C_SOURCE=200809L",
         "-D_DEFAULT_SOURCE",
         "-DNDEBUG",
+        # ostrakon_id.c locks its HLC generator and the module locks its
+        # Standard / OstrakonHash generators with pthread mutexes (TID-00032).
+        "-pthread",
     ],
+    extra_link_args=["-pthread"],
 )
 
 setup(

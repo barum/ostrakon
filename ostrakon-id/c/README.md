@@ -71,4 +71,7 @@ cc app.c $(pkg-config --cflags --libs ostrakon-id)
 ```
 
 Vendoring is equally supported: copy `ostrakon_id.c`, `ostrakon_id.h`, and `../../common/c/random.{c,h}` into
-your tree (the Makefile shows the exact compile lines).
+your tree (the Makefile shows the exact compile lines). Build with `-pthread`: `ostrakon_id_hlc_new()` locks a
+library mutex chosen by the generator's address, so one HLC generator may be shared by many threads
+(TID-00032). The Standard generator struct is still caller-synchronized (one per thread). An HLC observation
+prefix must carry variant `0x02` (`OSTRAKON_ID_E_UNKNOWN_VARIANT` otherwise).

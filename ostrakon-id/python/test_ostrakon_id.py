@@ -128,6 +128,34 @@ def test_hlc_drift_bound():
     print("✓ HLC rejects out-of-bound drift")
 
 
+def test_hlc_observe_rejects_non_hlc_variant():
+    """observe() accepts only variant 0x02 (TID-00032, seed_id-8).
+
+    A Standard ID's counter is a random-step per-ms counter, not an HLC
+    counter, and 0x00 / 0x03-0xFF are not OstrakonIDs. Each is rejected with
+    UnknownVariant before it touches the (l, c) state, in both the canonical
+    and the fast module.
+    """
+    for module in (ostrakon_id, ostrakon_id_fast):
+        g = module.HLCGenerator()
+        first = ostrakon_id.decode(g.new())
+        # 30 s ahead: inside the drift bound, so only the variant check fires.
+        l_msg = first.timestamp_ms + 30_000
+        for variant in (0x00, 0x01, 0x03, 0x04, 0x05, 0x7F, 0xFE, 0xFF):
+            peer = l_msg.to_bytes(6, "big") + bytes([variant]) + (0x1234).to_bytes(2, "big") + b"\x00" * 32
+            try:
+                g.new(observe=peer)
+                assert False, f"{module.__name__}: variant 0x{variant:02x} observation accepted"
+            except ostrakon_id.UnknownVariant:
+                pass
+        after = ostrakon_id.decode(g.new())
+        assert after.timestamp_ms < l_msg, "rejected observation must not move the HLC state"
+        ok = l_msg.to_bytes(6, "big") + bytes([0x02]) + (0x1234).to_bytes(2, "big") + b"\x00" * 32
+        merged = ostrakon_id.decode(g.new(observe=ok))
+        assert (merged.timestamp_ms, merged.counter) == (l_msg, 0x1235)
+    print("✓ HLC observe rejects every variant but 0x02, state unchanged")
+
+
 def test_decode_unknown_variant():
     raw = ostrakon_id.new()
     bad = raw[:6] + bytes([0xFF]) + raw[7:]
@@ -429,6 +457,7 @@ if __name__ == "__main__":
     test_encoding_roundtrip()
     test_hlc_observation()
     test_hlc_drift_bound()
+    test_hlc_observe_rejects_non_hlc_variant()
     test_decode_unknown_variant()
     test_clock_clamp()
     test_spin_clock_regression_counter_exhaust()

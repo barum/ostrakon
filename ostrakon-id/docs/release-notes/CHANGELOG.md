@@ -2,6 +2,7 @@
 
 Reverse-chronological. One entry per PR (or per logical change shipped together).
 
+- 2026-12-05 — [TID-00032 — HLC rules: observed variant must be 0x02, C HLC generator locked, Rust default HLC process-wide, `HLC_MAX_DRIFT_MS` exported, D6 boundary documented (sec)](2026-12-05-tid-00032-hlc-rules.md)
 - 2026-12-05 — [TID-00031 — C Standard generator never stalls: one clock read, `last_ts + 1` on exhaustion, `OSTRAKON_ID_E_CLOCK_RANGE`, `ostrakon_id_std_lead_ms()`, -O3-safe function-pointer test clock; also C OstrakonHash (sec)](2026-12-05-tid-00031-c-never-stall.md)
 - 2026-12-05 — [TID-00030 — Rust Standard generator never stalls: one clock read, `last_ts + 1` on exhaustion, `Error::ClockRange`, `lead_ms()` (sec)](2026-12-05-tid-00030-rust-never-stall.md)
 - 2026-12-05 — [TID-00029 — Go Standard generator never stalls: one clock read, `lastTS + 1` on exhaustion, `ErrClockRange`, `LeadMS()` (sec)](2026-12-05-tid-00029-go-never-stall.md)

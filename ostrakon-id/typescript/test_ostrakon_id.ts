@@ -3,6 +3,7 @@ import {
   encodeCrockford, decodeCrockford, StandardGenerator, HLCGenerator,
   HLCDriftError, UnknownVariantError, SIZE_BYTES, setNowMsForTesting,
   VARIANT_STANDARD, VARIANT_HLC, ENCODED_LEN_B64, ENCODED_LEN_B32,
+  HLC_MAX_DRIFT_MS,
 } from "./ostrakon_id.js";
 
 let failed = 0;
@@ -169,6 +170,34 @@ ok(newHlcOstrakonId()[6] === VARIANT_HLC, "HLC variant byte");
   let threw = false;
   try { g.newId(peer); } catch (e) { threw = e instanceof HLCDriftError; }
   ok(threw, "HLC rejects out-of-bound drift");
+}
+
+// --- HLC observe accepts only variant 0x02 (TID-00032) ---
+{
+  ok(HLC_MAX_DRIFT_MS === 60_000, "HLC_MAX_DRIFT_MS exported (60000)");
+  const pt = 1_800_000_000_000;
+  setNowMsForTesting(pt);
+  const g = new HLCGenerator();
+  g.setStateForTesting(pt, 5);
+  const l = pt + 30_000;
+  const peer = new Uint8Array(SIZE_BYTES);
+  const hi = Math.floor(l / 0x100000000);
+  const lo = l >>> 0;
+  peer.set([(hi >>> 8) & 0xff, hi & 0xff, (lo >>> 24) & 0xff, (lo >>> 16) & 0xff, (lo >>> 8) & 0xff, lo & 0xff]);
+  peer[7] = 0x12; peer[8] = 0x34;
+  let allRejected = true;
+  for (const v of [0x00, 0x01, 0x03, 0x04, 0x05, 0x7f, 0xfe, 0xff]) {
+    peer[6] = v;
+    try { g.newId(peer); allRejected = false; } catch (e) {
+      if (!(e instanceof UnknownVariantError)) allRejected = false;
+    }
+  }
+  ok(allRejected, "HLC observe rejects every variant but 0x02 with UnknownVariantError");
+  peer[6] = VARIANT_HLC;
+  const d = decode(g.newId(peer));
+  ok(d.timestampMs === l && d.counter === 0x1235,
+     "rejected observations left the state unchanged; 0x02 merges");
+  setNowMsForTesting(null);
 }
 
 // --- HLC observation merges peer state ---

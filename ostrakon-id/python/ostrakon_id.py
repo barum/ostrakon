@@ -224,13 +224,20 @@ class HLCGenerator:
         Generate a new HLC OstrakonID.
 
         Args:
-            observe: An optional received OstrakonID (any variant) whose HLC
-                     state should be merged before generation. Pass the
-                     full 41-byte OstrakonID; only the timestamp+counter fields
-                     are used.
+            observe: An optional received HLC OstrakonID whose HLC state
+                     should be merged before generation. Pass the full
+                     41-byte OstrakonID; it MUST carry the HLC variant byte
+                     0x02 (TID-00032). Only the timestamp+counter fields are
+                     merged.
 
         Raises:
+            InvalidEncoding: If observe is not 41 bytes.
+            UnknownVariant: If observe does not carry variant 0x02 (a
+                Standard ID's counter is not an HLC counter, and any other
+                byte is not an OstrakonID at all).
             HLCDriftError: If the observed HLC is too far in the future.
+
+        Every rejection leaves the generator's (l, c) state unchanged.
         """
         with self._lock:
             pt = _now_ms()
@@ -240,6 +247,11 @@ class HLCGenerator:
             if observe is not None:
                 if len(observe) != OSTRAKON_ID_SIZE_BYTES:
                     raise InvalidEncoding(f"observe must be {OSTRAKON_ID_SIZE_BYTES} bytes")
+                if observe[TIMESTAMP_BYTES] != VARIANT_HLC:
+                    raise UnknownVariant(
+                        f"observe must carry the HLC variant 0x02, "
+                        f"got 0x{observe[TIMESTAMP_BYTES]:02x}"
+                    )
                 l_msg = int.from_bytes(observe[0:TIMESTAMP_BYTES], "big")
                 c_msg = int.from_bytes(observe[7:9], "big")
 

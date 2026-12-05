@@ -10,4 +10,4 @@ Description: OstrakonID 41-byte sortable identifier (Standard + HLC) - C referen
 URL: https://github.com/barum/ostrakon
 Version: @VERSION@
 Cflags: -I${includedir}
-Libs: -L${libdir} -lostrakon_id
+Libs: -L${libdir} -lostrakon_id -pthread

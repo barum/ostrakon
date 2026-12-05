@@ -15,6 +15,8 @@ OSTRAKON_SEAL_DIR := $(REPO_ROOT)/ostrakon-seal/c
 COMMON    := $(REPO_ROOT)/common/c
 
 CFLAGS += -I$(OSTRAKON_ID_DIR) -I$(OSTRAKON_HASH_DIR) -I$(OSTRAKON_SEAL_DIR) -I$(COMMON)
+# ostrakon_id.c locks its HLC generator with pthread mutexes (TID-00032).
+CFLAGS += -pthread
 
 # OpenSSL discovery for ostrakon-seal (mirrors ostrakon-seal/c/Makefile).
 PKG_CONFIG ?= pkg-config

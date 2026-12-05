@@ -42,7 +42,9 @@ and reference implementations as the source of truth:
 
 - Canonical encodings: OstrakonID uses Base64URL (55 chars) and Crockford Base32 (66 chars); OstrakonHash
   uses analogous fixed-length encodings; OstrakonSeal v1 ships binary-only.
-- StandardGenerator is intentionally not internally locked; HLCGenerator must be internally locked.
+- StandardGenerator is intentionally not internally locked; HLCGenerator must be internally locked
+  (true in every OstrakonID port since TID-00032; per-port table in
+  [ostrakon-id/README.md](ostrakon-id/README.md#locking-per-port)).
 - HLC drift handling is part of the OstrakonID contract and must stay bounded at 60 seconds (`HLC_MAX_DRIFT_MS = 60_000`);
   out-of-bounds peer HLC is a hard error, never clamped.
 - All randomness (OstrakonID's 32-byte tail, ML-KEM/X25519 internal randomness) MUST come from an OS

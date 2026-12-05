@@ -357,6 +357,37 @@ func TestStringDecodeUnknownVariant(t *testing.T) {
 	}
 }
 
+// TestHLCObserveRejectsNonHLCVariant: an observation must carry variant 0x02;
+// every other byte returns ErrUnknownVariant and leaves (l, c) unchanged
+// (TID-00032, seed_id-8).
+func TestHLCObserveRejectsNonHLCVariant(t *testing.T) {
+	const pt int64 = 1_800_000_000_000
+	prev := SetNowMSForTesting(func() int64 { return pt })
+	defer SetNowMSForTesting(prev)
+
+	var g HLCGenerator
+	g.SetHLCStateForTesting(pt, 5)
+	var peer [SizeBytes]byte
+	writeHeader(peer[:], pt+30_000, 0, 0x1234)
+	for _, v := range []byte{0x00, 0x01, 0x03, 0x04, 0x05, 0x7f, 0xfe, 0xff} {
+		peer[6] = v
+		if _, err := g.New(&peer); !errors.Is(err, ErrUnknownVariant) {
+			t.Fatalf("variant 0x%02x: err = %v; want ErrUnknownVariant", v, err)
+		}
+		if g.l != pt || g.c != 5 {
+			t.Fatalf("variant 0x%02x: state moved to (%d, %d)", v, g.l, g.c)
+		}
+	}
+	peer[6] = VariantHLC
+	id, err := g.New(&peer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := uint16(id[7])<<8 | uint16(id[8]); tsOf(id) != pt+30_000 || c != 0x1235 {
+		t.Fatalf("merged (%d, %d); want (%d, %d)", tsOf(id), c, pt+30_000, 0x1235)
+	}
+}
+
 func TestConcurrent(t *testing.T) {
 	const goroutines = 8
 	const perG = 10_000

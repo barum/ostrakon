@@ -5,8 +5,10 @@
  * with a 256-bit CSPRNG random tail. Uses getrandom(2) on Linux/BSD;
  * portable to any POSIX system that provides /dev/urandom.
  *
- * No dynamic allocation. Standard variant is lock-free per generator;
- * HLC variant requires external serialization or single-threaded use.
+ * No dynamic allocation. Standard variant is lock-free per generator (one per
+ * thread, or the caller serializes). HLC variant is internally serialized
+ * (TID-00032): every ostrakon_id_hlc_new() call holds a library mutex picked
+ * by the generator's address for the whole (l, c) read-modify-write.
  */
 #if !defined(_POSIX_C_SOURCE)
 #  define _POSIX_C_SOURCE 200809L
@@ -21,6 +23,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <string.h>
 #include <sys/time.h>
 #include <time.h>
@@ -186,18 +189,44 @@ uint64_t ostrakon_id_std_lead_ms(const ostrakon_id_std_generator_t *g) {
     return g->last_ts > (uint64_t)now ? g->last_ts - (uint64_t)now : 0;
 }
 
-ostrakon_id_status_t ostrakon_id_hlc_new(ostrakon_id_hlc_generator_t *g,
-                           const uint8_t *observe9,
-                           uint8_t out[OSTRAKON_ID_SIZE_BYTES]) {
+/* HLC locking (TID-00032, generators-concurrency-4). The HLC (l, c) update
+ * is a read-modify-write that two threads sharing one generator used to race
+ * on (TSan-reproduced; duplicate and non-monotonic (l, c) at -O3). The struct
+ * is part of the public ABI and has no room for a lock, so the library keeps
+ * a small striped table of static mutexes and picks one by the generator's
+ * address: calls on the same generator always serialize, calls on different
+ * generators usually do not contend (shard per worker for throughput). */
+#define OSTRAKON_ID_HLC_LOCK_STRIPES 16
+#define OSTRAKON_ID_HLC_LOCK_INIT_ PTHREAD_MUTEX_INITIALIZER
+static pthread_mutex_t ostrakon_id_hlc_locks[OSTRAKON_ID_HLC_LOCK_STRIPES] = {
+    OSTRAKON_ID_HLC_LOCK_INIT_, OSTRAKON_ID_HLC_LOCK_INIT_,
+    OSTRAKON_ID_HLC_LOCK_INIT_, OSTRAKON_ID_HLC_LOCK_INIT_,
+    OSTRAKON_ID_HLC_LOCK_INIT_, OSTRAKON_ID_HLC_LOCK_INIT_,
+    OSTRAKON_ID_HLC_LOCK_INIT_, OSTRAKON_ID_HLC_LOCK_INIT_,
+    OSTRAKON_ID_HLC_LOCK_INIT_, OSTRAKON_ID_HLC_LOCK_INIT_,
+    OSTRAKON_ID_HLC_LOCK_INIT_, OSTRAKON_ID_HLC_LOCK_INIT_,
+    OSTRAKON_ID_HLC_LOCK_INIT_, OSTRAKON_ID_HLC_LOCK_INIT_,
+    OSTRAKON_ID_HLC_LOCK_INIT_, OSTRAKON_ID_HLC_LOCK_INIT_,
+};
+
+static pthread_mutex_t *ostrakon_id_hlc_lock_for(const ostrakon_id_hlc_generator_t *g) {
+    uintptr_t a = (uintptr_t)g;
+    a ^= a >> 12;
+    a ^= a >> 6;
+    return &ostrakon_id_hlc_locks[(a >> 3) % OSTRAKON_ID_HLC_LOCK_STRIPES];
+}
+
+/* Body of ostrakon_id_hlc_new(); the caller holds the generator's lock. */
+static ostrakon_id_status_t ostrakon_id_hlc_new_locked(ostrakon_id_hlc_generator_t *g,
+                                                     const uint8_t *observe9,
+                                                     const uint8_t rnd[OSTRAKON_ID_RANDOM_BYTES],
+                                                     uint8_t out[OSTRAKON_ID_SIZE_BYTES]) {
     /* Drift-bound clamp (TID-00020): the per-generator bound may only be
      * tightened. 0 selects the normative default; anything above the
      * normative maximum is a configuration error and produces no output. */
     uint64_t max_drift = g->max_drift_ms == 0 ? OSTRAKON_ID_HLC_MAX_DRIFT_MS
                                               : g->max_drift_ms;
     if (max_drift > OSTRAKON_ID_HLC_MAX_DRIFT_MS) return OSTRAKON_ID_E_HLC_DRIFT;
-
-    uint8_t rnd[OSTRAKON_ID_RANDOM_BYTES];
-    if (ostrakon_id_getrandom(rnd, sizeof(rnd)) != 0) return OSTRAKON_ID_E_RNG;
 
     /* HLC clock-range rules are T8.2: a pre-1970 (negative) reading maps to
      * 0 here instead of wrapping to a year-10889 timestamp (TID-00031). */
@@ -244,6 +273,29 @@ ostrakon_id_status_t ostrakon_id_hlc_new(ostrakon_id_hlc_generator_t *g,
     put_be16(out + OSTRAKON_ID_COUNTER_OFFSET, (uint16_t)c_new);
     memcpy(out + OSTRAKON_ID_RANDOM_OFFSET, rnd, OSTRAKON_ID_RANDOM_BYTES);
     return OSTRAKON_ID_OK;
+}
+
+ostrakon_id_status_t ostrakon_id_hlc_new(ostrakon_id_hlc_generator_t *g,
+                           const uint8_t *observe9,
+                           uint8_t out[OSTRAKON_ID_SIZE_BYTES]) {
+    /* An observation must be an HLC prefix (TID-00032, seed_id-8): a
+     * Standard ID's counter is not an HLC counter and any other byte is not
+     * an OstrakonID. Rejected before the generator state is touched. */
+    if (observe9 != NULL &&
+        observe9[OSTRAKON_ID_VARIANT_OFFSET] != OSTRAKON_ID_VARIANT_HLC) {
+        return OSTRAKON_ID_E_UNKNOWN_VARIANT;
+    }
+
+    /* Random tail first, outside the lock: an RNG failure leaves the state
+     * unchanged and the syscall does not lengthen the critical section. */
+    uint8_t rnd[OSTRAKON_ID_RANDOM_BYTES];
+    if (ostrakon_id_getrandom(rnd, sizeof(rnd)) != 0) return OSTRAKON_ID_E_RNG;
+
+    pthread_mutex_t *lock = ostrakon_id_hlc_lock_for(g);
+    (void)pthread_mutex_lock(lock);
+    ostrakon_id_status_t s = ostrakon_id_hlc_new_locked(g, observe9, rnd, out);
+    (void)pthread_mutex_unlock(lock);
+    return s;
 }
 
 /* ---------- Base64URL ---------- */

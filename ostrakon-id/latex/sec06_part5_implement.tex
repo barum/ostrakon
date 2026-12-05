@@ -36,10 +36,10 @@ The Standard generator is lock-free per-instance: it maintains private \code{las
 
 \begin{itemize}
   \item \textbf{One generator per thread} (Go's preferred approach): cheap, no contention, and the per-thread state is small enough that even thousands of threads fit comfortably in memory.
-  \item \textbf{One global generator behind a mutex} (Python and TypeScript's default): simpler API at the cost of contention. The contention is usually tolerable because the critical section is microseconds.
+  \item \textbf{One global generator behind a mutex} (the Python and Go module-level \code{new()}, the CPython extension's module generator): simpler API at the cost of contention. The contention is usually tolerable because the critical section is microseconds. TypeScript has no shared-memory threads: its module-level generator is one per isolate or worker, unlocked.
 \end{itemize}
 
-The HLC generator must serialize access in all cases because the HLC algorithm reads-then-writes the \code{(l, c)} state. The reference C++ implementation guards the HLC state with a \code{std::mutex}; the Python implementation uses a \code{threading.Lock}; the Go implementation uses a \code{sync.Mutex}. The contention cost is similar to the Standard global-generator approach.
+The HLC generator must serialize access in all cases because the HLC algorithm reads-then-writes the \code{(l, c)} state. Per port (TID-00032): Python \code{threading.Lock}; Go \code{sync.Mutex}; C a library mutex chosen by the generator's address (before TID-00032 the C struct was caller-synchronized and a shared generator raced); C++ \code{std::mutex}, including \code{set\_max\_drift\_ms}; Java \code{synchronized}; Rust \code{\&mut self}, so the compiler enforces exclusive access, and the default \code{new\_hlc} is one process-wide \code{Mutex} (it was thread-local before TID-00032); the CPython extension's module generator uses the C lock; TypeScript is single-threaded per isolate. The module-level default HLC generator is process-wide in every port with shared-memory threads, so an observation merged on one thread advances the clock every other thread stamps with. The contention cost is similar to the Standard global-generator approach.
 
 \subsection{Encoding implementation}
 

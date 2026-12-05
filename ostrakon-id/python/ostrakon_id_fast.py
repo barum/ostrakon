@@ -118,6 +118,10 @@ class HLCGenerator:
             if observe is not None:
                 if len(observe) != OSTRAKON_ID_SIZE:
                     raise InvalidEncoding(f"observe must be {OSTRAKON_ID_SIZE} bytes")
+                if observe[6] != VARIANT_HLC:  # TID-00032: HLC peers only
+                    raise UnknownVariant(
+                        f"observe must carry the HLC variant 0x02, got 0x{observe[6]:02x}"
+                    )
                 l_msg = int.from_bytes(observe[0:6], "big")
                 c_msg = int.from_bytes(observe[7:9], "big")
 

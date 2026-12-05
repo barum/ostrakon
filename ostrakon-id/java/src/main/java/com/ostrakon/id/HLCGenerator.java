@@ -21,7 +21,10 @@ public class HLCGenerator {
      * Normative drift bound (spec: {@code HLC_MAX_DRIFT_MS}). This is both the
      * default and the maximum permitted value for {@code maxDriftMs}.
      */
-    public static final long DEFAULT_MAX_DRIFT_MS = 60_000L;
+    public static final long HLC_MAX_DRIFT_MS = 60_000L;
+
+    /** Alias of {@link #HLC_MAX_DRIFT_MS}, kept for existing callers. */
+    public static final long DEFAULT_MAX_DRIFT_MS = HLC_MAX_DRIFT_MS;
 
     /**
      * Test-only clock override. Long.MIN_VALUE means "use real clock".
@@ -83,16 +86,25 @@ public class HLCGenerator {
     /**
      * Generate a new HLC OstrakonID after observing a received, decoded
      * OstrakonID. The {@link OstrakonId} type guarantees the observation already
-     * passed length (41 bytes) and variant-byte validation at decode time;
-     * only the timestamp and counter fields are merged (any valid variant is
-     * accepted, matching the Python reference's {@code new(observe=...)}).
+     * passed length (41 bytes) and variant-byte validation at decode time.
+     * The observation must be an HLC ID (variant 0x02): a Standard ID's
+     * counter is not an HLC counter, so it is rejected, matching the Python
+     * reference's {@code new(observe=...)} (TID-00032). Only the timestamp
+     * and counter fields are merged.
      *
+     * @throws IllegalArgumentException if {@code peer} is null or not an HLC
+     *         ID; the generator state is unchanged.
      * @throws HLCDriftError if the observed HLC is more than {@code maxDriftMs}
      *         ahead of the local physical clock.
      */
     public synchronized OstrakonId nextObserving(OstrakonId peer) {
         if (peer == null) {
             throw new IllegalArgumentException("observed OstrakonId must not be null");
+        }
+        if (peer.variant() != OstrakonId.VARIANT_HLC) {
+            throw new IllegalArgumentException(
+                "observed OstrakonId must carry the HLC variant 0x02, got 0x"
+                + String.format("%02X", peer.variant() & 0xFF));
         }
         return generate(new long[] { peer.timestampMs(), peer.counter() });
     }

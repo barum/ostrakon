@@ -11,7 +11,7 @@ The reference implementations prioritize \emph{specification fidelity and code c
 \begin{itemize}
   \item \textbf{Bulk CSPRNG buffering.} The reference Python ``fast'' variant pre-fills a CSPRNG buffer to amortize syscall cost; the other reference implementations call \code{getrandom(2)} (or its equivalent) once per generation. A buffered version typically gains 1.5--3$\times$ on generation throughput, at the cost of a larger per-thread memory footprint and slightly more complex state management.
   \item \textbf{SIMD-accelerated encoding.} The Base64URL and Crockford encoders in the reference code use scalar byte-at-a-time loops. Production-grade Base64 implementations (e.g., the ones inside major language runtimes) use SSE/AVX2/AVX-512 to process 12--24 bytes per instruction, achieving 5--10$\times$ the throughput of the scalar reference.
-  \item \textbf{Thread-local generators.} Implementations using a shared mutex-guarded generator (the Python module-level \code{new()}, TypeScript's module-level generator, Java's \code{SynchronizedStandardGenerator} wrapper) pay contention cost under high concurrency. One generator per thread, or per request handler, eliminates that cost.
+  \item \textbf{Thread-local generators.} Implementations using a shared mutex-guarded generator (the Python and Go module-level \code{new()}, the CPython extension's module generator, Java's \code{SynchronizedStandardGenerator} wrapper) pay contention cost under high concurrency. One generator per thread, or per request handler, eliminates that cost.
   \item \textbf{Hardware RNG offload.} The bulk of generation cost is the kernel-mode CSPRNG syscall. \code{RDSEED}/\code{RDRAND} on x86-64, or a vectorized hardware RNG, can drive generation rates above the syscall floor for workloads where the CSPRNG syscall is genuinely the bottleneck.
 \end{itemize}
 We chose not to fold these into the reference because they obscure the spec-to-code mapping that the references exist to make legible. Treat the captured benchmark outputs as a reproducible floor on what the format can do, not a ceiling. A production deployment that wants 2--5$\times$ the throughput will not need to redesign anything.
@@ -29,7 +29,7 @@ The Go implementation defines an explicit \code{StandardGenerator} struct and re
 
 \subsubsection{Rust (\code{rust/src/lib.rs})}
 
-The Rust implementation uses Edition 2024 syntax and the \code{getrandom} 0.3 crate. The \code{OstrakonId} type is a fixed-size struct with derived ordering traits, allowing OstrakonIDs to be used directly in \code{BTreeMap} keys and sorted vectors with no allocation overhead. Build with \code{--release} for maximum optimization.
+The Rust implementation uses Edition 2024 syntax and the \code{getrandom} 0.3 crate. The \code{OstrakonId} type is a fixed-size struct with derived ordering traits, allowing OstrakonIDs to be used directly in \code{BTreeMap} keys and sorted vectors with no allocation overhead. Generators take \code{\&mut self}; the default Standard generator behind \code{OstrakonId::new} is thread-local, while the default HLC generator behind \code{OstrakonId::new\_hlc} is one process-wide \code{Mutex} (TID-00032), matching Python and Go. Build with \code{--release} for maximum optimization.
 
 \subsubsection{TypeScript (\code{typescript/ostrakon\_id.ts})}
 
@@ -37,7 +37,7 @@ The TypeScript implementation targets Node 20+ and modern browsers (relying on W
 
 \subsubsection{C (\code{c/ostrakon\_id.c}, \code{c/ostrakon\_id.h})}
 
-The C reference is a single .c/.h pair, no dynamic allocation, suitable for embedded use. It uses \code{getrandom(2)} on Linux and is portable to any POSIX system that provides \code{/dev/urandom}. Built with \code{gcc -O3 -std=c11}. Even with the scalar loop, the Base64URL encoder runs tens of nanoseconds per call on current x86-64 --- the encoding itself is essentially free next to the CSPRNG syscall (measured rates: \texttt{benchmarks/}).
+The C reference is a single .c/.h pair, no dynamic allocation, suitable for embedded use. It uses \code{getrandom(2)} on Linux and is portable to any POSIX system that provides \code{/dev/urandom}. Built with \code{gcc -O3 -std=c11 -pthread}: the Standard generator struct is caller-synchronized (one per thread), while \code{ostrakon\_id\_hlc\_new} locks a library mutex chosen by the generator's address, so one HLC generator may be shared by many threads (TID-00032; \code{make test} checks this under ThreadSanitizer). Even with the scalar loop, the Base64URL encoder runs tens of nanoseconds per call on current x86-64 --- the encoding itself is essentially free next to the CSPRNG syscall (measured rates: \texttt{benchmarks/}).
 
 \subsubsection{C++ (\code{cpp/ostrakon\_id.hpp})}
 
@@ -49,7 +49,7 @@ The Java reference targets OpenJDK 25 LTS. \code{OstrakonId} is an immutable val
 
 \subsubsection{CPython extension (\code{cpython/ostrakon\_id\_ext.c})}
 
-The CPython extension wraps the C reference implementation as a Python module, exposing \code{new()}, \code{new\_hlc()}, \code{encode\_b64()}, \code{decode\_b64()}, \code{encode\_b32()}, \code{decode\_b32()}, \code{validate()}, and field accessors. \code{validate()} binds the C reference's \code{ostrakon\_id\_validate}, and both string decoders enforce the variant byte at decode time per §\ref{sec:decode-variant-contract} (TID-00020). Built via \code{python3 setup.py build\_ext --inplace}. The extension exists to demonstrate the Python-interpreter-overhead contribution relative to the pure-Python variants; see \texttt{benchmarks/} for measured ratios.
+The CPython extension wraps the C reference implementation as a Python module, exposing \code{new()}, \code{new\_hlc()}, \code{encode\_b64()}, \code{decode\_b64()}, \code{encode\_b32()}, \code{decode\_b32()}, \code{validate()}, and field accessors. \code{validate()} binds the C reference's \code{ostrakon\_id\_validate}, and both string decoders enforce the variant byte at decode time per §\ref{sec:decode-variant-contract} (TID-00020). Its module-level generators are process-wide and locked (TID-00032): the HLC generator by the C library's own lock, the Standard and \ostrakonhash{} generators by module mutexes, so the extension does not depend on the GIL for their safety. Built via \code{python3 setup.py build\_ext --inplace}. The extension exists to demonstrate the Python-interpreter-overhead contribution relative to the pure-Python variants; see \texttt{benchmarks/} for measured ratios.
 
 \subsection{Cross-implementation benchmark results}
 

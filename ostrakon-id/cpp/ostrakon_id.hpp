@@ -38,7 +38,10 @@ inline constexpr std::uint8_t kVariantHLC      = 0x02;
 inline constexpr std::size_t kEncodedLenB64URL    = 55;
 inline constexpr std::size_t kEncodedLenCrockford = 66;
 
-inline constexpr std::uint64_t kHLCDefaultDriftMs = 60'000;
+// Normative HLC drift bound (spec sec03 HLC_MAX_DRIFT_MS). kHLCMaxDriftMs is
+// the spec-named constant (TID-00032); kHLCDefaultDriftMs is kept as an alias.
+inline constexpr std::uint64_t kHLCMaxDriftMs = 60'000;
+inline constexpr std::uint64_t kHLCDefaultDriftMs = kHLCMaxDriftMs;
 
 // Project epoch — optional, non-normative defensive bound. The standard
 // decoder accepts all timestamps; validate_min_timestamp() returns true
@@ -238,6 +241,10 @@ public:
         if (d > kHLCDefaultDriftMs)
             throw std::invalid_argument(
                 "max_drift_ms may not exceed the normative bound of 60000 ms");
+        // next() reads max_drift_ms_ under m_; take the same lock so a
+        // concurrent set_max_drift_ms() is not a data race
+        // (TID-00032, c-family-id-hash-8; TSan-reproduced).
+        std::lock_guard guard(m_);
         max_drift_ms_ = (d == 0) ? kHLCDefaultDriftMs : d;
     }
     // Test-only: force internal (l, c) state.

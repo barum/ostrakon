@@ -26,8 +26,19 @@ fuzz_decode: fuzz/fuzz_decode.cpp ostrakon_id.hpp
 fuzz: fuzz_decode
 	./fuzz_decode
 
-test: test_ostrakon_id
+# `make test` also runs test_hlc_threads.cpp under ThreadSanitizer (TID-00032):
+# a shared HLCGenerator with concurrent next() and set_max_drift_ms() must be
+# race-free. TSan needs a non-randomised address layout on recent Linux
+# kernels, hence `setarch -R` where it works.
+test: test_ostrakon_id tsan-test
 	./test_ostrakon_id
+
+tsan-test:
+	$(CXX) -O1 -g -fsanitize=thread -fno-omit-frame-pointer -pthread -Wall -Wextra -std=c++20 \
+	    test_hlc_threads.cpp -o test_hlc_threads_tsan
+	if command -v setarch >/dev/null 2>&1 && setarch "$$(uname -m)" -R true 2>/dev/null; then \
+	    TSAN_OPTIONS=halt_on_error=1 setarch "$$(uname -m)" -R ./test_hlc_threads_tsan; \
+	else TSAN_OPTIONS=halt_on_error=1 ./test_hlc_threads_tsan; fi; rc=$$?; rm -f test_hlc_threads_tsan; exit $$rc
 
 bench: bench_ostrakon_id
 	./bench_ostrakon_id
@@ -37,6 +48,6 @@ install:
 	install -m 644 ostrakon_id.hpp $(DESTDIR)$(INCLUDEDIR)/
 
 clean:
-	rm -f test_ostrakon_id bench_ostrakon_id fuzz_decode *.o
+	rm -f test_ostrakon_id test_hlc_threads_tsan bench_ostrakon_id fuzz_decode *.o
 
-.PHONY: all test bench clean fuzz install
+.PHONY: all test tsan-test bench clean fuzz install

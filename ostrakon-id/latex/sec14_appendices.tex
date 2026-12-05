@@ -203,7 +203,7 @@ This document is built from LaTeX sources under \texttt{ostrakon-id/latex/} (\te
 \item Variant byte: \code{0x01} = Standard, \code{0x02} = HLC; everything else (including the cross-project \code{0x03}/\code{0x04}) rejected.
 \item Canonical encodings: Base64URL (55 chars, no padding) and Crockford Base32 (66 chars, case-insensitive on decode). The final Crockford character carries 3 bits of value plus 2 bits of zero padding; Crockford decode rejects inputs whose 2 trailing low padding bits of that final character are non-zero (the implementations reject a non-zero low-2-bit pad).
 \item HLC drift bound: \texttt{HLC\_MAX\_DRIFT\_MS = 60\_000} ms. Peer HLC more than 60 s ahead of local physical time is a hard \texttt{HLCDriftError}, not a silent clamp.
-\item \texttt{StandardGenerator} is \emph{not} internally locked (deliberate); \texttt{HLCGenerator} \emph{is} internally locked (the \texttt{(l, c)} RMW must be atomic).
+\item \texttt{StandardGenerator} is \emph{not} internally locked (deliberate); \texttt{HLCGenerator} \emph{is} internally locked (the \texttt{(l, c)} RMW must be atomic); since TID-00032 this holds in every port with shared-memory threads (the C library locks it; Rust enforces it with \code{\&mut self} and a process-wide default). Per-port table: \texttt{ostrakon-id/README.md}. An HLC observation must carry variant \code{0x02}.
 \item Randomness comes from the OS CSPRNG only: \texttt{getrandom(2)} / \texttt{getentropy(3)} / \texttt{BCryptGenRandom} / \texttt{os.urandom} / \texttt{SecureRandom} / \texttt{crypto.getRandomValues}. No userspace PRNG fallback.
 \end{itemize}
 
