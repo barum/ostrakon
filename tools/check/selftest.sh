@@ -15,6 +15,8 @@
 #   empty-vectors     a vector file emptied to []                                  -> harness
 #   flipped-byte      one expected byte flipped in a vector record                 -> harness
 #   freeze-edit       the same flipped byte, caught by the freeze validator        -> validators
+#   mark-flipped-bit  one expected pattern bit flipped in an OstrakonMark vector
+#                     (unfrozen, so only the mark judge can catch it; TMARK-00015)  -> harness
 #   go-syntax         a Go syntax error in the conformance runner                  -> harness (go)
 #   cpp-accept-all    the C++ OstrakonID decoders stop throwing (accept anything)  -> harness (cpp)
 #   run-sh-and        `&&` removed after the first Go build in run.sh, with that
@@ -98,6 +100,8 @@ plant() {
     empty-vectors)   py_edit "$VEC" 'd.clear()' ;;
     flipped-byte|freeze-edit)
                      py_edit "$VEC" 'r = d[1]["expected"]; h = r["random_hex"]; r["random_hex"] = ("b" if h[0] != "b" else "c") + h[1:]' ;;
+    mark-flipped-bit) py_edit ostrakon-mark/conformance/vectors/pattern.json \
+                       'r = d[0]; r["expected"] = ("1" if r["expected"][0] == "0" else "0") + r["expected"][1:]' ;;
     go-syntax)       printf '\nfunc selftestPlanted( {\n' >>"$S/tools/conformance/go/main.go" ;;
     cpp-accept-all)  sed -i.bak -E 's/throw (InvalidEncodingError|UnknownVariantError)\([^;]*\);/(void)0;/' \
                        "$S/ostrakon-id/cpp/ostrakon_id.hpp" && rm -f "$S/ostrakon-id/cpp/ostrakon_id.hpp.bak"
@@ -134,7 +138,7 @@ PY
 
 stages_for() {
   case "$1" in
-    doc-rename|empty-vectors|flipped-byte) echo "--langs python harness" ;;
+    doc-rename|empty-vectors|flipped-byte|mark-flipped-bit) echo "--langs python harness" ;;
     freeze-edit|known-red-bad|known-red-stale|pq-classical|csprng-ban|canary-anchor|unpinned-action) echo "validators" ;;
     go-syntax|run-sh-and) echo "--langs go harness" ;;
     cpp-accept-all) echo "--langs cpp harness" ;;
@@ -143,7 +147,7 @@ stages_for() {
   esac
 }
 
-FAULTS="doc-rename empty-vectors flipped-byte freeze-edit go-syntax cpp-accept-all run-sh-and
+FAULTS="doc-rename empty-vectors flipped-byte freeze-edit mark-flipped-bit go-syntax cpp-accept-all run-sh-and
         red-unit-suite workflow-lint shell-lint known-red-bad known-red-stale pq-classical
         csprng-ban canary-anchor unpinned-action"
 

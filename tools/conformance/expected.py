@@ -27,10 +27,15 @@ Subcommands:
     update EXPECTED RESULTS LANG...   rewrite the pins for LANG... from a run
     grow   BASE_EXPECTED HEAD_EXPECTED  pins may only grow against a base ref
 
+OstrakonMark (TMARK-00015): its vectors are pinned like any other project's,
+but while the project is listed `[[unfrozen]]` in freeze-exceptions.toml
+(pre-1.0, until T4.11) `grow` ignores its pins, because its records may still
+be rewritten or removed.
+
 RESULTS is the tab-separated file run.sh writes, one line per (language,
 vector file): lang, relpath, pass, fail, skip, space-separated SKIP names.
 
-Python 3.9+, stdlib only.
+Python 3.11+ (tomllib), stdlib only.
 """
 from __future__ import annotations
 
@@ -164,9 +169,31 @@ def moved(rel: str) -> str:
     return rel
 
 
+FREEZE_CONFIG = Path(__file__).resolve().parent / "freeze-exceptions.toml"
+
+
+def unfrozen_projects(path: Path = FREEZE_CONFIG) -> tuple[str, ...]:
+    """Projects whose vectors are still unfrozen (`[[unfrozen]]` in freeze-exceptions.toml; today
+    only `ostrakon-mark`, pre-1.0 until T4.11). Their records may still be rewritten or removed,
+    so their pins are not held to growth either (TMARK-00015). The entry's removal at the freeze
+    turns growth enforcement on with no change here."""
+    import tomllib
+
+    if not path.exists():
+        return ()
+    with path.open("rb") as f:
+        return tuple(e["project"] for e in tomllib.load(f).get("unfrozen", []))
+
+
+def is_unfrozen(rel: str, projects: tuple[str, ...]) -> bool:
+    return any(rel.startswith(p + "/") for p in projects)
+
+
 def cmd_grow(args: argparse.Namespace) -> int:
-    # The draft section is not held to growth (unfrozen vectors, see above).
-    base = {lang: {moved(rel): e for rel, e in files.items() if not is_draft(rel)}
+    # The draft section and unfrozen projects are not held to growth (unfrozen vectors, see above).
+    unfrozen = unfrozen_projects()
+    base = {lang: {moved(rel): e for rel, e in files.items()
+                   if not is_draft(rel) and not is_unfrozen(moved(rel), unfrozen)}
             for lang, files in load_expected(Path(args.base)).items() if lang != DRAFT_KEY}
     head = load_expected(Path(args.head))
     errors: list[str] = []

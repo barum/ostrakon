@@ -3,7 +3,9 @@
 
 Every planted wrong report must FAIL, every right one must PASS, and the
 Python reference runner's reports on the shipped OstrakonID/OstrakonHash
-vectors must be judged green. Stdlib only; run as
+vectors must be judged green; the same holds for the OstrakonMark judge
+(mark_judge.py, TMARK-00015) and the Python mark runner. Stdlib plus the
+in-repo references (the mark reference needs `cryptography`); run as
 `python3 -B tools/conformance/test_judge.py` (all.sh: validator:conformance-judge).
 """
 from __future__ import annotations
@@ -158,6 +160,87 @@ class ReferenceRunnerTest(unittest.TestCase):
         swapped = [ln.replace("err UNKNOWN_VARIANT", "err INVALID_ENCODING") for ln in lines]
         self.assertNotEqual(lines, swapped)
         self.assertEqual(judge.cmd_records(str(f), swapped, out=io.StringIO()), 1)
+
+
+MARK_DIR = ROOT / "ostrakon-mark/conformance/vectors"
+
+
+def mark_reports(f: Path) -> list[str]:
+    proc = subprocess.run([sys.executable, "-B", str(HERE / "python/mark_runner.py"), str(f)],
+                          capture_output=True, text=True, check=True)
+    return proc.stdout.splitlines()
+
+
+def mark_judge(f: Path, lines: list[str]) -> tuple[int, dict[str, list[str]]]:
+    import mark_judge as mj
+
+    out = io.StringIO()
+    rc = judge.cmd_records(str(f), lines, out=out, judge=mj.judge_record)
+    verdicts: dict[str, list[str]] = {}
+    for line in out.getvalue().splitlines():
+        status, name = line.split()[:2]
+        verdicts.setdefault(name, []).append(status)
+    return rc, verdicts
+
+
+def replace_report(lines: list[str], name: str, report: str) -> list[str]:
+    out = [f"{name} {report}" if ln.split()[0] == name else ln for ln in lines]
+    assert out != lines, name
+    return out
+
+
+class MarkJudgeTest(unittest.TestCase):
+    """OstrakonMark (TMARK-00015): the reference runner is green on every shipped mark vector file,
+    and planted wrong reports FAIL."""
+
+    def test_python_mark_runner_on_shipped_vectors(self):
+        files = sorted(MARK_DIR.glob("*.json"))
+        self.assertTrue(files)
+        for f in files:
+            rc, v = mark_judge(f, mark_reports(f))
+            self.assertEqual(rc, 0, (f.name, v))
+            self.assertTrue(all(s == ["PASS"] for s in v.values()), (f.name, v))
+
+    def assert_mark_fails(self, stem: str, name: str, mutate):
+        f = MARK_DIR / f"{stem}.json"
+        lines = mark_reports(f)
+        line = next(ln for ln in lines if ln.split()[0] == name)
+        report = mutate(line.split(" ", 1)[1])
+        rc, v = mark_judge(f, replace_report(lines, name, report))
+        self.assertEqual((rc, v[name]), (1, ["FAIL"]), (stem, name, report))
+
+    def test_wrong_values_fail(self):
+        flip = {"0": "1", "1": "0"}
+        self.assert_mark_fails("kmac", "nist_sp800_185_kmac256_sample4",
+                               lambda r: r[:-1] + ("0" if r[-1] != "0" else "1"))
+        self.assert_mark_fails("pattern", "ms40_kmac_e0_pattern_0_16",
+                               lambda r: "ok " + flip[r[3]] + r[4:])
+        # allocate: verify_binding of the tampered tag reported true.
+        self.assert_mark_fails("allocate", "ms40_kmac_e0_index_0",
+                               lambda r: " ".join(r.split()[:-2] + ["true", r.split()[-1]]))
+        self.assert_mark_fails("allocate", "ms40_kmac_e0_index_0", lambda r: " ".join(r.split()[:-1]))
+        # score: one ulp off in the binary64 bound.
+        def ulp(r: str) -> str:
+            toks = r.split()
+            head, f = toks[1].rsplit(":", 1)
+            toks[1] = f"{head}:{int(f, 16) ^ 1:016x}"
+            return " ".join(toks)
+        self.assert_mark_fails("score", "ms40_kmac_e1_noisy_block_boundary_n20", ulp)
+        self.assert_mark_fails("false_match", "false_match_n1000000_l50_j50",
+                               lambda r: r.replace(" true ", " false "))
+
+    def test_wrong_code_accept_and_refusal_fail(self):
+        self.assert_mark_fails("invalid", "record_variant_0x04", lambda r: "err UNKNOWN_PROFILE")
+        self.assert_mark_fails("invalid", "record_variant_0x04", lambda r: "ok accepted")
+        self.assert_mark_fails("invalid", "short_master_key", lambda r: "err UNMAPPED ValueError: x")
+        self.assert_mark_fails("invalid", "short_master_key", lambda r: "err INVALID_ENCODING")
+        self.assert_mark_fails("text", "text_spec7_example", lambda r: "err BAD_TEXT")
+
+    def test_unsupported_is_skip(self):
+        f = MARK_DIR / "invalid.json"
+        rc, v = mark_judge(f, replace_report(mark_reports(f), "score_negative_variant",
+                                             "unsupported variant -1 outside u8"))
+        self.assertEqual((rc, v["score_negative_variant"]), (0, ["SKIP"]))
 
 
 if __name__ == "__main__":

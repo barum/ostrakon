@@ -225,10 +225,27 @@ Vector generation (pre-1.0, so regeneration may rewrite until spec v0.2 is accep
 - `python3 -B ostrakon-mark/python/test_v0_flaws.py` prints the attack counts against the v0.2
   reference (re-stamp 0/40; v0 was 40/40).
 
-**Not in the harness yet.** `tools/conformance/run.sh` does not read
-`ostrakon-mark/conformance/vectors/`; that is T4.8. The three unit suites above do run in the
-`verdict` gate (`unit:python:ostrakon-mark`, `unit:typescript:ostrakon-mark`, and the Rust crate
-through `unit:rust:workspace`). Run all three for any change here.
+**Conformance harness and CI (TMARK-00015, T4.8).** `tools/conformance/run.sh` feeds every file
+in `conformance/vectors/` to the Python, Rust and TypeScript mark runners
+(`tools/conformance/python/mark_runner.py`, `tools/conformance/rust/src/bin/ostrakon_mark_runner.rs`,
+`tools/conformance/typescript/mark_runner.ts`; Go joins with T4.10). The runners only report
+(judge protocol, TESS-00061); `judge.py mark-records` decides with the rules in
+`tools/conformance/mark_judge.py` (closed enum = the 13 SPEC §10 codes; §5.3 bounds compared as exact
+fractions and binary64 bit patterns). Totals are pinned in `tools/conformance/expected.json`; the
+Rust runner's three unrepresentable `invalid.json` records (`pattern_segment_2_64`,
+`score_segment_2_64`, `score_negative_variant`) are its allow-listed SKIPs. While the project is
+`[[unfrozen]]`, `expected.py grow` ignores the mark pins, so a vector rewrite needs only a re-pin
+(`OSTRAKON_CONFORMANCE_UPDATE_EXPECTED=1 bash tools/conformance/run.sh python rust typescript`).
+A new op needs a rule in `mark_judge.py` and a handler in all three runners.
+
+The unit suites run in the `verdict` gate (`unit:python:ostrakon-mark`, `unit:typescript:ostrakon-mark`,
+and the Rust crate through `unit:rust:workspace`). The statistical Python tests (about 80 of the
+suite's ~100 CPU-seconds) are marked `slow` in [python/conftest.py](python/conftest.py):
+`unit:python:ostrakon-mark` runs `-m "not slow"`, and `slow:python:ostrakon-mark`
+(`bash tools/check/all.sh --langs python slow`, CI job `mark-slow`, in `verdict`) runs `-m slow` on
+every push to `main` and on pull requests that touch `ostrakon-mark/`, `tools/check/` or `.github/`.
+A renamed slow test fails collection until `conftest.SLOW` is updated. Run all three suites, slow
+tests included, for any change here.
 
 ## Files to keep aligned
 
@@ -237,6 +254,7 @@ through `unit:rust:workspace`). Run all three for any change here.
 - [rust/src/](rust/src/) (`mark.rs`, `kmac.rs`, `ff1.rs`, `record.rs`, `profile.rs`, `error.rs`), [rust/tests/vectors.rs](rust/tests/vectors.rs), [rust/tests/hardening.rs](rust/tests/hardening.rs)
 - [typescript/ostrakon_mark.ts](typescript/ostrakon_mark.ts), [typescript/errors.ts](typescript/errors.ts), [typescript/ff1.ts](typescript/ff1.ts), [typescript/keccak.ts](typescript/keccak.ts), [typescript/test_ostrakon_mark.ts](typescript/test_ostrakon_mark.ts)
 - [conformance/vectors/](conformance/vectors/)
+- Harness: [../tools/conformance/mark_judge.py](../tools/conformance/mark_judge.py), the mark runners [../tools/conformance/python/mark_runner.py](../tools/conformance/python/mark_runner.py), [../tools/conformance/rust/src/bin/ostrakon_mark_runner.rs](../tools/conformance/rust/src/bin/ostrakon_mark_runner.rs), [../tools/conformance/typescript/mark_runner.ts](../tools/conformance/typescript/mark_runner.ts), and [python/conftest.py](python/conftest.py) (`SLOW`)
 - Skill: [../.claude/skills/ostrakon-mark-impl/SKILL.md](../.claude/skills/ostrakon-mark-impl/SKILL.md)
 
 ## Documentation

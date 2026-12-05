@@ -52,9 +52,14 @@ A runner line starting with PASS/FAIL/SKIP for a judged record (self-judging),
 a second line for the same record, a line naming no record of the file, or a
 record with no line are all FAILs. Other lines (stderr noise) pass through.
 
+OstrakonMark (TMARK-00015) uses the same report protocol with its own closed
+enum (the 13 SPEC §10 codes) and per-op values; its rules live in
+mark_judge.py and are selected with the `mark-records` subcommand.
+
 Usage:
 
     <runner> vectors/X.json | judge.py records vectors/X.json
+    <mark runner> ostrakon-mark/conformance/vectors/X.json | judge.py mark-records <same path>
     judge.py totals verify|update EXPECTED RESULTS LANG...   (pinned totals, see expected.py)
 
 The pinned totals and the SKIP allow-list (expected.json) are checked by
@@ -259,7 +264,11 @@ def judge_record(rec: dict, verb: str, rest: list[str]) -> tuple[str, str]:
     return "PASS", ""
 
 
-def cmd_records(vector_path: str, lines: list[str], out=sys.stdout) -> int:
+def cmd_records(vector_path: str, lines: list[str], out=sys.stdout, judge=None) -> int:
+    """Judge a runner's report `lines` against `vector_path`. `judge` is the
+    per-record rule (default: the OstrakonID/OstrakonHash rules above;
+    mark_judge.judge_record for OstrakonMark)."""
+    judge = judge or judge_record
     records = json.loads(Path(vector_path).read_text(encoding="utf-8"))
     by_name: dict[str, dict] = {}
     order: list[str] = []
@@ -298,7 +307,7 @@ def cmd_records(vector_path: str, lines: list[str], out=sys.stdout) -> int:
         if seen[name] > allowed:
             emit("FAIL", name, "second report line for the record")
             continue
-        status, detail = judge_record(by_name[name], verb, rest)
+        status, detail = judge(by_name[name], verb, rest)
         emit(status, name, detail)
     for name in order:
         want = doc_count if name == "doc" else 1
@@ -310,6 +319,11 @@ def cmd_records(vector_path: str, lines: list[str], out=sys.stdout) -> int:
 def main(argv: list[str]) -> int:
     if len(argv) == 3 and argv[1] == "records":
         return cmd_records(argv[2], sys.stdin.read().splitlines())
+    if len(argv) == 3 and argv[1] == "mark-records":
+        sys.path.insert(0, str(HERE))
+        import mark_judge
+
+        return cmd_records(argv[2], sys.stdin.read().splitlines(), judge=mark_judge.judge_record)
     if len(argv) >= 6 and argv[1] == "totals" and argv[2] in ("verify", "update"):
         sys.path.insert(0, str(HERE))
         import expected
@@ -317,6 +331,7 @@ def main(argv: list[str]) -> int:
         sys.argv = ["expected.py", *argv[2:]]
         return expected.main()
     print("usage: judge.py records <vectors.json>   (runner report on stdin)\n"
+          "       judge.py mark-records <vectors.json>   (OstrakonMark runner report on stdin)\n"
           "       judge.py totals verify|update <expected.json> <results.tsv> <lang>...",
           file=sys.stderr)
     return 2

@@ -12,5 +12,5 @@
     "forceConsistentCasingInFileNames": true,
     "types": ["node"]
   },
-  "include": ["conformance_runner.ts"]
+  "include": ["conformance_runner.ts", "mark_runner.ts"]
 }

@@ -12,6 +12,8 @@ publish = false
 ostrakon-id   = { path = "../../../ostrakon-id/rust", features = ["test-hooks"] }
 ostrakon-hash = { path = "../../../ostrakon-hash/rust" }
 ostrakon-seal = { path = "../../../ostrakon-seal/rust" }
+# OstrakonMark runner (TMARK-00015, T4.8); experimental, pre-1.0, publish = false.
+ostrakon-mark = { path = "../../../ostrakon-mark/rust" }
 serde   = { version = "1", features = ["derive"] }
 serde_json = "1"
 hex     = "0.4"
@@ -28,3 +30,7 @@ path = "src/bin/conformance_runner.rs"
 [[bin]]
 name = "ostrakon_seal_runner"
 path = "src/bin/ostrakon_seal_runner.rs"
+
+[[bin]]
+name = "ostrakon_mark_runner"
+path = "src/bin/ostrakon_mark_runner.rs"
