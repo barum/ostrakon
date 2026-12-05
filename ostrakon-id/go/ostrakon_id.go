@@ -22,6 +22,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math"
 	"sync"
 	"time"
 )
@@ -36,6 +37,9 @@ const (
 	VariantHLC      byte = 0x02
 
 	maxCounter uint16 = 0xFFFF
+	// MaxTimestampMS is the largest 48-bit timestamp (2^48 - 1). The
+	// Standard generator returns ErrClockRange for a clock reading above it.
+	MaxTimestampMS int64 = 1<<48 - 1
 	// MinTimestampMS is the project epoch for the optional, non-normative
 	// validate_min_timestamp helper. Any decoded OstrakonID with a timestamp below
 	// this is presumed malformed. The standard decoder accepts everything in
@@ -60,6 +64,11 @@ var (
 	ErrUnknownVariant  = errors.New("ostrakon_id: unknown variant byte")
 	ErrHLCDrift        = errors.New("ostrakon_id: observed HLC exceeds drift bound")
 	ErrInvalidEncoding = errors.New("ostrakon_id: invalid encoding")
+	// ErrClockRange is returned by the Standard generator when the clock
+	// reading is outside [0, MaxTimestampMS], or when the counter is
+	// exhausted at MaxTimestampMS. Generator state is left unchanged
+	// (TESS-00054; Python ClockRangeError).
+	ErrClockRange = errors.New("ostrakon_id: clock reading outside the 48-bit timestamp range")
 )
 
 // nowMS returns the current time as milliseconds since the Unix epoch.
@@ -99,6 +108,16 @@ type StandardGenerator struct {
 }
 
 // New returns a freshly generated 41-byte Standard OstrakonID.
+//
+// It never blocks (TESS-00054, spec sec03 "Standard variant generation"):
+// the clock is read exactly once; a reading at or behind the last emitted
+// timestamp reuses it; counter exhaustion borrows the next millisecond
+// (lastTS + 1) instead of waiting for the clock. Timestamps never move
+// backward.
+//
+// It returns ErrClockRange, leaving the generator state unchanged, when the
+// clock reading is outside [0, MaxTimestampMS] (for example a pre-1970
+// clock) or when the counter is exhausted at lastTS == MaxTimestampMS.
 func (g *StandardGenerator) New() ([SizeBytes]byte, error) {
 	var out [SizeBytes]byte
 
@@ -108,41 +127,68 @@ func (g *StandardGenerator) New() ([SizeBytes]byte, error) {
 		return out, err
 	}
 
-	ts := nowMS()
-	if ts < g.lastTS {
-		ts = g.lastTS
+	now := nowMS() // read the clock exactly once per call (TESS-00054)
+	if now < 0 || now > MaxTimestampMS {
+		return out, ErrClockRange
 	}
 
-	if ts == g.lastTS {
-		step := uint16(1) + uint16(rnd[0]&0x0F)
-		nc := uint32(g.counter) + uint32(step)
-		if nc > uint32(maxCounter) {
-			// Counter exhausted in this ms — spin until the clock passes
-			// lastTS (spec sec03: `while now <= last_ts`; matches the C
-			// reference c/ostrakon_id.c). The <= bound also covers a clock
-			// regression observed mid-exhaust: with `==` the loop would
-			// exit immediately on a regressed clock and lastTS would move
-			// backward, breaking strict monotonicity.
-			// Busy-wait: the counter overflow path is extremely rare
-			// outside of synthetic load; a sleep is overkill.
-			for {
-				ts = nowMS()
-				if ts > g.lastTS {
-					break
-				}
-			}
-			g.counter = uint16(rnd[0])
-		} else {
-			g.counter = uint16(nc)
-		}
+	var ts int64
+	var counter uint16
+	if now > g.lastTS {
+		// New ms — randomize the starting offset (0..255) so the counter
+		// does not visibly reset to 0 at every ms boundary.
+		ts = now
+		counter = uint16(rnd[0])
 	} else {
-		g.counter = uint16(rnd[0])
+		// Same ms as the previous ID, or the clock is behind lastTS (a
+		// backward step): stay on lastTS and advance by a random step in
+		// {1..16}. The +1 is the monotonicity guarantee.
+		ts = g.lastTS
+		nc := uint32(g.counter) + 1 + uint32(rnd[0]&0x0F)
+		if nc > uint32(maxCounter) {
+			// Counter exhausted: borrow the next millisecond instead of
+			// waiting for the clock (no spin, no second clock read). The
+			// generator may run ahead of the clock; LeadMS reports by how
+			// much.
+			if g.lastTS >= MaxTimestampMS {
+				return out, ErrClockRange
+			}
+			ts = g.lastTS + 1
+			counter = uint16(rnd[0])
+		} else {
+			counter = uint16(nc)
+		}
 	}
 	g.lastTS = ts
+	g.counter = counter
 
 	writeHeader(out[:], ts, VariantStandard, g.counter)
 	copy(out[9:], rnd[1:])
 	return out, nil
+}
+
+// LeadMS returns the number of milliseconds by which the last emitted
+// timestamp is ahead of the clock now: max(0, lastTS - now). It is non-zero
+// after a backward clock step or sustained counter exhaustion; callers may
+// alarm on it (TESS-00054). It reads the clock once and never fails.
+func (g *StandardGenerator) LeadMS() int64 {
+	now := nowMS()
+	if now >= g.lastTS {
+		return 0
+	}
+	lead := g.lastTS - now
+	if lead < 0 { // int64 overflow for an absurdly negative clock reading
+		return math.MaxInt64
+	}
+	return lead
+}
+
+// LeadMS reports the package default Standard generator's lead over the
+// clock (see StandardGenerator.LeadMS). Safe for concurrent use.
+func LeadMS() int64 {
+	defaultStdMu.Lock()
+	defer defaultStdMu.Unlock()
+	return defaultStd.LeadMS()
 }
 
 // writeHeader serializes the (timestamp, variant, counter) header into the
