@@ -3,7 +3,7 @@ name: ostrakon-conformance
 description: This skill should be used when the user wants to "run the conformance harness", "regenerate KAT vectors", "add a new conformance test", "debug a cross-language mismatch", "fix a failing conformance runner", "skip a language in conformance", "update conformance for a new variant", "add a hybrid_*.json vector", "flip a language to hybrid-supported", "add a seal encrypt record", "pin an upstream (ACVP / Wycheproof) vector", "run the canaries", or any task that touches tools/conformance/, the per-language runners, or the JSON KAT vectors under ostrakon-id/conformance/vectors/, ostrakon-hash/conformance/vectors/, and ostrakon-seal/conformance/vectors/.
 version: 1.10.0
 created: 2026-05-20T00:00:00Z
-updated: 2026-12-05T06:00:00Z
+updated: 2026-12-05T03:57:56Z
 ---
 
 # ostrakon-conformance — Cross-language KAT harness
