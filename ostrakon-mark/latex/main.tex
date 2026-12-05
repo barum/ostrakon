@@ -30,8 +30,14 @@
 \usepackage{listings}
 \usepackage{booktabs}
 \usepackage{array}
+\usepackage{etoolbox}
 \usepackage{longtable}
 \usepackage{tabularx}
+% parskip's paragraph glue inside longtable rows makes \vsplit report
+% "Infinite glue shrinkage found in box being split"; rows need no parskip.
+\AtBeginEnvironment{longtable}{\setlength{\parskip}{0pt}}
+% Let TeX stretch a line rather than run long typewriter names into the margin.
+\setlength{\emergencystretch}{3em}
 \usepackage{tcolorbox}
 \tcbuselibrary{breakable,skins}
 \usepackage[round,authoryear]{natbib}
