@@ -181,15 +181,32 @@ ostrakon_seal_v2_identity_free(alice);
   - a declared length whose payload would exceed `(2^38 - 1) x 16 384` bytes is `INVALID_FORMAT`
     before anything is written; the final chunk is released only after end of input is confirmed;
     counts that would overflow a size computation are `INVALID_ARG`; signature messages are wiped.
+- **Random-access opening (TSEAL-00104, SPEC-v2 §11 "Random access"; the C counterpart of
+  Python/Go/Rust TSEAL-00099):** `ostrakon_seal_v2_open_random_access` (a read-at callback
+  `ostrakon_seal_v2_read_at_fn` and the envelope length) or `_open_random_access_buffer` (a borrowed
+  buffer that must outlive the reader) runs opening steps 1–7 (header MAC in constant time before any
+  payload byte, AD, commitment), verifies the final chunk at the position the envelope length gives
+  (truncation and extension fail at open), and locates the message through the padding prefix and
+  the trailer's recipient count. `ostrakon_seal_v2_random_access_read(ra, offset, buf, len, &got)`
+  verifies and decrypts only the chunks a range touches and clamps to the end of the message; one
+  read is bounded by `OSTRAKON_SEAL_V2_RANDOM_ACCESS_MAX_READ` (16 MiB, as Rust; above it
+  `INVALID_FORMAT` before any chunk, the reader stays usable). A `DECRYPT_FAILED` read **spends the
+  reader**: the caller must treat the envelope as invalid. It never verifies or reports a signer and
+  takes no signer options (a signed envelope read this way has no sender authentication or forwarding
+  detection), and padding in unread chunks is not checked. Options: only `max_anonymous_stanzas`
+  (`const size_t *`, as for open). A reader is not safe for concurrent use;
+  `ostrakon_seal_v2_random_access_free` wipes the payload key, base nonce and scratch plaintext.
 - **Randomness:** secret draws from `RAND_priv_bytes`, salt and stanza order from `RAND_bytes`, KEM
   encapsulation and hedged signing inside OpenSSL. Derandomised entry points exist only in the
   `OSTRAKON_SEAL_TEST_SEAMS` build of the unit test.
-- **Not here:** profile `0x02` (envelopes parse; every `0x02` key is `UNSUPPORTED`), random-access
-  opening, a file API (callers that write plaintext to a file must apply SPEC-v2 §11 "Release of
-  plaintext" themselves: exclusive `0600` temporary file, rename only after success).
-- **Tests:** `make test` runs `test_ostrakon_seal_v2`; the C seal runner runs every draft vector
-  (`v2_*` ops); `tools/conformance/seal_v2_matrix.py` cross-opens with Python, Go and Rust;
-  `tools/ct/memcheck.sh` checks the open path with Memcheck.
+- **Not here:** profile `0x02` (envelopes parse; every `0x02` key is `UNSUPPORTED`), a file API
+  (callers that write plaintext to a file must apply SPEC-v2 §11 "Release of plaintext" themselves:
+  exclusive `0600` temporary file, rename only after success).
+- **Tests:** `make test` runs `test_ostrakon_seal_v2` (including every `range.json` record and the
+  random-access negative cases); the C seal runner runs every draft vector (`v2_*` ops, including
+  `v2_open_range` / `v2_open_range_should_fail` since TSEAL-00104);
+  `tools/conformance/seal_v2_matrix.py` cross-opens with Python, Go and Rust; `tools/ct/memcheck.sh`
+  checks the full open path with Memcheck (not the random-access path).
 
 ## Keys: the seed is the interchange form (TSEAL-00056)
 

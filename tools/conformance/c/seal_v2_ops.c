@@ -281,13 +281,6 @@ static result skip_p2(void) {
     return r;
 }
 
-/* Random-access opening (SPEC-v2 section 11, TSEAL-00099: range.json) is in
- * the Python, Go and Rust ports only; the C port opens front to back. */
-static result skip_range(void) {
-    result r = { R_SKIP, "random-access opening not in the C v2 port, TSEAL-00099" };
-    return r;
-}
-
 static const char *kind(int rc) {
     switch (rc) {
         case OSTRAKON_SEAL_V2_E_INVALID_FORMAT: return "INVALID_FORMAT";
@@ -1241,6 +1234,119 @@ done:
 }
 
 /* ---------------------------------------------------------------------------
+ * Random-access opening (SPEC-v2 section 11, range.json; TSEAL-00104): the
+ * rules of tools/conformance/python/seal_v2_range_ops.py and the Go runner's
+ * v2_range.go, through ostrakon_seal_v2_open_random_access with a read-at
+ * source that answers in odd-sized pieces.
+ * ------------------------------------------------------------------------- */
+
+static int ra_read_at(void *ctx, uint64_t off, uint8_t *buf, size_t len, size_t *got) {
+    const bytes *env = ctx;
+    *got = 0;
+    if (off >= env->n) return 0;
+    size_t n = env->n - (size_t)off < len ? env->n - (size_t)off : len;
+    if (n > 7777) n = 7777;
+    memcpy(buf, env->p + off, n);
+    *got = n;
+    return 0;
+}
+
+static int ra_open_record(json *r, const bytes *env, const bytes *ad, idlist *ids,
+                          ostrakon_seal_v2_random_access **ra) {
+    *ra = NULL;
+    int rc = identities(r, "identities", ids);
+    if (rc) return rc;
+    ostrakon_seal_v2_random_access_options o;
+    ostrakon_seal_v2_random_access_options_init(&o);
+    size_t anon = 0;
+    if (jhas(r, "max_anonymous_stanzas")) {
+        anon = (size_t)ju64(r, "max_anonymous_stanzas");
+        o.max_anonymous_stanzas = &anon;
+    }
+    return ostrakon_seal_v2_open_random_access(ra_read_at, (void *)env, env->n, CIDS(*ids), ids->n,
+                                               ad->p, ad->n, &o, ra);
+}
+
+/* The record's "range.reads" ([{offset, length, plaintext_hex | plaintext_sha512}]);
+ * an empty message on success, else what failed (written to msg). */
+static int ra_reads(ostrakon_seal_v2_random_access *ra, json *range, char *msg, size_t cap) {
+    json *reads = jget(range, "reads");
+    for (size_t i = 0; i < jlen(reads); i++) {
+        json *rd = reads->items[i];
+        uint64_t off = ju64(rd, "offset");
+        size_t len = (size_t)ju64(rd, "length"), got = 0;
+        uint8_t *buf = xmalloc(len);
+        int rc = ostrakon_seal_v2_random_access_read(ra, off, buf, len, &got);
+        int ok = rc == OSTRAKON_SEAL_V2_OK && plaintext_matches(buf, got, rd);
+        free(buf);
+        if (!ok) {
+            if (rc) snprintf(msg, cap, "read %llu+%zu: %s", (unsigned long long)off, len, kind(rc));
+            else snprintf(msg, cap, "read %llu+%zu: plaintext differs (%zu bytes)", (unsigned long long)off, len, got);
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static result run_open_range(json *r) {
+    bytes env = jhex(r, "envelope_hex"), ad = jhex(r, "expected_ad_hex");
+    idlist ids = { 0 };
+    ostrakon_seal_v2_random_access *ra = NULL;
+    result out;
+    int rc = ra_open_record(r, &env, &ad, &ids, &ra);
+    if (rc) { out = lib("open_random_access", rc); goto done; }
+    ostrakon_seal_v2_random_access_info info;
+    ostrakon_seal_v2_random_access_get_info(ra, &info);
+    chk c = { jget(r, "expected"), "" };
+    char *rk = tohex(info.recipient_kid, 48);
+    chk_u64(&c, "message_length", info.message_length);
+    chk_bool(&c, "signed", info.is_signed);
+    chk_u64(&c, "profile", info.profile);
+    chk_u64(&c, "flags", info.flags);
+    chk_u64(&c, "nrecip", info.nrecip);
+    chk_str(&c, "recipient_kid_hex", rk);
+    free(rk);
+    out = chk_done(&c);
+    if (out.k != R_PASS) goto done;
+    char msg[400] = "";
+    if (!ra_reads(ra, jget(r, "range"), msg, sizeof(msg))) out = fail("%s", msg);
+done:
+    ostrakon_seal_v2_random_access_free(ra);
+    idlist_free(&ids);
+    free(env.p);
+    free(ad.p);
+    return out;
+}
+
+static result run_open_range_should_fail(json *r) {
+    bytes env = jhex(r, "envelope_hex"), ad = jhex(r, "expected_ad_hex");
+    idlist ids = { 0 };
+    ostrakon_seal_v2_random_access *ra = NULL;
+    json *range = jget(r, "range"), *fail_read = jget(range, "fail_read");
+    result out;
+    int rc = ra_open_record(r, &env, &ad, &ids, &ra);
+    if (!fail_read) { out = want_kind(r, rc, "opened"); goto done; }
+    if (rc) { out = fail("open_random_access: %s", kind(rc)); goto done; }
+    char msg[400] = "";
+    if (!ra_reads(ra, range, msg, sizeof(msg))) { out = fail("%s", msg); goto done; }
+    size_t len = (size_t)ju64(fail_read, "length"), got = 0;
+    uint8_t *buf = xmalloc(len);
+    rc = ostrakon_seal_v2_random_access_read(ra, ju64(fail_read, "offset"), buf, len, &got);
+    free(buf);
+    out = want_kind(r, rc, "read succeeded");
+    if (out.k != R_PASS) goto done;
+    uint8_t one;
+    if (ostrakon_seal_v2_random_access_read(ra, 0, &one, 1, &got) != OSTRAKON_SEAL_V2_E_DECRYPT_FAILED)
+        out = fail("reader not spent after a failed read");
+done:
+    ostrakon_seal_v2_random_access_free(ra);
+    idlist_free(&ids);
+    free(env.p);
+    free(ad.p);
+    return out;
+}
+
+/* ---------------------------------------------------------------------------
  * Dispatch, envelope_segments, file driver
  * ------------------------------------------------------------------------- */
 
@@ -1267,7 +1373,8 @@ static result dispatch(json *r) {
     if (!strcmp(op, "v2_epoch_open")) return run_epoch_open(r);
     if (!strcmp(op, "v2_epoch_open_should_fail")) return run_epoch_open_should_fail(r);
     if (!strcmp(op, "v2_epoch_rewrap_then_open")) return run_epoch_rewrap_then_open(r);
-    if (!strcmp(op, "v2_open_range") || !strcmp(op, "v2_open_range_should_fail")) return skip_range();
+    if (!strcmp(op, "v2_open_range")) return run_open_range(r);
+    if (!strcmp(op, "v2_open_range_should_fail")) return run_open_range_should_fail(r);
     return fail("unknown op \"%s\"", op);
 }
 
