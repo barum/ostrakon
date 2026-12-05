@@ -12,5 +12,5 @@
     "forceConsistentCasingInFileNames": true,
     "types": ["node"]
   },
-  "include": ["ostrakon_mark.ts", "keccak.ts", "ff1.ts", "test_ostrakon_mark.ts"]
+  "include": ["ostrakon_mark.ts", "errors.ts", "keccak.ts", "ff1.ts", "test_ostrakon_mark.ts"]
 }

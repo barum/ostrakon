@@ -10,9 +10,10 @@
 > cycles as independent evidence (`mark-design-0`), and the v0 whitening let anyone who observed
 > one cycle of a victim's stream stamp the victim's mark (`mark-design-1`). v0.2 is a **draft for
 > review**. The Python reference implements v0.2 (TMARK-00009), its vectors are
-> `conformance/vectors/*.json`, and the reproduction tests pass against it. The Rust and TypeScript
-> ports still implement v0, whose text is kept in [docs/spec-v0.md](docs/spec-v0.md), and read the
-> last v0 vectors (`conformance/vectors/*_v0.json`) until they are ported. This banner stays until
+> `conformance/vectors/*.json`, and the reproduction tests pass against it. The TypeScript port
+> implements v0.2 too and passes every v0.2 vector file (TMARK-00011). The Rust port still
+> implements v0, whose text is kept in [docs/spec-v0.md](docs/spec-v0.md), and reads the last v0
+> vectors (`conformance/vectors/*_v0.json`) until it is ported. This banner stays until
 > every Tier 1 port implements v0.2 and one external reviewer has read §5 (the Phase 4 exit, T4.11,
 > in
 > [docs/decisions/2026-12-04-tesseramark-admission.md](../docs/decisions/2026-12-04-tesseramark-admission.md)).
