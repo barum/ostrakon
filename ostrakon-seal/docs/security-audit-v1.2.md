@@ -18,6 +18,11 @@
 > - *Plugin protocol injection*, *Keyfile theft*, open item 5 (plugin fuzz harness): the plugin, keyfile and CLI
 >   were deleted by TSEAL-00062.
 > - Open item 3 (synthetic-key pad testing): withdrawn with the pad requirement (TSEAL-00064).
+> - *Timing-histogram CI run* and *KyberSlash regression vector* as KyberSlash mitigations: neither is one
+>   (TSEAL-00086, remediation T7.8). The histogram times only the Python reference with both arms doing the same
+>   work and has uncalibrated thresholds; it is now a manual diagnostic in `ostrakon-seal.yml` and no PR check
+>   runs it. `kyberslash_regression.json` tests functional decapsulation rejection only. The mitigation is the
+>   pinned post-patch ML-KEM libraries. The rows below are reworded accordingly.
 > - Open item 4 (Java hybrid): not planned; Java is conformance-only (D4, [../../docs/NOT-DOING.md](../../docs/NOT-DOING.md)).
 > - *CPython ext (v2) mirrors `tessera_seal_fast.py`*: the extension wraps the C library; no `_fast.py` exists.
 >
@@ -45,7 +50,7 @@ enforced in code, what test exercises it, and any known gaps.
 |---                                                 |---                                                           |---                                                              |---|
 | IND-CCA2 KEM (ML-KEM-1024, FIPS 203)               | per-language ML-KEM lib (`cryptography` ≥ 51 for Python since TSEAL-00055, OpenSSL `EVP_PKEY` ML-KEM, Go stdlib, RustCrypto, @noble, SunJCE) | KAT vectors in `conformance/vectors/decrypt.json` | Library audit posture documented per language; FIPS 140-3 module validation **not claimed** for v1.x. A KyberSlash regression vector is **planned, not yet shipped** — see open item #7 |
 | Single `DecryptionError` for auth-class failure    | every language: bad AEAD tag, bad commit, bad KEM ct, AD mismatch all map to one error | `test_tessera_seal.*` "decrypt_with_*_fails" tests in all langs | Structural errors (truncation, unknown variant) DO distinguish — safe by §9 |
-| Constant-time AEAD + commit verify                 | AEAD: lib responsibility (verified constant-time). Commit: hand-written constant-time `memcmp` in every language | Visual diff against libsodium/RustCrypto patterns; automated timing-histogram run in `.github/workflows/conformance.yml` (`--profile ci`, fail > 50 µs on shared runners; informational, non-blocking since TESS-00040) plus manual dispatch in `tessera-seal.yml` (default profile, warn > 50 ns / fail > 500 ns) | **Mitigated** in software on reference hardware; the informational CI run reports tens-of-µs early-return regressions (TSEAL-00048; non-blocking since TESS-00040). Manual measurement on Apple M4 Max (quiet host, 2026-05-19) observed <50 ns median delta on 100k pairs |
+| Constant-time AEAD + commit verify                 | AEAD: lib responsibility (verified constant-time). Commit: hand-written constant-time `memcmp` in every language | Visual diff against libsodium/RustCrypto patterns; timing-histogram script as a manual diagnostic only (TSEAL-00048; no PR check since TSEAL-00086 — uncalibrated, Python reference only, not evidence); since TSEAL-00064 `tools/ct/memcheck.sh` for the C decrypt path | Software timing addressed by the pinned libraries and the constant-time compare; measured only for C (Memcheck, TSEAL-00064). Manual measurement on Apple M4 Max (quiet host, 2026-05-19) observed <50 ns median delta on 100k pairs (a trend point, not evidence) |
 | Synthetic-key path on structural failure           | Python, C, Go, Rust decrypt paths execute a dummy AEAD/commit verify when truncation detected | Code review; not exercised by KAT (cannot — by design) | **Gap:** very hard to test; relies on code-review discipline |
 | AD binding fails closed                            | AEAD tag covers `header‖KEM_CT‖AD‖CT`; commit tag covers same | `ad_binding.json` positive + negative vectors, exercised by all langs | None |
 | TesseraID-as-AD canonical pattern                  | Documented in whitepaper §sec08; example in README + CLI; conformance vector for round-trip | Cross-project interop test (tessera-id Python encrypt → tessera-seal decrypt with TesseraID AD) | None |
@@ -62,7 +67,7 @@ enforced in code, what test exercises it, and any known gaps.
 |---                                     |---                                             |---                                                               |---|
 | Multi-recipient AEAD-key confusion     | Non-committing AEAD (e.g. plain AES-GCM or ChaCha20-Poly1305 as in HPKE or CMS): one ciphertext decrypts under two keys to different plaintexts | 32-byte UtC commitment tag binds K_aead to ciphertext (Bellare-Hoang 2022) | **Mitigated** in every suite, including 0x06 |
 | Nonce reuse                            | Bad RNG / counter reuse → catastrophic GCM break | Deterministic nonce from per-envelope-fresh K_session via HKDF-Expand | **Structurally impossible** |
-| KyberSlash 1/2 (timing)                | pq-crystals reference leaked secret via timing of division in NTT inverse | Pinned libs are post-patch and document constant-time behaviour (OpenSSL 3.5, Go 1.26, ml-kem 0.3, @noble; Python takes ML-KEM-1024 from `cryptography` ≥ 51 since TSEAL-00055 — `kyber-py`, which its README says is not constant-time, is generator-only); automated timing-histogram CI run (informational since TESS-00040); first record in `kyberslash_regression.json` (append-only negative KAT, functional rejection only — timing checked by the histogram script) | **Mitigated** in software via post-patch libraries (+ informational CI timing run) for C / Go / Rust / TS / Java / C++ / CPython ext; the Python reference inherits the `cryptography` backend's KEM posture but makes no timing claim for the surrounding Python code; physical channels disclaimed |
+| KyberSlash 1/2 (timing)                | pq-crystals reference leaked secret via timing of division in NTT inverse | Pinned libs are post-patch and document constant-time behaviour (OpenSSL 3.5, Go 1.26, ml-kem 0.3, @noble; Python takes ML-KEM-1024 from `cryptography` ≥ 51 since TSEAL-00055 — `kyber-py`, which its README says is not constant-time, is generator-only). Not mitigations: the timing-histogram script (manual diagnostic; times only the Python reference, both arms do the same work) and `kyberslash_regression.json` (append-only negative KAT that tests functional decapsulation rejection only, no timing assertion) (TSEAL-00086) | **Mitigated** in software via post-patch libraries for C / Go / Rust / TS / Java / C++ / CPython ext; the Python reference inherits the `cryptography` backend's KEM posture but makes no timing claim for the surrounding Python code; physical channels disclaimed |
 | Power / EM side-channels (PQShield 2024) | Cortex-M4 single-trace key recovery <1000 traces | None in software. Disclaimer in `side-channel-disclaimer.md` + whitepaper §sec10 | **Out-of-scope**; embedded HW deployers must add countermeasures |
 | Hertzbleed / DVFS                      | Frequency-side leak                            | Out-of-scope (see disclaimer) | **Out-of-scope** |
 | GoFetch (Apple M-series)               | Prefetcher leak on M1-M3                       | Out-of-scope; documented                                          | **Out-of-scope** |
@@ -91,7 +96,7 @@ enforced in code, what test exercises it, and any known gaps.
 
 ## 4. Open items for external audit
 
-1. **CI timing-histogram regression.** **Done (TSEAL-00048); demoted to informational by TESS-00040:** `tools/scripts/timing-histogram.py` runs as a non-blocking job in `.github/workflows/conformance.yml` with `--profile ci` (5000 pairs, hard-fail > 50 µs on shared runners). Manual dispatch in `tessera-seal.yml` uses the default profile (warn > 50 ns / fail > 500 ns). JSON artifact (`schema_version` 1) records `verdict`, `exit_code`, and `gate_passed`.
+1. **CI timing-histogram regression.** Shipped (TSEAL-00048), demoted to informational by TESS-00040 and **retired as a gate by TSEAL-00086** (remediation T7.8): unmodified code read 59 µs apart across runs and both arms do the same work, so it cannot detect what its name claims. `tools/scripts/timing-histogram.py` stays as a manual diagnostic in `ostrakon-seal.yml` (default profile, warn > 50 ns / fail > 500 ns; the verdict never fails the job). JSON artifact (`schema_version` 1) records `verdict`, `exit_code`, and `gate_passed`. Constant-time evidence that can fail: `tools/ct/memcheck.sh` (C, TSEAL-00064).
 2. **FIPS 140-3 module validation.** Not pursued in v1.x; flag as roadmap.
 3. **Synthetic-key timing-pad invariant testing.** Hard to assert
    automatically; current confidence is code-review + manual histograms.
@@ -100,11 +105,12 @@ enforced in code, what test exercises it, and any known gaps.
    or `python-afl` harness for the frame parser in v1.3.
 6. **Memory-zeroization audit.** Verified per-language in code review;
    no automated check. Consider `zeroize` audit pass for C reference.
-7. **KyberSlash regression vector.** `kyberslash_regression.json` shipped
-   with one append-only negative record (`mlkem_ct_corrupt_byte768`) exercising
-   ML-KEM decaps rejection. Expand with additional known-bad inputs as the
-   append-only file grows; timing flatness remains the timing-histogram script's
-   job, not the vector's.
+7. **Decapsulation-rejection vector.** `kyberslash_regression.json` (file name
+   historical) shipped with one append-only negative record
+   (`mlkem_ct_corrupt_byte768`) that tests functional ML-KEM decapsulation
+   rejection only. It is not KyberSlash coverage and asserts nothing about
+   timing (TSEAL-00086); the KyberSlash mitigation is the pinned post-patch
+   ML-KEM libraries.
 
 ## 5. References
 

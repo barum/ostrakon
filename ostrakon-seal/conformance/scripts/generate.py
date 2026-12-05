@@ -17,7 +17,8 @@ Vector files:
                               generation time; KEM randomness is captured)
   - peek_header.json       - header parsing, deterministic header bytes
   - invalid.json           - bad variant byte, bad suite byte, truncation
-  - kyberslash_regression.json - KyberSlash-class ML-KEM decaps negative KAT (append-only)
+  - kyberslash_regression.json - functional ML-KEM decapsulation rejection (append-only;
+                               name historical, no timing assertion)
   - ad_binding.json        - OstrakonID-as-AD positive / negative
   - commitment.json        - UtC commit-tag KATs independent of AEAD path
   - min_timestamp.json     - validate_min_timestamp helper
@@ -788,12 +789,13 @@ def make_invalid_vectors():
 
 def make_kyberslash_regression_vectors():
     """
-    KyberSlash-class ML-KEM decaps regression vectors (append-only negative KAT).
+    Functional ML-KEM decapsulation-rejection vectors (append-only negative KAT).
 
     Each record is a well-formed suite 0x01 envelope with a corrupted ML-KEM-1024
-    ciphertext that forces the full decaps path. Post-patch libraries must reject
-    with DecryptionError; decrypt-path timing flatness is checked separately by
-    tools/scripts/timing-histogram.py.
+    ciphertext that forces the full decaps path; every port must reject it with
+    DecryptionError. The file name is historical: these records test functional
+    rejection only, assert nothing about timing and are not KyberSlash coverage
+    (TSEAL-00086). The KyberSlash mitigation is the pinned post-patch libraries.
     """
     path = VECTORS_DIR / "kyberslash_regression.json"
 

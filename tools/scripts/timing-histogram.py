@@ -42,11 +42,17 @@ decrypt_should_fail records, timed at process granularity over R repetitions, pe
 delta = (median(T_bad) - median(T_good)) / K. Process spawn noise dominates at the
 nanosecond scale, so the C numbers NEVER affect the exit status.
 
-Wired as a blocking step in .github/workflows/conformance.yml (--profile ci) and as a
-dispatch step in .github/workflows/ostrakon-seal.yml (default profile, manual only).
-No timing assertion lives under ostrakon-seal/conformance/vectors/ — KyberSlash-class
-coverage uses kyberslash_regression.json for functional rejection; timing flatness is
-this script's job.
+Status (TSEAL-00086, remediation T7.8): a MANUAL DIAGNOSTIC, not a gate and not a
+KyberSlash mitigation. It runs only in the dispatch-only timing-histogram job of
+.github/workflows/ostrakon-seal.yml, whose result never fails that job; no PR check runs
+it. It times only the Python reference, and both arms execute the same decapsulation
+code (ML-KEM implicit rejection makes the bad path do the same work), so a
+secret-dependent leak inside the KEM library is invisible to it. The thresholds below
+are uncalibrated: readings on unmodified code spanned 59 us across runs on shared
+runners. Read its JSON report as a trend point only. The KyberSlash mitigation is the
+pinned post-patch ML-KEM libraries; the constant-time evidence that can fail is
+tools/ct/memcheck.sh (C decrypt path). kyberslash_regression.json pins functional
+decapsulation rejection only and makes no timing assertion.
 
 Usage:
     python3 tools/scripts/timing-histogram.py --pairs 20000 --json-out timing-report.json

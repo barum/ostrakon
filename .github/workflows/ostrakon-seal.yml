@@ -30,10 +30,13 @@ jobs:
         run: cd ostrakon-seal/python && python3 bench.py | head -30
 
   timing-histogram:
-    # TSEAL-00048 (TP-150): automated decrypt-path timing regression against the
-    # Python reference. Dispatch-only like every job in this workflow. Default
-    # profile: warn > 50 ns, hard-fail > 500 ns. conformance.yml also runs it on
-    # every PR (--profile ci), informational only since TESS-00040.
+    # Manual diagnostic only (TSEAL-00048; retired as a gate by TSEAL-00086, T7.8).
+    # Times good-vs-bad decrypts of the Python reference, where both arms run the
+    # same code, so it cannot detect a KyberSlash-class leak and is not a
+    # mitigation. Its thresholds are uncalibrated (unmodified code read 59 us
+    # apart across runs), so the verdict never fails this job: read the uploaded
+    # report as a trend point. Constant-time evidence that can fail is the C
+    # Memcheck run (ct-evidence job, tools/ct/memcheck.sh).
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -43,8 +46,10 @@ jobs:
           cache: pip
           cache-dependency-path: ostrakon-seal/python/requirements-lock.txt
       - run: pip install --require-hashes -r ostrakon-seal/python/requirements-lock.txt
-      - name: Timing-histogram regression (N=20000)
-        run: python3 tools/scripts/timing-histogram.py --pairs 20000 --json-out timing-histogram-report.json
+      - name: Timing histogram (diagnostic, N=20000; verdict reported, never fails the job)
+        run: |
+          python3 tools/scripts/timing-histogram.py --pairs 20000 --json-out timing-histogram-report.json \
+            || echo "::notice::timing-histogram exited $? (diagnostic only; see the report)"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

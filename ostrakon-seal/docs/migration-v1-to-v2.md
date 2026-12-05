@@ -17,7 +17,7 @@ Normative sources: [SPEC-v2.md](../SPEC-v2.md) (section 21, "Relation to v1") fo
 | Can I seal new production data with v2? | **Not as the only copy.** The v2 wire format can still change until V2.12. Seal data you must keep with v1. |
 | Can I re-seal v1 envelopes as v2? | **Yes, as an experiment or a shadow copy**, with `reseal_v1_to_v2` (Python). Keep every v1 original. |
 | Can I delete v1 originals after re-sealing? | **No, not before the v2 profile you migrated to is frozen** (profile `0x01`: after external review; profile `0x02`: also after draft-ietf-hpke-pq becomes an RFC). |
-| Which v2 profile do I move to? | v1 suite `0x01` or `0x02` → v2 profile `0x01` (ML-KEM-1024). v1 hybrid suite `0x06` → v2 profile `0x02` (MLKEM1024-P384, HPKE KEM `0x0051`). |
+| Which v2 profile do I move to? | v1 suite `0x01` or `0x02` → v2 profile `0x01` (ML-KEM-1024). v1 hybrid suite `0x06` → v2 profile `0x02` (MLKEM1024-P384, HPKE KEM `0x0051`); `0x06` is frozen legacy and gets no v1 successor ([decision record](../../docs/decisions/2026-12-05-seal-hybrid-0x06-frozen-legacy.md), TSEAL-00086). |
 | Can I reuse my v1 key pair for v2? | **Not recommended** (SPEC-v2.md open question Q5). Generate new v2 keys. |
 
 ## 2. Why move at all
