@@ -1507,6 +1507,173 @@ static void test_large_roundtrips(void) {
 }
 #endif /* HAVE_64BIT_SIZE */
 
+/* ---------------------------------------------------------------------------
+ * Byte-exact encrypt KATs (TSEAL-00063, remediation T7.3)
+ *
+ * ../conformance/vectors/unit/encrypt_kat.json fixes every encrypt input,
+ * including the ML-KEM-1024 encapsulation randomness m (passed to OpenSSL as
+ * OSSL_KEM_PARAM_IKME) and, for suite 0x06, the X25519 ephemeral scalar, and
+ * pins the envelope the Python reference produced. The derandomised entry
+ * points exist only in this binary's OSTRAKON_SEAL_TEST_SEAMS build of the
+ * library (see the Makefile); they are not in ostrakon_seal.h.
+ * ------------------------------------------------------------------------- */
+
+int ostrakon_seal_test_encrypt_derand(const uint8_t *pt, size_t pt_len,
+                                      const ostrakon_seal_pub_t *pub, uint8_t suite,
+                                      const uint8_t *ad, size_t ad_len,
+                                      uint64_t ts_ms, uint16_t counter,
+                                      uint8_t *out, size_t out_cap, size_t *out_len,
+                                      const uint8_t m[32]);
+int ostrakon_seal_test_encrypt_hybrid_derand(const uint8_t *pt, size_t pt_len,
+                                             const ostrakon_seal_pub_hybrid_t *pub,
+                                             const uint8_t *ad, size_t ad_len,
+                                             uint64_t ts_ms, uint16_t counter,
+                                             uint8_t *out, size_t out_cap, size_t *out_len,
+                                             const uint8_t m[32], const uint8_t eph[32]);
+
+/* Locate "key": within [rec, rec + rec_len). Returns the value start or NULL. */
+static const char *rec_field(const char *rec, size_t rec_len, const char *key) {
+    char needle[64];
+    int n = snprintf(needle, sizeof(needle), "\"%s\": ", key);
+    if (n <= 0 || (size_t)n >= sizeof(needle) || (size_t)n > rec_len) return NULL;
+    for (size_t i = 0; i + (size_t)n <= rec_len; i++) {
+        if (memcmp(rec + i, needle, (size_t)n) == 0) return rec + i + n;
+    }
+    return NULL;
+}
+
+/* Decode the hex string field `key` into a fresh malloc'd buffer. */
+static int rec_hex(const char *rec, size_t rec_len, const char *key, uint8_t **out, size_t *out_len) {
+    const char *v = rec_field(rec, rec_len, key);
+    if (!v || *v != '"') return -1;
+    v++;
+    const char *end = strchr(v, '"');
+    if (!end) return -1;
+    size_t hl = (size_t)(end - v);
+    *out_len = hl / 2;
+    *out = malloc(*out_len + 1);
+    if (!*out) return -1;
+    if (hl == 0) return 0;
+    return hex_decode(v, hl, *out, out_len);
+}
+
+static int rec_u64(const char *rec, size_t rec_len, const char *key, uint64_t *out) {
+    const char *v = rec_field(rec, rec_len, key);
+    if (!v) return -1;
+    char *end;
+    unsigned long long x = strtoull(v, &end, 10);
+    if (end == v) return -1;
+    *out = (uint64_t)x;
+    return 0;
+}
+
+static void test_kat_encrypt_byte_exact(void) {
+    const char *name = "kat_encrypt_byte_exact";
+    const char *path = "../conformance/vectors/unit/encrypt_kat.json";
+    size_t buf_len = 0;
+    char *buf = read_file(path, &buf_len);
+    if (!buf) {
+        fprintf(stderr, "FAIL %s: cannot read %s\n", name, path);
+        g_fail++;
+        return;
+    }
+    int records = 0, hybrid_records = 0;
+    const char *rec = strstr(buf, "\"name\": ");
+    while (rec) {
+        const char *next = strstr(rec + 1, "\"name\": ");
+        size_t rec_len = next ? (size_t)(next - rec) : strlen(rec);
+        char rec_name[128] = "?";
+        const char *nv = rec_field(rec, rec_len, "name");
+        if (nv && *nv == '"') {
+            const char *ne = strchr(nv + 1, '"');
+            size_t nl = ne ? (size_t)(ne - nv - 1) : 0;
+            if (nl >= sizeof(rec_name)) nl = sizeof(rec_name) - 1;
+            memcpy(rec_name, nv + 1, nl);
+            rec_name[nl] = '\0';
+        }
+        uint8_t *pk = NULL, *pt = NULL, *ad = NULL, *m = NULL, *eph = NULL, *want = NULL, *out = NULL;
+        size_t pk_len = 0, pt_len = 0, ad_len = 0, m_len = 0, eph_len = 0, want_len = 0, out_len = 0;
+        uint64_t suite = 0, ts = 0, ctr = 0;
+        int rc = OSTRAKON_SEAL_E_INTERNAL;
+        if (rec_u64(rec, rec_len, "suite", &suite) != 0
+            || rec_u64(rec, rec_len, "timestamp_ms", &ts) != 0
+            || rec_u64(rec, rec_len, "counter", &ctr) != 0
+            || rec_hex(rec, rec_len, "public_key_hex", &pk, &pk_len) != 0
+            || rec_hex(rec, rec_len, "plaintext_hex", &pt, &pt_len) != 0
+            || rec_hex(rec, rec_len, "ad_hex", &ad, &ad_len) != 0
+            || rec_hex(rec, rec_len, "mlkem_m_hex", &m, &m_len) != 0 || m_len != 32
+            || rec_hex(rec, rec_len, "expected_envelope_hex", &want, &want_len) != 0) {
+            fprintf(stderr, "FAIL kat-enc:%s: malformed record\n", rec_name); g_fail++;
+            goto next_rec;
+        }
+        out = malloc(want_len + 1);
+        if (!out) { fprintf(stderr, "FAIL kat-enc:%s: oom\n", rec_name); g_fail++; goto next_rec; }
+        if (suite == OSTRAKON_SEAL_SUITE_HYBRID_X25519_MLKEM1024_AESGCM) {
+            static ostrakon_seal_pub_hybrid_t hp;
+            if (pk_len != sizeof(hp.pk)
+                || rec_hex(rec, rec_len, "x25519_eph_sk_hex", &eph, &eph_len) != 0 || eph_len != 32) {
+                fprintf(stderr, "FAIL kat-enc:%s: bad hybrid key/ephemeral\n", rec_name); g_fail++;
+                goto next_rec;
+            }
+            hp.suite = (uint8_t)suite;
+            memcpy(hp.pk, pk, pk_len);
+            rc = ostrakon_seal_test_encrypt_hybrid_derand(pt, pt_len, &hp, ad, ad_len, ts, (uint16_t)ctr,
+                                                          out, want_len, &out_len, m, eph);
+            hybrid_records++;
+        } else {
+            static ostrakon_seal_pub_t p;
+            if (pk_len != sizeof(p.pk)) {
+                fprintf(stderr, "FAIL kat-enc:%s: bad key length\n", rec_name); g_fail++;
+                goto next_rec;
+            }
+            p.suite = (uint8_t)suite;
+            memcpy(p.pk, pk, pk_len);
+            rc = ostrakon_seal_test_encrypt_derand(pt, pt_len, &p, (uint8_t)suite, ad, ad_len, ts,
+                                                   (uint16_t)ctr, out, want_len, &out_len, m);
+        }
+        if (rc != OSTRAKON_SEAL_OK) {
+            fprintf(stderr, "FAIL kat-enc:%s: encrypt rc=%d\n", rec_name, rc); g_fail++;
+        } else if (out_len != want_len || memcmp(out, want, want_len) != 0) {
+            fprintf(stderr, "FAIL kat-enc:%s: envelope differs from the Python reference\n", rec_name);
+            g_fail++;
+        } else {
+            printf("PASS kat-enc:%s\n", rec_name); g_pass++; records++;
+        }
+    next_rec:
+        free(pk); free(pt); free(ad); free(m); free(eph); free(want); free(out);
+        rec = next;
+    }
+    free(buf);
+    if (records < 6 || hybrid_records == 0) {
+        fprintf(stderr, "FAIL %s: %d records consumed (%d hybrid)\n", name, records, hybrid_records);
+        g_fail++;
+    }
+}
+
+/* A hybrid recipient whose X25519 half is a low-order point is BAD_KEY
+ * (OpenSSL refuses the all-zero X25519 result; TSEAL-00063). */
+static void test_hybrid_low_order_x25519_bad_key(void) {
+    const char *name = "hybrid_low_order_x25519_bad_key";
+    static ostrakon_seal_priv_hybrid_t priv;
+    static ostrakon_seal_pub_hybrid_t pub;
+    if (ostrakon_seal_generate_keypair_hybrid(&priv, &pub) != OSTRAKON_SEAL_OK) {
+        fprintf(stderr, "FAIL %s: keygen\n", name); g_fail++; return;
+    }
+    ostrakon_seal_zeroize_priv_hybrid(&priv);
+    uint8_t out[2048];
+    for (int k = 0; k < 2; k++) {
+        memset(pub.pk + OSTRAKON_SEAL_MLKEM1024_PK_BYTES, 0, OSTRAKON_SEAL_X25519_PK_BYTES);
+        if (k == 1) pub.pk[OSTRAKON_SEAL_MLKEM1024_PK_BYTES] = 1;  /* u = 1 */
+        size_t out_len = 0;
+        int rc = ostrakon_seal_encrypt_hybrid((const uint8_t *)"x", 1, &pub, NULL, 0, 1, 0,
+                                              out, sizeof(out), &out_len);
+        if (rc != OSTRAKON_SEAL_E_BAD_KEY) {
+            fprintf(stderr, "FAIL %s: case %d rc=%d, want BAD_KEY\n", name, k, rc); g_fail++; return;
+        }
+    }
+    PASS(name);
+}
+
 int main(void) {
     test_roundtrip_aesgcm();
     test_roundtrip_chacha();
@@ -1536,6 +1703,8 @@ int main(void) {
     test_max_plaintext_constant();
     test_output_size_caps();
     test_encrypt_over_max_rejected_first();
+    test_kat_encrypt_byte_exact();
+    test_hybrid_low_order_x25519_bad_key();
 #ifdef HAVE_64BIT_SIZE
     test_decrypt_over_max_rejected_first();
     test_large_roundtrips();

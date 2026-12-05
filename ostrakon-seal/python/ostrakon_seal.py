@@ -117,6 +117,16 @@ def _mlkem_encaps(ek: bytes) -> Tuple[bytes, bytes]:
         ) from None
     return pk.encapsulate()
 
+
+def _x25519_ephemeral() -> "_X25519PrivateKey":
+    """Fresh X25519 ephemeral private key for the hybrid suite, from the OS
+    CSPRNG. Module-private, like `_mlkem_encaps`: the only code that
+    substitutes it is the vector generator (byte-exact encrypt KATs in
+    ../conformance/vectors/unit/encrypt_kat.json, TSEAL-00063). There is no
+    public way to fix the ephemeral: with fixed KEM randomness, timestamp and
+    counter, two plaintexts would share key and nonce."""
+    return _X25519PrivateKey.generate()
+
 # Implementation version (TSEAL-00046). This is the *implementation* version of
 # the Python reference, kept in lockstep with pyproject.toml and the release
 # notes; the wire format remains OstrakonSeal v1 (variant 0x04) and is unchanged.
@@ -812,14 +822,29 @@ def _encaps(suite: int, recipient_pub: PublicKey) -> Tuple[bytes, bytes]:
     ss_mlkem, ml_kem_ct = _mlkem_encaps(ml_kem_pk)
     if len(ml_kem_ct) != MLKEM1024_CT_BYTES or len(ss_mlkem) != MLKEM1024_SS_BYTES:
         raise OstrakonSealError("ML-KEM-1024 produced unexpected sizes")
-    eph_priv = _X25519PrivateKey.generate()
+    eph_priv = _x25519_ephemeral()
     eph_pk = eph_priv.public_key().public_bytes(
         encoding=_Encoding.Raw, format=_PublicFormat.Raw
     )
-    x_recipient = _X25519PublicKey.from_public_bytes(x_recipient_pk)
-    x_ss = eph_priv.exchange(x_recipient)
+    # A recipient X25519 public key that is a low-order point (all-zero, u=1,
+    # ...) makes the shared secret all-zero whatever the ephemeral is, so the
+    # X25519 half would contribute nothing. Refuse it as BadKey (TSEAL-00063),
+    # like an ML-KEM-1024 key that fails the FIPS 203 input check. The
+    # `cryptography` backend raises ValueError on an all-zero result; the
+    # explicit comparison keeps the rule independent of that behaviour.
+    try:
+        x_recipient = _X25519PublicKey.from_public_bytes(x_recipient_pk)
+        x_ss = eph_priv.exchange(x_recipient)
+    except ValueError:
+        raise BadKey(
+            "recipient X25519 public key is a low-order point (all-zero shared secret)"
+        ) from None
     if len(x_ss) != X25519_SS_BYTES:
         raise OstrakonSealError("X25519 produced unexpected shared-secret size")
+    if hmac.compare_digest(x_ss, bytes(X25519_SS_BYTES)):
+        raise BadKey(
+            "recipient X25519 public key is a low-order point (all-zero shared secret)"
+        )
     ss_session = _hybrid_combine(ss_mlkem, x_ss, ml_kem_ct, eph_pk)
     return ss_session, ml_kem_ct + eph_pk
 

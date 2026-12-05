@@ -23,6 +23,11 @@ Vector files:
                              expanded-only / mismatched keys, seed-only PKCS#8
   - key_id.json            - key identifier (SHA-384 over label || suite ||
                              public key) and the AD routing-hint recipe
+  - encrypt.json, hybrid_encrypt.json
+                           - encrypt direction (TSEAL-00063): inputs only for
+                             runners + the harness judge; must-fail encrypts
+  - unit/encrypt_kat.json  - byte-exact encrypt KATs with fixed KEM randomness,
+                             for each port's unit suite only (not harness input)
 
 Schema (each file is a JSON array of records):
   {
@@ -49,7 +54,7 @@ the module-level SenderContext state left by earlier calls. The X25519
 ephemeral of the hybrid suite is the one input the reference cannot draw
 from a seeded source; the ephemeral public keys of the shipped hybrid
 records are pinned in _PINNED_HYBRID_EPH_PK and every other envelope byte
-is re-derived. All 82 shipped records reproduce byte for byte.
+is re-derived. All 114 shipped records reproduce byte for byte.
 
 Every runner is checked against these envelopes by decryption: the Python
 reference is the source of truth, and vectors are accepted iff every other
@@ -58,6 +63,7 @@ language decrypts them identically.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import sys
@@ -1195,6 +1201,267 @@ def make_key_id_vectors():
     _write(VECTORS_DIR / "key_id.json", records)
 
 
+# ---------------------------------------------------------------------------
+# Encrypt direction (TSEAL-00063, remediation T7.3)
+#
+# The runner-facing files (encrypt.json, hybrid_encrypt.json) carry INPUTS
+# only: each port's conformance runner encrypts them twice through its public
+# API with fresh OS randomness and prints both envelopes; the harness judge
+# (tools/conformance/seal_encrypt_judge.py) checks the header fields against
+# the inputs and opens the envelopes with this Python reference. No runner
+# can fix the KEM randomness, so no runner reproduces an envelope byte for
+# byte.
+#
+# Byte-exact encrypt KATs live in vectors/unit/encrypt_kat.json, which the
+# harness does not read: the ML-KEM randomness m (32 B) and, for 0x06, the
+# X25519 ephemeral scalar (32 B) are inputs, and each port's own unit suite
+# consumes them through a private test seam only (Python: the module-private
+# `_mlkem_encaps` / `_x25519_ephemeral`, swapped here and checked by
+# --check; Go: crypto/mlkem/mlkemtest in a _test.go file; Rust: a private
+# function reached from a #[cfg(test)] module; C: builds with
+# OSTRAKON_SEAL_TEST_SEAMS only). Reason: with fixed KEM randomness,
+# timestamp and counter, two plaintexts share key and nonce
+# (ct1 xor ct2 = pt1 xor pt2), so no exported symbol may take m.
+# ---------------------------------------------------------------------------
+
+ENCRYPT_TS_MS = KAT_TS_MS
+MAX_TS_MS = (1 << 48) - 1
+# The reference's own OS-randomness encapsulation, captured before
+# _reset_kat_drbg() replaces it: the encrypt-direction sanity checks below run
+# on the runtime `cryptography` backend, exactly as a caller would.
+_RUNTIME_MLKEM_ENCAPS = ostrakon_seal._mlkem_encaps
+
+
+def _use_runtime_encaps() -> None:
+    ostrakon_seal._mlkem_encaps = _RUNTIME_MLKEM_ENCAPS
+_AD41 = b"pqid-like-41-byte-string-padded___........"
+
+
+def _coefficient_ge_q(pk: bytes) -> bytes:
+    """Return `pk` with its first 12-bit coefficient set to 0xFFF (4095 >= q =
+    3329), which fails the FIPS 203 section 7.2 encapsulation-key check."""
+    b = bytearray(pk)
+    b[0] = 0xFF
+    b[1] |= 0x0F
+    return bytes(b)
+
+
+def _expect_encrypt_error(pub_bytes, pub_suite, suite, pt, ad, ts, ctr, kind):
+    """Assert the reference refuses this encryption with error class `kind`."""
+    classes = {
+        "BAD_KEY": ostrakon_seal.BadKey,
+        "UNKNOWN_SUITE": ostrakon_seal.UnknownSuite,
+        "INVALID_LEN": ostrakon_seal.InvalidLength,
+    }
+    ostrakon_seal.set_now_ms_for_testing(ts)
+    try:
+        pub = ostrakon_seal.PublicKey(pub_bytes, suite=pub_suite)
+        ostrakon_seal.encrypt(pt, pub, suite=suite, associated_data=ad, sender_counter=ctr)
+    except ostrakon_seal.OstrakonSealError as e:
+        assert type(e) is classes[kind], (kind, type(e), e)
+    else:
+        raise AssertionError(f"reference accepted a must-fail encryption ({kind})")
+    finally:
+        ostrakon_seal.set_now_ms_for_testing(KAT_TS_MS)
+
+
+def _encrypt_record(name, suite, seed, pt, ad, ts, ctr):
+    priv, pub = ostrakon_seal.generate_keypair_from_seed(seed, suite=suite)
+    # Sanity: the reference round-trips these inputs with OS randomness.
+    ostrakon_seal.set_now_ms_for_testing(ts)
+    try:
+        env = ostrakon_seal.encrypt(pt, pub, suite=suite, associated_data=ad, sender_counter=ctr)
+    finally:
+        ostrakon_seal.set_now_ms_for_testing(KAT_TS_MS)
+    h = ostrakon_seal.peek_header(env)
+    assert (h.timestamp_ms, h.suite, h.counter, h.ad_len) == (ts, suite, ctr, len(ad))
+    assert ostrakon_seal.decrypt(env, priv, expected_ad=ad) == pt
+    return {
+        "name": name,
+        "op": "encrypt",
+        "suite": suite,
+        "private_key_seed_hex": _hex(seed),
+        "public_key_hex": _hex(pub.to_bytes()),
+        "plaintext_hex": _hex(pt),
+        "ad_hex": _hex(ad),
+        "timestamp_ms": ts,
+        "counter": ctr,
+    }
+
+
+def _encrypt_fail_record(name, suite, pub_suite, pub_bytes, pt, ad, ts, ctr, kind):
+    _expect_encrypt_error(pub_bytes, pub_suite, suite, pt, ad, ts, ctr, kind)
+    return {
+        "name": name,
+        "op": "encrypt_should_fail",
+        "suite": suite,
+        "public_key_suite": pub_suite,
+        "public_key_hex": _hex(pub_bytes),
+        "plaintext_hex": _hex(pt),
+        "ad_hex": _hex(ad),
+        "timestamp_ms": ts,
+        "counter": ctr,
+        "error_kind": kind,
+    }
+
+
+def make_encrypt_vectors():
+    """Encrypt direction for suites 0x01/0x02 (TSEAL-00063).
+
+    Records:
+      - encrypt: (public key, plaintext, AD, suite, timestamp, counter). The
+        runner encrypts twice with the port's public API and reports both
+        envelopes; the judge checks the header fields equal the inputs, the
+        envelope length and on-wire AD, that the two KEM ciphertexts differ,
+        and that the Python reference decrypts both under the record's seed.
+      - encrypt_should_fail: the port must refuse with error_kind. The public
+        key is imported under public_key_suite, then sealed under suite.
+    """
+    _use_runtime_encaps()
+    aes = ostrakon_seal.SUITE_MLKEM1024_AESGCM
+    chacha = ostrakon_seal.SUITE_MLKEM1024_CHACHA
+    records = [
+        _encrypt_record("encrypt_empty_aesgcm", aes, _kp_seed(1200), b"", b"", ENCRYPT_TS_MS, 0),
+        _encrypt_record("encrypt_short_aesgcm", aes, _kp_seed(1201), b"hello encrypt", b"", ENCRYPT_TS_MS, 1),
+        _encrypt_record("encrypt_ad_aesgcm", aes, _kp_seed(1202), b"encrypt with AD", _AD41, ENCRYPT_TS_MS, 0x1234),
+        _encrypt_record("encrypt_medium_chacha", chacha, _kp_seed(1203), b"Y" * 256, b"", ENCRYPT_TS_MS, 2),
+        _encrypt_record("encrypt_ad_chacha", chacha, _kp_seed(1204), b"chacha encrypt + AD", _AD41, ENCRYPT_TS_MS, 3),
+        _encrypt_record("encrypt_max_timestamp_counter_aesgcm", aes, _kp_seed(1205),
+                        b"edge of the header fields", b"", MAX_TS_MS, 0xFFFF),
+        _encrypt_record("encrypt_min_timestamp_chacha", chacha, _kp_seed(1206), b"timestamp one", b"", 1, 0),
+        _encrypt_record("encrypt_ad_at_max_aesgcm", aes, _kp_seed(1207), bytes(range(256)) * 4,
+                        bytes(range(256)) * 256, ENCRYPT_TS_MS, 4),
+    ]
+    _, pub_aes = ostrakon_seal.generate_keypair_from_seed(_kp_seed(1210), suite=aes)
+    pk = pub_aes.to_bytes()
+    pt = b"must not be sealed"
+    over = bytes(ostrakon_seal.MAX_AD_LEN + 1)
+    records += [
+        _encrypt_fail_record("encrypt_aesgcm_key_as_chacha", chacha, aes, pk, pt, b"", ENCRYPT_TS_MS, 0, "BAD_KEY"),
+        _encrypt_fail_record("encrypt_chacha_key_as_aesgcm", aes, chacha, pk, pt, b"", ENCRYPT_TS_MS, 0, "BAD_KEY"),
+        _encrypt_fail_record("encrypt_unallocated_suite_0x03", 0x03, aes, pk, pt, b"", ENCRYPT_TS_MS, 0, "UNKNOWN_SUITE"),
+        _encrypt_fail_record("encrypt_reserved_suite_0x07", 0x07, aes, pk, pt, b"", ENCRYPT_TS_MS, 0, "UNKNOWN_SUITE"),
+        _encrypt_fail_record("encrypt_ad_over_max_aesgcm", aes, aes, pk, pt, over, ENCRYPT_TS_MS, 0, "INVALID_LEN"),
+        _encrypt_fail_record("encrypt_timestamp_overflow_aesgcm", aes, aes, pk, pt, b"", MAX_TS_MS + 1, 0, "INVALID_LEN"),
+        _encrypt_fail_record("encrypt_coefficient_ge_q_aesgcm", aes, aes, _coefficient_ge_q(pk), pt, b"",
+                             ENCRYPT_TS_MS, 0, "BAD_KEY"),
+        _encrypt_fail_record("encrypt_coefficient_ge_q_chacha", chacha, chacha, _coefficient_ge_q(pk), pt, b"",
+                             ENCRYPT_TS_MS, 0, "BAD_KEY"),
+    ]
+    _write(VECTORS_DIR / "encrypt.json", records)
+
+
+def make_hybrid_encrypt_vectors():
+    """Encrypt direction for the hybrid suite 0x06 (TSEAL-00063). Same
+    schema as encrypt.json; fed only to runners listed in run.sh's
+    hybrid_supported(). A recipient X25519 key that is a low-order point
+    (all-zero shared secret) is BAD_KEY, like an ML-KEM-1024 key that fails
+    the FIPS 203 input check."""
+    _use_runtime_encaps()
+    hyb =ostrakon_seal.SUITE_HYBRID_X25519_MLKEM1024_AESGCM
+    aes = ostrakon_seal.SUITE_MLKEM1024_AESGCM
+    records = [
+        _encrypt_record("hybrid_encrypt_empty", hyb, _hybrid_seed(1200), b"", b"", ENCRYPT_TS_MS, 0),
+        _encrypt_record("hybrid_encrypt_short", hyb, _hybrid_seed(1201), b"hello hybrid encrypt", b"", ENCRYPT_TS_MS, 1),
+        _encrypt_record("hybrid_encrypt_ad", hyb, _hybrid_seed(1202), b"hybrid encrypt with AD", _AD41, ENCRYPT_TS_MS, 0x1234),
+        _encrypt_record("hybrid_encrypt_max_timestamp_counter", hyb, _hybrid_seed(1203), b"Z" * 256, b"",
+                        MAX_TS_MS, 0xFFFF),
+    ]
+    _, pub_h = ostrakon_seal.generate_keypair_from_seed(_hybrid_seed(1210), suite=hyb)
+    _, pub_a = ostrakon_seal.generate_keypair_from_seed(_kp_seed(1211), suite=aes)
+    pk = pub_h.to_bytes()
+    ml = pk[: ostrakon_seal.MLKEM1024_PK_BYTES]
+    pt = b"must not be sealed"
+    low_order_u1 = (1).to_bytes(32, "little")
+    over = bytes(ostrakon_seal.MAX_AD_LEN + 1)
+    records += [
+        _encrypt_fail_record("hybrid_encrypt_hybrid_key_as_aesgcm", aes, hyb, pk, pt, b"", ENCRYPT_TS_MS, 0, "BAD_KEY"),
+        _encrypt_fail_record("hybrid_encrypt_aesgcm_key_as_hybrid", hyb, aes, pub_a.to_bytes(), pt, b"",
+                             ENCRYPT_TS_MS, 0, "BAD_KEY"),
+        _encrypt_fail_record("hybrid_encrypt_x25519_all_zero", hyb, hyb, ml + bytes(32), pt, b"",
+                             ENCRYPT_TS_MS, 0, "BAD_KEY"),
+        _encrypt_fail_record("hybrid_encrypt_x25519_low_order_u1", hyb, hyb, ml + low_order_u1, pt, b"",
+                             ENCRYPT_TS_MS, 0, "BAD_KEY"),
+        _encrypt_fail_record("hybrid_encrypt_coefficient_ge_q", hyb, hyb, _coefficient_ge_q(ml) + pk[len(ml):], pt, b"",
+                             ENCRYPT_TS_MS, 0, "BAD_KEY"),
+        _encrypt_fail_record("hybrid_encrypt_ad_over_max", hyb, hyb, pk, pt, over, ENCRYPT_TS_MS, 0, "INVALID_LEN"),
+    ]
+    _write(VECTORS_DIR / "hybrid_encrypt.json", records)
+
+
+def _kat_m(index: int) -> bytes:
+    """Fixed 32-byte ML-KEM encapsulation randomness m for encrypt KAT `index`."""
+    return hashlib.shake_256(b"ostrakon-seal encrypt kat m" + index.to_bytes(4, "big")).digest(32)
+
+
+def _kat_x25519_eph(index: int) -> bytes:
+    """Fixed 32-byte X25519 ephemeral scalar for hybrid encrypt KAT `index`."""
+    return hashlib.shake_256(b"ostrakon-seal encrypt kat x25519" + index.to_bytes(4, "big")).digest(32)
+
+
+def make_encrypt_kat_vectors():
+    """Byte-exact encrypt KATs (TSEAL-00063): unit-suite only.
+
+    Written to vectors/unit/encrypt_kat.json, which the harness does not read.
+    Each record fixes every encrypt input, including the ML-KEM-1024
+    encapsulation randomness m (FIPS 203 ML-KEM.Encaps_internal) and, for
+    suite 0x06, the X25519 ephemeral scalar, and pins the whole envelope.
+    Generated by swapping the reference's module-private `_mlkem_encaps` and
+    `_x25519_ephemeral`; ports consume it only through private test seams.
+    """
+    from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+
+    aes = ostrakon_seal.SUITE_MLKEM1024_AESGCM
+    chacha = ostrakon_seal.SUITE_MLKEM1024_CHACHA
+    hyb = ostrakon_seal.SUITE_HYBRID_X25519_MLKEM1024_AESGCM
+    cases = [
+        ("encrypt_kat_empty_aesgcm", aes, b"", b"", ENCRYPT_TS_MS, 0),
+        ("encrypt_kat_ad_aesgcm", aes, b"byte-exact encrypt", _AD41, ENCRYPT_TS_MS, 0x1234),
+        ("encrypt_kat_short_chacha", chacha, b"byte-exact chacha", b"", ENCRYPT_TS_MS, 7),
+        ("encrypt_kat_max_header_aesgcm", aes, b"Q" * 100, b"", MAX_TS_MS, 0xFFFF),
+        ("encrypt_kat_empty_hybrid", hyb, b"", b"", ENCRYPT_TS_MS, 0),
+        ("encrypt_kat_ad_hybrid", hyb, b"byte-exact hybrid", _AD41, ENCRYPT_TS_MS, 9),
+    ]
+    real_mlkem, real_eph = ostrakon_seal._mlkem_encaps, ostrakon_seal._x25519_ephemeral
+    records = []
+    try:
+        for idx, (name, suite, pt, ad, ts, ctr) in enumerate(cases):
+            seed = _hybrid_seed(1300 + idx) if suite == hyb else _kp_seed(1300 + idx)
+            priv, pub = ostrakon_seal.generate_keypair_from_seed(seed, suite=suite)
+            m = _kat_m(idx)
+            eph = _kat_x25519_eph(idx) if suite == hyb else None
+            ostrakon_seal._mlkem_encaps = lambda ek, m=m: _KAT_MLKEM._encaps_internal(bytes(ek), m)
+            if eph is not None:
+                ostrakon_seal._x25519_ephemeral = lambda eph=eph: X25519PrivateKey.from_private_bytes(eph)
+            else:
+                ostrakon_seal._x25519_ephemeral = real_eph
+            ostrakon_seal.set_now_ms_for_testing(ts)
+            env = ostrakon_seal.encrypt(pt, pub, suite=suite, associated_data=ad, sender_counter=ctr)
+            # Deterministic under fixed inputs, and opens under the runtime backend.
+            assert env == ostrakon_seal.encrypt(pt, pub, suite=suite, associated_data=ad, sender_counter=ctr)
+            assert ostrakon_seal.decrypt(env, priv, expected_ad=ad) == pt
+            rec = {
+                "name": name,
+                "op": "encrypt_kat",
+                "suite": suite,
+                "private_key_seed_hex": _hex(seed),
+                "public_key_hex": _hex(pub.to_bytes()),
+                "plaintext_hex": _hex(pt),
+                "ad_hex": _hex(ad),
+                "timestamp_ms": ts,
+                "counter": ctr,
+                "mlkem_m_hex": _hex(m),
+            }
+            if eph is not None:
+                rec["x25519_eph_sk_hex"] = _hex(eph)
+            rec["expected_envelope_hex"] = _hex(env)
+            records.append(rec)
+    finally:
+        ostrakon_seal._mlkem_encaps, ostrakon_seal._x25519_ephemeral = real_mlkem, real_eph
+        ostrakon_seal.set_now_ms_for_testing(KAT_TS_MS)
+    _write(VECTORS_DIR / "unit" / "encrypt_kat.json", records)
+
+
 def main(argv=None):
     global _WRITE, _CHECK
     parser = argparse.ArgumentParser(
@@ -1249,6 +1516,10 @@ def main(argv=None):
         make_key_interchange_vectors()
         # Key identifier + routing recipe (TSEAL-00058)
         make_key_id_vectors()
+        # Encrypt direction (TSEAL-00063): runner inputs + unit-suite KATs
+        make_encrypt_vectors()
+        make_hybrid_encrypt_vectors()
+        make_encrypt_kat_vectors()
     finally:
         ostrakon_seal.set_now_ms_for_testing(None)
     if _CHECK:
@@ -1261,8 +1532,12 @@ def main(argv=None):
 
 
 def _report_check() -> int:
-    covered = {Path(f).name for f, *_ in _CHECK_RESULTS}
-    uncovered = sorted(p.name for p in VECTORS_DIR.glob("*.json") if p.name not in covered)
+    covered = {f for f, *_ in _CHECK_RESULTS}
+    # Recursive: the unit-suite-only vectors/unit/ tree is covered too.
+    uncovered = sorted(
+        str(p.relative_to(VECTORS_DIR)) for p in VECTORS_DIR.rglob("*.json")
+        if str(p.relative_to(PROJECT_ROOT)) not in covered
+    )
     shipped = sum(r[1] for r in _CHECK_RESULTS)
     identical = sum(r[2] for r in _CHECK_RESULTS)
     extra = sum(len(r[4]) for r in _CHECK_RESULTS)

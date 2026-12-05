@@ -47,6 +47,9 @@ pk  ostrakon-seal/conformance/scripts/generate.py       x25519\w*
 pk  tools/conformance/c/ostrakon_seal_runner.c          x25519\w*
 pk  tools/conformance/rust/src/bin/ostrakon_seal_runner.rs  x25519\w*
 pk  tools/scripts/cross-check-mlkem-vectors.py          x25519\w*
+pk  ostrakon-seal/go/encrypt_kat_test.go               x25519\w*|ecdh   # TSEAL-00063: byte-exact encrypt KATs for hybrid 0x06 beside ML-KEM-1024 (crypto/ecdh is the pinned Go X25519 source)
+pk  ostrakon-seal/rust/src/encrypt_kat_tests.rs        x25519\w*        # TSEAL-00063: byte-exact encrypt KATs for hybrid 0x06 beside ML-KEM-1024
+pk  tools/conformance/seal_encrypt_judge.py           x25519\w*        # TSEAL-00063: encrypt-direction judge decrypts hybrid 0x06 (X25519 + ML-KEM-1024) envelopes
 
 # --- Short symmetric keys: published known-answer tests only ---
 sym common/c/test_common.c                              key\[20\]   # HMAC-SHA3-256 KAT, key = 0x0b * 20 (RFC 4231 test-case-1 shape)

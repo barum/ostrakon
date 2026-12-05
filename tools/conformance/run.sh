@@ -263,6 +263,16 @@ for lang in $LANGS; do
             esac
             out=$($this_cmd "$v" 2>&1)
             rc=$?
+            # TSEAL-00063: for `encrypt` records a seal runner only reports
+            # (ENC <name> <env1> <env2>); the judge decides with the Python
+            # reference (header fields, length, fresh KEM randomness, decrypt)
+            # and turns each ENC line into PASS/FAIL. A judge that fails
+            # without FAIL lines is caught as a hard failure below.
+            if [ "$vdir" = "$OSTRAKON_SEAL_VEC_DIR" ] && grep -q '"op": "encrypt"' "$v"; then
+                out=$(printf '%s\n' "$out" | python3 "$HERE/seal_encrypt_judge.py" "$v" 2>&1)
+                jrc=$?
+                [ "$rc" -eq 0 ] && rc=$jrc
+            fi
             p=$(echo "$out" | grep -c "^PASS")
             f=$(echo "$out" | grep -c "^FAIL")
             s=$(echo "$out" | grep -c "^SKIP")

@@ -17,6 +17,7 @@ $$
 K_{\mathrm{session}} = \mathrm{SHAKE\text{-}256}\!\left(\text{``pqcrypt v1 hybrid combiner''} \,\|\, K_{\mathrm{mlkem}} \,\|\, K_{X} \,\|\, c_{\mathrm{mlkem}} \,\|\, pk_{\mathrm{eph}},\ 32\ \mathrm{bytes}\right)
 $$
 \emph{(The literal label \texttt{``pqcrypt v1 hybrid combiner''} is a frozen v1 wire tag hashed into the envelope; it is not a rebrandable product name and is preserved verbatim across the rename to \pqcrypt{}.)}
+\code{encrypt} MUST reject, with \texttt{BAD\_KEY}, a recipient key whose X25519 half is a low-order point (the all-zero value, $u = 1$, and the other small-order points of RFC~7748 \S6.1): every ephemeral then yields $K_X = 0^{32}$, so the X25519 half would add nothing to $K_{\mathrm{session}}$. Implementations detect it by the all-zero shared secret (TSEAL-00063; \texttt{hybrid\_encrypt.json} pins the all-zero and $u = 1$ cases).
 $K_{\mathrm{session}}$ replaces \code{ss\_mlkem} as the IKM for the HKDF schedule of \cref{sec:kdf-nonce}; the rest of the wire format and AEAD path is unchanged. \code{KEM\_CT} on the wire carries $c_{\mathrm{mlkem}} \,\|\, pk_{\mathrm{eph}}$, total 1600 bytes (1568 + 32).
 
 \subsection{Sizes}

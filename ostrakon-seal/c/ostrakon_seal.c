@@ -420,15 +420,27 @@ static int mlkem_check_expanded(const uint8_t sk[OSTRAKON_SEAL_MLKEM1024_SK_BYTE
     return OSTRAKON_SEAL_OK;
 }
 
+/* ML-KEM-1024 Encaps. `ikme` is NULL on every production path (OpenSSL draws
+ * the 32-byte encapsulation randomness from its CSPRNG). Only the
+ * OSTRAKON_SEAL_TEST_SEAMS build of the unit suite passes a fixed `ikme`
+ * (OpenSSL's OSSL_KEM_PARAM_IKME, FIPS 203 ML-KEM.Encaps_internal) to replay
+ * the byte-exact encrypt KATs (TSEAL-00063); no exported symbol reaches it. */
 static int mlkem_encaps(EVP_PKEY *pub,
                         uint8_t ct[OSTRAKON_SEAL_MLKEM1024_CT_BYTES],
-                        uint8_t ss[OSTRAKON_SEAL_MLKEM1024_SS_BYTES]) {
+                        uint8_t ss[OSTRAKON_SEAL_MLKEM1024_SS_BYTES],
+                        const uint8_t *ikme) {
     EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new(pub, NULL);
     int rc = -1;
     size_t ct_len = OSTRAKON_SEAL_MLKEM1024_CT_BYTES;
     size_t ss_len = OSTRAKON_SEAL_MLKEM1024_SS_BYTES;
     if (!ctx) return -1;
-    if (EVP_PKEY_encapsulate_init(ctx, NULL) <= 0) goto done;
+    if (ikme) {
+        OSSL_PARAM params[] = {
+            OSSL_PARAM_octet_string(OSSL_KEM_PARAM_IKME, (void *)ikme, 32),
+            OSSL_PARAM_END
+        };
+        if (EVP_PKEY_encapsulate_init(ctx, params) <= 0) goto done;
+    } else if (EVP_PKEY_encapsulate_init(ctx, NULL) <= 0) goto done;
     if (EVP_PKEY_encapsulate(ctx, ct, &ct_len, ss, &ss_len) <= 0) goto done;
     if (ct_len != OSTRAKON_SEAL_MLKEM1024_CT_BYTES) goto done;
     if (ss_len != OSTRAKON_SEAL_MLKEM1024_SS_BYTES) goto done;
@@ -884,11 +896,29 @@ int ostrakon_seal_priv_from_expanded_legacy(uint8_t suite,
  * Encrypt
  * ------------------------------------------------------------------------- */
 
+/* `ikme` is NULL except in the OSTRAKON_SEAL_TEST_SEAMS unit-test build. */
+static int encrypt_impl(const uint8_t *pt, size_t pt_len,
+                        const ostrakon_seal_pub_t *pub, uint8_t suite,
+                        const uint8_t *ad, size_t ad_len,
+                        uint64_t ts_ms, uint16_t counter,
+                        uint8_t *out, size_t out_cap, size_t *out_len,
+                        const uint8_t *ikme);
+
 int ostrakon_seal_encrypt(const uint8_t *pt, size_t pt_len,
                     const ostrakon_seal_pub_t *pub, uint8_t suite,
                     const uint8_t *ad, size_t ad_len,
                     uint64_t ts_ms, uint16_t counter,
                     uint8_t *out, size_t out_cap, size_t *out_len) {
+    return encrypt_impl(pt, pt_len, pub, suite, ad, ad_len, ts_ms, counter,
+                        out, out_cap, out_len, NULL);
+}
+
+static int encrypt_impl(const uint8_t *pt, size_t pt_len,
+                        const ostrakon_seal_pub_t *pub, uint8_t suite,
+                        const uint8_t *ad, size_t ad_len,
+                        uint64_t ts_ms, uint16_t counter,
+                        uint8_t *out, size_t out_cap, size_t *out_len,
+                        const uint8_t *ikme) {
     if (!out_len) return OSTRAKON_SEAL_E_INTERNAL;
     if (suite != OSTRAKON_SEAL_SUITE_MLKEM1024_AESGCM &&
         suite != OSTRAKON_SEAL_SUITE_MLKEM1024_CHACHA) {
@@ -924,7 +954,7 @@ int ostrakon_seal_encrypt(const uint8_t *pt, size_t pt_len,
     if (!pk_pkey) return OSTRAKON_SEAL_E_BAD_KEY;
     uint8_t kem_ct[OSTRAKON_SEAL_MLKEM1024_CT_BYTES];
     uint8_t ss_mlkem[OSTRAKON_SEAL_MLKEM1024_SS_BYTES];
-    int rc = mlkem_encaps(pk_pkey, kem_ct, ss_mlkem);
+    int rc = mlkem_encaps(pk_pkey, kem_ct, ss_mlkem, ikme);
     EVP_PKEY_free(pk_pkey);
     if (rc != 0) return OSTRAKON_SEAL_E_RNG;
 
@@ -1255,11 +1285,73 @@ void ostrakon_seal_zeroize_priv_hybrid(ostrakon_seal_priv_hybrid_t *priv) {
     priv->suite = 0;
 }
 
+/* `ikme` / `eph_fixed` are NULL except in the OSTRAKON_SEAL_TEST_SEAMS
+ * unit-test build (TSEAL-00063). */
+static int encrypt_hybrid_impl(const uint8_t *pt, size_t pt_len,
+                               const ostrakon_seal_pub_hybrid_t *pub,
+                               const uint8_t *ad, size_t ad_len,
+                               uint64_t ts_ms, uint16_t counter,
+                               uint8_t *out, size_t out_cap, size_t *out_len,
+                               const uint8_t *ikme, const uint8_t *eph_fixed);
+
 int ostrakon_seal_encrypt_hybrid(const uint8_t *pt, size_t pt_len,
                            const ostrakon_seal_pub_hybrid_t *pub,
                            const uint8_t *ad, size_t ad_len,
                            uint64_t ts_ms, uint16_t counter,
                            uint8_t *out, size_t out_cap, size_t *out_len) {
+    return encrypt_hybrid_impl(pt, pt_len, pub, ad, ad_len, ts_ms, counter,
+                               out, out_cap, out_len, NULL, NULL);
+}
+
+#ifdef OSTRAKON_SEAL_TEST_SEAMS
+/* Derandomised encrypt for the unit suite's byte-exact KATs ONLY
+ * (../conformance/vectors/unit/encrypt_kat.json, TSEAL-00063). Compiled only
+ * when OSTRAKON_SEAL_TEST_SEAMS is defined, which the Makefile does for the
+ * test binary alone; the library, the bindings and the conformance runner are
+ * built without it and cannot reach these symbols. Not declared in
+ * ostrakon_seal.h. With fixed KEM randomness, timestamp and counter, two
+ * plaintexts would share key and nonce. */
+int ostrakon_seal_test_encrypt_derand(const uint8_t *pt, size_t pt_len,
+                                      const ostrakon_seal_pub_t *pub, uint8_t suite,
+                                      const uint8_t *ad, size_t ad_len,
+                                      uint64_t ts_ms, uint16_t counter,
+                                      uint8_t *out, size_t out_cap, size_t *out_len,
+                                      const uint8_t m[32]);
+int ostrakon_seal_test_encrypt_derand(const uint8_t *pt, size_t pt_len,
+                                      const ostrakon_seal_pub_t *pub, uint8_t suite,
+                                      const uint8_t *ad, size_t ad_len,
+                                      uint64_t ts_ms, uint16_t counter,
+                                      uint8_t *out, size_t out_cap, size_t *out_len,
+                                      const uint8_t m[32]) {
+    if (!m) return OSTRAKON_SEAL_E_INTERNAL;
+    return encrypt_impl(pt, pt_len, pub, suite, ad, ad_len, ts_ms, counter,
+                        out, out_cap, out_len, m);
+}
+
+int ostrakon_seal_test_encrypt_hybrid_derand(const uint8_t *pt, size_t pt_len,
+                                             const ostrakon_seal_pub_hybrid_t *pub,
+                                             const uint8_t *ad, size_t ad_len,
+                                             uint64_t ts_ms, uint16_t counter,
+                                             uint8_t *out, size_t out_cap, size_t *out_len,
+                                             const uint8_t m[32], const uint8_t eph[32]);
+int ostrakon_seal_test_encrypt_hybrid_derand(const uint8_t *pt, size_t pt_len,
+                                             const ostrakon_seal_pub_hybrid_t *pub,
+                                             const uint8_t *ad, size_t ad_len,
+                                             uint64_t ts_ms, uint16_t counter,
+                                             uint8_t *out, size_t out_cap, size_t *out_len,
+                                             const uint8_t m[32], const uint8_t eph[32]) {
+    if (!m || !eph) return OSTRAKON_SEAL_E_INTERNAL;
+    return encrypt_hybrid_impl(pt, pt_len, pub, ad, ad_len, ts_ms, counter,
+                               out, out_cap, out_len, m, eph);
+}
+#endif
+
+static int encrypt_hybrid_impl(const uint8_t *pt, size_t pt_len,
+                               const ostrakon_seal_pub_hybrid_t *pub,
+                               const uint8_t *ad, size_t ad_len,
+                               uint64_t ts_ms, uint16_t counter,
+                               uint8_t *out, size_t out_cap, size_t *out_len,
+                               const uint8_t *ikme, const uint8_t *eph_fixed) {
     if (!out_len) return OSTRAKON_SEAL_E_INTERNAL;
     if (!pub) return OSTRAKON_SEAL_E_BAD_KEY;
     /* Suite/key consistency: the recipient key MUST be tagged 0x06. */
@@ -1292,13 +1384,16 @@ int ostrakon_seal_encrypt_hybrid(const uint8_t *pt, size_t pt_len,
     if (!pk_pkey) return OSTRAKON_SEAL_E_BAD_KEY;
     uint8_t ml_kem_ct[OSTRAKON_SEAL_MLKEM1024_CT_BYTES];
     uint8_t ss_mlkem[OSTRAKON_SEAL_MLKEM1024_SS_BYTES];
-    int rc = mlkem_encaps(pk_pkey, ml_kem_ct, ss_mlkem);
+    int rc = mlkem_encaps(pk_pkey, ml_kem_ct, ss_mlkem, ikme);
     EVP_PKEY_free(pk_pkey);
     if (rc != 0) return OSTRAKON_SEAL_E_RNG;
 
-    /* 3. Fresh X25519 ephemeral (OS CSPRNG) -> eph_pub; DH against recipient. */
+    /* 3. Fresh X25519 ephemeral (OS CSPRNG) -> eph_pub; DH against recipient.
+     *    `eph_fixed` is non-NULL only in the OSTRAKON_SEAL_TEST_SEAMS build. */
     uint8_t eph_scalar[OSTRAKON_SEAL_X25519_SK_BYTES];
-    if (RAND_bytes(eph_scalar, sizeof(eph_scalar)) != 1) {
+    if (eph_fixed) {
+        memcpy(eph_scalar, eph_fixed, sizeof(eph_scalar));
+    } else if (RAND_bytes(eph_scalar, sizeof(eph_scalar)) != 1) {
         OPENSSL_cleanse(ss_mlkem, sizeof(ss_mlkem));
         return OSTRAKON_SEAL_E_RNG;
     }

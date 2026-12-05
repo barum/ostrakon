@@ -80,10 +80,24 @@ test.
 | ostrakon-seal | commitment.json | 3 |
 | ostrakon-seal | min_timestamp.json | 4 |
 | ostrakon-seal | hybrid_decrypt.json / hybrid_ad_binding.json / hybrid_peek_header.json | 4 / 4 / 1 |
+| ostrakon-seal | encrypt.json / hybrid_encrypt.json (TSEAL-00063) | 16 / 10 |
 
 Totals: ostrakon-id 97, ostrakon-hash 138, ostrakon-seal 68 (58 standard + 9 hybrid + 1 kyberslash).
 Hybrid `hybrid_*.json` files are filtered per language by `hybrid_supported()` in `run.sh`
 (python/go/rust/c today).
+
+## Encrypt direction: runners report, the judge decides (TSEAL-00063)
+
+For `encrypt` records in `encrypt.json` / `hybrid_encrypt.json` a seal runner does not decide:
+it encrypts the inputs twice through its port's public API and prints
+`ENC <name> <envelope1_hex> <envelope2_hex>`. `run.sh` pipes such a file's runner output through
+[`seal_encrypt_judge.py`](seal_encrypt_judge.py), which checks the header fields against the
+inputs, the envelope length and on-wire AD, that the two KEM ciphertexts differ, and that the
+Python reference decrypts both, and replaces each `ENC` line with PASS or FAIL before the counts
+are reconciled. A runner printing `PASS` for an `encrypt` record itself is a FAIL. Byte-exact
+encrypt KATs (`ostrakon-seal/conformance/vectors/unit/encrypt_kat.json`) are not harness input:
+they need fixed KEM randomness, which only each port's private unit-test seam may take. See
+[ostrakon-seal/conformance/README.md](../../ostrakon-seal/conformance/README.md#encrypt-direction-tseal-00063).
 
 ## Coverage added by TESS-00009 (2026-06-10)
 

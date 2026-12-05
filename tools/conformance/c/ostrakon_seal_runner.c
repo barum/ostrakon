@@ -19,6 +19,9 @@
  *   - peek_header_should_fail       (envelope_hex)
  *   - utc_commit                    (k_commit_hex, header_hex, kem_ct_hex, ad_hex, aead_ct_hex, expected_commit_hex)
  *   - validate_min_timestamp        (envelope_hex, min_ms, expected) — OstrakonSeal-shape only
+ *   - encrypt                       (suite, public_key_hex, plaintext_hex, ad_hex, timestamp_ms, counter)
+ *                                   — reports "ENC <name> <env1> <env2>"; the judge decides (TSEAL-00063)
+ *   - encrypt_should_fail           (same + public_key_suite, error_kind)                         — TSEAL-00063
  *   - key_id, key_id_should_fail, key_id_route (key_id.json, TSEAL-00058) —
  *     SKIPped: the key identifier helper is Tier 1 only (Python, Go, Rust);
  *     C is a conformance-only port and gains no new API (D4). The SKIPs are
@@ -626,6 +629,115 @@ static int handle_pkcs8_seed_only(const char *obj_start, const char *obj_end) {
     return 0;
 }
 
+/* --- Encrypt direction (TSEAL-00063) ------------------------------------
+ *
+ * For an `encrypt` record the runner encrypts the inputs twice through the
+ * public ostrakon_seal_encrypt() / ostrakon_seal_encrypt_hybrid() (fresh OS
+ * randomness each time) and only REPORTS both envelopes as
+ * "ENC <name> <env1> <env2>"; tools/conformance/seal_encrypt_judge.py
+ * decides with the Python reference. `encrypt_should_fail` records are
+ * judged here: the public key is tagged with public_key_suite (the C key
+ * structs carry the suite tag) and sealed under suite. The hybrid entry is
+ * used when suite is 0x06, the non-hybrid entry otherwise. */
+
+/* One encryption; returns the library status. *env is malloc'd (caller frees). */
+static int seal_once(const char *obj_start, const char *obj_end, uint8_t suite, uint8_t key_suite,
+                     const uint8_t *pk, size_t pk_len, uint8_t **env, size_t *env_len) {
+    uint8_t *pt = NULL, *ad = NULL;
+    size_t pt_len = 0, ad_len = 0;
+    long long ts = 0, ctr = 0;
+    int rc = OSTRAKON_SEAL_E_INTERNAL;
+    *env = NULL;
+    *env_len = 0;
+    if (extract_hex_alloc(obj_start, obj_end, "plaintext_hex", &pt, &pt_len) != 0
+        || extract_hex_alloc(obj_start, obj_end, "ad_hex", &ad, &ad_len) != 0
+        || extract_long(obj_start, obj_end, "timestamp_ms", &ts) != 0
+        || extract_long(obj_start, obj_end, "counter", &ctr) != 0
+        || ts < 0 || ctr < 0 || ctr > 0xFFFF) {
+        goto done;
+    }
+    int hybrid = (suite == OSTRAKON_SEAL_SUITE_HYBRID_X25519_MLKEM1024_AESGCM);
+    size_t need = hybrid ? ostrakon_seal_encrypt_hybrid_output_size(pt_len, ad_len)
+                         : ostrakon_seal_encrypt_output_size(pt_len, ad_len);
+    *env = malloc(need > 0 ? need : 1);
+    if (!*env) goto done;
+    if (hybrid) {
+        static ostrakon_seal_pub_hybrid_t hp;
+        memset(&hp, 0, sizeof(hp));
+        hp.suite = key_suite;
+        memcpy(hp.pk, pk, pk_len < sizeof(hp.pk) ? pk_len : sizeof(hp.pk));
+        rc = ostrakon_seal_encrypt_hybrid(pt, pt_len, &hp, ad, ad_len, (uint64_t)ts, (uint16_t)ctr,
+                                          *env, need, env_len);
+    } else {
+        static ostrakon_seal_pub_t p;
+        memset(&p, 0, sizeof(p));
+        p.suite = key_suite;
+        memcpy(p.pk, pk, pk_len < sizeof(p.pk) ? pk_len : sizeof(p.pk));
+        rc = ostrakon_seal_encrypt(pt, pt_len, &p, suite, ad, ad_len, (uint64_t)ts, (uint16_t)ctr,
+                                   *env, need, env_len);
+    }
+done:
+    free(pt);
+    free(ad);
+    if (rc != OSTRAKON_SEAL_OK) { free(*env); *env = NULL; *env_len = 0; }
+    return rc;
+}
+
+static void print_hex(const uint8_t *b, size_t n) {
+    static const char digits[] = "0123456789abcdef";
+    for (size_t i = 0; i < n; i++) {
+        putchar(digits[b[i] >> 4]);
+        putchar(digits[b[i] & 0x0F]);
+    }
+}
+
+static int handle_encrypt(const char *obj_start, const char *obj_end, int should_fail) {
+    char name[128] = "?";
+    extract_str(obj_start, obj_end, "name", name, sizeof(name));
+    uint8_t suite = rec_suite_of(obj_start, obj_end);
+    long long ks = suite;
+    if (should_fail) (void)extract_long(obj_start, obj_end, "public_key_suite", &ks);
+    uint8_t *pk = NULL;
+    size_t pk_len = 0;
+    if (extract_hex_alloc(obj_start, obj_end, "public_key_hex", &pk, &pk_len) != 0) {
+        printf("FAIL %s: missing public_key_hex\n", name); g_fail++; return -1;
+    }
+    if (should_fail) {
+        uint8_t *env = NULL;
+        size_t env_len = 0;
+        int rc = seal_once(obj_start, obj_end, suite, (uint8_t)ks, pk, pk_len, &env, &env_len);
+        free(env);
+        free(pk);
+        if (rc == OSTRAKON_SEAL_OK) {
+            printf("FAIL %s: expected failure, got an envelope\n", name); g_fail++; return -1;
+        }
+        finish_should_fail(obj_start, obj_end, name, rc);
+        return 0;
+    }
+    size_t want_pk = (suite == OSTRAKON_SEAL_SUITE_HYBRID_X25519_MLKEM1024_AESGCM)
+                     ? OSTRAKON_SEAL_HYBRID_PK_BYTES : OSTRAKON_SEAL_MLKEM1024_PK_BYTES;
+    if (pk_len != want_pk) {
+        free(pk);
+        printf("FAIL %s: public key is %zu bytes, want %zu\n", name, pk_len, want_pk); g_fail++; return -1;
+    }
+    uint8_t *env[2] = {NULL, NULL};
+    size_t env_len[2] = {0, 0};
+    for (int i = 0; i < 2; i++) {
+        int rc = seal_once(obj_start, obj_end, suite, suite, pk, pk_len, &env[i], &env_len[i]);
+        if (rc != OSTRAKON_SEAL_OK) {
+            free(env[0]); free(env[1]); free(pk);
+            printf("FAIL %s: encrypt rc=%d\n", name, rc); g_fail++; return -1;
+        }
+    }
+    printf("ENC %s ", name);
+    print_hex(env[0], env_len[0]);
+    putchar(' ');
+    print_hex(env[1], env_len[1]);
+    putchar('\n');
+    free(env[0]); free(env[1]); free(pk);
+    return 0;
+}
+
 /* --- Dispatcher --------------------------------------------------------- */
 
 static int dispatch_record(const char *obj_start, const char *obj_end) {
@@ -652,6 +764,8 @@ static int dispatch_record(const char *obj_start, const char *obj_end) {
     if (strcmp(op, "private_key_import_should_fail") == 0) return handle_private_key_import_should_fail(obj_start, obj_end);
     if (strcmp(op, "keypair_import_should_fail") == 0) return handle_keypair_import_should_fail(obj_start, obj_end);
     if (strcmp(op, "pkcs8_seed_only") == 0)            return handle_pkcs8_seed_only(obj_start, obj_end);
+    if (strcmp(op, "encrypt") == 0)                    return handle_encrypt(obj_start, obj_end, 0);
+    if (strcmp(op, "encrypt_should_fail") == 0)        return handle_encrypt(obj_start, obj_end, 1);
     /* Key identifier helper (TSEAL-00058): Tier 1 only, no C API (D4). */
     if (strcmp(op, "key_id") == 0 || strcmp(op, "key_id_should_fail") == 0 ||
         strcmp(op, "key_id_route") == 0) {

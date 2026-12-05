@@ -519,6 +519,48 @@ def run_ostrakon_seal_key_id_route(rec):
     return True, ""
 
 
+# --- Encrypt direction (TSEAL-00063) ---------------------------------------
+#
+# The runner encrypts through the public API (test clock + explicit
+# sender_counter) twice with fresh OS randomness and REPORTS both envelopes;
+# tools/conformance/seal_encrypt_judge.py decides. Returning ("ENC", text)
+# prints `ENC <name> <text>`.
+
+def _seal_encrypt(rec, pub):
+    ostrakon_seal.set_now_ms_for_testing(rec["timestamp_ms"])
+    try:
+        return ostrakon_seal.encrypt(
+            bytes.fromhex(rec["plaintext_hex"]), pub, suite=rec["suite"],
+            associated_data=bytes.fromhex(rec["ad_hex"]),
+            sender_counter=rec["counter"],
+        )
+    finally:
+        ostrakon_seal.set_now_ms_for_testing(None)
+
+
+def run_ostrakon_seal_encrypt(rec):
+    _ensure_ostrakon_seal()
+    try:
+        pub = ostrakon_seal.PublicKey(bytes.fromhex(rec["public_key_hex"]), suite=rec["suite"])
+        envs = [_seal_encrypt(rec, pub) for _ in range(2)]
+    except Exception as e:
+        return False, f"encrypt raised {type(e).__name__}: {e}"
+    return "ENC", " ".join(e.hex() for e in envs)
+
+
+def run_ostrakon_seal_encrypt_should_fail(rec):
+    _ensure_ostrakon_seal()
+    try:
+        pub = ostrakon_seal.PublicKey(
+            bytes.fromhex(rec["public_key_hex"]),
+            suite=rec.get("public_key_suite", rec["suite"]),
+        )
+        _seal_encrypt(rec, pub)
+    except ostrakon_seal.OstrakonSealError as e:
+        return _check_error_kind(rec, e)
+    return False, "expected failure, got an envelope"
+
+
 DISPATCH = {
     "decode": run_decode,
     "encode_b64": run_encode_b64,
@@ -551,6 +593,9 @@ DISPATCH = {
     "key_id": run_ostrakon_seal_key_id,
     "key_id_should_fail": run_ostrakon_seal_key_id_should_fail,
     "key_id_route": run_ostrakon_seal_key_id_route,
+    # Encrypt direction (TSEAL-00063)
+    "encrypt": run_ostrakon_seal_encrypt,
+    "encrypt_should_fail": run_ostrakon_seal_encrypt_should_fail,
     # NB: validate_min_timestamp is already mapped above for OstrakonID; OstrakonSeal
     # vectors use the SAME op name and the same {envelope_hex, min_ms, expected}
     # schema. The OstrakonID handler accidentally works only because of name overlap;
@@ -594,7 +639,10 @@ def main(argv: list[str]) -> int:
             failures += 1
             continue
         ok, detail = DISPATCH[op](rec)
-        if ok is None:
+        if ok == "ENC":
+            # Report only; seal_encrypt_judge.py decides (TSEAL-00063).
+            print(f"ENC {rec['name']} {detail}")
+        elif ok is None:
             # A handler may return (None, reason): an explicit SKIP that the
             # pinned skip allow-list in tools/conformance/expected.json must
             # name, or the harness fails.

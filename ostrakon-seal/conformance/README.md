@@ -18,12 +18,39 @@ Cross-language Known-Answer-Test (KAT) vectors for OstrakonSeal v1. Generated ag
 | `kyberslash_regression.json` | 1 | KyberSlash-class ML-KEM decaps negative KAT (append-only; first record: `mlkem_ct_corrupt_byte768`) |
 | `key_interchange.json` | 8 | The seed as the only private-key interchange form (TSEAL-00056): seed → public key (0x01, 0x02, 0x06), one seed-only envelope every port must open, `BAD_KEY` for an expanded-only key (3168 / 3200 B) and for a seed paired with a foreign public key, and the 86-byte seed-only PKCS#8 (22-byte prefix ‖ seed) |
 | `key_id.json` | 5 | Key identifier helper (TSEAL-00058, Tier 1 only): `key_id = SHA-384("ostrakon key id v1" ‖ suite ‖ public_key)` for 0x01, 0x02 (same public key, different id) and 0x06; `UNKNOWN_SUITE` for an unallocated suite byte; the routing recipe end to end (AD starts with the 8-byte hint, read back with `peek_ad`, then decrypt). The C runner SKIPs it (conformance-only port, allow-listed in `expected.json`) |
+| `encrypt.json` | 16 | Encrypt direction, suites 0x01/0x02 (TSEAL-00063): 8 `encrypt` records (inputs only; judged, see below) and 8 `encrypt_should_fail` records — suite/key mismatch both ways (`BAD_KEY`), suites 0x03 and 0x07 (`UNKNOWN_SUITE`), AD of 65 537 bytes and timestamp 2^48 (`INVALID_LEN`), ML-KEM-1024 key with a coefficient ≥ q (`BAD_KEY`) |
+| `hybrid_encrypt.json` | 10 | Encrypt direction, suite 0x06 (TSEAL-00063): 4 `encrypt` records and 6 `encrypt_should_fail` records — hybrid key as 0x01 and 0x01 key as 0x06 (`BAD_KEY`), all-zero and u=1 X25519 halves (`BAD_KEY`, low-order point), coefficient ≥ q (`BAD_KEY`), oversize AD (`INVALID_LEN`) |
+| `unit/encrypt_kat.json` | 6 | Byte-exact encrypt KATs with fixed ML-KEM randomness `m` (and X25519 ephemeral scalar for 0x06). **Not read by the harness**; consumed only by each port's own unit suite through a private test seam (see below) |
+
+### Encrypt direction (TSEAL-00063)
+
+A runner cannot judge its own envelopes: the KEM randomness is fresh, so there is no expected
+envelope, and checking with its own decrypt would accept a wire-incompatible sender. For an
+`encrypt` record (`suite`, `public_key_hex`, `private_key_seed_hex`, `plaintext_hex`, `ad_hex`,
+`timestamp_ms`, `counter`) the runner encrypts twice through its port's **public** encrypt API and
+prints `ENC <name> <envelope1_hex> <envelope2_hex>`. `run.sh` pipes the output of any vector file
+with `encrypt` records through
+[`tools/conformance/seal_encrypt_judge.py`](../../tools/conformance/seal_encrypt_judge.py), which
+turns each `ENC` line into PASS or FAIL: header fields equal to the inputs (timestamp, variant 0x04,
+suite, counter, `KEM_CT_LEN`, `AD_LEN`), exact envelope length and on-wire AD, different ML-KEM
+ciphertexts (and X25519 ephemerals for 0x06) in the two envelopes, and a successful decrypt by the
+Python reference. A runner that prints `PASS` for an `encrypt` record itself fails.
+`encrypt_should_fail` records add `public_key_suite` (the suite the public key is imported under)
+and `error_kind`, and are judged by the runner as usual.
+
+Byte-exact encrypt output is pinned only in `unit/encrypt_kat.json`, consumed through private test
+seams: Python by `generate.py --check` (it swaps the module-private `_mlkem_encaps` /
+`_x25519_ephemeral`), Go by `go/encrypt_kat_test.go` (`crypto/mlkem/mlkemtest`, unexported
+`encrypt`), Rust by `rust/src/encrypt_kat_tests.rs` (private `encrypt_with`, `cfg(test)`), C by
+`test_ostrakon_seal.c` (OpenSSL `ikme`, compiled only with `OSTRAKON_SEAL_TEST_SEAMS`). No exported
+or runner-reachable symbol takes encapsulation randomness: with fixed KEM randomness, timestamp and
+counter, two plaintexts would share key and nonce (`ct1 ⊕ ct2 = pt1 ⊕ pt2`).
 
 Regeneration: `python3 ostrakon-seal/conformance/scripts/generate.py` is a dry run by default;
 pass `--write` to rewrite (TESS-00009 / TP-113), then run
 `bash tools/scripts/check-vector-freeze.sh` — committed records are frozen append-only.
 `--check` regenerates in memory and compares every shipped record byte for byte (exit 1 on any
-difference); all 82 shipped records reproduce (TSEAL-00053, TSEAL-00056, TSEAL-00058) and `conformance.yml` runs it on every
+difference); all 114 shipped records reproduce (TSEAL-00053, TSEAL-00056, TSEAL-00058, TSEAL-00063) and `conformance.yml` runs it on every
 PR. Every encrypt in the generator passes an explicit sender counter, and the X25519 ephemeral
 public keys of the 8 hybrid envelope records are pinned inputs (`_PINNED_HYBRID_EPH_PK`) because
 the reference draws that ephemeral from the OS CSPRNG; every other byte is re-derived.
@@ -39,7 +66,9 @@ Record schema: each file is a JSON array of records with `name`, `op`
 (`decrypt`, `decrypt_should_fail`, `peek_header`, `peek_header_should_fail`,
 `utc_commit`, `validate_min_timestamp`, and for `key_interchange.json`:
 `keypair_from_seed`, `private_key_import_should_fail`, `keypair_import_should_fail`,
-`pkcs8_seed_only`, and for `key_id.json`: `key_id`, `key_id_should_fail`, `key_id_route`) plus op-specific hex fields;
+`pkcs8_seed_only`, for `key_id.json`: `key_id`, `key_id_should_fail`, `key_id_route`, and
+for `encrypt.json` / `hybrid_encrypt.json`: `encrypt`, `encrypt_should_fail`; `encrypt_kat` in
+`unit/encrypt_kat.json`) plus op-specific hex fields;
 should-fail records carry an `error_kind` enum
 (`INVALID_LEN | UNKNOWN_VARIANT | UNKNOWN_SUITE | BAD_KEY | DECRYPT_FAILED`)
 that every runner asserts.
