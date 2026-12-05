@@ -11,9 +11,11 @@ set -euo pipefail
 #        RSA, DSA, finite-field DH, NIST/SEC curves, @noble/curves, Go
 #        crypto/elliptic, OpenSSL EVP_PKEY_EC/RSA, ...) may appear only in
 #        files listed in the allow-list, and only as the tokens that entry
-#        permits. Today the only allowed path is OstrakonSeal hybrid suite
+#        permits. Today the allowed paths are OstrakonSeal hybrid suite
 #        0x06 (X25519 alongside ML-KEM-1024) in each port, its tests,
-#        benches, fuzz target, generator and runners.
+#        benches, fuzz target, generator and runners, and the OstrakonSeal
+#        v2 draft profile 0x02 (P-384 alongside ML-KEM-1024, HPKE KEM
+#        MLKEM1024-P384) in the Python v2 reference and its tests.
 #   sym  Symmetric keys shorter than 32 bytes: named key-length constants
 #        below 32 (or key-bit constants below 256), byte-typed key buffers
 #        declared with fewer than 32 elements, and 128/192-bit or legacy
