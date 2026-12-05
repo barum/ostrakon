@@ -38,10 +38,39 @@ Wraps a plaintext into an envelope that **only the intended recipient's ML-KEM-1
   code: the Python reference [python/ostrakon_seal_v2.py](python/ostrakon_seal_v2.py) (TSEAL-00065),
   the Go port [go/v2/](go/v2/) (TSEAL-00068) and the Rust port `ostrakon_seal::v2` (TSEAL-00069,
   profile `0x01` only), none packaged, with draft, unfrozen vectors in
-  [conformance/vectors-v2-draft/](conformance/vectors-v2-draft/) consumed by the Python runner
-  (TSEAL-00070). The format may still change, v1 decoders reject it, and nothing you need to keep
+  [conformance/vectors-v2-draft/](conformance/vectors-v2-draft/) consumed by the Python, Go and
+  Rust runners (TSEAL-00070, TSEAL-00073). The format may still change, v1 decoders reject it, and nothing you need to keep
   should be sealed with it. Migrating from v1: [docs/migration-v1-to-v2.md](docs/migration-v1-to-v2.md)
   (TSEAL-00074; Python helper `reseal_v1_to_v2`; keep every v1 original until the freeze).
+
+## Use v2 when (once it freezes)
+
+v2 is a **draft** on variant byte `0x06` until the external review and freeze gates of remediation
+task V2.12; until then use it to evaluate and test, not for data you need to keep. It is the format to
+choose over v1 when you need:
+
+- **Several recipients for one envelope** — 1 to 1 024 HPKE recipient stanzas wrapping one file key,
+  with per-envelope 4-byte tags (or anonymous stanzas) and `rewrap` that changes recipients without
+  re-encrypting the payload.
+- **Keys held in a KMS or HSM** — decapsulator identities (Python and Go): an ML-KEM-1024 custodian
+  serves profile `0x01` unchanged, at most one remote call per matching stanza, and the example back
+  ends in [examples/kms/](examples/kms/) fail closed without a post-quantum TLS group.
+- **The CNSA 2.0 primitive set** — profile `0x01` uses ML-KEM-1024, HKDF-SHA-384, AES-256-GCM,
+  SHA-384/512 and ML-DSA-87 only. This is a statement about the algorithm set, not a compliance claim:
+  no OstrakonSeal code is a FIPS-validated module.
+- **Post-quantum sender authentication** — an ML-DSA-87 signer trailer inside the encrypted payload
+  that lists the intended recipients, so a forwarded or swapped envelope fails verification
+  (non-repudiable; no deniability).
+- **Streaming and large payloads** — the c2sp.org/chunked-encryption payload (16 KiB chunks, up to
+  4 PiB, constant memory), plaintext released chunk by chunk only after authentication.
+- **Forward secrecy by deletion** — signed, expiring epoch recipient keys and re-wrap on receipt
+  ([docs/forward-secrecy.md](docs/forward-secrecy.md) §3).
+
+Stay on v1 for a single recipient with a one-shot payload under 4 GiB where a frozen, conformance-tested
+format matters more than these features. The v2 hard rules (header MAC verified before any payload
+byte, one `DecryptionError` class, OS-CSPRNG file key, nonces only from HPKE and chunked-encryption,
+profile/key consistency, encrypted signer trailer, fresh epoch seeds, derived recipient kids) are in
+[CLAUDE.md](CLAUDE.md#v2-hard-invariants-draft-tseal-00088).
 
 ## Status and support tiers
 
