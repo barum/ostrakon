@@ -377,7 +377,8 @@ pad bit. The check symbol is Crockford's mod-37 symbol (alphabet `0-9A-Z*~$=U` m
 32 data symbols) over the integer `(PROFILE << 64) | body`. Decode is case-insensitive with
 `I/L → 1` and `O → 0`; a wrong number of parts or characters is `BAD_TEXT`, a non-zero pad bit is
 `NONCANONICAL`, a wrong check symbol is `BAD_CHECK`. Example: MODE `0x01`, epoch 1, code
-`0x123456789A` under MS40 is `MS40-040024HMASW9M-3` (T4.7 adds text vectors).
+`0x123456789A` under MS40 is `MS40-040024HMASW9M-3` (`text.json` carries it and the decoding
+grammar cases; `invalid.json` the malformed inputs).
 
 ## 8. Threat model (summary; detail in RATIONALE §3)
 
@@ -447,19 +448,28 @@ Rust and Go use the same names in their idiom; codes are `u64` (TypeScript `bigi
 40 bits. The v0 `channel_word`, `split_word`, `check`, `whiten`, `segment_bit`,
 `decode_observations` and `score_candidates` are removed.
 
-## 12. Conformance vectors (generated, pre-1.0; frozen at T4.7)
+## 12. Conformance vectors (generated, pre-1.0; frozen when v0.2 is accepted)
 
 The v0.2 vectors are generated from the Python reference by `python/gen_vectors.py` (TMARK-00009):
 `context.json` (named records: asset key, ATAG, then `ctx` and subkeys per context), `kmac.json`
-(NIST SP 800-185 KMAC256 samples #4, #5 and #6; #5 and #6 span two rate blocks), `allocate.json` (per mode and epoch: index → code,
+(NIST SP 800-185 KMAC256 Samples #4, #5 and #6, where #5 and #6 have two-block messages, plus one
+multi-block KAT whose key, customization string, message and output each exceed the 136-byte rate,
+checked against an independent KMAC256), `allocate.json` (per mode and epoch: index → code,
 record, record strings, text, binding), `pattern.json` (pattern bits across block boundaries and at
 the top of the segment range), `score.json` (observations, candidates, `N` → agreements, `L_cov`,
 bounds, accusable), `false_match.json` (the §5.3 function; the bound as a float `repr` and as an
 exact numerator/denominator), `ff1.json` (NIST SP 800-38G samples 7–9 and the radix-2 call of
-MODE `0x02`), and `invalid.json` with at least one record for every §10 error code. Values that can
-exceed 2^53 (segment indices, `N`, exact bounds) are decimal strings; codes, indices and epochs are
-JSON numbers (below 2^40); bytes are hex. The last v0 vectors (`*_v0.json`) were removed in TMARK-00010, once
-no port implemented v0. Until T4.7 the directory may still be rewritten (pre-1.0); from then on it is append-only.
+MODE `0x02`), `text.json` (§7 text-form decoding: the §7 example, every mod-37 check symbol above
+31, case folding, the `O`/`I`/`L` aliases including the profile name, SP/HT/CR/LF trimming; and §6
+Crockford record strings in lower case and with aliases), and `invalid.json` with at least one record
+for every §10 error code plus decoder-order (`INVALID_LEN` before `UNKNOWN_VARIANT` before
+`UNKNOWN_PROFILE` before `UNKNOWN_MODE`, on bytes and through both record strings), text-form,
+record-string and range negatives. Values that can exceed 2^53 (segment indices, `N`, exact bounds,
+out-of-range codes and indices) are decimal strings; in-range codes, indices and epochs are JSON
+numbers (below 2^40); no file carries a bare JSON number of 2^53 or more; bytes are hex. The last v0
+vectors (`*_v0.json`) were removed in TMARK-00010, once no port implemented v0. T4.7 (TMARK-00012)
+completed the set; until spec v0.2 is accepted (T4.11) the directory may still be rewritten
+(pre-1.0); from then on it is append-only.
 
 ## 13. Versioning
 

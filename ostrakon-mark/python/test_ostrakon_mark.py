@@ -448,6 +448,68 @@ class Vectors(unittest.TestCase):
             out = f.encrypt(bytes.fromhex(r["tweak_hex"]), [int(c, 36) for c in r["plaintext"]])
             self.assertEqual("".join("0123456789abcdefghijklmnopqrstuvwxyz"[d] for d in out), r["expected"])
 
+    def test_kmac_vectors_match_pycryptodome_when_installed(self):
+        # The multi-block KAT is not a NIST sample: pin it to an independent KMAC256 (mark-design-8).
+        try:
+            from Crypto.Hash import KMAC256
+        except ImportError:
+            self.skipTest("pycryptodome not installed (optional independent cross-check)")
+        for r in _load("kmac"):
+            ref = KMAC256.new(key=bytes.fromhex(r["key_hex"]), data=bytes.fromhex(r["data_hex"]),
+                              mac_len=r["out_len"], custom=r["custom"].encode()).digest()
+            self.assertEqual(ref.hex(), r["expected"], r["name"])
+
+    def test_kmac_multiblock_kat_spans_blocks(self):
+        r = next(r for r in _load("kmac") if r["name"].startswith("kmac256_multiblock"))
+        rate = 136
+        self.assertGreater(len(bytes.fromhex(r["key_hex"])), rate)
+        self.assertGreater(len(r["custom"]), rate)
+        self.assertGreater(len(bytes.fromhex(r["data_hex"])), 2 * rate)
+        self.assertGreater(r["out_len"], 2 * rate)
+
+    def test_text(self):
+        recs = _load("text")
+        self.assertGreaterEqual(len(recs), 19)
+        for r in recs:
+            e = r["expected"]
+            if r["op"] == "from_text":
+                want = (e["profile"], e["mode"], e["epoch"], e["code"])
+                self.assertEqual(tm.from_text(r["input"]), want, r["name"])
+                self.assertEqual(tm.to_text(*want), e["text"], r["name"])
+            else:
+                self.assertEqual(r["op"], "record_from_crockford")
+                raw = tm.record_from_crockford(r["input"])
+                self.assertEqual(raw.hex(), e["record_hex"], r["name"])
+                self.assertEqual(tm.record_to_crockford(raw), e["record_crockford"], r["name"])
+
+    def test_no_bare_json_number_at_or_above_2_53(self):
+        # mark-impl-12: values that can exceed 2^53 are decimal strings; a JSON number that large
+        # loses precision in JavaScript. Every number in every file is a safe integer (or a bool).
+        def walk(v, path):
+            if isinstance(v, bool):
+                return
+            if isinstance(v, float):
+                self.fail(f"{path}: float {v!r}")
+            if isinstance(v, int):
+                self.assertLess(abs(v), 1 << 53, path)
+            elif isinstance(v, list):
+                for i, x in enumerate(v):
+                    walk(x, f"{path}[{i}]")
+            elif isinstance(v, dict):
+                for k, x in v.items():
+                    walk(x, f"{path}.{k}")
+        for name in gen_vectors.FILES:
+            body = _load(name)
+            self.assertIsInstance(body, list, name)
+            for r in body:
+                self.assertIsInstance(r.get("name"), str, name)
+            self.assertEqual(len({r["name"] for r in body}), len(body), f"{name}: duplicate names")
+            walk(body, name)
+
+    def test_vector_directory_holds_exactly_the_generated_files(self):
+        found = sorted(f for f in os.listdir(gen_vectors.VECTOR_DIR) if f.endswith(".json"))
+        self.assertEqual(found, sorted(f"{n}.json" for n in gen_vectors.FILES))
+
     def test_invalid_covers_every_error_code(self):
         recs = _load("invalid")
         self.assertEqual({r["error"] for r in recs}, set(tm.ERROR_CODES))
