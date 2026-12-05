@@ -60,10 +60,12 @@ files declare, not a tested floor unless stated (minimum-toolchain CI legs are T
 whether the port has an `ostrakon_seal_runner` in [tools/conformance/](tools/conformance/) (only these
 ports are checked against the OstrakonSeal vectors by the harness). *Hybrid*: OstrakonSeal v1 hybrid
 suite `0x06` (unrelated to the draft v2 variant byte `0x06`). *Last line-by-line review*: the commit at
-which an independent line-by-line review of that port was completed. **No port has had one.** The
-internal [ostrakon-seal/docs/security-audit-v1.2.md](ostrakon-seal/docs/security-audit-v1.2.md) is the
-maintainer's own threat-model walk-through, not a line-by-line review; line-by-line review of the Go and
-Rust seal ports is task T9.8.
+which a line-by-line review of that port was completed. The OstrakonSeal v1 Go and Rust ports had one at
+`bd174d6` (T9.8, TSEAL-00080: [Go](ostrakon-seal/docs/reviews/2026-12-05-go.md),
+[Rust](ostrakon-seal/docs/reviews/2026-12-05-rust.md)), done by an AI agent session separate from the
+code's authors, **not** by a human or an external auditor; no other port has had one. The internal
+[ostrakon-seal/docs/security-audit-v1.2.md](ostrakon-seal/docs/security-audit-v1.2.md) is the
+maintainer's own threat-model walk-through, not a line-by-line review.
 
 ### OstrakonID (variant bytes `0x01`/`0x02`)
 
@@ -96,8 +98,8 @@ Rust seal ports is task T9.8.
 | Language | Tier | Platforms | Minimum toolchain | Seal runner | Hybrid `0x06` | Last line-by-line review |
 |----------|------|-----------|-------------------|-------------|---------------|--------------------------|
 | Python | **Tier 1** (reference) | Linux gate; macOS | CPython 3.11; `cryptography` ≥ 51 for ML-KEM-1024 and X25519 (TSEAL-00055; `kyber-py` is generator-only) | yes | yes (harness) | none |
-| Go | **Tier 1** | Linux gate; macOS | Go 1.27.4 (stdlib `crypto/mlkem`, `crypto/ecdh`) | yes | yes (harness) | none (T9.8) |
-| Rust | **Tier 1** | Linux gate; macOS | Rust 1.85 (edition 2024 floor); pinned RustCrypto crates | yes | yes (harness) | none (T9.8) |
+| Go | **Tier 1** | Linux gate; macOS | Go 1.27.4 (stdlib `crypto/mlkem`, `crypto/ecdh`) | yes | yes (harness) | `bd174d6` (AI-session review, TSEAL-00080; v1 only, not v2) |
+| Rust | **Tier 1** | Linux gate; macOS | Rust 1.85 (edition 2024 floor); pinned RustCrypto crates | yes | yes (harness) | `bd174d6` (AI-session review, TSEAL-00080; v1 only, not v2) |
 | C | Conformance-only (has a seal runner, so the harness checks it) | Linux gate; macOS | C11 compiler + OpenSSL 3.5 (ML-KEM and X25519 via `EVP_PKEY`) | yes | yes (harness) | none |
 | C++ | Conformance-only — **wraps the C library** (`#include "ostrakon_seal.h"`) | Linux gate (in-suite tests only); macOS | C++20 compiler + the C library + OpenSSL 3.5 | no | yes (in-suite KAT only) | none |
 | TypeScript | Conformance-only | Linux gate (in-suite tests only) | Node.js 22; `@noble/post-quantum` 0.7.1 (exact pin) | no | yes (in-suite KAT only) | none |

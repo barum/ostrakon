@@ -37,6 +37,9 @@ mod encrypt_kat_tests;
 // commitment.json through the private `utc_commit` (TSEAL-00067).
 #[cfg(test)]
 mod commitment_tests;
+// Crafted low-order X25519 ephemeral (TSEAL-00080).
+#[cfg(test)]
+mod low_order_tests;
 pub use key_id::{KEY_ID_BYTES, KEY_ID_HINT_BYTES, key_id};
 
 /// OstrakonSeal v2 DRAFT (variant 0x06, SPEC-v2.md; TSEAL-00069). Not frozen;
@@ -389,6 +392,16 @@ fn suite_decaps(suite: u8, priv_key: &PrivateKey, kem_ct: &[u8]) -> Result<Vec<u
     let x_priv_pt = x25519_dalek::StaticSecret::from(x_scalar);
     let x_eph_pub_pt = x25519_dalek::PublicKey::from(x_eph_pk_bytes);
     let x_ss = x_priv_pt.diffie_hellman(&x_eph_pub_pt);
+    // A low-order ephemeral yields the all-zero X25519 secret whatever our
+    // scalar is. Python (`cryptography`), Go (stdlib) and C (OpenSSL)
+    // refuse that value, so the envelope is an authentication failure there
+    // even when the sender built the combiner over the zero secret on
+    // purpose; x25519-dalek computes it, so check it here (TSEAL-00080,
+    // review finding RS-1). The branch depends only on the public ephemeral.
+    // `open_envelope` folds this into the one verdict.
+    if !x_ss.was_contributory() {
+        return Err(Error::DecryptFailed);
+    }
     Ok(hybrid_combine(&ss_mlkem.to_vec(), x_ss.as_bytes(), ml_kem_ct, &x_eph_pk_bytes))
 }
 
@@ -705,10 +718,9 @@ pub fn decrypt(env: &[u8], priv_key: &PrivateKey, expected_ad: &[u8]) -> Result<
 
     // Suite-aware KEM Decaps. For non-hybrid suites the FO transform implicit-
     // rejects bad ML-KEM ct by producing a pseudorandom ss; the AEAD verify
-    // catches it. For hybrid 0x06, ml-kem half goes through the same FO path
-    // and the X25519 half can produce any 32-byte secret (small-subgroup /
-    // identity points yield zero — still authenticated by the combiner under
-    // SHAKE-256).
+    // catches it. For hybrid 0x06, ml-kem half goes through the same FO path;
+    // a low-order X25519 ephemeral (all-zero secret) is an authentication
+    // failure, as in Python, Go and C (`suite_decaps`, TSEAL-00080).
     if priv_key.suite != h.suite {
         return Err(Error::BadKey("private key suite mismatch"));
     }
@@ -739,7 +751,16 @@ where
     let aead_tag = &env[p..p + AEAD_TAG_BYTES]; p += AEAD_TAG_BYTES;
     let commit_wire = &env[p..p + COMMIT_BYTES];
 
-    let ss_session = decaps(kem_ct)?;
+    // An authentication-class failure in the KEM step (`DecryptFailed`: a
+    // low-order X25519 ephemeral, or a hybrid KEM_CT split that does not fit)
+    // does not return early: every check below still runs on a zero secret
+    // and the failure feeds the one verdict (whitepaper §9). Any other error
+    // (custody failure, `BadKey`) is returned unchanged.
+    let (ss_session, ss_ok) = match decaps(kem_ct) {
+        Ok(ss) => (ss, true),
+        Err(Error::DecryptFailed) => (vec![0u8; MLKEM1024_SS_BYTES], false),
+        Err(e) => return Err(e),
+    };
 
     let sk = derive_session_keys(header_bytes, &ss_session)?;
 
@@ -775,7 +796,7 @@ where
     let pt_result = aead_decrypt(h.suite, &sk.k_aead, nonce_wire, &ct_tag, &aad);
     let aead_ok = pt_result.is_ok();
 
-    if nonce_match & ad_match & commit_match & aead_ok {
+    if ss_ok & nonce_match & ad_match & commit_match & aead_ok {
         return pt_result;
     }
     // Non-normative since TSEAL-00064 (the whitepaper no longer requires a

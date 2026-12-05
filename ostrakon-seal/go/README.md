@@ -90,6 +90,14 @@ is no exported clock override (TESS-00062).
 
 `DecryptWith(env, dk crypto.Decapsulator, suite, expectedAD)` opens a suite `0x01`/`0x02` envelope through any `crypto.Decapsulator` (a KMS or HSM client, or `*mlkem.DecapsulationKey1024`); only `Decapsulate` is called. A failing custodian returns `ErrCustody` (wrapping its error), distinct from `ErrDecrypt` and `ErrBadKey`. See [../docs/kms-decapsulator.md](../docs/kms-decapsulator.md) for a KMS example that fails closed without a post-quantum TLS group.
 
+## Keys and secret memory (TSEAL-00080)
+
+Build keys only with `GenerateKeypair`, `GenerateKeypairFromSeed` or `PublicKeyFromBytes`. A
+`PublicKey{...}` composite literal holds the all-zero ML-KEM-1024 key; `Encrypt` and `KeyID` refuse
+it with `ErrBadKey`. This package does not erase the seed, the decapsulation key, session keys or
+plaintext from memory: the Go runtime cannot guarantee it. Keep long-term keys in a KMS or HSM behind
+`DecryptWith` where that matters. Line-by-line review: [../docs/reviews/2026-12-05-go.md](../docs/reviews/2026-12-05-go.md).
+
 ## Authority
 
 The Python reference at `../python/ostrakon_seal.py` is the readable canonical source. Go is a Tier 1 port for OstrakonSeal ([support table](../../SECURITY.md#support-table)); when sources disagree, the whitepaper wins, then Python, then the Tier 1 ports. The C header at `../c/ostrakon_seal.h` defines only the conformance-only C port's ABI and has no authority over this package.

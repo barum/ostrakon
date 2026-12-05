@@ -36,8 +36,8 @@ var keyIDLabel = []byte("ostrakon key id v1")
 // links every envelope sealed to that key to one recipient: do not use it
 // where recipient unlinkability matters.
 func KeyID(pub *PublicKey) ([]byte, error) {
-	if pub == nil {
-		return nil, fmt.Errorf("%w: nil public key", ErrBadKey)
+	if pub == nil || !pub.valid {
+		return nil, fmt.Errorf("%w: nil or zero-value public key", ErrBadKey)
 	}
 	if !suiteAllowed(pub.Suite) {
 		return nil, fmt.Errorf("%w: 0x%02x", ErrUnknownSuite, pub.Suite)
