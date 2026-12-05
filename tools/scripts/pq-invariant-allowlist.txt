@@ -52,6 +52,7 @@ pk  ostrakon-seal/go/encrypt_kat_test.go               x25519\w*|ecdh   # TSEAL-
 pk  ostrakon-seal/rust/src/encrypt_kat_tests.rs        x25519\w*        # TSEAL-00063: byte-exact encrypt KATs for hybrid 0x06 beside ML-KEM-1024
 pk  ostrakon-seal/go/review_tseal00080_test.go        x25519\w*|ecdh   # TSEAL-00080: hybrid 0x06 low-order X25519 ephemeral is a DecryptionError (crypto/ecdh is the pinned Go X25519 source)
 pk  ostrakon-seal/rust/src/low_order_tests.rs         x25519\w*        # TSEAL-00080: hybrid 0x06 decrypt-side was_contributory() check beside ML-KEM-1024
+pk  ostrakon-seal/rust/src/hygiene_tests.rs           x25519\w*        # TSEAL-00085: zeroize-on-drop checks for the hybrid 0x06 X25519 secrets beside ML-KEM-1024
 pk  tools/conformance/seal_encrypt_judge.py           x25519\w*        # TSEAL-00063: encrypt-direction judge decrypts hybrid 0x06 (X25519 + ML-KEM-1024) envelopes
 pk  tools/upstream-vectors/extract.py                   x25519\w*   # TESS-00053: extracts Wycheproof X25519 low-order points for the hybrid 0x06 BAD_KEY records (beside ML-KEM-1024); parses JSON only, no X25519 operation
 pk  tools/ct/ct_harness.c                           x25519\w*   # TSEAL-00064: constant-time evidence harness drives hybrid 0x06 (X25519 beside ML-KEM-1024)

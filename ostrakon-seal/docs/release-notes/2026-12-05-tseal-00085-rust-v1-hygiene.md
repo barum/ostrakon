@@ -62,7 +62,9 @@ hash/HMAC crates, are not covered; the plaintext `decrypt` returns is the caller
 - `OSTRAKON_CONFORMANCE_SKIP="python c cpp go typescript java cpython" bash tools/conformance/run.sh`: Rust
   958 PASS / 0 FAIL / 64 SKIP, pinned totals match `expected.json` (no re-pin).
 - `cd ostrakon-seal/rust/fuzz && cargo test --lib --release`: 4 passed.
-- `bash tools/check/all.sh lint validators`.
+- `bash tools/check/all.sh lint validators`: green, including `validator:pq-invariant` once
+  `tools/scripts/pq-invariant-allowlist.txt` lists `src/hygiene_tests.rs` (the first push missed this entry and
+  the validator failed with 8 violations in that file).
 
 ## Rollback
 
@@ -83,4 +85,9 @@ Security-relevant (`sec`): it touches the decrypt path's comparisons and the sid
   fail, `tools/ct/memcheck.sh`).
 - Wiping on drop narrows the window in which a memory disclosure (core dump, swap, a later bug reading freed
   memory) exposes seeds, scalars or session keys. It is not a guarantee: see Migration guidance.
+- Allow-list entry (sec): `tools/scripts/pq-invariant-allowlist.txt` gains
+  `pk ostrakon-seal/rust/src/hygiene_tests.rs x25519\w*`. The file is test code for the hybrid suite `0x06`
+  (X25519 + ML-KEM-1024): it checks that the X25519 static secret and shared secret, which sit beside the
+  ML-KEM-1024 decapsulation key, implement `ZeroizeOnDrop`. The entry is as narrow as its sibling
+  `low_order_tests.rs` (X25519 tokens only).
 - Single error class, suite/key consistency, CSPRNG use and `#![forbid(unsafe_code)]` are unchanged.

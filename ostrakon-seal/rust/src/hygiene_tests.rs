@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Secret hygiene of the v1 port (TSEAL-00085, review findings RS-2 and RS-3).
 //!
 //! Wiping cannot be observed from safe Rust after a drop, so these tests pin
