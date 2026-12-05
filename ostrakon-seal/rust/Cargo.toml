@@ -24,7 +24,7 @@ exclude = [
     "benches/", "fuzz/", "tests/", "examples/", "Cargo.lock",
     "src/commitment_tests.rs", "src/encrypt_kat_tests.rs", "src/low_order_tests.rs", "src/sender_tests.rs",
     "src/hygiene_tests.rs", "src/consistency_tests.rs",
-    "src/v2/tests.rs", "src/v2/wycheproof_tests.rs", "src/v2/signed_kat_tests.rs",
+    "src/v2/tests.rs", "src/v2/wycheproof_tests.rs", "src/v2/signed_kat_tests.rs", "src/v2/random_access_tests.rs",
 ]
 
 # OstrakonSeal v1 — pure post-quantum encryption envelope (ML-KEM-1024 +

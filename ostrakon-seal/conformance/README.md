@@ -196,7 +196,8 @@ rewrites one file without re-sealing the others. The cross-port matrix of V2.6 (
 port seals, every port opens, profile `0x01`) is `tools/conformance/seal_v2_matrix.py`, run by
 `tools/check/all.sh matrix` and the CI job `seal-v2-matrix`. The Java v2 draft port (TSEAL-00096)
 has no seal runner: its unit suite (`make -C ostrakon-seal/java test-v2`) reads every file here with
-the Python runner's record semantics, SKIPs only `seal.json` `p2_seal_only` (allow-listed in the
+the Python runner's record semantics, SKIPs only `seal.json` `p2_seal_only` and, by op, every
+`range.json` record (random-access opening, TSEAL-00099, is not in the Java port; both allow-listed in the
 test), and replays `unit/seal_kat.json` through package-private seams.
 
 ## Running

@@ -10,7 +10,9 @@
  *    (tools/conformance/python/seal_v2_ops.py, seal_v2_epoch_ops.py), through
  *    the public API only. Records that need profile 0x02 sealing or a
  *    profile 0x02 identity hit Unsupported and are SKIPped; every SKIP must
- *    be listed in ALLOWED_SKIPS or the suite fails.
+ *    be listed in ALLOWED_SKIPS or the suite fails. The random-access ops of
+ *    range.json (TSEAL-00099, Python/Go/Rust only) are SKIPped by op, listed
+ *    in ALLOWED_SKIP_OPS.
  * 2. The byte-exact sealing KATs of vectors-v2-draft/unit/seal_kat.json,
  *    replayed through the package-private Seams (never public).
  * 3. Wycheproof: hpke_mlkem1024 decrypt and encap, c2sp chunked-encryption
@@ -45,6 +47,11 @@ public class OstrakonSealV2Test {
     static final Map<String, String> ALLOWED_SKIPS = Map.of(
         "seal.json:p2_seal_only", "profile 0x02 sealing is deferred in the Java v2 port",
         "unit/seal_kat.json:synthetic_4gib_plus_17", "4 GiB stream; set OSTRAKON_SEAL_V2_LARGE=1 to run it");
+
+    /** Ops this port does not implement, SKIPped for every record that uses them. */
+    static final Map<String, String> ALLOWED_SKIP_OPS = Map.of(
+        "v2_open_range", "random-access opening (TSEAL-00099) is not in the Java v2 port",
+        "v2_open_range_should_fail", "random-access opening (TSEAL-00099) is not in the Java v2 port");
 
     private static void expect(boolean ok, String name) {
         if (ok) { System.out.println("PASS " + name); gPass++; }
@@ -246,6 +253,13 @@ public class OstrakonSealV2Test {
                 if ("doc".equals(name)) continue;
                 String key = file + ":" + name;
                 Handler h = OPS.get((String) rec.get("op"));
+                String skipOp = ALLOWED_SKIP_OPS.get((String) rec.get("op"));
+                if (h == null && skipOp != null) {
+                    System.out.println("SKIP " + key + " (" + skipOp + ")");
+                    gSkip++;
+                    skipped++;
+                    continue;
+                }
                 if (h == null) {
                     expect(false, key + " (unknown op " + rec.get("op") + ")");
                     fail++;
