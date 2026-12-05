@@ -626,3 +626,21 @@ func TestHybridKATADBinding(t *testing.T) {
 		})
 	}
 }
+
+// TESS-00053: a low-order X25519 recipient half (Wycheproof x25519 tcId 32,
+// the zero point) is refused as ErrBadKey by Encrypt. The full Wycheproof set
+// runs in conformance/vectors/upstream_import.json.
+func TestHybridLowOrderRecipientIsBadKey(t *testing.T) {
+	_, pub, err := GenerateKeypair(SuiteHybridX25519MLKEM1024AESGCM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := append(append([]byte(nil), pub.pk[:]...), make([]byte, 32)...)
+	bad, err := PublicKeyFromBytes(raw, SuiteHybridX25519MLKEM1024AESGCM)
+	if err != nil {
+		t.Fatalf("import: %v", err)
+	}
+	if _, err := Encrypt([]byte("x"), bad, SuiteHybridX25519MLKEM1024AESGCM, nil, 0, 0); !errors.Is(err, ErrBadKey) {
+		t.Fatalf("want ErrBadKey, got %v", err)
+	}
+}

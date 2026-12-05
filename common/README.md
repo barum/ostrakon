@@ -53,6 +53,23 @@ Treat `common/` as a versioned dependency from each project's perspective, even 
 
 ## Known-answer validation
 
+**Upstream vectors (TESS-00053).** `make -C common/c test` also runs `make kat`
+(`test_upstream_kat.c`), and `make -C common/java test` runs `KeccakUpstreamKatTest`; both read the
+pinned subsets in [../tools/upstream-vectors/data/](../tools/upstream-vectors/data/):
+
+| Code | Upstream set |
+|------|--------------|
+| `common/c/keccak.c` (`ostrakon_id_shake256`) | NIST ACVP SHAKE-256: AFT and VOT (byte-aligned, messages up to 1360 bytes: every length 0..135 and a few k·136 + small lengths, **no exact multiple of the 136-byte rate**), and the 100-checkpoint Monte Carlo test; plus the local, **non-upstream** `local-shake-256-rate-boundary.txt` (messages and outputs of k·136 − 1, k·136, k·136 + 1 bytes; expected values from `hashlib.shake_256`, cross-checked against pycryptodome) for the exact-rate absorb and squeeze |
+| `common/c/hkdf_sha3.c` (`ostrakon_sha3_256`, its own Keccak copy) | NIST ACVP SHA3-256: AFT (lengths 0..136, so one exact-rate block, and multi-block up to 1360 bytes) and the Monte Carlo test |
+| `common/c/hkdf_sha3.c` (`ostrakon_hmac_sha3_256`) | Wycheproof `hmac_sha3_256` (all 174 records, valid and invalid, full and truncated tags) |
+| `common/java` `Keccak.shake256` | NIST ACVP SHAKE-256, same subset as C, plus the same local rate-boundary file |
+
+`tools/check/all.sh` runs them as `unit:c:common` and `unit:java:common`. There are still no
+upstream HKDF-SHA3-256 vectors (see below); HKDF is HMAC applied twice, so the Wycheproof HMAC
+cases cover its PRF.
+
+The earlier hand-copied checks:
+
 `hkdf_sha3.c` was validated against published NIST / FIPS 202 / SP 800-185 vectors during PQCK-00002:
 
 - SHA3-256("") = `a7ffc6f8bf1ed76651c14756a061d662f580ff4de43b49fa82d80a4b80f8434a` ✓

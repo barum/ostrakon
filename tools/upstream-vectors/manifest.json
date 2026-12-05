@@ -1,0 +1,129 @@
+{
+  "doc": "Pinned upstream vector sources and the subsets derived from them (TESS-00053). Edit only through extract.py --from DIR --write; see README.md. The 'local' entries are NOT upstream: extract.py --write-local generates them from hashlib.",
+  "sources": [
+    {
+      "id": "acvp-sha3-256",
+      "repo": "usnistgov/ACVP-Server",
+      "commit": "c719d09ba78c58c8a2083f0967c23fafb2e088bc",
+      "path": "gen-val/json-files/SHA3-256-2.0/internalProjection.json",
+      "sha256": "dba4689436c7e440e61dc517210def3e8e09e50c0e9eff29ea66d89bdd0f2c63"
+    },
+    {
+      "id": "acvp-shake-256",
+      "repo": "usnistgov/ACVP-Server",
+      "commit": "c719d09ba78c58c8a2083f0967c23fafb2e088bc",
+      "path": "gen-val/json-files/SHAKE-256-1.0/internalProjection.json",
+      "sha256": "94d0992ed2acbebe45f359cb1ffaceaf881a170339935ba9d2d36c8388005d26"
+    },
+    {
+      "id": "wycheproof-hmac-sha3-256",
+      "repo": "C2SP/wycheproof",
+      "commit": "c0cfeee0654850a5f407628a00381e6e685227cd",
+      "path": "testvectors_v1/hmac_sha3_256_test.json",
+      "sha256": "8f1bad7c725c0f6325ea975ddd661f51663862823cd07084b230efe0f6a0ed6b"
+    },
+    {
+      "id": "wycheproof-mlkem-1024-keygen-seed",
+      "repo": "C2SP/wycheproof",
+      "commit": "c0cfeee0654850a5f407628a00381e6e685227cd",
+      "path": "testvectors_v1/mlkem_1024_keygen_seed_test.json",
+      "sha256": "cd9241bf5d65a78e005866ea2c660615c17f50caa9afc2b96fd1573cc65617b5"
+    },
+    {
+      "id": "wycheproof-mlkem-1024-encaps",
+      "repo": "C2SP/wycheproof",
+      "commit": "c0cfeee0654850a5f407628a00381e6e685227cd",
+      "path": "testvectors_v1/mlkem_1024_encaps_test.json",
+      "sha256": "da41e8daf57e40a6b334a722e3f56067817352f5583fdb2434da1a2cd611358e"
+    },
+    {
+      "id": "wycheproof-mlkem-1024-semi-expanded-decaps",
+      "repo": "C2SP/wycheproof",
+      "commit": "c0cfeee0654850a5f407628a00381e6e685227cd",
+      "path": "testvectors_v1/mlkem_1024_semi_expanded_decaps_test.json",
+      "sha256": "a4a7c88152df3d8d4b3f33aad584167dfaff67195cfde08aac4b981030b4d05c"
+    },
+    {
+      "id": "wycheproof-x25519",
+      "repo": "C2SP/wycheproof",
+      "commit": "c0cfeee0654850a5f407628a00381e6e685227cd",
+      "path": "testvectors_v1/x25519_test.json",
+      "sha256": "35c3f5231cf25cc640b524d403461deee9e49441d5d915a3a25b2c8ff5adbe7d"
+    }
+  ],
+  "outputs": [
+    {
+      "file": "acvp-sha3-256.txt",
+      "source": "acvp-sha3-256",
+      "rule": "sha3_256",
+      "rule_text": "AFT cases with a byte-aligned message of at most 1360 bytes (10 blocks); the one MCT case (seed + 100 checkpoints); LDT dropped (8 GiB inputs)",
+      "format": "aft <tcId> <msg> <md> | mct-seed <tcId> <seed> | mct <j> <md>",
+      "sha256": "f6001f78179a9a4b9e0f03ac181a8cf6314f96b0a6e9162ed40d6278a3af5bbc",
+      "records": 242
+    },
+    {
+      "file": "acvp-shake-256.txt",
+      "source": "acvp-shake-256",
+      "rule": "shake_256",
+      "rule_text": "AFT and VOT cases with a byte-aligned message of at most 1360 bytes and a byte-aligned output length; the one MCT case (seed, min/max output bytes, 100 checkpoints)",
+      "format": "aft|vot <tcId> <msg> <outBytes> <md> | mct-seed <tcId> <seed> <minOutBytes> <maxOutBytes> | mct <j> <outBytes> <md>",
+      "sha256": "99e3af182276b1e95f5a14da7f3199c55bf8716cd1c8260b910f33e6f5d4763f",
+      "records": 305
+    },
+    {
+      "file": "wycheproof-hmac-sha3-256.txt",
+      "source": "wycheproof-hmac-sha3-256",
+      "rule": "hmac_sha3_256",
+      "rule_text": "every record (a tag shorter than 32 bytes is a truncated MAC)",
+      "format": "<tcId> <valid|invalid> <key> <msg> <tag>",
+      "sha256": "1438247ae8990151f3d5651f55427c3a9f7a1126a6fe1c4687906451cdde4086",
+      "records": 174
+    },
+    {
+      "file": "wycheproof-mlkem-1024-keygen-seed.txt",
+      "source": "wycheproof-mlkem-1024-keygen-seed",
+      "rule": "mlkem_keygen_seed",
+      "rule_text": "tcId 1..10; the expanded dk is dropped",
+      "format": "<tcId> <seed d||z> <ek>",
+      "sha256": "6ccc3ed84e74633763c9c1b32aa8840891e265d255d495edd3e732fd9add03cc",
+      "records": 10
+    },
+    {
+      "file": "wycheproof-mlkem-1024-encaps-invalid.txt",
+      "source": "wycheproof-mlkem-1024-encaps",
+      "rule": "mlkem_encaps_invalid",
+      "rule_text": "invalid encapsulation keys: first 4 CCTV ModulusOverflow, first 4 'Public key not reduced', first 'too short', first 'too long'",
+      "format": "<tcId> <reason> <ek>",
+      "sha256": "81c72d9aa287c30b0d95159de8dea164accab61b1230926883f94999d7167317",
+      "records": 10
+    },
+    {
+      "file": "wycheproof-mlkem-1024-invalid-dk.txt",
+      "source": "wycheproof-mlkem-1024-semi-expanded-decaps",
+      "rule": "mlkem_semi_expanded_invalid_dk",
+      "rule_text": "records flagged IncorrectDecapsulationKeyLength or InvalidDecapsulationKey; only the dk is kept",
+      "format": "<tcId> <flag> <dk>",
+      "sha256": "8375a606911ee779574db38624ea2818024a9fc1c3b0c14f576590234debb116",
+      "records": 4
+    },
+    {
+      "file": "wycheproof-x25519-low-order.txt",
+      "source": "wycheproof-x25519",
+      "rule": "x25519_zero_shared",
+      "rule_text": "distinct public values of the records flagged ZeroSharedSecret, first-seen order",
+      "format": "<first tcId> <public>",
+      "sha256": "1551fb8cdbf8431c7d1cd67820ada9644c9bf3110f6088085d84e643815d361d",
+      "records": 14
+    }
+  ],
+  "local": [
+    {
+      "file": "local-shake-256-rate-boundary.txt",
+      "rule": "shake_256_rate_boundary",
+      "rule_text": "NOT upstream: SHAKE-256 of the message whose byte i is (i + len) mod 256, at len k*136-1, k*136, k*136+1 (k = 1..4, 10) with 32- and 64-byte outputs, and of the empty and the 136-byte message squeezed to k*136-1, k*136, k*136+1 bytes (k = 1, 2); expected values from hashlib.shake_256",
+      "format": "rb <case> <msg> <outBytes> <md>",
+      "sha256": "34fc8b1b13cdc02a6c65fbdc86e9a40f8e6190fd7d878e1dcf2e11894399ad33",
+      "records": 42
+    }
+  ]
+}

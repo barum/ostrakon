@@ -9,7 +9,8 @@
 #               check-md-links.sh, check-vector-freeze.sh <base>,
 #               check-expected-growth.sh <base>, the OstrakonSeal vector
 #               generator's --check (shipped seal vectors reproduce byte for byte),
-#               tools/registry/test_variant_registry.py and check-pq-invariant.sh
+#               tools/registry/test_variant_registry.py, check-pq-invariant.sh and
+#               tools/upstream-vectors/extract.py --verify (pinned upstream subsets)
 #   unit        every port's unit suite (python c cpp go rust typescript java cpython)
 #   harness     the full cross-language conformance harness (tools/conformance/run.sh)
 #
@@ -105,6 +106,7 @@ validators - validator:expected-growth bash tools/scripts/check-expected-growth.
 validators - validator:seal-generator python3 ostrakon-seal/conformance/scripts/generate.py --check
 validators - validator:variant-registry python3 -B tools/registry/test_variant_registry.py
 validators - validator:pq-invariant bash tools/scripts/check-pq-invariant.sh
+validators - validator:upstream-vectors python3 -I -B tools/upstream-vectors/extract.py --verify
 unit python unit:python:ostrakon-id cd ostrakon-id/python && python3 -m pytest -q -p no:cacheprovider test_ostrakon_id.py test_properties.py
 unit python unit:python:ostrakon-hash cd ostrakon-hash/python && python3 -m pytest -q -p no:cacheprovider test_ostrakon_hash.py test_properties.py
 unit python unit:python:ostrakon-seal cd ostrakon-seal/python && python3 -m pytest -q -p no:cacheprovider test_ostrakon_seal.py test_properties.py
@@ -124,6 +126,7 @@ unit typescript unit:typescript:ostrakon-id cd ostrakon-id/typescript && @NPM_IN
 unit typescript unit:typescript:ostrakon-hash cd ostrakon-hash/typescript && @NPM_INSTALL@ && npm test --silent
 unit typescript unit:typescript:ostrakon-seal cd ostrakon-seal/typescript && @NPM_INSTALL@ && npm test --silent
 unit typescript unit:typescript:ostrakon-mark cd ostrakon-mark/typescript && @NPM_INSTALL@ && npm test --silent
+unit java unit:java:common make -s -C common/java test
 unit java unit:java:ostrakon-id make -s -C ostrakon-id/java test
 unit java unit:java:ostrakon-hash make -s -C ostrakon-hash/java test
 unit java unit:java:ostrakon-seal make -s -C ostrakon-seal/java test
