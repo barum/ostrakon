@@ -1,19 +1,21 @@
 name: setup-openssl
 description: >-
   OpenSSL 4.1.1 built from source (cached) for the C-family OstrakonSeal builds on Linux
-  runners, whose apt OpenSSL has no ML-KEM. Exports OPENSSL_PREFIX, OPENSSL_INCLUDE,
-  OPENSSL_LIB and LD_LIBRARY_PATH, and fails unless the result is OpenSSL >= 3.5.
+  runners (x86-64 and arm64), whose apt OpenSSL has no ML-KEM; Homebrew openssl@4 on macOS
+  runners (TESS-00078). Exports OPENSSL_PREFIX, OPENSSL_INCLUDE, OPENSSL_LIB and (Linux)
+  LD_LIBRARY_PATH, and fails unless the result is OpenSSL >= 3.5.
 runs:
   using: composite
   steps:
     - name: Cache OpenSSL (TP-007)
+      if: runner.os == 'Linux'
       id: cache-openssl
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/openssl
         key: openssl-4.1.1-${{ runner.os }}-${{ runner.arch }}
     - name: Build OpenSSL 4.1.1 from source (cache miss only)
-      if: steps.cache-openssl.outputs.cache-hit != 'true'
+      if: runner.os == 'Linux' && steps.cache-openssl.outputs.cache-hit != 'true'
       shell: bash
       run: |
         set -euo pipefail
@@ -29,13 +31,24 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        {
-          echo "OPENSSL_PREFIX=$HOME/openssl"
-          echo "OPENSSL_INCLUDE=$HOME/openssl/include"
-          echo "OPENSSL_LIB=$HOME/openssl/lib"
-          echo "LD_LIBRARY_PATH=$HOME/openssl/lib"
-        } >> "$GITHUB_ENV"
-        v="$(LD_LIBRARY_PATH="$HOME/openssl/lib" "$HOME/openssl/bin/openssl" version | awk '{print $2}')"
+        if [ "$RUNNER_OS" = "macOS" ]; then
+          brew list openssl@4 >/dev/null 2>&1 || brew install openssl@4
+          prefix="$(brew --prefix openssl@4)"
+          {
+            echo "OPENSSL_PREFIX=$prefix"
+            echo "OPENSSL_INCLUDE=$prefix/include"
+            echo "OPENSSL_LIB=$prefix/lib"
+          } >> "$GITHUB_ENV"
+          v="$("$prefix/bin/openssl" version | awk '{print $2}')"
+        else
+          {
+            echo "OPENSSL_PREFIX=$HOME/openssl"
+            echo "OPENSSL_INCLUDE=$HOME/openssl/include"
+            echo "OPENSSL_LIB=$HOME/openssl/lib"
+            echo "LD_LIBRARY_PATH=$HOME/openssl/lib"
+          } >> "$GITHUB_ENV"
+          v="$(LD_LIBRARY_PATH="$HOME/openssl/lib" "$HOME/openssl/bin/openssl" version | awk '{print $2}')"
+        fi
         case "$v" in
           3.[5-9]*|3.[1-9][0-9]*|[4-9].*) echo "OpenSSL $v OK (>= 3.5)" ;;
           *) echo "::error::OpenSSL $v < 3.5 — no ML-KEM provider"; exit 1 ;;

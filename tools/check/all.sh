@@ -43,12 +43,15 @@
 #   bash tools/check/all.sh --langs go canaries    # one Tier 1 port's canaries
 #   bash tools/check/all.sh --langs "go rust" unit # a subset of languages (unit + harness)
 #   bash tools/check/all.sh --base origin/main     # ref the freeze/growth checks compare against
+#   bash tools/check/all.sh --langs c --skip unit:c:ostrakon-seal unit   # leave named checks out
 #   bash tools/check/all.sh --list                 # print every check id and exit
 #
 # Environment (each overridden by the matching flag):
 #   CHECK_LANGS   languages for the unit, harness and canaries stages (default: all eight)
 #   CHECK_BASE    base ref for the freeze/growth validators (default: merge-base of
 #                 origin/main and HEAD; HEAD when origin/main does not exist)
+#   CHECK_SKIP    check ids to leave out, space-separated (default: none); the
+#                 platform legs use it to run only the Tier 1 checks (TESS-00078)
 #
 # Exit status: 0 when every check passed (or failed while listed in known_red.txt
 # with an unexpired entry); 1 when any check failed, a known_red entry expired, a
@@ -67,16 +70,18 @@ KNOWN_RED="$HERE/known_red.txt"
 ALL_STAGES="lint validators unit harness canaries advisories matrix slow packaging"
 ALL_LANGS="python c cpp go rust typescript java cpython"
 
-usage() { sed -n '4,55p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '4,58p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 STAGES=""
 LANGS="${CHECK_LANGS:-$ALL_LANGS}"
 BASE="${CHECK_BASE:-}"
+SKIP="${CHECK_SKIP:-}"
 LIST_ONLY=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --langs)  [ $# -ge 2 ] || { usage >&2; exit 2; }; LANGS="$2"; shift 2 ;;
     --base)   [ $# -ge 2 ] || { usage >&2; exit 2; }; BASE="$2"; shift 2 ;;
+    --skip)   [ $# -ge 2 ] || { usage >&2; exit 2; }; SKIP="$SKIP $2"; shift 2 ;;
     --list)   LIST_ONLY=1; shift ;;
     -h|--help) usage; exit 0 ;;
     lint|validators|unit|harness|canaries|advisories|matrix|slow|packaging) STAGES="$STAGES $1"; shift ;;
@@ -188,6 +193,14 @@ if [ "$LIST_ONLY" = "1" ]; then
   exit 0
 fi
 
+# Every --skip id must name a check, so a typo cannot silently run it.
+for s in $SKIP; do
+  case " $(check_table | awk '{ print $3 }' | tr '\n' ' ') " in
+    *" $s "*) ;;
+    *) echo "all.sh: --skip '$s' is not a check id (see all.sh --list)" >&2; exit 2 ;;
+  esac
+done
+
 # Merge base for the freeze and growth validators.
 if [ -z "$BASE" ]; then
   if git rev-parse --verify -q origin/main >/dev/null; then
@@ -245,6 +258,7 @@ while IFS= read -r row; do
   if [ "$lang" != "-" ]; then
     case " $LANGS " in *" $lang "*) ;; *) continue ;; esac
   fi
+  case " $SKIP " in *" $id "*) printf '%-40s skipped (--skip)\n' "$id"; continue ;; esac
   cmd="${cmd//@NPM_INSTALL@/$NPM_INSTALL}"
   n=$((n + 1))
   log="$WORK/$n.log"

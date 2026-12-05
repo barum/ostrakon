@@ -54,9 +54,17 @@ Go (port not yet written, T4.10). Every other port is conformance-only.
 Linux x86-64 `ubuntu-latest`, TESS-00040): every port's unit suite, plus the full eight-language
 conformance harness with no skips and no `continue-on-error`. A port with no seal runner is checked
 against the OstrakonSeal vectors only by its own in-suite KAT tests, which run in its `unit` job.
-"macOS" means the manual-dispatch per-language workflows also run there. No port is tested on
-Windows, Linux arm64, 32-bit or big-endian targets yet (T5.4). *Minimum toolchain*: the floor the build
-files declare, not a tested floor unless stated (minimum-toolchain CI legs are T5.4). *Seal runner*:
+"macOS" means the manual-dispatch per-language workflows also run there. "Platform gate" (Tier 1
+ports only, TESS-00078) means the blocking `platforms` job of the same workflow runs the port's unit
+suites and harness run on macOS (arm64) and Linux arm64, its unit suites on Windows where it has a
+Windows CSPRNG path, and the declared minimum toolchain; for C also a 32-bit x86 build and a
+big-endian s390x build under qemu-user ([tools/check/c-portability.sh](tools/check/c-portability.sh)).
+Those legs run on every push to `main` and on PRs that touch the port; the newest-toolchain leg is the
+non-blocking `latest` job (TESS-00065). *Minimum toolchain*: the floor the build files declare; it is a
+**tested floor** where marked so (a `platforms` leg builds and tests it). **Windows is unsupported for
+the C and C++ ports** of every format: they have no Windows CSPRNG path (`common/c/random.c` and
+`ostrakon_id.hpp` stop with `#error`), and no Windows build is attempted; conformance-only ports other
+than C/C++ are not tested on Windows either. *Seal runner*:
 whether the port has an `ostrakon_seal_runner` in [tools/conformance/](tools/conformance/) (only these
 ports are checked against the OstrakonSeal vectors by the harness). *Hybrid*: OstrakonSeal v1 hybrid
 suite `0x06` (unrelated to the draft v2 variant byte `0x06`). *Last line-by-line review*: the commit at
@@ -76,11 +84,11 @@ maintainer's own threat-model walk-through, not a line-by-line review.
 
 | Language | Tier | Platforms | Minimum toolchain | Seal runner | Hybrid | Last line-by-line review |
 |----------|------|-----------|-------------------|-------------|--------|--------------------------|
-| Python | **Tier 1** (reference) | Linux gate; macOS | CPython 3.11 (CI matrix 3.11–3.15) | n/a | n/a | none |
-| Go | **Tier 1** | Linux gate; macOS | Go 1.27.4 (`go.mod`) | n/a | n/a | none |
-| Rust | **Tier 1** | Linux gate; macOS | Rust 1.85 (edition 2024 floor; no `rust-version` declared) | n/a | n/a | none |
-| C | **Tier 1** (C ABI) | Linux gate; macOS | C11 compiler; shared `common/c/random.c` (`getrandom`/`getentropy`; no Windows CSPRNG path) | n/a | n/a | none |
-| C++ | Conformance-only — **independent implementation** (header-only, includes no C source) | Linux gate; macOS | C++20 compiler (no Windows CSPRNG path) | n/a | n/a | none |
+| Python | **Tier 1** (reference) | Linux gate; platform gate (macOS, Linux arm64, Windows) | CPython 3.11, tested floor (CI matrix 3.11–3.15) | n/a | n/a | none |
+| Go | **Tier 1** | Linux gate; platform gate (macOS, Linux arm64, Windows) | Go 1.27.4 (`go.mod`), tested floor | n/a | n/a | none |
+| Rust | **Tier 1** | Linux gate; platform gate (macOS, Linux arm64, Windows) | Rust 1.89, tested floor (the workspace builds with one `Cargo.lock`; its highest `rust-version` is RustCrypto `aes` 0.9; no `rust-version` declared, so the MSRV-aware resolver never holds a dependency back) | n/a | n/a | none |
+| C | **Tier 1** (C ABI) | Linux gate; platform gate (macOS, Linux arm64, 32-bit x86, s390x big-endian); Windows unsupported | ISO C11 compiler, tested with gcc and `clang -std=c11 -pedantic-errors`; shared `common/c/random.c` (`getrandom`/`getentropy`; no Windows CSPRNG path) | n/a | n/a | none |
+| C++ | Conformance-only — **independent implementation** (header-only, includes no C source) | Linux gate; macOS; Windows unsupported | C++20 compiler (no Windows CSPRNG path) | n/a | n/a | none |
 | TypeScript | Conformance-only | Linux gate; macOS | Node.js 22 (CI matrix 22/24/26) | n/a | n/a | none |
 | Java | Conformance-only | Linux gate; macOS | JDK 17 (`maven.compiler.release`; CI matrix 17/21/25/27) | n/a | n/a | none |
 | CPython ext | Conformance-only (binds the C ABI) | Linux gate; macOS | CPython 3.11 + C11 compiler | n/a | n/a | none |
@@ -89,11 +97,11 @@ maintainer's own threat-model walk-through, not a line-by-line review.
 
 | Language | Tier | Platforms | Minimum toolchain | Seal runner | Hybrid | Last line-by-line review |
 |----------|------|-----------|-------------------|-------------|--------|--------------------------|
-| Python | **Tier 1** (reference) | Linux gate; macOS | CPython 3.11 (stdlib `hashlib.shake_256`) | n/a | n/a | none |
-| Go | **Tier 1** | Linux gate; macOS | Go 1.27.4 (`go.mod`) | n/a | n/a | none |
-| Rust | **Tier 1** | Linux gate; macOS | Rust 1.85 (edition 2024 floor) | n/a | n/a | none |
-| C | **Tier 1** (C ABI) | Linux gate; macOS | C11 compiler; shared `common/c/keccak.c` | n/a | n/a | none |
-| C++ | Conformance-only — **independent implementation** of the format (header-only; links only the shared `common/c` Keccak, not the OstrakonHash C library) | Linux gate; macOS | C++20 compiler | n/a | n/a | none |
+| Python | **Tier 1** (reference) | Linux gate; platform gate (macOS, Linux arm64, Windows) | CPython 3.11, tested floor (stdlib `hashlib.shake_256`) | n/a | n/a | none |
+| Go | **Tier 1** | Linux gate; platform gate (macOS, Linux arm64, Windows) | Go 1.27.4 (`go.mod`), tested floor | n/a | n/a | none |
+| Rust | **Tier 1** | Linux gate; platform gate (macOS, Linux arm64, Windows) | Rust 1.89, tested floor (workspace `Cargo.lock`) | n/a | n/a | none |
+| C | **Tier 1** (C ABI) | Linux gate; platform gate (macOS, Linux arm64, 32-bit x86, s390x big-endian); Windows unsupported | ISO C11 compiler, tested with gcc and `clang -std=c11 -pedantic-errors`; shared `common/c/keccak.c` | n/a | n/a | none |
+| C++ | Conformance-only — **independent implementation** of the format (header-only; links only the shared `common/c` Keccak, not the OstrakonHash C library) | Linux gate; macOS; Windows unsupported | C++20 compiler | n/a | n/a | none |
 | TypeScript | Conformance-only | Linux gate; macOS | Node.js 22 (Node-only: `node:crypto` SHAKE-256) | n/a | n/a | none |
 | Java | Conformance-only | Linux gate; macOS | JDK 17 (shared `common/java` Keccak) | n/a | n/a | none |
 | CPython ext | — not implemented; under the tier rule it would be conformance-only and is not scheduled | — | — | n/a | n/a | — |
@@ -102,10 +110,10 @@ maintainer's own threat-model walk-through, not a line-by-line review.
 
 | Language | Tier | Platforms | Minimum toolchain | Seal runner | Hybrid `0x06` | Last line-by-line review |
 |----------|------|-----------|-------------------|-------------|---------------|--------------------------|
-| Python | **Tier 1** (reference) | Linux gate; macOS | CPython 3.11; `cryptography` ≥ 51 for ML-KEM-1024 and X25519 (TSEAL-00055; `kyber-py` is generator-only) | yes | yes (harness) | none |
-| Go | **Tier 1** | Linux gate; macOS | Go 1.27.4 (stdlib `crypto/mlkem`, `crypto/ecdh`) | yes | yes (harness) | `bd174d6` (AI-session review, TSEAL-00080; v1 only, not v2) |
-| Rust | **Tier 1** | Linux gate; macOS | Rust 1.85 (edition 2024 floor); pinned RustCrypto crates | yes | yes (harness) | `bd174d6` (AI-session review, TSEAL-00080; v1 only, not v2) |
-| C | Conformance-only (has a seal runner, so the harness checks it) | Linux gate; macOS | C11 compiler + OpenSSL 3.5 (ML-KEM and X25519 via `EVP_PKEY`) | yes | yes (harness) | none |
+| Python | **Tier 1** (reference) | Linux gate; platform gate (macOS, Linux arm64, Windows) | CPython 3.11, tested floor; `cryptography` ≥ 51 for ML-KEM-1024 and X25519 (TSEAL-00055; `kyber-py` is generator-only) | yes | yes (harness) | none |
+| Go | **Tier 1** | Linux gate; platform gate (macOS, Linux arm64, Windows) | Go 1.27.4, tested floor (stdlib `crypto/mlkem`, `crypto/ecdh`) | yes | yes (harness) | `bd174d6` (AI-session review, TSEAL-00080; v1 only, not v2) |
+| Rust | **Tier 1** | Linux gate; platform gate (macOS, Linux arm64, Windows) | Rust 1.89, tested floor (workspace `Cargo.lock`); pinned RustCrypto crates | yes | yes (harness) | `bd174d6` (AI-session review, TSEAL-00080; v1 only, not v2) |
+| C | Conformance-only (has a seal runner, so the harness checks it) | Linux gate; macOS (also run by the C harness of the macOS and Linux arm64 platform legs); Windows unsupported | C11 compiler + OpenSSL 3.5 (ML-KEM and X25519 via `EVP_PKEY`) | yes | yes (harness) | none |
 | C++ | Conformance-only — **wraps the C library** (`#include "ostrakon_seal.h"`) | Linux gate (in-suite tests only); macOS | C++20 compiler + the C library + OpenSSL 3.5 | no | yes (in-suite KAT only) | none |
 | TypeScript | Conformance-only | Linux gate (in-suite tests only) | Node.js 22; `@noble/post-quantum` 0.7.1 (exact pin) | no | yes (in-suite KAT only) | none |
 | Java | Conformance-only | Linux gate (in-suite tests only) | JDK 24 (SunJCE JEP 452; CI on 24 and 27) | no | **no** — rejects `0x06` as `UNKNOWN_SUITE`; port not planned ([docs/NOT-DOING.md](docs/NOT-DOING.md)) | none |
@@ -127,8 +135,8 @@ None of the three is verified constant-time ([v2-security-argument.md](ostrakon-
 
 | Language | Tier | Platforms | Minimum toolchain | Seal runner | Hybrid | Last line-by-line review |
 |----------|------|-----------|-------------------|-------------|--------|--------------------------|
-| Python | **Tier 1** (reference) | Linux gate (unit suite and harness, TMARK-00015; statistical tests in `mark-slow`) | CPython 3.11 (repo floor; no `pyproject.toml`) | n/a | n/a | none |
-| Rust | **Tier 1** (spec v0.2, TMARK-00010) | Linux gate (unit suite and harness, TMARK-00015) | Rust 1.85 (edition 2024 floor); `sha3` 0.10 | n/a | n/a | none |
+| Python | **Tier 1** (reference) | Linux gate (unit suite and harness, TMARK-00015; statistical tests in `mark-slow`); platform gate (macOS, Linux arm64, Windows) | CPython 3.11, tested floor (repo floor; no `pyproject.toml`) | n/a | n/a | none |
+| Rust | **Tier 1** (spec v0.2, TMARK-00010) | Linux gate (unit suite and harness, TMARK-00015); platform gate (macOS, Linux arm64, Windows) | Rust 1.89, tested floor (`aes` 0.9 needs it); `sha3` 0.10 | n/a | n/a | none |
 | Go | **Tier 1** — port not yet written (T4.10) | — | — | n/a | n/a | — |
 | TypeScript | Conformance-only (spec v0.2, TMARK-00011) | Linux gate (unit suite and harness, TMARK-00015) | Node.js 22 | n/a | n/a | none |
 

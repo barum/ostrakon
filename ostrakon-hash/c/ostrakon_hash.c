@@ -224,7 +224,7 @@ int ostrakon_hash_validate_min_timestamp(const uint8_t in[OSTRAKON_HASH_SIZE_BYT
  * NOTE: cannot share OstrakonID's table because it's static in ostrakon_id.c. We
  * inline our own compile-time table.
  */
-static const char B64URL_ALPHA[64] =
+static const char B64URL_ALPHA[65] =
     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
 static const uint8_t b64url_lookup[256] = {
@@ -297,7 +297,7 @@ ostrakon_hash_status_t ostrakon_hash_decode_b64url(const char in[OSTRAKON_HASH_E
  * 73 bytes = 584 bits; 117 chars × 5 = 585 bits → 1 zero pad bit at the
  * bottom of the final char.
  */
-static const char CROCKFORD_ALPHA[32] = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+static const char CROCKFORD_ALPHA[33] = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
 static const uint8_t crockford_lookup[256] = {
     /* 0x00 */ 0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF, 0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,
