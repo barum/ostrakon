@@ -155,7 +155,7 @@ bash tools/check/selftest.sh                    # planted faults must each turn 
 | `unit (<lang>)` | `all.sh --langs <lang> unit` for each of python, c, cpp, go, rust, typescript, java, cpython — every port's unit suite, every project (incl. OstrakonMark, `common/c` and `common/java` — `unit:java:common`, the upstream SHAKE-256 KATs) | yes |
 | `cross-language` | `all.sh harness` — the full eight-language `tools/conformance/run.sh`, no `continue-on-error` | yes |
 | `selftest` | `tools/check/selftest.sh` on PRs touching `tools/**` or `.github/**` (and on dispatch); passes without running otherwise | yes |
-| `canaries` | `all.sh --langs "python go rust c" canaries` — each anchored mutant in [tools/invariants/canaries.toml](tools/invariants/canaries.toml) breaks one security invariant in a Tier 1 port and a listed test or vector must kill it (TESS-00052); on PRs touching a port, `common/`, `tools/`, the Cargo workspace or `.github/` (and on dispatch); passes without running otherwise | yes |
+| `canaries` | `all.sh --langs "python go rust c" canaries` — each anchored mutant in [tools/invariants/canaries.toml](tools/invariants/canaries.toml) breaks one security invariant in a Tier 1 port and a listed test or vector must kill it (TESS-00052); on PRs touching any file under `ostrakon-id/`, `ostrakon-hash/` or `ostrakon-seal/` (not `ostrakon-mark/`), `common/`, `tools/`, the Cargo workspace or `.github/` (and on dispatch); passes without running otherwise | yes |
 | `timing-histogram` | `tools/scripts/timing-histogram.py --profile ci`, report uploaded | **no** (informational; shared runners are too noisy) |
 | `verdict` | aggregates the jobs above | **the required check** |
 

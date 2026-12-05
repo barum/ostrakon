@@ -502,8 +502,8 @@ random-access reader cannot verify the signer trailer and MUST NOT report a sign
 
 **Uniform failure.** Steps 4–8 produce a single error class, `DecryptionError`, for every
 authentication failure. An implementation MUST NOT expose which step failed through error type,
-message, or any observable other than timing that depends only on public lengths. Unlike v1, v2
-does **not** require a synthetic-key verification on failure paths: every check after step 4
+message, or any observable other than timing that depends only on public lengths. Like v1 since
+TSEAL-00064, v2 does **not** require a synthetic-key verification on failure paths: every check after step 4
 depends on a file key the attacker does not know, and the secret-dependent comparisons (steps 5–7)
 are constant-time (open question Q7).
 

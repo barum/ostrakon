@@ -20,7 +20,7 @@ was checked against the merged code on `main`.
     draft v2 spec (`ostrakon-seal/SPEC-v2.md`, variant `0x06` still draft, Tier 1 only).
   - Invariant 7: lists the wave's test-only sources — the ACVP-Server and Wycheproof subsets pinned by
     commit and SHA-256 in `tools/upstream-vectors/manifest.json`, Go's `crypto/mlkem/mlkemtest` (test
-    file only) and Valgrind (tool, not pinned). No runtime dependency changed in wave 4.
+    file only) and Valgrind (tool, not pinned). No runtime dependency was added in wave 4; TSEAL-00062 removed one (`argon2-cffi`, with the `ostrakon-seal` console script).
   - CI quick reference: the `lint` row adds `validator:upstream-vectors`, `validator:canary-manifest`
     and `validator:csprng-apis`; the `unit` row adds `unit:java:common`; a new `canaries` row; a
     paragraph on `tools/upstream-vectors/`, `tools/invariants/` and `tools/ct/`; `ostrakon-seal.yml`
