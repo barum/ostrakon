@@ -76,6 +76,23 @@ Integration tests read `../conformance/vectors/*.json` at runtime; the cargo wor
 
 The Rust port consumes the 64-byte FIPS 203 seed (d || z) from KAT vectors via `MlKem1024::from_seed(&seed)`. The `PrivateKey` struct retains this seed so KAT round-trips reproduce. The expanded 3168-byte private key encoding remains available for C-side ABI compatibility but is not the primary serialization on the Rust side.
 
+## Timestamps, key import and error classes (TSEAL-00092)
+
+- `encrypt_default(pt, &pub, suite, ad)` is the default path: `(TS, CTR)` come from one
+  process-wide sender context, as the Python reference's `encrypt()` does. `SenderContext::encrypt`
+  does the same with your own context. `encrypt(pt, &pub, suite, ad, ts_ms, counter)` writes
+  exactly what it is given: `Some(t)` for any `t` in `0..2^48-1` (0 included), `None` to read the
+  wall clock.
+- `PublicKey::from_bytes` refuses a wrong length, an ML-KEM-1024 encoding that fails the FIPS 203
+  modulus check and (suite `0x06`) a low-order X25519 half, all as `Error::BadKey` (review finding
+  RS-8: the low-order half used to be accepted at import). `encrypt` checks the X25519 half again.
+- A key's suite is fixed at construction and read with `suite()`; it was a public mutable field
+  (review finding RS-6). **API change**: code that read `key.suite` calls `key.suite()`.
+- `decrypt` checks the private key's suite before the envelope length (whitepaper §9 order;
+  it used to answer `InvalidLength` for a truncated envelope opened with a key of another suite),
+  and refuses an AEAD ciphertext longer than `MAX_PLAINTEXT` as `InvalidLength` before any KEM
+  work (review finding RS-7).
+
 ## Decapsulator interface (TSEAL-00059)
 
 `decrypt_with(env, &dk, suite, ad)` opens a suite `0x01`/`0x02` envelope through any `Decapsulator` (`fn decapsulate(&self, kem_ct: &[u8]) -> Result<Vec<u8>, Box<dyn Error + Send + Sync>>`; matching closures implement it). A failing custodian returns `Error::CustodyFailed`, distinct from `Error::DecryptFailed` and `Error::BadKey`. Adding that variant to the exhaustive `Error` enum breaks downstream exhaustive `match`es. See [../docs/kms-decapsulator.md](../docs/kms-decapsulator.md).

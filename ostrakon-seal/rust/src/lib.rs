@@ -50,6 +50,9 @@ mod sender_tests;
 // Secret hygiene: zeroize-on-drop types and `ct_eq` (TSEAL-00085).
 #[cfg(test)]
 mod hygiene_tests;
+// Cross-port API and error consistency (TSEAL-00092).
+#[cfg(test)]
+mod consistency_tests;
 pub use key_id::{KEY_ID_BYTES, KEY_ID_HINT_BYTES, key_id};
 
 /// OstrakonSeal v2 DRAFT (variant 0x06, SPEC-v2.md; TSEAL-00069). Not frozen;
@@ -222,30 +225,59 @@ fn clock_reading() -> Result<u64, Error> {
 // Keys
 // ---------------------------------------------------------------------------
 
+/// A recipient public key. Its suite is fixed at construction and read with
+/// [`PublicKey::suite`] (TSEAL-00092, review finding RS-6: a public mutable
+/// field let a hybrid key be retagged `0x01`, after which [`key_id`] hashed
+/// a suite/key pair no other port can produce).
 pub struct PublicKey {
     inner: EncapsulationKey1024,
     /// X25519 public key, present iff `suite == SUITE_HYBRID_*`.
     x_pub: Option<[u8; X25519_PK_BYTES]>,
-    pub suite: u8,
+    suite: u8,
 }
 
 /// A recipient private key. Its secret parts are wiped when it is dropped
 /// (TSEAL-00085): the seed and the X25519 scalar here, the ML-KEM-1024
-/// decapsulation key by `ml-kem`'s `zeroize` feature.
+/// decapsulation key by `ml-kem`'s `zeroize` feature. Its suite is fixed at
+/// construction and read with [`PrivateKey::suite`] (TSEAL-00092).
 pub struct PrivateKey {
     inner: DecapsulationKey1024,
     seed: Zeroizing<Vec<u8>>,
     /// X25519 scalar, present iff `suite == SUITE_HYBRID_*`.
     x_priv: Option<Zeroizing<[u8; X25519_SK_BYTES]>>,
-    pub suite: u8,
+    suite: u8,
+}
+
+/// A fixed, public X25519 scalar used only to test a recipient key for low
+/// order at import. A clamped scalar is a multiple of the cofactor 8 below
+/// the prime subgroup order, so the product is the all-zero point exactly
+/// when the peer point has low order: the condition [`encrypt`] refuses
+/// with a random ephemeral.
+const X25519_PROBE_SCALAR: [u8; X25519_SK_BYTES] = [0x40; X25519_SK_BYTES];
+
+/// `BadKey` for an X25519 public key that is a low-order point.
+fn check_x25519_recipient(x_pub: &[u8; X25519_PK_BYTES]) -> Result<(), Error> {
+    let probe = x25519_dalek::StaticSecret::from(X25519_PROBE_SCALAR);
+    let ss = probe.diffie_hellman(&x25519_dalek::PublicKey::from(*x_pub));
+    if !ss.was_contributory() {
+        return Err(Error::BadKey("x25519 recipient is a low-order point"));
+    }
+    Ok(())
 }
 
 impl PublicKey {
+    /// The suite the key was built for.
+    pub fn suite(&self) -> u8 { self.suite }
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = self.inner.to_bytes().to_vec();
         if let Some(xp) = self.x_pub { out.extend_from_slice(&xp); }
         out
     }
+    /// Import a recipient public key. Import is where the key is judged
+    /// (TSEAL-00092, whitepaper §9 "Malformed recipient public keys"; review
+    /// finding RS-8): a wrong length, an ML-KEM-1024 encoding that fails the
+    /// FIPS 203 modulus check, or (suite 0x06) a low-order X25519 half is
+    /// `BadKey` here. [`encrypt`] checks the X25519 half again.
     pub fn from_bytes(bytes: &[u8], suite: u8) -> Result<Self, Error> {
         check_suite(suite)?;
         if is_hybrid(suite) {
@@ -258,6 +290,7 @@ impl PublicKey {
                 .map_err(|_| Error::BadKey("ek rebuild"))?;
             let mut xp = [0u8; X25519_PK_BYTES];
             xp.copy_from_slice(&bytes[MLKEM1024_PK_BYTES..]);
+            check_x25519_recipient(&xp)?;
             Ok(Self { inner, x_pub: Some(xp), suite })
         } else {
             if bytes.len() != MLKEM1024_PK_BYTES {
@@ -273,6 +306,8 @@ impl PublicKey {
 }
 
 impl PrivateKey {
+    /// The suite the key was built for.
+    pub fn suite(&self) -> u8 { self.suite }
     /// Returns the seed bytes (64 for non-hybrid, 96 for hybrid).
     pub fn seed(&self) -> &[u8] { &self.seed }
 }
@@ -704,6 +739,12 @@ fn ct_eq(a: &[u8], b: &[u8]) -> bool {
 // Encrypt
 // ---------------------------------------------------------------------------
 
+/// Encrypt with an explicit `(timestamp, counter)`: `ts_ms = Some(t)` writes
+/// `t` (0 included; above `2^48 - 1` is `InvalidLength`), `None` reads the
+/// wall clock (`ClockRange` when it is outside the 48-bit range). `counter`
+/// is written as given. Callers that do not manage the pair themselves
+/// should use [`encrypt_default`] or a [`SenderContext`], which never repeat
+/// it (TSEAL-00092, packaging-api-8).
 pub fn encrypt(pt: &[u8], recipient_pub: &PublicKey, suite: u8, ad: &[u8],
                ts_ms: Option<u64>, counter: u16) -> Result<Vec<u8>, Error> {
     check_suite(suite)?;
@@ -711,16 +752,42 @@ pub fn encrypt(pt: &[u8], recipient_pub: &PublicKey, suite: u8, ad: &[u8],
     encrypt_with(pt, recipient_pub, suite, ad, ts_ms, counter, &rnd)
 }
 
-/// [`encrypt`] with the KEM randomness made explicit. Private: see
-/// [`EncapsRandomness`].
-fn encrypt_with(pt: &[u8], recipient_pub: &PublicKey, suite: u8, ad: &[u8],
-                ts_ms: Option<u64>, counter: u16, rnd: &EncapsRandomness) -> Result<Vec<u8>, Error> {
+/// State of the process-wide sender behind [`encrypt_default`].
+static DEFAULT_SENDER: Mutex<(u64, u16)> = Mutex::new((0, 0));
+
+/// Encrypt with `(timestamp, counter)` drawn from one process-wide sender
+/// context: the default path of the Python reference's `encrypt()`
+/// (TSEAL-00092, packaging-api-8). A clock outside the 48-bit range is
+/// [`Error::ClockRange`], before any KEM or AEAD work.
+pub fn encrypt_default(pt: &[u8], recipient_pub: &PublicKey, suite: u8, ad: &[u8]) -> Result<Vec<u8>, Error> {
+    check_encrypt_inputs(pt, recipient_pub, suite, ad)?;
+    let (ts, ctr) = {
+        let mut st = DEFAULT_SENDER.lock().unwrap_or_else(|e| e.into_inner());
+        let next = sender_step(*st, now_ms())?;
+        *st = next;
+        next
+    };
+    encrypt(pt, recipient_pub, suite, ad, Some(ts), ctr)
+}
+
+/// The structural encrypt checks in the order of whitepaper §9: suite
+/// (`UnknownSuite`), recipient key suite (`BadKey`), AD and plaintext
+/// lengths (`InvalidLength`).
+fn check_encrypt_inputs(pt: &[u8], recipient_pub: &PublicKey, suite: u8, ad: &[u8]) -> Result<(), Error> {
     check_suite(suite)?;
     if recipient_pub.suite != suite {
         return Err(Error::BadKey("recipient key suite mismatch"));
     }
     if ad.len() > MAX_AD_LEN { return Err(Error::InvalidLength("ad too large")); }
     if pt.len() as u64 > MAX_PLAINTEXT { return Err(Error::InvalidLength("pt too large")); }
+    Ok(())
+}
+
+/// [`encrypt`] with the KEM randomness made explicit. Private: see
+/// [`EncapsRandomness`].
+fn encrypt_with(pt: &[u8], recipient_pub: &PublicKey, suite: u8, ad: &[u8],
+                ts_ms: Option<u64>, counter: u16, rnd: &EncapsRandomness) -> Result<Vec<u8>, Error> {
+    check_encrypt_inputs(pt, recipient_pub, suite, ad)?;
     let ts_ms = match ts_ms { Some(t) => t, None => clock_reading()? };
     if ts_ms >= (1u64 << 48) { return Err(Error::InvalidLength("ts overflow")); }
 
@@ -762,24 +829,42 @@ fn encrypt_with(pt: &[u8], recipient_pub: &PublicKey, suite: u8, ad: &[u8],
 // ---------------------------------------------------------------------------
 
 pub fn decrypt(env: &[u8], priv_key: &PrivateKey, expected_ad: &[u8]) -> Result<Vec<u8>, Error> {
-    if env.len() < HEADER_BYTES { return Err(Error::InvalidLength("short")); }
     let h = peek_header(env)?;
-    let need = HEADER_BYTES + h.kem_ct_len as usize + h.ad_len as usize
-        + AEAD_NONCE_BYTES + AEAD_TAG_BYTES + COMMIT_BYTES;
-    if env.len() < need { return Err(Error::InvalidLength("truncated")); }
+    // Whitepaper §9 order: the private-key suite check (step 5) comes before
+    // the envelope-length check (step 6, in `open_envelope`), as in Python,
+    // Go and C (TSEAL-00092, seal-interop-matrix-11: Rust used to check the
+    // length first and answer `InvalidLength` for a truncated envelope
+    // opened with the wrong key; frozen record
+    // `double_fault_truncated_key_suite_mismatch` in invalid.json).
+    if priv_key.suite != h.suite {
+        return Err(Error::BadKey("private key suite mismatch"));
+    }
+    // A key that does not fit its own suite is `BadKey` before any KEM work
+    // (TSEAL-00092). Unreachable through the constructors.
+    if is_hybrid(h.suite) && priv_key.x_priv.is_none() {
+        return Err(Error::BadKey("hybrid private key is missing its X25519 half"));
+    }
 
     // Suite-aware KEM Decaps. For non-hybrid suites the FO transform implicit-
     // rejects bad ML-KEM ct by producing a pseudorandom ss; the AEAD verify
     // catches it. For hybrid 0x06, ml-kem half goes through the same FO path;
     // a low-order X25519 ephemeral (all-zero secret) is an authentication
     // failure, as in Python, Go and C (`suite_decaps`, TSEAL-00080).
-    if priv_key.suite != h.suite {
-        return Err(Error::BadKey("private key suite mismatch"));
-    }
     open_envelope(env, &h, |kem_ct| match suite_decaps(h.suite, priv_key, kem_ct) {
         Err(Error::InvalidLength(_)) => Err(Error::DecryptFailed),
         r => r,
     }, expected_ad)
+}
+
+/// Decode-side plaintext cap (TSEAL-00092, review finding RS-7, whitepaper §9
+/// step 6): an AEAD ciphertext longer than [`MAX_PLAINTEXT`] cannot come from
+/// a conforming [`encrypt`]. Structural, before decapsulation; the C
+/// reference refuses it too (TSEAL-00051).
+fn check_aead_ct_len(n: u64) -> Result<(), Error> {
+    if n > MAX_PLAINTEXT {
+        return Err(Error::InvalidLength("AEAD ciphertext exceeds the 4 GiB plaintext cap"));
+    }
+    Ok(())
 }
 
 /// Shared body of [`decrypt`] and [`decrypt_with`], after header parsing and
@@ -793,6 +878,7 @@ where
         + AEAD_NONCE_BYTES + AEAD_TAG_BYTES + COMMIT_BYTES;
     if env.len() < need { return Err(Error::InvalidLength("truncated")); }
     let aead_ct_len = env.len() - need;
+    check_aead_ct_len(aead_ct_len as u64)?;
 
     let header_bytes = &env[..HEADER_BYTES];
     let mut p = HEADER_BYTES;

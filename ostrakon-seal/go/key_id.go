@@ -41,12 +41,12 @@ func KeyID(pub *PublicKey) ([]byte, error) {
 	if pub == nil || !pub.valid {
 		return nil, fmt.Errorf("%w: nil or zero-value public key", ErrBadKey)
 	}
-	if !suiteAllowed(pub.Suite) {
-		return nil, fmt.Errorf("%w: 0x%02x", ErrUnknownSuite, pub.Suite)
+	if !suiteAllowed(pub.suite) {
+		return nil, fmt.Errorf("%w: 0x%02x", ErrUnknownSuite, pub.suite)
 	}
 	h := sha512.New384()
 	h.Write(keyIDLabel)
-	h.Write([]byte{pub.Suite})
+	h.Write([]byte{pub.suite})
 	h.Write(pub.PublicBytes())
 	return h.Sum(nil), nil
 }

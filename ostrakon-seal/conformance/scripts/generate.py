@@ -784,6 +784,38 @@ def make_invalid_vectors():
             }
         )
 
+    # 10. TSEAL-00092 (remediation T9.7, seal-interop-matrix-11). Appended;
+    # nothing above changes. A double fault: a suite 0x02 envelope cut to 900
+    # bytes, opened with a key tagged 0x01. Whitepaper §9 orders the
+    # private-key suite check (5) before the envelope-length check (6), so
+    # the answer is BAD_KEY, not INVALID_LEN (Rust answered INVALID_LEN).
+    _reset_kat_drbg()
+    df_seed = _kp_seed(280)
+    _, df_pub = ostrakon_seal.generate_keypair_from_seed(df_seed, suite=chacha)
+    df_env = ostrakon_seal.encrypt(
+        b"double fault", df_pub, suite=chacha, associated_data=b"", sender_counter=0
+    )[:900]
+    df_priv, _ = ostrakon_seal.generate_keypair_from_seed(
+        df_seed, suite=ostrakon_seal.SUITE_MLKEM1024_AESGCM
+    )
+    try:
+        ostrakon_seal.decrypt(df_env, df_priv, expected_ad=b"")
+        raise AssertionError("double fault: truncated envelope decrypted")
+    except ostrakon_seal.BadKey:
+        pass
+    records.append(
+        {
+            "name": "double_fault_truncated_key_suite_mismatch",
+            "op": "decrypt_should_fail",
+            "suite": ostrakon_seal.SUITE_MLKEM1024_AESGCM,
+            "private_key_seed_hex": _hex(df_seed),
+            "private_key_hex": _expanded_sk_hex(df_priv),
+            "envelope_hex": _hex(df_env),
+            "expected_ad_hex": "",
+            "error_kind": "BAD_KEY",
+        }
+    )
+
     _write(VECTORS_DIR / "invalid.json", records)
 
 
@@ -1619,6 +1651,10 @@ def make_encrypt_vectors():
                              ENCRYPT_TS_MS, 0, "BAD_KEY"),
         _encrypt_fail_record("encrypt_last_coefficient_eq_q_chacha", chacha, chacha, _coefficient_ge_q_last(pk),
                              pt, b"", ENCRYPT_TS_MS, 0, "BAD_KEY"),
+        # TSEAL-00092 (T9.7, seal-interop-matrix-7 / GO-8): TS = 0 is a valid
+        # header value that every port must be able to write on purpose (Go
+        # used 0 as its read-the-clock sentinel). Appended.
+        _encrypt_record("encrypt_zero_timestamp_aesgcm", aes, _kp_seed(1208), b"timestamp zero", b"", 0, 5),
     ]
     _write(VECTORS_DIR / "encrypt.json", records)
 

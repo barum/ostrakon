@@ -13,6 +13,7 @@ package main
 import (
 	"bytes"
 	"crypto/hmac"
+	"crypto/sha3"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -21,7 +22,6 @@ import (
 	"os"
 
 	ostrakonseal "github.com/barum/ostrakon/ostrakon-seal/go"
-	"golang.org/x/crypto/sha3"
 )
 
 type Record struct {

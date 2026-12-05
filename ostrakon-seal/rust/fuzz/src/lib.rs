@@ -112,20 +112,24 @@ pub fn run_decrypt_known_key(data: &[u8]) -> bool {
         _ => own[..own.len() - 1].to_vec(),
     };
 
+    // The 0x01/0x02 key material is suite-independent; build the key under
+    // the header's suite so decrypt passes the suite check (key suites are
+    // read-only since TSEAL-00092, so the key is rebuilt, not retagged).
+    let suite = if hybrid {
+        SUITE_HYBRID_X25519_MLKEM1024_AESGCM
+    } else if env.len() > 7 && (env[7] == SUITE_MLKEM1024_AESGCM || env[7] == SUITE_MLKEM1024_CHACHA) {
+        env[7]
+    } else {
+        SUITE_MLKEM1024_AESGCM
+    };
     KNOWN_KEY.with(|cell| {
         let mut cache = cell.borrow_mut();
-        let stale = !matches!(&*cache, Some((s, _)) if s.as_slice() == seed);
+        let stale = !matches!(&*cache, Some((s, Some(k))) if s.as_slice() == seed && k.suite() == suite);
         if stale {
-            let suite = if hybrid { SUITE_HYBRID_X25519_MLKEM1024_AESGCM } else { SUITE_MLKEM1024_AESGCM };
             let key = generate_keypair_from_seed(seed, suite).ok().map(|(k, _)| k);
             *cache = Some((seed.to_vec(), key));
         }
         let Some((_, Some(key))) = cache.as_mut() else { return false };
-        if !hybrid && env.len() > 7 && (env[7] == SUITE_MLKEM1024_AESGCM || env[7] == SUITE_MLKEM1024_CHACHA) {
-            // The 0x01/0x02 key material is suite-independent; let the key's
-            // suite tag follow the header so decrypt passes the suite check.
-            key.suite = env[7];
-        }
         let Ok(pt) = decrypt(env, key, &expected) else { return false };
 
         let h = peek_header(env).expect("decrypt accepted what peek_header rejects");

@@ -63,6 +63,10 @@ Reference numbers under `../benchmarks/python.txt` (refreshed for the `cryptogra
 
 A `ostrakon_seal_fast.py` optimized variant is planned for v1.1 alongside the CPython extension; see the project CLAUDE.md.
 
+## Key import and error classes (TSEAL-00092)
+
+`PublicKey(ek, suite)` is where a recipient key is judged: a wrong length (or a non-bytes value), an ML-KEM-1024 encoding that fails the FIPS 203 modulus check, or (suite `0x06`) a low-order X25519 half raises `BadKey`; no `cryptography` exception escapes, and `encrypt()` checks again. `PublicKey.suite` and `PrivateKey.suite` are read-only. `decrypt()` raises `BadKey` for a key of another suite before it checks the envelope length, and `InvalidLength` for an AEAD ciphertext longer than `MAX_PLAINTEXT` before any KEM work (whitepaper §9 order).
+
 ## Decapsulator interface (TSEAL-00059)
 
 `decrypt_with_decapsulator(envelope, decapsulate, suite, *, expected_ad)` opens a suite `0x01`/`0x02` envelope with any callable `kem_ct -> 32-byte shared secret` (a KMS or HSM client, or `cryptography`'s `MLKEM1024PrivateKey.decapsulate`). A failing custodian raises `CustodyError`, distinct from `DecryptionError` and `BadKey`. See [../docs/kms-decapsulator.md](../docs/kms-decapsulator.md).

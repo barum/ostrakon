@@ -20,15 +20,16 @@ import (
 	"crypto/hmac"
 	"crypto/mlkem"
 	"crypto/rand"
+	"crypto/sha3"
 	"crypto/subtle"
 	"errors"
 	"fmt"
 	"hash"
+	"math"
 	"sync"
 	"time"
 
 	"golang.org/x/crypto/chacha20poly1305"
-	"golang.org/x/crypto/sha3"
 )
 
 // ---------------------------------------------------------------------------
@@ -122,7 +123,12 @@ var (
 	// path follows the whitepaper §9 constant-time rule (every check feeds one
 	// bitwise verdict); this port's timing is not measured.
 	ErrDecrypt = errors.New("ostrakon_seal: envelope failed authentication")
-	// ErrBadKey indicates a key of the wrong size was provided.
+	// ErrBadKey is the one class for a key that cannot be used
+	// (whitepaper §9, TSEAL-00092): a recipient public key of the wrong
+	// length, failing the FIPS 203 modulus check or (suite 0x06) with a
+	// low-order X25519 half; a private key that is not a valid seed or does
+	// not fit its suite; a key whose suite differs from the requested or
+	// header suite; a nil or zero-value key.
 	ErrBadKey = errors.New("ostrakon_seal: bad key")
 	// ErrCustody indicates the caller-supplied crypto.Decapsulator failed
 	// (TSEAL-00059): DecryptWith got an error from Decapsulate, or a shared
@@ -134,8 +140,8 @@ var (
 	// cannot depend on the secret key. Callers may retry ErrCustody; they
 	// must never retry ErrDecrypt.
 	ErrCustody = errors.New("ostrakon_seal: decapsulator custody failure")
-	// ErrClockRange is returned by SenderContext.Encrypt (and by Encrypt when
-	// tsMs == 0 asks for the wall clock) when the clock reading is outside
+	// ErrClockRange is returned by SenderContext.Encrypt, EncryptDefault and
+	// Encrypt with tsMs == TimestampNow when the clock reading is outside
 	// [0, 2^48-1], e.g. a pre-1970 clock, or when the sender counter is
 	// exhausted at the maximum timestamp 2^48-1. Returned before any KEM or
 	// AEAD work; sender state is left unchanged (TESS-00054, TSEAL-00087;
@@ -145,6 +151,13 @@ var (
 
 // MaxTimestampMS is the largest timestamp the 48-bit TS field can carry.
 const MaxTimestampMS = uint64(1)<<48 - 1
+
+// TimestampNow, passed as Encrypt's tsMs, asks Encrypt to read the wall
+// clock (TSEAL-00092, whitepaper §3 "Timestamp sentinel"). It is 2^64-1,
+// outside the 48-bit field, as in the C ABI, so every header value
+// 0..2^48-1 — including 0 — can be written on purpose. Before TSEAL-00092
+// Go used tsMs == 0 for this (review finding GO-8).
+const TimestampNow = uint64(math.MaxUint64)
 
 // ---------------------------------------------------------------------------
 // Clock (test override)
@@ -208,34 +221,45 @@ func clockReading() (int64, error) {
 // ---------------------------------------------------------------------------
 
 // PublicKey wraps an ML-KEM-1024 encapsulation key (1568 bytes), plus an
-// optional X25519 public key when Suite == SuiteHybridX25519MLKEM1024AESGCM.
+// optional X25519 public key when the suite is SuiteHybridX25519MLKEM1024AESGCM.
 //
 // Build one only with GenerateKeypair, GenerateKeypairFromSeed or
-// PublicKeyFromBytes. A composite literal such as PublicKey{Suite: 1} holds
-// the all-zero ML-KEM-1024 key, which is a valid encoding whose shared secret
+// PublicKeyFromBytes. A composite literal such as PublicKey{} holds the
+// all-zero ML-KEM-1024 key, which is a valid encoding whose shared secret
 // anyone can compute; Encrypt and KeyID refuse it with ErrBadKey
 // (TSEAL-00080, review finding GO-2).
+//
+// The suite is fixed at construction and read with Suite() (TSEAL-00092,
+// review finding GO-4): before, an exported mutable field let a key be
+// retagged to another suite.
 type PublicKey struct {
 	pk    [MLKem1024PKBytes]byte
 	xPub  []byte // 32 bytes for hybrid; nil otherwise
 	valid bool   // set only by the constructors above
-	Suite uint8
+	suite uint8
 }
 
 // PrivateKey wraps an ML-KEM-1024 decapsulation key (3168 bytes, FIPS 203 form)
 // alongside the seed (d || z) — 64 bytes for non-hybrid, 96 bytes for hybrid
-// (ML-KEM seed || 32-byte X25519 scalar).
+// (ML-KEM seed || 32-byte X25519 scalar). Its suite is fixed at construction
+// and read with Suite() (TSEAL-00092).
 type PrivateKey struct {
 	seed  []byte // 64 or 96 bytes
 	dk    *mlkem.DecapsulationKey1024
 	xPriv *ecdh.PrivateKey // non-nil for hybrid
-	Suite uint8
+	suite uint8
 }
+
+// Suite returns the suite the key was built for.
+func (pk *PublicKey) Suite() uint8 { return pk.suite }
+
+// Suite returns the suite the key was built for.
+func (sk *PrivateKey) Suite() uint8 { return sk.suite }
 
 // PublicBytes returns a copy of the ML-KEM-1024 encapsulation key
 // (1568 bytes for non-hybrid; 1600 bytes — ML-KEM || X25519 — for hybrid).
 func (pk *PublicKey) PublicBytes() []byte {
-	if isHybrid(pk.Suite) {
+	if isHybrid(pk.suite) {
 		out := make([]byte, HybridPKBytes)
 		copy(out, pk.pk[:])
 		copy(out[MLKem1024PKBytes:], pk.xPub)
@@ -266,8 +290,8 @@ func GenerateKeypair(suite uint8) (*PrivateKey, *PublicKey, error) {
 	if len(mlkemSeed) != MLKem1024SeedBytes {
 		return nil, nil, fmt.Errorf("ostrakon_seal: unexpected seed length %d", len(mlkemSeed))
 	}
-	priv := &PrivateKey{Suite: suite, dk: dk}
-	pub := &PublicKey{Suite: suite, valid: true}
+	priv := &PrivateKey{suite: suite, dk: dk}
+	pub := &PublicKey{suite: suite, valid: true}
 	copy(pub.pk[:], dk.EncapsulationKey().Bytes())
 
 	if isHybrid(suite) {
@@ -309,8 +333,8 @@ func GenerateKeypairFromSeed(seed []byte, suite uint8) (*PrivateKey, *PublicKey,
 		if err != nil {
 			return nil, nil, fmt.Errorf("ostrakon_seal: x25519 rebuild: %w", err)
 		}
-		priv := &PrivateKey{Suite: suite, dk: dk, xPriv: xPriv, seed: append([]byte(nil), seed...)}
-		pub := &PublicKey{Suite: suite, valid: true}
+		priv := &PrivateKey{suite: suite, dk: dk, xPriv: xPriv, seed: append([]byte(nil), seed...)}
+		pub := &PublicKey{suite: suite, valid: true}
 		copy(pub.pk[:], dk.EncapsulationKey().Bytes())
 		pub.xPub = xPriv.PublicKey().Bytes()
 		return priv, pub, nil
@@ -322,8 +346,8 @@ func GenerateKeypairFromSeed(seed []byte, suite uint8) (*PrivateKey, *PublicKey,
 	if err != nil {
 		return nil, nil, fmt.Errorf("ostrakon_seal: mlkem rebuild: %w", err)
 	}
-	priv := &PrivateKey{Suite: suite, dk: dk, seed: append([]byte(nil), seed...)}
-	pub := &PublicKey{Suite: suite, valid: true}
+	priv := &PrivateKey{suite: suite, dk: dk, seed: append([]byte(nil), seed...)}
+	pub := &PublicKey{suite: suite, valid: true}
 	copy(pub.pk[:], dk.EncapsulationKey().Bytes())
 	return priv, pub, nil
 }
@@ -331,32 +355,66 @@ func GenerateKeypairFromSeed(seed []byte, suite uint8) (*PrivateKey, *PublicKey,
 // PublicKeyFromBytes wraps an existing encapsulation key. For non-hybrid
 // suites pk must be 1568 bytes; for hybrid (0x06), pk must be 1600 bytes
 // (ML-KEM-1024 pk || X25519 pk).
+//
+// Import is where a recipient key is judged (TSEAL-00092, whitepaper §9
+// "Malformed recipient public keys"; review finding GO-5): a wrong length,
+// an ML-KEM-1024 encoding that fails the FIPS 203 modulus check, or a
+// low-order X25519 half is ErrBadKey here. Encrypt checks the same
+// conditions again.
 func PublicKeyFromBytes(pk []byte, suite uint8) (*PublicKey, error) {
 	if !suiteAllowed(suite) {
 		return nil, fmt.Errorf("%w: 0x%02x", ErrUnknownSuite, suite)
 	}
+	want := MLKem1024PKBytes
 	if isHybrid(suite) {
-		if len(pk) != HybridPKBytes {
-			return nil, fmt.Errorf("%w: hybrid pk must be %d bytes", ErrBadKey, HybridPKBytes)
-		}
-		out := &PublicKey{Suite: suite, valid: true}
-		copy(out.pk[:], pk[:MLKem1024PKBytes])
+		want = HybridPKBytes
+	}
+	if len(pk) != want {
+		return nil, fmt.Errorf("%w: suite 0x%02x pk must be %d bytes", ErrBadKey, suite, want)
+	}
+	if _, err := mlkem.NewEncapsulationKey1024(pk[:MLKem1024PKBytes]); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrBadKey, err)
+	}
+	out := &PublicKey{suite: suite, valid: true}
+	copy(out.pk[:], pk[:MLKem1024PKBytes])
+	if isHybrid(suite) {
 		out.xPub = append([]byte(nil), pk[MLKem1024PKBytes:]...)
-		// crypto/ecdh's NewPublicKey checks only the length; it accepts
-		// low-order points. A low-order X25519 half is refused later, at
-		// Encrypt, when ECDH returns the all-zero secret (BadKey,
-		// TSEAL-00063).
-		if _, err := ecdh.X25519().NewPublicKey(out.xPub); err != nil {
-			return nil, fmt.Errorf("%w: x25519 pub: %v", ErrBadKey, err)
+		if err := checkX25519Recipient(out.xPub); err != nil {
+			return nil, err
 		}
-		return out, nil
 	}
-	if len(pk) != MLKem1024PKBytes {
-		return nil, fmt.Errorf("%w: pk must be %d bytes", ErrBadKey, MLKem1024PKBytes)
-	}
-	out := &PublicKey{Suite: suite, valid: true}
-	copy(out.pk[:], pk)
 	return out, nil
+}
+
+// x25519Probe is a fixed, public X25519 scalar used only to test a
+// recipient key for low order at import. A clamped scalar is a multiple of
+// the cofactor 8 below the prime subgroup order, so the product is the
+// all-zero point exactly when the peer point has low order — the condition
+// Encrypt refuses with a random ephemeral.
+var x25519Probe = func() *ecdh.PrivateKey {
+	scalar := make([]byte, X25519SKBytes)
+	for i := range scalar {
+		scalar[i] = 0x40
+	}
+	k, err := ecdh.X25519().NewPrivateKey(scalar)
+	if err != nil {
+		panic(err)
+	}
+	return k
+}()
+
+// checkX25519Recipient returns ErrBadKey for an X25519 public key that is a
+// low-order point. crypto/ecdh's NewPublicKey checks only the length; its
+// ECDH refuses the all-zero result.
+func checkX25519Recipient(xPub []byte) error {
+	p, err := ecdh.X25519().NewPublicKey(xPub)
+	if err != nil {
+		return fmt.Errorf("%w: x25519 pub: %v", ErrBadKey, err)
+	}
+	if _, err := x25519Probe.ECDH(p); err != nil {
+		return fmt.Errorf("%w: x25519 recipient is a low-order point", ErrBadKey)
+	}
+	return nil
 }
 
 // ---------------------------------------------------------------------------
@@ -615,12 +673,11 @@ func EnvelopeSizeForSuite(suite uint8, ptLen, adLen int) int {
 // SHAKE-256, HKDF-SHA3-256, HMAC-SHA3-256
 // ---------------------------------------------------------------------------
 
+// SHAKE-256 and SHA3-256 come from the standard library's crypto/sha3
+// (TSEAL-00092, review finding GO-13); golang.org/x/crypto is used only for
+// ChaCha20-Poly1305.
 func shake256(in []byte, n int) []byte {
-	h := sha3.NewShake256()
-	h.Write(in)
-	out := make([]byte, n)
-	h.Read(out)
-	return out
+	return sha3.SumSHAKE256(in, n)
 }
 
 func newSHA3() hash.Hash { return sha3.New256() }
@@ -746,41 +803,76 @@ func utcCommit(kCommit, header, kemCT, ad, aeadCT []byte) []byte {
 //   - pub: recipient ML-KEM-1024 public key
 //   - suite: 0x01 or 0x02
 //   - ad: associated data (canonical pattern: a 41-byte OstrakonID); may be nil
-//   - tsMs: timestamp; pass 0 to use wall clock (a wall-clock reading
-//     outside [0, 2^48-1] is ErrClockRange)
+//   - tsMs: timestamp written to the header, 0..2^48-1 (0 included); pass
+//     TimestampNow to read the wall clock (a reading outside [0, 2^48-1] is
+//     ErrClockRange). Any other value above 2^48-1 is ErrInvalidLength.
 //   - counter: sender counter (0..0xFFFF)
+//
+// Encrypt writes exactly the (tsMs, counter) it is given. Callers that do not
+// manage the pair themselves should use EncryptDefault or a SenderContext,
+// which never repeat it (TSEAL-00092, packaging-api-8).
 func Encrypt(pt []byte, pub *PublicKey, suite uint8, ad []byte, tsMs uint64, counter uint16) ([]byte, error) {
-	if tsMs == 0 {
+	return encrypt(pt, pub, suite, ad, tsMs, counter, osRandomness())
+}
+
+// defaultSender is the process-wide sender context behind EncryptDefault,
+// as the module-level sender is in the Python reference. Its Suite field is
+// unused: EncryptDefault passes the suite per call.
+var defaultSender = &SenderContext{Suite: SuiteMLKEM1024AESGCM}
+
+// EncryptDefault encrypts with (timestamp, counter) drawn from one
+// process-wide SenderContext — the default path of the Python reference's
+// encrypt() (TSEAL-00092, packaging-api-8). A clock outside the 48-bit
+// range is ErrClockRange.
+func EncryptDefault(pt []byte, pub *PublicKey, suite uint8, ad []byte) ([]byte, error) {
+	if err := checkEncryptInputs(pt, pub, suite, ad); err != nil {
+		return nil, err
+	}
+	ts, ctr, err := defaultSender.nextTsCtr()
+	if err != nil {
+		return nil, err
+	}
+	return encrypt(pt, pub, suite, ad, ts, ctr, osRandomness())
+}
+
+// checkEncryptInputs runs the structural encrypt checks in the order of
+// whitepaper §9: suite (ErrUnknownSuite), recipient key (ErrBadKey), AD and
+// plaintext lengths (ErrInvalidLength).
+func checkEncryptInputs(pt []byte, pub *PublicKey, suite uint8, ad []byte) error {
+	if !suiteAllowed(suite) {
+		return fmt.Errorf("%w: 0x%02x", ErrUnknownSuite, suite)
+	}
+	if pub == nil || !pub.valid {
+		return fmt.Errorf("%w: nil or zero-value public key", ErrBadKey)
+	}
+	if pub.suite != suite {
+		return fmt.Errorf("%w: recipient key suite mismatch", ErrBadKey)
+	}
+	if len(ad) > MaxADLen {
+		return fmt.Errorf("%w: ad too large", ErrInvalidLength)
+	}
+	if uint64(len(pt)) > MaxPlaintext {
+		return fmt.Errorf("%w: pt too large", ErrInvalidLength)
+	}
+	return nil
+}
+
+// encrypt is Encrypt with the KEM randomness source made explicit. Unexported:
+// see encapsRandomness.
+func encrypt(pt []byte, pub *PublicKey, suite uint8, ad []byte, tsMs uint64, counter uint16, rnd encapsRandomness) ([]byte, error) {
+	if err := checkEncryptInputs(pt, pub, suite, ad); err != nil {
+		return nil, err
+	}
+	// The clock is read only after the structural checks, as in Python and
+	// Rust. SenderContext and EncryptDefault pass a resolved reading.
+	if tsMs == TimestampNow {
 		now, err := clockReading()
 		if err != nil {
 			return nil, err
 		}
 		tsMs = uint64(now)
 	}
-	return encrypt(pt, pub, suite, ad, tsMs, counter, osRandomness())
-}
-
-// encrypt is Encrypt with the KEM randomness source made explicit. Unexported:
-// see encapsRandomness.
-func encrypt(pt []byte, pub *PublicKey, suite uint8, ad []byte, tsMs uint64, counter uint16, rnd encapsRandomness) ([]byte, error) {
-	if !suiteAllowed(suite) {
-		return nil, fmt.Errorf("%w: 0x%02x", ErrUnknownSuite, suite)
-	}
-	if pub == nil || !pub.valid {
-		return nil, fmt.Errorf("%w: nil or zero-value public key", ErrBadKey)
-	}
-	if pub.Suite != suite {
-		return nil, fmt.Errorf("%w: recipient key suite mismatch", ErrBadKey)
-	}
-	if len(ad) > MaxADLen {
-		return nil, fmt.Errorf("%w: ad too large", ErrInvalidLength)
-	}
-	if uint64(len(pt)) > MaxPlaintext {
-		return nil, fmt.Errorf("%w: pt too large", ErrInvalidLength)
-	}
-	// tsMs is already resolved here: Encrypt maps the 0 sentinel to the wall
-	// clock, and SenderContext passes its own reading (which may be 0).
-	if tsMs >= (1 << 48) {
+	if tsMs > MaxTimestampMS {
 		return nil, fmt.Errorf("%w: ts overflow", ErrInvalidLength)
 	}
 
@@ -861,8 +953,15 @@ func Decrypt(env []byte, priv *PrivateKey, expectedAD []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if priv.Suite != h.Suite {
+	if priv.suite != h.Suite {
 		return nil, fmt.Errorf("%w: private key suite mismatch", ErrBadKey)
+	}
+	// A key that does not fit its own suite is ErrBadKey before any KEM
+	// work, as in Rust and C (TSEAL-00092, review finding GO-4; it used to
+	// reach suiteDecaps and fold into ErrDecrypt). Unreachable through the
+	// constructors now that the suite is unexported.
+	if isHybrid(h.Suite) && priv.xPriv == nil {
+		return nil, fmt.Errorf("%w: hybrid private key is missing its X25519 half", ErrBadKey)
 	}
 	return openEnvelope(env, h, func(kemCT []byte) ([]byte, error) {
 		return suiteDecaps(h.Suite, priv, kemCT)
@@ -884,6 +983,17 @@ type errCustodyAbort struct{ err error }
 
 func (e errCustodyAbort) Error() string { return e.err.Error() }
 
+// checkAEADCTLen is the decode-side plaintext cap (TSEAL-00092, review
+// finding GO-9, whitepaper §9 step 6): an AEAD ciphertext longer than
+// MaxPlaintext cannot come from a conforming Encrypt. Structural, before
+// decapsulation; the C reference refuses it too (TSEAL-00051).
+func checkAEADCTLen(n uint64) error {
+	if n > MaxPlaintext {
+		return fmt.Errorf("%w: AEAD ciphertext exceeds the 4 GiB plaintext cap", ErrInvalidLength)
+	}
+	return nil
+}
+
 // openEnvelope is the shared body of Decrypt and DecryptWith, after header
 // parsing and the suite/key check. decaps returns the 32-byte session secret;
 // an errCustodyAbort error is returned as-is, any other error takes the
@@ -895,6 +1005,9 @@ func openEnvelope(env []byte, h DecodedHeader, decaps func([]byte) ([]byte, erro
 		return nil, ErrInvalidLength
 	}
 	aeadCTLen := len(env) - need
+	if err := checkAEADCTLen(uint64(aeadCTLen)); err != nil {
+		return nil, err
+	}
 
 	headerBytes := env[:HeaderBytes]
 	p := HeaderBytes

@@ -28,7 +28,7 @@ func TestKeyIDDefinition(t *testing.T) {
 	if len(kid) != KeyIDBytes || KeyIDBytes != 48 {
 		t.Fatalf("key id length %d", len(kid))
 	}
-	msg := append([]byte("ostrakon key id v1"), pub.Suite)
+	msg := append([]byte("ostrakon key id v1"), pub.Suite())
 	msg = append(msg, pub.PublicBytes()...)
 	want := sha512.Sum384(msg)
 	if !bytes.Equal(kid, want[:]) {
@@ -60,7 +60,7 @@ func TestKeyIDRejects(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pub.Suite = 0x03
+	pub.suite = 0x03 // only reachable from inside the package since TSEAL-00092
 	if _, err := KeyID(pub); !errors.Is(err, ErrUnknownSuite) {
 		t.Fatalf("unallocated suite: %v", err)
 	}

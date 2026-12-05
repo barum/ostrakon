@@ -38,6 +38,29 @@ CPython ext & wraps the C reference (OpenSSL 3.5+ \texttt{EVP\_KEM})    & inheri
 
 The v1 alpha language set (Python, C, Go, Rust) is the minimum that exercises the spec across a readable reference (Python), a C ABI (C), a stdlib-heavy ecosystem (Go), and the strongest constant-time toolchain (Rust). C++, TypeScript, Java, and CPython ext joined in v1.1; see Appendix F for the release timeline.
 
+\subsection{Randomness sources per port (TSEAL-00092)}
+\label{sec:randomness-inventory}
+
+Security invariant ``OS CSPRNG only'' means: every random byte an envelope or a key depends on (the keypair seed, the ML-KEM-1024 encapsulation randomness $m$, the X25519 ephemeral scalar of suite \code{0x06}) comes from the operating system's CSPRNG, either directly or through a library DRBG that the library seeds and reseeds from the OS and that fails closed; no port uses a userspace PRNG it seeds itself, and a randomness failure is an error, never output. The ports meet it as follows.
+
+\begin{center}
+\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+Port & Source & Kind \\
+\midrule
+Rust & \texttt{getrandom::fill} for the seed, $m$ (\code{encapsulate\_deterministic}) and the ephemeral & OS directly \\
+Go & \texttt{crypto/rand} (ephemeral via \texttt{ecdh}); \texttt{crypto/mlkem} draws $m$ internally & OS directly (a DRBG seeded from the OS in Go's FIPS~140-3 mode) \\
+Python & seed from \texttt{os.urandom}; $m$ and the ephemeral inside \texttt{cryptography} & OS directly / OpenSSL DRBG \\
+C, C++, CPython ext & OpenSSL \code{RAND\_bytes} and the ML-KEM provider's encapsulation & OpenSSL DRBG seeded from the OS \\
+TypeScript & \texttt{node:crypto} \code{randomBytes}; \texttt{@noble} via \code{crypto.getRandomValues} & Node's OpenSSL DRBG \\
+Java & \texttt{NativePRNGNonBlocking} (SUN) or \texttt{Windows-PRNG}, named explicitly & OS source (NativePRNG mixes in a SHA1PRNG stream) \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Only Rust and Go (outside FIPS mode) read the OS directly for every byte; Python reads it directly for the seed only. The other paths go through a library DRBG, which satisfies the invariant as worded above. Whether OpenSSL's public DRBG (\code{RAND\_bytes}, rather than \code{RAND\_priv\_bytes}) is the right source for long-term key material in the C family is an open owner question (\texttt{seal-c-family-13}).
+
 \subsection{Private-key interchange form: the seed}
 \label{sec:key-interchange}
 
