@@ -30,6 +30,16 @@ static void check(int cond, const char *msg) {
     if (!cond) fail++;
 }
 
+/* Counting test clock for the function-pointer hook (TID-00031). */
+typedef struct { int64_t now; int64_t step; unsigned long reads; } test_clock_t;
+static int64_t test_clock_read(void *ctx) {
+    test_clock_t *c = (test_clock_t *)ctx;
+    c->reads++;
+    int64_t v = c->now;
+    c->now += c->step;
+    return v;
+}
+
 int main(void) {
     /* SHAKE-256 KATs from Python. */
     uint8_t out[64];
@@ -143,18 +153,95 @@ int main(void) {
         check(memcmp(id2, id1, OSTRAKON_HASH_SIZE_BYTES) > 0,
               "ID emitted during regression still sorts after predecessor");
 
-        /* Counter exhaust during regression: must spin until clock > last_ts.
-         * Step-clock: each read advances 1 ms, starting 5 ms in the past. */
+        /* Counter exhaust during regression borrows last_ts + 1 with one
+         * clock read and no wait (TESS-00054, TID-00031). The clock stays
+         * frozen behind last_ts: the old spin rule would never exit. */
+        test_clock_t clk = { (int64_t)T - 5, 0, 0 };
+        ostrakon_hash_set_clock_for_testing(test_clock_read, &clk);
         g.counter = 0xFFFF;
-        ostrakon_hash_set_now_ms_for_testing(T - 5);
-        ostrakon_hash_set_now_ms_step_for_testing(1);
         check(ostrakon_hash_new(&g, (const uint8_t *)"c", 1, id2) == OSTRAKON_HASH_OK,
               "generator new (exhaust during regression)");
-        check(ostrakon_hash_timestamp_ms(id2) == T + 1,
-              "exhaust spin waits for clock > last_ts (emits T+1)");
-        check(ostrakon_hash_counter(id2) == 0, "counter resets after exhaust spin");
+        check(ostrakon_hash_timestamp_ms(id2) == T + 1 && g.last_ts == T + 1,
+              "exhaustion borrows last_ts + 1 (emits T+1)");
+        check(ostrakon_hash_counter(id2) == 0, "counter resets after exhaustion");
+        check(clk.reads == 1, "exhaustion reads the clock once, no spin");
+        check(ostrakon_hash_lead_ms(&g) == 6, "lead_ms = last_ts - now");
+        clk.now = (int64_t)T + 100;
+        check(ostrakon_hash_lead_ms(&g) == 0, "lead_ms is 0 when the clock is ahead");
+
+        /* Frozen clock never stalls: > 2^16 IDs, strict header order. */
+        ostrakon_hash_init(&g);
+        clk.now = (int64_t)T; clk.reads = 0;
+        uint8_t prev[OSTRAKON_HASH_SIZE_BYTES], cur[OSTRAKON_HASH_SIZE_BYTES];
+        int ok = ostrakon_hash_new(&g, (const uint8_t *)"x", 1, prev) == OSTRAKON_HASH_OK;
+        const unsigned long n = 70000;
+        for (unsigned long i = 0; ok && i < n; i++) {
+            ok = ostrakon_hash_new(&g, (const uint8_t *)"x", 1, cur) == OSTRAKON_HASH_OK &&
+                 memcmp(cur, prev, OSTRAKON_HASH_HEADER_BYTES) > 0;
+            memcpy(prev, cur, sizeof prev);
+        }
+        check(ok && clk.reads == n + 1 && ostrakon_hash_timestamp_ms(prev) == T + 1,
+              "frozen clock: 70,001 IDs strictly increasing, one read each, borrows T+1");
+
+        /* A moving test clock is observed on every read at -O3. */
+        ostrakon_hash_init(&g);
+        clk.now = (int64_t)T + 1000; clk.step = 1;
+        check(ostrakon_hash_new(&g, (const uint8_t *)"m", 1, id1) == OSTRAKON_HASH_OK &&
+              ostrakon_hash_new(&g, (const uint8_t *)"m", 1, id2) == OSTRAKON_HASH_OK &&
+              ostrakon_hash_timestamp_ms(id1) == T + 1000 &&
+              ostrakon_hash_timestamp_ms(id2) == T + 1001,
+              "function-pointer clock hook: every read sees the moving clock");
+        clk.step = 0;
+
+        /* Clock range: < 0 or > 2^48-1 -> E_CLOCK_RANGE, state and out unchanged. */
+        ostrakon_hash_init(&g);
+        clk.now = (int64_t)T;
+        (void)ostrakon_hash_new(&g, (const uint8_t *)"a", 1, id1);
+        uint64_t s_ts = g.last_ts; uint16_t s_ctr = g.counter;
+        const int64_t bad_now[] = { -1, -86400000, (int64_t)1 << 48, INT64_MIN };
+        int range_ok = 1;
+        for (size_t i = 0; i < sizeof bad_now / sizeof bad_now[0]; i++) {
+            clk.now = bad_now[i];
+            memset(id2, 0xAA, sizeof id2);
+            range_ok &= ostrakon_hash_new(&g, (const uint8_t *)"a", 1, id2) == OSTRAKON_HASH_E_CLOCK_RANGE;
+            range_ok &= g.last_ts == s_ts && g.counter == s_ctr;
+            range_ok &= id2[0] == 0xAA && id2[72] == 0xAA;
+        }
+        check(range_ok, "out-of-range clock -> E_CLOCK_RANGE, state and output unchanged");
+
+        /* A pre-1970 reading does not poison a fresh generator. */
+        ostrakon_hash_init(&g);
+        clk.now = -5;
+        check(ostrakon_hash_new(&g, (const uint8_t *)"a", 1, id1) == OSTRAKON_HASH_E_CLOCK_RANGE &&
+              g.last_ts == 0, "pre-1970 reading rejected without touching state");
+        clk.now = (int64_t)T;
+        check(ostrakon_hash_new(&g, (const uint8_t *)"a", 1, id1) == OSTRAKON_HASH_OK &&
+              ostrakon_hash_timestamp_ms(id1) == T, "generator recovers once the clock is in range");
+
+        /* 2^48-1 edge: emits at the maximum, then refuses to borrow. */
+        ostrakon_hash_init(&g);
+        clk.now = (int64_t)OSTRAKON_HASH_MAX_TIMESTAMP_MS;
+        check(ostrakon_hash_new(&g, (const uint8_t *)"a", 1, id1) == OSTRAKON_HASH_OK &&
+              ostrakon_hash_timestamp_ms(id1) == OSTRAKON_HASH_MAX_TIMESTAMP_MS, "emits at 2^48-1");
+        g.counter = 0xFFFF;
+        check(ostrakon_hash_new(&g, (const uint8_t *)"a", 1, id1) == OSTRAKON_HASH_E_CLOCK_RANGE &&
+              g.last_ts == OSTRAKON_HASH_MAX_TIMESTAMP_MS && g.counter == 0xFFFF,
+              "exhaustion at 2^48-1 -> E_CLOCK_RANGE, state unchanged");
+
+        /* Legacy frozen + step setters still drive the clock. */
+        ostrakon_hash_init(&g);
+        ostrakon_hash_set_now_ms_for_testing(T);
+        ostrakon_hash_set_now_ms_step_for_testing(1);
+        check(ostrakon_hash_new(&g, (const uint8_t *)"a", 1, id1) == OSTRAKON_HASH_OK &&
+              ostrakon_hash_new(&g, (const uint8_t *)"a", 1, id2) == OSTRAKON_HASH_OK &&
+              ostrakon_hash_timestamp_ms(id1) == T && ostrakon_hash_timestamp_ms(id2) == T + 1,
+              "set_now_ms + step setters drive the hook");
 
         ostrakon_hash_set_now_ms_for_testing(UINT64_MAX);  /* restore real clock */
+        ostrakon_hash_init(&g);
+        check(ostrakon_hash_new(&g, (const uint8_t *)"a", 1, id1) == OSTRAKON_HASH_OK &&
+              ostrakon_hash_timestamp_ms(id1) > OSTRAKON_HASH_MIN_TIMESTAMP_MS,
+              "UINT64_MAX restores the real clock");
     }
 
     if (fail) {

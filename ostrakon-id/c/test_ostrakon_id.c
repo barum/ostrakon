@@ -38,6 +38,18 @@ static int byte_compare(const uint8_t *a, const uint8_t *b, size_t n) {
     return memcmp(a, b, n);
 }
 
+/* Counting test clock for the function-pointer hook (TID-00031). The
+ * generator calls it through an opaque pointer, so even at -O3 every read
+ * reaches this function and sees the current value. */
+typedef struct { int64_t now; int64_t step; unsigned long reads; } test_clock_t;
+static int64_t test_clock_read(void *ctx) {
+    test_clock_t *c = (test_clock_t *)ctx;
+    c->reads++;
+    int64_t v = c->now;
+    c->now += c->step;
+    return v;
+}
+
 int main(void) {
     printf("OstrakonID C reference test suite\n");
     printf("---------------------------\n");
@@ -412,6 +424,123 @@ int main(void) {
         far_peer9[6] = OSTRAKON_ID_VARIANT_HLC;
         CHECK(ostrakon_id_hlc_new(&hc, far_peer9, out) == OSTRAKON_ID_E_HLC_DRIFT,
               "drift bound 0 selects default (rejects peer 2min ahead)");
+    }
+
+    /* ---- Standard generator never stalls (TESS-00054, TID-00031) ---- */
+    {
+        const int64_t T = 1800000000000LL;
+        test_clock_t clk = { T, 0, 0 };
+        ostrakon_id_set_clock_for_testing(test_clock_read, &clk);
+
+        /* Clock regression clamps: stays on last_ts, counter advances. */
+        ostrakon_id_std_generator_t g;
+        ostrakon_id_std_init(&g);
+        uint8_t a[OSTRAKON_ID_SIZE_BYTES], b[OSTRAKON_ID_SIZE_BYTES];
+        CHECK(ostrakon_id_std_new(&g, a) == OSTRAKON_ID_OK, "std_new at T");
+        clk.now = T - 10;
+        CHECK(ostrakon_id_std_new(&g, b) == OSTRAKON_ID_OK &&
+              ostrakon_id_timestamp_ms(b) == (uint64_t)T &&
+              ostrakon_id_counter(b) > ostrakon_id_counter(a) &&
+              memcmp(b, a, OSTRAKON_ID_SIZE_BYTES) > 0,
+              "backward clock step stays on last_ts, ID still sorts after predecessor");
+
+        /* Exhaustion during a regression borrows last_ts + 1 with one read. */
+        g.counter = 0xFFFF;
+        clk.now = T - 5;
+        clk.reads = 0;
+        CHECK(ostrakon_id_std_new(&g, b) == OSTRAKON_ID_OK &&
+              ostrakon_id_timestamp_ms(b) == (uint64_t)T + 1 &&
+              g.last_ts == (uint64_t)T + 1 && clk.reads == 1,
+              "exhaustion during regression borrows T+1 with one clock read, no spin");
+        clk.now = T - 5;
+        CHECK(ostrakon_id_std_lead_ms(&g) == 6, "std_lead_ms = last_ts - now");
+        clk.now = T + 100;
+        CHECK(ostrakon_id_std_lead_ms(&g) == 0, "std_lead_ms is 0 when the clock is ahead");
+
+        /* Frozen clock: never stalls, one read per call, strict order. */
+        ostrakon_id_std_init(&g);
+        clk.now = T; clk.reads = 0;
+        uint8_t fprev[OSTRAKON_ID_SIZE_BYTES], cur[OSTRAKON_ID_SIZE_BYTES];
+        int ok = ostrakon_id_std_new(&g, fprev) == OSTRAKON_ID_OK;
+        const unsigned long n = 20000;  /* > 65536 / 16: exhaustion guaranteed */
+        for (unsigned long i = 0; ok && i < n; i++) {
+            ok = ostrakon_id_std_new(&g, cur) == OSTRAKON_ID_OK &&
+                 memcmp(cur, fprev, OSTRAKON_ID_SIZE_BYTES) > 0 &&
+                 ostrakon_id_timestamp_ms(cur) >= (uint64_t)T;
+            memcpy(fprev, cur, sizeof fprev);
+        }
+        CHECK(ok && clk.reads == n + 1 && g.last_ts > (uint64_t)T,
+              "frozen clock: 20,001 IDs, strictly increasing, one clock read each, borrows ms");
+
+        /* A moving test clock is observed on every read at -O3. */
+        clk.now = T + 1000; clk.step = 1; clk.reads = 0;
+        uint8_t m1[OSTRAKON_ID_SIZE_BYTES], m2[OSTRAKON_ID_SIZE_BYTES];
+        ostrakon_id_std_init(&g);
+        CHECK(ostrakon_id_std_new(&g, m1) == OSTRAKON_ID_OK &&
+              ostrakon_id_std_new(&g, m2) == OSTRAKON_ID_OK &&
+              ostrakon_id_timestamp_ms(m1) == (uint64_t)T + 1000 &&
+              ostrakon_id_timestamp_ms(m2) == (uint64_t)T + 1001,
+              "function-pointer clock hook: every read sees the moving clock");
+        clk.step = 0;
+
+        /* Clock range: < 0 or > 2^48-1 is CLOCK_RANGE, state unchanged. */
+        ostrakon_id_std_init(&g);
+        clk.now = T;
+        (void)ostrakon_id_std_new(&g, a);
+        uint64_t s_ts = g.last_ts; uint16_t s_ctr = g.counter;
+        const int64_t bad_now[] = { -1, -1000000, (int64_t)1 << 48, ((int64_t)1 << 49) + 7, INT64_MIN };
+        int range_ok = 1;
+        for (size_t i = 0; i < sizeof bad_now / sizeof bad_now[0]; i++) {
+            clk.now = bad_now[i];
+            memset(b, 0xAA, sizeof b);
+            range_ok &= ostrakon_id_std_new(&g, b) == OSTRAKON_ID_E_CLOCK_RANGE;
+            range_ok &= g.last_ts == s_ts && g.counter == s_ctr;
+            range_ok &= b[0] == 0xAA && b[40] == 0xAA;  /* out untouched */
+        }
+        CHECK(range_ok, "out-of-range clock -> E_CLOCK_RANGE, state and output unchanged");
+
+        /* A pre-1970 reading does not poison a fresh generator. */
+        ostrakon_id_std_init(&g);
+        clk.now = -5;
+        CHECK(ostrakon_id_std_new(&g, a) == OSTRAKON_ID_E_CLOCK_RANGE && g.last_ts == 0,
+              "pre-1970 reading rejected without touching state");
+        clk.now = T;
+        CHECK(ostrakon_id_std_new(&g, a) == OSTRAKON_ID_OK &&
+              ostrakon_id_timestamp_ms(a) == (uint64_t)T,
+              "generator recovers once the clock is back in range");
+
+        /* The 2^48-1 edge: emits at the maximum, then refuses to borrow. */
+        ostrakon_id_std_init(&g);
+        clk.now = (int64_t)OSTRAKON_ID_MAX_TIMESTAMP_MS;
+        CHECK(ostrakon_id_std_new(&g, a) == OSTRAKON_ID_OK &&
+              ostrakon_id_timestamp_ms(a) == OSTRAKON_ID_MAX_TIMESTAMP_MS,
+              "emits at 2^48-1");
+        g.counter = 0xFFFF;
+        CHECK(ostrakon_id_std_new(&g, a) == OSTRAKON_ID_E_CLOCK_RANGE &&
+              g.last_ts == OSTRAKON_ID_MAX_TIMESTAMP_MS && g.counter == 0xFFFF,
+              "exhaustion at 2^48-1 -> E_CLOCK_RANGE, state unchanged");
+
+        /* HLC: a pre-1970 reading maps to 0 and never wraps (T8.2 owns the
+         * HLC clock-range rules). */
+        ostrakon_id_hlc_generator_t hg;
+        ostrakon_id_hlc_init(&hg);
+        clk.now = -5;
+        CHECK(ostrakon_id_hlc_new(&hg, NULL, a) == OSTRAKON_ID_OK &&
+              ostrakon_id_timestamp_ms(a) == 0 && hg.l == 0,
+              "HLC: pre-1970 reading does not wrap to a year-10889 timestamp");
+
+        /* Legacy frozen-clock setter still works and UINT64_MAX restores. */
+        ostrakon_id_set_now_ms_for_testing((uint64_t)T);
+        ostrakon_id_std_init(&g);
+        CHECK(ostrakon_id_std_new(&g, a) == OSTRAKON_ID_OK &&
+              ostrakon_id_timestamp_ms(a) == (uint64_t)T,
+              "set_now_ms_for_testing freezes the clock");
+        ostrakon_id_set_now_ms_for_testing(UINT64_MAX);
+        ostrakon_id_std_init(&g);
+        CHECK(ostrakon_id_std_new(&g, a) == OSTRAKON_ID_OK &&
+              ostrakon_id_timestamp_ms(a) > OSTRAKON_ID_MIN_TIMESTAMP_MS,
+              "UINT64_MAX restores the real clock");
+        ostrakon_id_set_clock_for_testing(NULL, NULL);
     }
 
     printf("\n%d passed, %d failed.\n", passes, failures);

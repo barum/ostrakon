@@ -30,6 +30,10 @@ extern "C" {
 
 #define OSTRAKON_ID_HLC_MAX_DRIFT_MS 60000
 
+/* Largest timestamp the 48-bit field can carry (2^48 - 1). A clock reading
+ * above it, or below 0, is OSTRAKON_ID_E_CLOCK_RANGE (TESS-00054, TID-00031). */
+#define OSTRAKON_ID_MAX_TIMESTAMP_MS ((1ULL << 48) - 1)
+
 /* Project epoch. Optional defensive helper (non-normative): any decoded
  * timestamp below this is presumed malformed. The standard decoder accepts
  * all values; callers MAY check with ostrakon_id_validate_min_timestamp(). */
@@ -43,6 +47,11 @@ typedef enum {
     OSTRAKON_ID_E_PADDING_BITS      = -4,
     OSTRAKON_ID_E_UNKNOWN_VARIANT   = -5,
     OSTRAKON_ID_E_HLC_DRIFT         = -6,
+    /* Standard generator: the clock reading is < 0 (pre-1970) or above
+     * OSTRAKON_ID_MAX_TIMESTAMP_MS, or the counter is exhausted at
+     * last_ts == OSTRAKON_ID_MAX_TIMESTAMP_MS. Generator state is unchanged
+     * and no output is written (TID-00031). */
+    OSTRAKON_ID_E_CLOCK_RANGE       = -7,
 } ostrakon_id_status_t;
 
 /* Standard generator (variant 0x01).
@@ -70,8 +79,23 @@ typedef struct {
 void ostrakon_id_std_init(ostrakon_id_std_generator_t *g);
 void ostrakon_id_hlc_init(ostrakon_id_hlc_generator_t *g);
 
-/* Generate a Standard (0x01) OstrakonID into out[41]. Returns OSTRAKON_ID_OK or OSTRAKON_ID_E_RNG. */
+/* Generate a Standard (0x01) OstrakonID into out[41].
+ *
+ * Never blocks (TESS-00054, whitepaper sec03 "Standard variant generation";
+ * C port TID-00031): the clock is read exactly once per call; a reading at
+ * or behind g->last_ts stays on last_ts (the timestamp never moves
+ * backward); counter exhaustion emits at last_ts + 1 with a fresh random
+ * counter offset, without consulting the clock (no spin, no second read).
+ *
+ * Returns OSTRAKON_ID_OK, OSTRAKON_ID_E_RNG, or OSTRAKON_ID_E_CLOCK_RANGE
+ * (reading < 0 or > OSTRAKON_ID_MAX_TIMESTAMP_MS, or exhaustion at the
+ * maximum timestamp). On any error *g and out are left unchanged. */
 ostrakon_id_status_t ostrakon_id_std_new(ostrakon_id_std_generator_t *g, uint8_t out[OSTRAKON_ID_SIZE_BYTES]);
+
+/* Milliseconds by which g->last_ts is ahead of the clock now:
+ * max(0, last_ts - now). Non-zero after a backward clock step or sustained
+ * counter exhaustion; callers may alarm on it. Reads the clock once. */
+uint64_t ostrakon_id_std_lead_ms(const ostrakon_id_std_generator_t *g);
 
 /* Generate an HLC (0x02) OstrakonID. If observe is non-NULL, treat it as a peer's
  * 9-byte clock prefix (6-byte ts || 1-byte variant=0x02 || 2-byte counter)
@@ -147,9 +171,23 @@ uint16_t ostrakon_id_counter(const uint8_t in[OSTRAKON_ID_SIZE_BYTES]);
 /* Validates: variant byte is 0x01 or 0x02. */
 ostrakon_id_status_t ostrakon_id_validate(const uint8_t in[OSTRAKON_ID_SIZE_BYTES]);
 
-/* Test-only: override the clock source used by the HLC generator.
- * Pass UINT64_MAX to restore the real clock. Conformance tests use
- * this to drive HLC overflow scenarios deterministically. */
+/* Test-only clock hooks (both generators and ostrakon_id_std_lead_ms).
+ *
+ * ostrakon_id_set_clock_for_testing(fn, ctx): every clock read calls
+ * fn(ctx) through a function pointer and uses its signed millisecond result
+ * (a negative value models a pre-1970 clock). The call is opaque to the
+ * optimiser, so a test clock that moves between reads can never be hoisted
+ * into a constant, even at -O3 (TID-00031). Pass fn = NULL to restore the
+ * real clock. Not thread-safe: set it before generating, not concurrently.
+ *
+ * ostrakon_id_set_now_ms_for_testing(value): a frozen clock at value
+ * (UINT64_MAX restores the real clock). Values >= 2^63 read as negative.
+ * Conformance runners use this to drive HLC scenarios deterministically.
+ *
+ * The HLC generator maps a negative reading to 0 (HLC clock-range rules are
+ * remediation task T8.2). */
+typedef int64_t (*ostrakon_id_clock_fn)(void *ctx);
+void ostrakon_id_set_clock_for_testing(ostrakon_id_clock_fn fn, void *ctx);
 void ostrakon_id_set_now_ms_for_testing(uint64_t value_ms);
 
 /* Returns 1 iff the OstrakonID's timestamp is at or after OSTRAKON_ID_MIN_TIMESTAMP_MS.

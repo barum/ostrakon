@@ -1,9 +1,9 @@
 ---
 name: ostrakon-id-impl
 description: This skill should be used when the user wants to "add an OstrakonID feature", "port OstrakonID across languages", "change the OstrakonID wire format", "modify the HLC drift bound", "add a new variant byte", "update OstrakonID encoders/decoders", "regenerate OstrakonID benchmarks", "fix an OstrakonID cross-language mismatch", "audit OstrakonID invariants", or any request that touches generator semantics, encodings (Base64URL/Crockford), variant bytes, HLC behavior, or the 41-byte layout across the polyglot reference implementations under ostrakon-id/.
-version: 1.3.0
+version: 1.4.0
 created: 2026-05-19T13:18:49Z
-updated: 2026-12-05T23:00:00Z
+updated: 2026-12-05T23:30:00Z
 ---
 
 # ostrakon-id-impl — Working on the OstrakonID reference implementations
@@ -30,7 +30,7 @@ Never resolve a cross-language disagreement by changing the spec to match the ou
    - `StandardGenerator` — **not** internally locked. Per-thread or wrap externally.
    - `HLCGenerator` — **must** be internally locked. Atomic (l, c) RMW.
 5. **HLC drift bound**: `HLC_MAX_DRIFT_MS = 60_000`. Peer HLC > 60s ahead of local physical clock → hard error, never a clamp.
-6. **Standard generator never stalls (TESS-00054, whitepaper sec03 part 2).** Read the clock **once** per call; a reading later than `last_ts` becomes the timestamp, a reading at or behind it stays on `last_ts` (never backward, never blocks); counter exhaustion emits at `last_ts + 1` with the counter reseeded to a random byte (0–255, the same randomized offset a new millisecond gets; it does not reset to 0), without consulting the clock — no spin, no second read; a reading `< 0` or `≥ 2^48` raises `ClockRangeError` with state unchanged, and exhaustion at `2^48 − 1` raises the same error; `lead_ms()` = `max(0, last_ts − now)` lets callers alarm. No resync or strict-mode policy. The Python reference (`ostrakon_id.py`, `ostrakon_id_fast.py`), Go (TID-00029: `ErrClockRange`, `MaxTimestampMS`, `LeadMS()`) and Rust (TID-00030: `Error::ClockRange { now_ms }`, `StandardGenerator::lead_ms()`, `OstrakonId::try_new()`; `OstrakonId::new()` panics on either error) implement it; C (Tier 1) follows in its per-port T8.1 PR, and until then C and the conformance-only ports (C++, TypeScript, Java, CPython ext) still spin — do not copy the spin. HLC clock-range rules are T8.2.
+6. **Standard generator never stalls (TESS-00054, whitepaper sec03 part 2).** Read the clock **once** per call; a reading later than `last_ts` becomes the timestamp, a reading at or behind it stays on `last_ts` (never backward, never blocks); counter exhaustion emits at `last_ts + 1` with the counter reseeded to a random byte (0–255, the same randomized offset a new millisecond gets; it does not reset to 0), without consulting the clock — no spin, no second read; a reading `< 0` or `≥ 2^48` raises `ClockRangeError` with state unchanged, and exhaustion at `2^48 − 1` raises the same error; `lead_ms()` = `max(0, last_ts − now)` lets callers alarm. No resync or strict-mode policy. The Python reference (`ostrakon_id.py`, `ostrakon_id_fast.py`), Go (TID-00029: `ErrClockRange`, `MaxTimestampMS`, `LeadMS()`), Rust (TID-00030: `Error::ClockRange { now_ms }`, `StandardGenerator::lead_ms()`, `OstrakonId::try_new()`; `OstrakonId::new()` panics on either error) and C (TID-00031: `OSTRAKON_ID_E_CLOCK_RANGE`, `OSTRAKON_ID_MAX_TIMESTAMP_MS`, `ostrakon_id_std_lead_ms()`, function-pointer test clock `ostrakon_id_set_clock_for_testing` that -O3 cannot hoist; the CPython ext wraps the C generator and maps the error to `OstrakonIdError`) implement it; the conformance-only ports (C++, TypeScript, Java) still spin — do not copy the spin. HLC clock-range rules are T8.2.
 
 A change that needs to alter any of these is a **spec change**, not an implementation change. See "Spec change workflow" below.
 

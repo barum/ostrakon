@@ -2,6 +2,7 @@
 
 Reverse-chronological. One entry per PR (or per logical change shipped together).
 
+- 2026-12-05 — [TID-00031 — C generator never stalls: one clock read, `last_ts + 1` on exhaustion, `OSTRAKON_HASH_E_CLOCK_RANGE` (pre-1970 no longer poisons), `ostrakon_hash_lead_ms()`, -O3-safe function-pointer test clock (cross-project entry with OstrakonID C) (sec)](../../../ostrakon-id/docs/release-notes/2026-12-05-tid-00031-c-never-stall.md)
 - 2026-12-05 — [THASH-00014 — Rust generator never stalls: one clock read, `last_ts + 1` on exhaustion, `new_id` returns `Result` with `ClockRange`, `lead_ms()` (sec)](2026-12-05-thash-00014-rust-never-stall.md)
 - 2026-12-05 — [THASH-00013 — Go generator never stalls: one clock read, `lastTS + 1` on exhaustion, `ErrClockRange` (pre-1970 no longer poisons), `LeadMS()`; `Generator.New` now returns an error (sec)](2026-12-05-thash-00013-go-never-stall.md)
 - 2026-12-04 — [TESS-00054 — Generator never stalls: one clock read, `last_ts + 1` on counter exhaustion, `ClockRangeError` for readings outside [0, 2^48), `lead_ms()`; spec erratum + Python reference (cross-project entry) (sec)](../../../docs/release-notes/2026-12-04-tess-00054-generators-never-stall.md)

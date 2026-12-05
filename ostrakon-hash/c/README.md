@@ -18,6 +18,19 @@ make
 make test
 ```
 
+## Generator never stalls (TESS-00054, TID-00031)
+
+- `ostrakon_hash_new` reads the clock once per call. A reading at or behind `last_ts` stays on
+  `last_ts` and increments the counter. Counter exhaustion emits at `last_ts + 1` with counter 0,
+  without consulting the clock, so it never spins.
+- A reading below 0 (pre-1970) or above `OSTRAKON_HASH_MAX_TIMESTAMP_MS`, and exhaustion at that
+  maximum, return `OSTRAKON_HASH_E_CLOCK_RANGE`. The generator and `out` stay unchanged.
+- `ostrakon_hash_lead_ms(g)` returns `max(0, last_ts − now)`.
+- Test clock: `ostrakon_hash_set_clock_for_testing(fn, ctx)` routes every read through a
+  function-pointer call that cannot be hoisted at -O3. `fn = NULL` restores the real clock. The
+  `ostrakon_hash_set_now_ms_for_testing` and `_step_for_testing` setters still work and are built on
+  the same hook.
+
 ## Install / consumption
 
 The library is **publish-ready but not distributed as a system package** — see the posture record at
