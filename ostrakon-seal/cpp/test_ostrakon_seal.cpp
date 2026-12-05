@@ -233,6 +233,34 @@ int main() {
         EXPECT(retag_invalid, "suite_0x06_retag_decrypt_invalid_length");
     }
 
+    // TSEAL-00084 (seal-interop-matrix-8): an empty envelope -- a
+    // default-constructed vector, data() == nullptr -- and any envelope
+    // shorter than the header are InvalidLength on every entry point, never
+    // the generic internal error. Checked for each suite.
+    {
+        auto [p1, q1] = generate_keypair(kSuiteMLKEM1024AESGCM);
+        auto [p2, q2] = generate_keypair(kSuiteMLKEM1024ChaCha);
+        auto [ph, qh] = generate_keypair_hybrid();
+        (void)q1; (void)q2; (void)qh;
+        auto invalid_len = [](auto&& fn) {
+            try { fn(); } catch (const InvalidLength& e) {
+                return e.code() == OSTRAKON_SEAL_E_INVALID_LEN;
+            } catch (...) {}
+            return false;
+        };
+        bool ok = true;
+        for (std::size_t n : {std::size_t{0}, std::size_t{1}, std::size_t{15}}) {
+            std::vector<std::uint8_t> env;          // n == 0: no storage at all
+            if (n > 0) env.assign(n, 0x04);
+            ok = ok && invalid_len([&] { (void)decrypt(env, p1, {}); })
+                    && invalid_len([&] { (void)decrypt(env, p2, {}); })
+                    && invalid_len([&] { (void)decrypt_hybrid(env, ph, {}); })
+                    && invalid_len([&] { (void)peek_header(env); })
+                    && invalid_len([&] { (void)peek_ad(env); });
+        }
+        EXPECT(ok, "empty_and_short_envelope_invalid_length");
+    }
+
     // Peek header
     {
         auto [priv, pub] = generate_keypair();

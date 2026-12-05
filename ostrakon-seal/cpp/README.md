@@ -28,6 +28,14 @@ before TSEAL-00056 load only through `PrivateKey::from_expanded_legacy` /
 `generate_keypair_from_seed(seed, suite)` make a key you can persist; `generate_keypair()` exposes
 no seed.
 
+## Errors
+
+Each C status maps to one exception class (`InvalidLength`, `UnknownVariant`, `UnknownSuite`,
+`DecryptionError`, `BadKey`, `CounterExhausted`; the rest are the base `Error`). An envelope shorter
+than the 16-byte header — including an empty `std::vector`, whose `data()` may be `nullptr` — is
+`InvalidLength` on `decrypt`, `decrypt_hybrid`, `peek_header` and `peek_ad`, as in every other port
+(TSEAL-00084; it used to surface as the generic internal error).
+
 ## Install / consumption
 
 The library is **publish-ready but not distributed as a system package** — see the posture record at
