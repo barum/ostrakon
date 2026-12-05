@@ -14,28 +14,65 @@
 #include <string.h>
 #include <time.h>
 
-/* ---------- Clock (with test override) ---------- */
-static uint64_t ostrakon_hash_test_now_ms_override = UINT64_MAX;
-static uint64_t ostrakon_hash_test_now_ms_step = 0;
+/* ---------- Clock (with test hook) ----------
+ * Real clock: clock_gettime(CLOCK_REALTIME) floored to signed Unix ms. A
+ * pre-1970 clock yields a NEGATIVE reading, which ostrakon_hash_new rejects
+ * with OSTRAKON_HASH_E_CLOCK_RANGE; it used to wrap to a year-10889 uint64
+ * timestamp and poison the generator for good (TID-00031).
+ *
+ * Test hook: every read goes through an opaque function-pointer call, so an
+ * optimiser cannot hoist a test clock out of a loop. The frozen/step setters
+ * are built on the same hook. */
+typedef struct {
+    int64_t now;
+    int64_t step;
+} ostrakon_hash_frozen_clock_t;
+
+static ostrakon_hash_clock_fn ostrakon_hash_test_clock_fn = NULL;
+static void *ostrakon_hash_test_clock_ctx = NULL;
+static ostrakon_hash_frozen_clock_t ostrakon_hash_test_frozen = { 0, 0 };
+
+void ostrakon_hash_set_clock_for_testing(ostrakon_hash_clock_fn fn, void *ctx) {
+    ostrakon_hash_test_clock_fn = fn;
+    ostrakon_hash_test_clock_ctx = ctx;
+}
+
+static int64_t ostrakon_hash_frozen_clock(void *ctx) {
+    ostrakon_hash_frozen_clock_t *c = (ostrakon_hash_frozen_clock_t *)ctx;
+    int64_t v = c->now;
+    /* Wrapping add in unsigned arithmetic: no signed-overflow UB. */
+    c->now = (int64_t)((uint64_t)c->now + (uint64_t)c->step);
+    return v;
+}
 
 void ostrakon_hash_set_now_ms_for_testing(uint64_t value_ms) {
-    ostrakon_hash_test_now_ms_override = value_ms;
-    ostrakon_hash_test_now_ms_step = 0;
+    ostrakon_hash_test_frozen.step = 0;
+    if (value_ms == UINT64_MAX) {
+        ostrakon_hash_set_clock_for_testing(NULL, NULL);
+        return;
+    }
+    ostrakon_hash_test_frozen.now = (int64_t)value_ms;  /* >= 2^63 reads negative */
+    ostrakon_hash_set_clock_for_testing(ostrakon_hash_frozen_clock,
+                                        &ostrakon_hash_test_frozen);
 }
 
 void ostrakon_hash_set_now_ms_step_for_testing(uint64_t step_ms) {
-    ostrakon_hash_test_now_ms_step = step_ms;
+    ostrakon_hash_test_frozen.step = (int64_t)step_ms;
 }
 
-static uint64_t ostrakon_hash_now_ms(void) {
-    if (ostrakon_hash_test_now_ms_override != UINT64_MAX) {
-        uint64_t v = ostrakon_hash_test_now_ms_override;
-        ostrakon_hash_test_now_ms_override += ostrakon_hash_test_now_ms_step;
-        return v;
+static int64_t ostrakon_hash_now_ms(void) {
+    if (ostrakon_hash_test_clock_fn != NULL) {
+        return ostrakon_hash_test_clock_fn(ostrakon_hash_test_clock_ctx);
     }
     struct timespec ts;
-    clock_gettime(CLOCK_REALTIME, &ts);
-    return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)ts.tv_nsec / 1000000ULL;
+    if (clock_gettime(CLOCK_REALTIME, &ts) != 0) {
+        return -1;  /* no clock: out of range, never a silent timestamp 0 */
+    }
+    /* tv_nsec is in [0, 1e9), so this floors for negative tv_sec too. */
+    int64_t sec = (int64_t)ts.tv_sec;
+    if (sec > INT64_MAX / 1000 - 1) return INT64_MAX;
+    if (sec < INT64_MIN / 1000 + 1) return INT64_MIN;
+    return sec * 1000 + (int64_t)(ts.tv_nsec / 1000000L);
 }
 
 /* ---------- Big-endian helpers ---------- */
@@ -102,29 +139,51 @@ ostrakon_hash_status_t ostrakon_hash_new(ostrakon_hash_generator_t *g,
     uint8_t tail[OSTRAKON_HASH_TAIL_BYTES];
     ostrakon_id_shake256(content, content_len, tail, OSTRAKON_HASH_TAIL_BYTES);
 
-    uint64_t ts = ostrakon_hash_now_ms();
-    if (ts < g->last_ts) ts = g->last_ts;  /* clock-regression clamp */
+    /* Never blocks (TESS-00054, TID-00031): read the clock exactly once. */
+    int64_t now = ostrakon_hash_now_ms();
+    if (now < 0 || (uint64_t)now > OSTRAKON_HASH_MAX_TIMESTAMP_MS) {
+        return OSTRAKON_HASH_E_CLOCK_RANGE;  /* state unchanged */
+    }
 
-    if (ts == g->last_ts) {
-        /* Same ms: counter advances. */
-        uint32_t next = (uint32_t)g->counter + 1;
-        if (next > 0xFFFFu) {
-            /* Counter exhausted — spin to next ms. */
-            do { ts = ostrakon_hash_now_ms(); } while (ts <= g->last_ts);
-            g->counter = 0;
-        } else {
-            g->counter = (uint16_t)next;
-        }
+    uint64_t ts;
+    uint16_t counter;
+    if ((uint64_t)now > g->last_ts) {
+        ts = (uint64_t)now;
+        counter = 0;
     } else {
-        g->counter = 0;
+        /* Same ms, or a backward clock step: timestamps never regress. */
+        ts = g->last_ts;
+        uint32_t next = (uint32_t)g->counter + 1u;
+        if (next > 0xFFFFu) {
+            /* Counter exhausted: borrow the next millisecond instead of
+             * spinning on the clock. */
+            if (g->last_ts >= OSTRAKON_HASH_MAX_TIMESTAMP_MS) {
+                return OSTRAKON_HASH_E_CLOCK_RANGE;  /* state unchanged */
+            }
+            ts = g->last_ts + 1;
+            counter = 0;
+        } else {
+            counter = (uint16_t)next;
+        }
     }
     g->last_ts = ts;
+    g->counter = counter;
 
     put_be48(out, ts);
     out[OSTRAKON_HASH_VARIANT_OFFSET] = OSTRAKON_HASH_VARIANT;
-    put_be16(out + OSTRAKON_HASH_COUNTER_OFFSET, g->counter);
+    put_be16(out + OSTRAKON_HASH_COUNTER_OFFSET, counter);
     memcpy(out + OSTRAKON_HASH_TAIL_OFFSET, tail, OSTRAKON_HASH_TAIL_BYTES);
     return OSTRAKON_HASH_OK;
+}
+
+uint64_t ostrakon_hash_lead_ms(const ostrakon_hash_generator_t *g) {
+    int64_t now = ostrakon_hash_now_ms();
+    if (now < 0) {
+        /* last_ts - now = last_ts + |now|, saturating at UINT64_MAX. */
+        uint64_t mag = (uint64_t)(-(now + 1)) + 1u;
+        return g->last_ts > UINT64_MAX - mag ? UINT64_MAX : g->last_ts + mag;
+    }
+    return g->last_ts > (uint64_t)now ? g->last_ts - (uint64_t)now : 0;
 }
 
 ostrakon_hash_status_t ostrakon_hash_validate(const uint8_t in[OSTRAKON_HASH_SIZE_BYTES]) {

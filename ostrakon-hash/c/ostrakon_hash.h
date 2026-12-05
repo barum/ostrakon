@@ -41,6 +41,11 @@ typedef enum {
     OSTRAKON_HASH_E_PADDING_BITS  = -3,
     OSTRAKON_HASH_E_UNKNOWN_VAR   = -4,
     OSTRAKON_HASH_E_RANGE         = -5,  /* timestamp_ms exceeds the 48-bit wire range */
+    /* ostrakon_hash_new: the clock reading is < 0 (pre-1970) or above
+     * OSTRAKON_HASH_MAX_TIMESTAMP_MS, or the counter is exhausted at
+     * last_ts == OSTRAKON_HASH_MAX_TIMESTAMP_MS. Generator state and out are
+     * unchanged (TESS-00054, THASH C port in TID-00031). */
+    OSTRAKON_HASH_E_CLOCK_RANGE   = -6,
 } ostrakon_hash_status_t;
 
 /* Generator. Internally locked by the caller — declare one per thread or
@@ -56,10 +61,23 @@ typedef struct {
 
 void ostrakon_hash_init(ostrakon_hash_generator_t *g);
 
-/* Generate a new OstrakonHash for `content`. Returns OSTRAKON_HASH_OK on success. */
+/* Generate a new OstrakonHash for `content`.
+ *
+ * Never blocks (TESS-00054, whitepaper sec03 "Counter"): one clock read per
+ * call; a reading at or behind g->last_ts stays on last_ts and increments
+ * the counter; counter exhaustion emits at last_ts + 1, counter 0, without
+ * consulting the clock (no spin, no second read).
+ *
+ * Returns OSTRAKON_HASH_OK or OSTRAKON_HASH_E_CLOCK_RANGE (reading < 0 or
+ * > OSTRAKON_HASH_MAX_TIMESTAMP_MS, or exhaustion at the maximum timestamp;
+ * *g and out unchanged). */
 ostrakon_hash_status_t ostrakon_hash_new(ostrakon_hash_generator_t *g,
                            const uint8_t *content, size_t content_len,
                            uint8_t out[OSTRAKON_HASH_SIZE_BYTES]);
+
+/* Milliseconds by which g->last_ts is ahead of the clock now:
+ * max(0, last_ts - now). Callers may alarm on it. Reads the clock once. */
+uint64_t ostrakon_hash_lead_ms(const ostrakon_hash_generator_t *g);
 
 /* Stateless: just the 64-byte SHAKE-256 tail. */
 void ostrakon_hash_hash_only(const uint8_t *content, size_t content_len,
@@ -102,15 +120,26 @@ void            ostrakon_hash_encode_crockford(const uint8_t in[OSTRAKON_HASH_SI
 ostrakon_hash_status_t ostrakon_hash_decode_crockford(const char in[OSTRAKON_HASH_ENCODED_LEN_B32],
                                         uint8_t out[OSTRAKON_HASH_SIZE_BYTES]);
 
-/* Test-only: override the clock source used by ostrakon_hash_new.
- * Pass UINT64_MAX to restore the real clock. Also resets the test-clock
- * step (below) to 0. */
+/* Test-only clock hooks (ostrakon_hash_new and ostrakon_hash_lead_ms).
+ *
+ * ostrakon_hash_set_clock_for_testing(fn, ctx): every clock read calls
+ * fn(ctx) through a function pointer and uses its signed millisecond result
+ * (negative = pre-1970). The call is opaque to the optimiser, so a test
+ * clock that moves between reads is never folded into a constant, even at
+ * -O3 (TID-00031). fn = NULL restores the real clock. Not thread-safe: set
+ * it before generating.
+ *
+ * ostrakon_hash_set_now_ms_for_testing(value): frozen clock at value
+ * (UINT64_MAX restores the real clock; values >= 2^63 read as negative).
+ * Also resets the step below to 0.
+ *
+ * ostrakon_hash_set_now_ms_step_for_testing(step): advance the frozen clock
+ * by step ms after every read (0 = frozen). Kept for ABI compatibility; the
+ * generator no longer spins, so it only models a moving clock. No effect
+ * while the real clock or a custom fn is active. */
+typedef int64_t (*ostrakon_hash_clock_fn)(void *ctx);
+void ostrakon_hash_set_clock_for_testing(ostrakon_hash_clock_fn fn, void *ctx);
 void ostrakon_hash_set_now_ms_for_testing(uint64_t value_ms);
-
-/* Test-only: advance the overridden clock by step_ms after every read
- * (0 = frozen clock, the default). Lets tests exercise the counter-exhaust
- * spin loop, which needs a clock that moves between reads. No effect while
- * the real clock is active. */
 void ostrakon_hash_set_now_ms_step_for_testing(uint64_t step_ms);
 
 #ifdef __cplusplus

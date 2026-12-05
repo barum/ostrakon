@@ -46,24 +46,54 @@ static int ostrakon_id_getrandom(uint8_t *buf, size_t len) {
 }
 
 /* ---------- Time ----------
- * Production: real wall clock via clock_gettime(CLOCK_REALTIME).
- * Test override: ostrakon_id_set_now_ms_for_testing(value). Pass UINT64_MAX
- * to restore the real clock. Conformance tests use this to drive HLC
- * scenarios deterministically.
+ * Production: real wall clock via clock_gettime(CLOCK_REALTIME), floored to
+ * signed Unix milliseconds. A pre-1970 clock yields a NEGATIVE reading (it
+ * used to wrap to a year-10889 uint64 timestamp that permanently poisoned the
+ * generators); the Standard generator rejects it with
+ * OSTRAKON_ID_E_CLOCK_RANGE, the HLC generator maps it to 0 (T8.2).
+ *
+ * Test hook (TID-00031): ostrakon_id_set_clock_for_testing(fn, ctx) routes
+ * every read through an opaque function-pointer call, which the optimiser
+ * cannot fold into a constant; ostrakon_id_set_now_ms_for_testing(v) is a
+ * frozen clock built on the same hook.
  */
-static uint64_t ostrakon_id_test_now_ms_override = UINT64_MAX;
+static ostrakon_id_clock_fn ostrakon_id_test_clock_fn = NULL;
+static void *ostrakon_id_test_clock_ctx = NULL;
+static int64_t ostrakon_id_test_frozen_ms = 0;
 
-void ostrakon_id_set_now_ms_for_testing(uint64_t value_ms) {
-    ostrakon_id_test_now_ms_override = value_ms;
+void ostrakon_id_set_clock_for_testing(ostrakon_id_clock_fn fn, void *ctx) {
+    ostrakon_id_test_clock_fn = fn;
+    ostrakon_id_test_clock_ctx = ctx;
 }
 
-static uint64_t ostrakon_id_now_ms(void) {
-    if (ostrakon_id_test_now_ms_override != UINT64_MAX) {
-        return ostrakon_id_test_now_ms_override;
+static int64_t ostrakon_id_frozen_clock(void *ctx) {
+    return *(const int64_t *)ctx;
+}
+
+void ostrakon_id_set_now_ms_for_testing(uint64_t value_ms) {
+    if (value_ms == UINT64_MAX) {
+        ostrakon_id_set_clock_for_testing(NULL, NULL);
+        return;
+    }
+    /* Two's-complement reinterpretation: >= 2^63 reads as negative. */
+    ostrakon_id_test_frozen_ms = (int64_t)value_ms;
+    ostrakon_id_set_clock_for_testing(ostrakon_id_frozen_clock,
+                                      &ostrakon_id_test_frozen_ms);
+}
+
+static int64_t ostrakon_id_now_ms(void) {
+    if (ostrakon_id_test_clock_fn != NULL) {
+        return ostrakon_id_test_clock_fn(ostrakon_id_test_clock_ctx);
     }
     struct timespec ts;
-    clock_gettime(CLOCK_REALTIME, &ts);
-    return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)ts.tv_nsec / 1000000ULL;
+    if (clock_gettime(CLOCK_REALTIME, &ts) != 0) {
+        return -1;  /* no clock: out of range, never a silent timestamp 0 */
+    }
+    /* tv_nsec is in [0, 1e9), so this floors for negative tv_sec too. */
+    int64_t sec = (int64_t)ts.tv_sec;
+    if (sec > INT64_MAX / 1000 - 1) return INT64_MAX;
+    if (sec < INT64_MIN / 1000 + 1) return INT64_MIN;
+    return sec * 1000 + (int64_t)(ts.tv_nsec / 1000000L);
 }
 
 /* ---------- Big-endian helpers ---------- */
@@ -100,33 +130,60 @@ void ostrakon_id_hlc_init(ostrakon_id_hlc_generator_t *g) {
 }
 
 ostrakon_id_status_t ostrakon_id_std_new(ostrakon_id_std_generator_t *g, uint8_t out[OSTRAKON_ID_SIZE_BYTES]) {
-    /* Fetch 33 bytes: 1 step byte + 32-byte random tail in a single syscall. */
-    uint8_t rnd[33];
+    /* One syscall: rnd[0] = counter step, rnd[1] = new-ms / post-exhaustion
+     * counter offset, rnd[2..33] = 32-byte random tail. */
+    uint8_t rnd[2 + OSTRAKON_ID_RANDOM_BYTES];
     if (ostrakon_id_getrandom(rnd, sizeof(rnd)) != 0) return OSTRAKON_ID_E_RNG;
 
-    uint64_t ts = ostrakon_id_now_ms();
-    if (ts < g->last_ts) ts = g->last_ts;  /* clamp on regression */
+    /* Never blocks (TESS-00054, TID-00031): read the clock exactly once. */
+    int64_t now = ostrakon_id_now_ms();
+    if (now < 0 || (uint64_t)now > OSTRAKON_ID_MAX_TIMESTAMP_MS) {
+        return OSTRAKON_ID_E_CLOCK_RANGE;  /* state unchanged */
+    }
 
-    if (ts == g->last_ts) {
-        uint16_t step = (uint16_t)(1u + (rnd[0] & 0x0Fu));
-        uint32_t next = (uint32_t)g->counter + step;
-        if (next > 0xFFFFu) {
-            /* spin to next ms */
-            do { ts = ostrakon_id_now_ms(); } while (ts <= g->last_ts);
-            g->counter = rnd[0];  /* reseed */
-        } else {
-            g->counter = (uint16_t)next;
-        }
+    uint64_t ts;
+    uint16_t counter;
+    if ((uint64_t)now > g->last_ts) {
+        /* New ms: random starting offset (0..255), so the counter does not
+         * visibly reset at every ms boundary. */
+        ts = (uint64_t)now;
+        counter = rnd[1];
     } else {
-        g->counter = rnd[0];  /* random initial offset for new ms */
+        /* Same ms, or the clock is behind last_ts (backward step): stay on
+         * last_ts, advance by 1..16. */
+        ts = g->last_ts;
+        uint32_t next = (uint32_t)g->counter + 1u + (rnd[0] & 0x0Fu);
+        if (next > 0xFFFFu) {
+            /* Counter exhausted: borrow the next millisecond instead of
+             * spinning on the clock; ostrakon_id_std_lead_ms() reports how
+             * far the generator runs ahead. */
+            if (g->last_ts >= OSTRAKON_ID_MAX_TIMESTAMP_MS) {
+                return OSTRAKON_ID_E_CLOCK_RANGE;  /* state unchanged */
+            }
+            ts = g->last_ts + 1;
+            counter = rnd[1];
+        } else {
+            counter = (uint16_t)next;
+        }
     }
     g->last_ts = ts;
+    g->counter = counter;
 
     put_be48(out, ts);
     out[OSTRAKON_ID_VARIANT_OFFSET] = OSTRAKON_ID_VARIANT_STANDARD;
-    put_be16(out + OSTRAKON_ID_COUNTER_OFFSET, g->counter);
-    memcpy(out + OSTRAKON_ID_RANDOM_OFFSET, rnd + 1, OSTRAKON_ID_RANDOM_BYTES);
+    put_be16(out + OSTRAKON_ID_COUNTER_OFFSET, counter);
+    memcpy(out + OSTRAKON_ID_RANDOM_OFFSET, rnd + 2, OSTRAKON_ID_RANDOM_BYTES);
     return OSTRAKON_ID_OK;
+}
+
+uint64_t ostrakon_id_std_lead_ms(const ostrakon_id_std_generator_t *g) {
+    int64_t now = ostrakon_id_now_ms();
+    if (now < 0) {
+        /* last_ts - now = last_ts + |now|, saturating at UINT64_MAX. */
+        uint64_t mag = (uint64_t)(-(now + 1)) + 1u;
+        return g->last_ts > UINT64_MAX - mag ? UINT64_MAX : g->last_ts + mag;
+    }
+    return g->last_ts > (uint64_t)now ? g->last_ts - (uint64_t)now : 0;
 }
 
 ostrakon_id_status_t ostrakon_id_hlc_new(ostrakon_id_hlc_generator_t *g,
@@ -142,7 +199,10 @@ ostrakon_id_status_t ostrakon_id_hlc_new(ostrakon_id_hlc_generator_t *g,
     uint8_t rnd[OSTRAKON_ID_RANDOM_BYTES];
     if (ostrakon_id_getrandom(rnd, sizeof(rnd)) != 0) return OSTRAKON_ID_E_RNG;
 
-    uint64_t pt = ostrakon_id_now_ms();
+    /* HLC clock-range rules are T8.2: a pre-1970 (negative) reading maps to
+     * 0 here instead of wrapping to a year-10889 timestamp (TID-00031). */
+    int64_t pt_raw = ostrakon_id_now_ms();
+    uint64_t pt = pt_raw < 0 ? 0 : (uint64_t)pt_raw;
     uint64_t l_old = g->l;
     uint16_t c_old = g->c;
     uint64_t l_new;

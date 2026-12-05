@@ -53,6 +53,8 @@ static ostrakon_id_hlc_generator_t g_hlc;
  *   OSTRAKON_ID_E_PADDING_BITS      InvalidEncodingError
  *   OSTRAKON_ID_E_UNKNOWN_VARIANT   UnknownVariantError
  *   OSTRAKON_ID_E_HLC_DRIFT         HLCDriftError
+ *   OSTRAKON_ID_E_CLOCK_RANGE       OstrakonIdError (TID-00031; the
+ *                                   conformance-only ext adds no new class)
  */
 static PyObject *OstrakonIdError;
 static PyObject *RngError;
@@ -71,6 +73,7 @@ static int raise_status(ostrakon_id_status_t s, const char *prefix) {
         case OSTRAKON_ID_E_PADDING_BITS:    msg = "non-zero padding bits";  exc = InvalidEncodingError; break;
         case OSTRAKON_ID_E_UNKNOWN_VARIANT: msg = "unknown variant byte";   exc = UnknownVariantError;  break;
         case OSTRAKON_ID_E_HLC_DRIFT:       msg = "HLC drift exceeded";     exc = HLCDriftError;        break;
+        case OSTRAKON_ID_E_CLOCK_RANGE:     msg = "clock reading outside the 48-bit timestamp range"; exc = OstrakonIdError; break;
         default:                           msg = "unknown error";          exc = OstrakonIdError;       break;
     }
     PyErr_Format(exc, "%s: %s", prefix, msg);

@@ -35,6 +35,19 @@ make bench
 - The Crockford guard is unchanged: the low 2 bits of the final character must be zero
   (`OSTRAKON_ID_E_PADDING_BITS`).
 
+## Standard generator never stalls (TESS-00054, TID-00031)
+
+- `ostrakon_id_std_new` reads the clock once per call. A reading at or behind `last_ts` stays on
+  `last_ts`; counter exhaustion emits at `last_ts + 1` without consulting the clock, so a frozen or
+  regressed clock can no longer hang the caller.
+- A reading below 0 (pre-1970) or above `OSTRAKON_ID_MAX_TIMESTAMP_MS` (2^48 − 1), and exhaustion at
+  that maximum, return `OSTRAKON_ID_E_CLOCK_RANGE`. The generator and `out` stay unchanged.
+- `ostrakon_id_std_lead_ms(g)` returns `max(0, last_ts − now)`, so callers can raise an alert when the
+  generator runs ahead of the clock.
+- Test clock: `ostrakon_id_set_clock_for_testing(fn, ctx)` calls `fn(ctx)` on every read, through a
+  function pointer the optimiser cannot fold into a constant. `fn = NULL` restores the real clock.
+  `ostrakon_id_set_now_ms_for_testing(v)` still sets a frozen clock, and `UINT64_MAX` restores the real one.
+
 ## Install / consumption
 
 The library is **publish-ready but not distributed as a system package** — see the posture record at
