@@ -68,19 +68,21 @@ v0's \code{BAD\_PROFILE}, \code{TOO\_MANY\_ERASURES}, \code{CHECK\_FAILED} and \
 \label{sec:api}
 
 \begin{lstlisting}[language=Python]
-derive_asset_key(master, tenant, asset_id, asset_hash=b"") -> bytes          # SHORT_KEY
-Mark(asset_key, profile, mode, epoch)                                          # SHORT_KEY, UNKNOWN_*
-Mark.allocate(index) -> code                                                   # INDEX_RANGE
-Mark.index_of(code) -> index                                                   # CODE_RANGE
+derive_asset_key(master, tenant, asset_id, asset_hash=b"") -> bytes  # SHORT_KEY
+Mark(asset_key, profile, mode, epoch)                 # SHORT_KEY, UNKNOWN_*
+Mark.allocate(index) -> code                          # INDEX_RANGE
+Mark.index_of(code) -> index                          # CODE_RANGE
 Mark.pattern_bit(code, segment) -> 0 | 1
-Mark.binding(code, session_id) -> bytes                                        # 32 bytes
-Mark.verify_binding(code, session_id, tag) -> bool                             # constant time
-Mark.score(observations, candidates, n_total) -> list[Score]                   # BAD_OBSERVATION, BAD_COUNT
+Mark.binding(code, session_id) -> bytes               # 32 bytes
+Mark.verify_binding(code, session_id, tag) -> bool    # constant time
+Mark.score(observations, candidates, n_total) -> list[Score]
+    # BAD_OBSERVATION, BAD_COUNT
     # Score = (code, agreements, l_cov, bound, accusable), sorted by bound
-false_match_probability(n_total, l_cov, agreements) -> float                  # BAD_COUNT
+false_match_probability(n_total, l_cov, agreements) -> float  # BAD_COUNT
 encode_record(asset_id, profile, mode, epoch, code) -> bytes
 decode_record(raw) -> (atag, profile, mode, epoch, code)
-to_text(profile, mode, epoch, code) -> str ; from_text(text) -> (profile, mode, epoch, code)
+to_text(profile, mode, epoch, code) -> str
+from_text(text) -> (profile, mode, epoch, code)
 \end{lstlisting}
 
 The Python reference also exposes \code{context}, \code{subkey}, \code{asset\_tag}, \code{Mark.pattern\_block}, \code{Mark.pattern(code, start, count)}, \code{observation\_set} (\cref{sec:obs-set}), \code{false\_match\_fraction} (the exact \cref{sec:bound} value), \code{accusation\_threshold} ($j^*$), \code{mark\_for\_record(raw, asset\_keys)} (\code{UNKNOWN\_EPOCH}) and the record strings. Rust and Go use the same names in their idiom; TypeScript uses camelCase. Codes are \code{u64} (TypeScript \code{bigint}) restricted to 40 bits. The v0 \code{channel\_word}, \code{split\_word}, \code{check}, \code{whiten}, \code{segment\_bit}, \code{decode\_observations} and \code{score\_candidates} are removed.

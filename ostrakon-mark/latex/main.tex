@@ -33,6 +33,8 @@
 \usepackage{etoolbox}
 \usepackage{longtable}
 \usepackage{tabularx}
+% Ragged-right paragraph column for the narrow longtable columns.
+\newcolumntype{P}[1]{>{\raggedright\arraybackslash}p{#1}}
 % parskip's paragraph glue inside longtable rows makes \vsplit report
 % "Infinite glue shrinkage found in box being split"; rows need no parskip.
 \AtBeginEnvironment{longtable}{\setlength{\parskip}{0pt}}
@@ -52,7 +54,8 @@
 \pagestyle{fancy}
 \fancyhf{}
 \fancyhead[L]{\small\textsl{OstrakonMark Whitepaper --- EXPERIMENTAL, not evidence}}
-\fancyhead[R]{\small\textsl{\leftmark}}
+% The section name goes in the footer: beside the banner it overlaps long titles.
+\fancyfoot[R]{\small\textsl{\nouppercase{\leftmark}}}
 \fancyfoot[C]{\small \thepage}
 \renewcommand{\headrulewidth}{0.4pt}
 
@@ -151,9 +154,11 @@
 
 \input{_buildinfo.tex}
 \begin{titlepage}
+  % No parskip on the title page: the banner must fit on page 1.
+  \setlength{\parskip}{0pt}
   \centering
-  \vspace*{1.2cm}
-  \includegraphics[width=2.6cm]{../../assets/logo/png/ostrakon-512.png}\par
+  \vspace*{0.4cm}
+  \includegraphics[width=2.2cm]{../../assets/logo/png/ostrakon-512.png}\par
   \vspace{0.55cm}
   {\Huge\bfseries OstrakonMark\par}
   \vspace{0.6cm}
@@ -162,15 +167,15 @@
   {\large\itshape Per-session KMAC256 patterns, a 40-bit keyed code and a 16-byte record\par}
   \vspace{0.3cm}
   {\large\itshape One of the \ostrakon{} formats\par}
-  \vspace{1.0cm}
+  \vspace{0.7cm}
   {\large\bfseries Bahram Samani\par}
   \vspace{0.4em}
   {\small\itshape \ostrakon{} monorepo maintainer\par}
-  \vspace{1.0cm}
+  \vspace{0.7cm}
   {\large\itshape Whitepaper, spec v0.2 (draft, experimental)\par}
   \vspace{0.3em}
   {\small Drafted 2026-12-05\par}
-  \vspace{0.8cm}
+  \vspace{0.6cm}
   \begin{tcolorbox}[colback=gray!5,colframe=black!30,width=0.78\textwidth]
     \centering\small
     \textbf{Build date:} \buildDate \quad\textbf{Build time:} \buildTime\\[0.4em]
