@@ -85,6 +85,12 @@ which clang 21 and GCC 15 report under `-Wextra` (`-Wunterminated-string-initial
 now `[65]` / `[33]`, as in `ostrakon_id.c`; only indices 0–63 / 0–31 are ever read, so behaviour is
 identical.
 
+Found by the first Linux arm64 run: the module-level skip guard of
+`ostrakon-seal/examples/kms/test_kms_examples.py` called `ssl.SSLContext.get_groups()`, which raises
+`NotImplementedError` when the interpreter is linked against OpenSSL < 3.5 (the arm64 CPython 3.15
+build). That broke test collection. The guard now treats it as "no ML-KEM TLS group" and skips, as it
+already did on older Pythons.
+
 ## Wire/API changes
 
 None. No wire format, vector or public API changes. `ostrakon_id.hpp` gains an include; the
