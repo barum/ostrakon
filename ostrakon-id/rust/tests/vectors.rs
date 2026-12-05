@@ -74,6 +74,7 @@ fn error_class(e: &Error) -> &'static str {
         Error::InvalidLength { .. } | Error::InvalidEncoding(_) => "InvalidEncoding",
         Error::UnknownVariant(_) => "UnknownVariant",
         Error::HlcDrift { .. } => "HLC_DRIFT",
+        Error::ClockRange { .. } => "ClockRangeError",
         Error::Rng(_) => "Rng",
     }
 }
