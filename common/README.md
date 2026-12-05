@@ -12,9 +12,16 @@ Current shared code:
 
 | File | Purpose | Consumers |
 |------|---------|-----------|
-| `keccak.{h,c}` | Vendored Keccak-f[1600] + SHAKE-256 (FIPS 202) | ostrakon-hash, ostrakon-seal |
-| `random.{h,c}` | OS-CSPRNG wrapper (`ostrakon_csprng`) — `getrandom`/`getentropy`/`/dev/urandom` fallback chain | ostrakon-id, ostrakon-seal |
-| `hkdf_sha3.{h,c}` | SHA3-256, HMAC-SHA3-256, HKDF-Extract/Expand over SHA3-256 (RFC 5869) | ostrakon-seal |
+| `keccak.{h,c}` | Vendored Keccak-f[1600] + SHAKE-256 (FIPS 202) | ostrakon-hash (C, C++, and the OstrakonID CPython extension's OstrakonHash bindings) |
+| `random.{h,c}` | OS-CSPRNG wrapper (`ostrakon_csprng`) — one source chosen at compile time: `getrandom` (Linux), `getentropy` (Apple/BSD) or `/dev/urandom` (other POSIX); no runtime fallback, no Windows path | ostrakon-id |
+| `hkdf_sha3.{h,c}` | SHA3-256, HMAC-SHA3-256, HKDF-Extract/Expand over SHA3-256 (RFC 5869), with **its own copy** of the Keccak-f permutation | ostrakon-seal |
+
+Two C files are below the "more than one consumer" bar today. `random.{h,c}` was extracted for
+OstrakonSeal, whose C port has since moved to OpenSSL's `RAND`; `keccak.{h,c}` is used by OstrakonHash
+alone, because OstrakonSeal's C port takes SHAKE-256 from OpenSSL and `hkdf_sha3.c` carries a second
+Keccak-f permutation rather than calling `keccak.c`. There are therefore two C Keccak permutations to
+review, not one; folding them into one is remediation task T8.13. Only the Java Keccak below is shared
+by two projects.
 
 `hkdf_sha3` contract (TESS-00059):
 
@@ -40,7 +47,8 @@ There is no `common/cpp/`: the C++ ports compile `common/c/keccak.c` directly.
 
 ### `common/java/`
 
-`com.ostrakon.common.Keccak` — Keccak / SHAKE-256 (used by ostrakon-hash).
+`com.ostrakon.common.Keccak` — Keccak / SHAKE-256 (used by ostrakon-hash and, since TSEAL-00052,
+ostrakon-seal's Java port).
 
 ## Naming rules
 

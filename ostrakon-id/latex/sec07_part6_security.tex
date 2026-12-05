@@ -84,7 +84,7 @@ If side-channel resistance matters, encrypt the OstrakonID before publication.
 
 \subsection{Random source quality}
 
-OstrakonID's security guarantees rest entirely on the quality of the underlying CSPRNG. All reference implementations use the operating system's CSPRNG (\code{getrandom(2)} on Linux, \code{arc4random\_buf(3)} on macOS/BSD, \code{BCryptGenRandom} on Windows). These are designed for cryptographic use and are continuously vetted by their respective security teams.
+OstrakonID's security guarantees rest entirely on the quality of the underlying CSPRNG. All reference implementations use the operating system's CSPRNG: the C and C++ ports call \code{getrandom(2)} on Linux and \code{getentropy(3)} on macOS and the BSDs (the C port reads \code{/dev/urandom} on other POSIX systems; neither builds for Windows), and the other ports use their runtime's wrapper (\code{os.urandom}, \code{crypto/rand}, the \code{getrandom} crate, \code{node:crypto} or Web Crypto, \code{SecureRandom}), which picks the OS source for each platform. These are designed for cryptographic use and are continuously vetted by their respective security teams.
 
 Implementations MUST NOT use language-level non-cryptographic random sources (\code{rand()}, \code{Math.random()}, \code{random.random()}) for the OstrakonID random tail. Such sources are predictable and would catastrophically reduce OstrakonID's effective security.
 

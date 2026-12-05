@@ -17,7 +17,7 @@
  *   | 48 b  |  8 b | 16 b  |           256 b              |
  *   +-------+------+-------+------------------------------+
  *
- * Targets: Node 18+, modern browsers (with Web Crypto). Pure TS, no deps.
+ * Targets: Node 22+ (package.json engines), modern browsers (with Web Crypto). Pure TS, no deps.
  */
 
 import { randomFillSync as nodeRandomFillSync } from "node:crypto";

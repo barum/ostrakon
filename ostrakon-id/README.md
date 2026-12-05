@@ -48,10 +48,10 @@ examples/    Runnable use-as-a-library examples (Python + Go + interop pipe)
 c/           Canonical C ABI (ostrakon_id.h is the source of truth for offsets)
 cpp/         Header-only C++ port (ostrakon_id.hpp)
 go/          Idiomatic Go, `go test ./...`
-rust/        no_std-friendly core, `cargo test --release`
-typescript/  Node 18+ / browser, tsc + node test runner
+rust/        Rust port (uses `std`), `cargo test --release`
+typescript/  Node 22+ / browser, tsc + node test runner
 java/        Plain make-driven build
-cpython/     CPython C extension; mirrors ostrakon_id_fast.py's API, not ostrakon_id.py's
+cpython/     CPython C extension wrapping the C reference; its surface follows the C ABI (TID-00020)
 benchmarks/  Checked-in bench output, one file per language (see benchmarks/methodology.md)
 docs/        Non-normative notes (positioning, HLC interop) and release notes
 latex/       LaTeX source for the typeset whitepaper PDF
@@ -129,7 +129,7 @@ cd go && go test -bench=.
 ### Rust
 ```bash
 cd rust && cargo test --release
-cd rust && cargo bench
+cd rust && cargo run --release --bin bench   # bench is a [[bin]] target; `cargo bench` runs nothing
 ```
 
 ### TypeScript
@@ -175,13 +175,13 @@ no userspace PRNG fallback is permitted (see normative §3 in the whitepaper).
 | Language    | Call                                                    |
 |-------------|---------------------------------------------------------|
 | Python      | [`os.urandom`](python/ostrakon_id.py)                          |
-| C           | `getrandom(2)` on Linux, `getentropy(3)` on Apple/BSD, `/dev/urandom` fallback |
+| C           | `getrandom(2)` on Linux, `getentropy(3)` on Apple/BSD, `/dev/urandom` on other POSIX systems (chosen at compile time; no runtime fallback, no Windows path) |
 | C++         | `getrandom(2)` on Linux, `getentropy(3)` on Apple       |
 | Go          | [`crypto/rand.Read`](go/ostrakon_id.go)                        |
 | Rust        | [`getrandom::fill`](rust/src/lib.rs)                    |
 | TypeScript  | `node:crypto.randomFillSync` / `crypto.getRandomValues` |
 | Java        | `java.security.SecureRandom`                            |
-| CPython ext | Same as C (links to the C reference)                    |
+| CPython ext | Same as C (compiles the C reference)                    |
 
 ## Invariants that hold across every implementation
 
@@ -191,7 +191,9 @@ no userspace PRNG fallback is permitted (see normative §3 in the whitepaper).
   exactly 66 chars (case-insensitive, confusable-folded; the 2 stream-trailing pad
   bits — the low 2 bits of the final character — must be zero on decode).
 - **Locking**: `StandardGenerator` is **not** internally locked (per-thread or
-  caller-wrapped); `HLCGenerator` **is** internally locked. Per port, see
+  caller-wrapped). The `HLCGenerator` read-modify-write of `(l, c)` is atomic:
+  a lock in Python, Go, C, C++ and Java, `&mut self` in Rust, and no lock in
+  TypeScript (no shared-memory threads). Per port, see
   [Locking per port](#locking-per-port) below.
 - **HLC drift bound**: `HLC_MAX_DRIFT_MS` = 60 000 ms, exported by every port.
   Peer HLC more than 60 s ahead of local physical time is a hard error, not a
@@ -232,7 +234,7 @@ bounds its own `l` against its clock, so after a near-boundary observation it
 stamps ahead of the clock until physical time catches up. The acceptance set is
 frozen. Nodes that re-emit observed HLC values to further peers should tighten
 their own bound with the per-generator override (C `max_drift_ms`, C++
-`set_max_drift_ms`, Java's `HLCGenerator(rng, maxDriftMs)`), e.g. to 30 000 ms.
+`set_max_drift_ms`, Java's `HLCGenerator(maxDriftMs)`), e.g. to 30 000 ms.
 
 Changing any of those is a spec change: update [`latex/`](latex/) and
 [`docs/`](docs/), then port to every Tier 1 port in lockstep. See the repo-level

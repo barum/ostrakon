@@ -6,7 +6,7 @@
  * 73-byte sortable content identifier with a 512-bit SHAKE-256 tail.
  * Variant byte 0x03. Sibling to OstrakonID, NOT a hash function.
  *
- * SHAKE-256 from Node's built-in crypto module (Node 18+).
+ * SHAKE-256 from Node's built-in crypto module (Node 22+, per package.json engines).
  */
 
 import { createHash, timingSafeEqual } from "node:crypto";

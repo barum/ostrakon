@@ -1,3 +1,6 @@
+% OstrakonID whitepaper bibliography. Every entry is cited; each was checked against
+% its RFC, DOI, ePrint or publisher page on 2026-12-05 (TID-00035).
+
 @misc{rfc4122,
   author       = {Leach, P. and Mealling, M. and Salz, R.},
   title        = {{A Universally Unique IDentifier (UUID) URN Namespace}},
@@ -6,6 +9,7 @@
   month        = {July},
   url          = {https://www.rfc-editor.org/rfc/rfc4122},
 }
+
 
 @misc{rfc9562,
   author       = {Davis, K. and Peabody, B. and Leach, P.},
@@ -17,6 +21,7 @@
   url          = {https://www.rfc-editor.org/rfc/rfc9562},
 }
 
+
 @misc{rfc4648,
   author       = {Josefsson, S.},
   title        = {{The Base16, Base32, and Base64 Data Encodings}},
@@ -26,6 +31,7 @@
   url          = {https://www.rfc-editor.org/rfc/rfc4648},
 }
 
+
 @misc{ulid,
   author       = {Feerasta, A. and others},
   title        = {{ULID}: Universally Unique Lexicographically Sortable Identifier},
@@ -33,6 +39,7 @@
   year         = {2016},
   url          = {https://github.com/ulid/spec},
 }
+
 
 @misc{ksuid,
   author       = {{Segment, Inc.}},
@@ -42,41 +49,27 @@
   url          = {https://github.com/segmentio/ksuid},
 }
 
+
 @misc{snowflake,
   author       = {{Twitter Engineering}},
   title        = {Announcing Snowflake},
   howpublished = {Engineering blog post},
   year         = {2010},
   month        = {June},
-  note         = {64-bit time-ordered ID format: 41-bit timestamp + 10-bit machine ID + 12-bit sequence},
+  note         = {64-bit time-ordered ID: 41-bit timestamp, 10-bit machine ID, 12-bit sequence, per the 2010 source README at \url{https://github.com/twitter-archive/snowflake/tree/snowflake-2010}},
   url          = {https://blog.x.com/engineering/en_us/a/2010/announcing-snowflake},
 }
 
-@misc{tsid,
-  author       = {Vlad Mihalcea},
-  title        = {{TSID — A Time-Sorted, K-Sortable Unique Identifier}},
-  howpublished = {Open-source library and writeup},
-  year         = {2020},
-  note         = {64-bit uncoordinated time-ordered ID: 42-bit ms timestamp + 22-bit random/sequence},
-  url          = {https://vladmihalcea.com/uuid-database-primary-key/},
-}
-
-@misc{nanoid,
-  author       = {Andrey Sitnik},
-  title        = {{NanoID — A tiny, secure, URL-friendly, unique string ID generator}},
-  howpublished = {Open-source library},
-  year         = {2017},
-  note         = {Configurable-length random ID. Default 21 chars over a 64-char URL-safe alphabet = 126 bits of randomness.},
-  url          = {https://github.com/ai/nanoid},
-}
-
-@techreport{kulkarni2014hlc,
-  author       = {Kulkarni, S. and Demirbas, M. and Madappa, D. and Avva, B. and Leone, M.},
-  title        = {{Logical Physical Clocks and Consistent Snapshots in Globally Distributed Databases}},
-  institution  = {Department of Computer Science and Engineering, University at Buffalo (SUNY)},
-  number       = {2014-04},
+@inproceedings{kulkarni2014hlc,
+  author       = {Kulkarni, S. S. and Demirbas, M. and Madappa, D. and Avva, B. and Leone, M.},
+  title        = {{Logical Physical Clocks}},
+  booktitle    = {Principles of Distributed Systems (OPODIS 2014), LNCS},
+  pages        = {17--32},
+  publisher    = {Springer},
   year         = {2014},
-  url          = {https://cse.buffalo.edu/tech-reports/2014-04.pdf},
+  doi          = {10.1007/978-3-319-14472-6_2},
+  note         = {Extended version: ``Logical Physical Clocks and Consistent Snapshots in Globally Distributed Databases'', University at Buffalo technical report 2014-04, \url{https://cse.buffalo.edu/tech-reports/2014-04.pdf}},
+  url          = {https://doi.org/10.1007/978-3-319-14472-6_2},
 }
 
 @inproceedings{grover1996,
@@ -85,6 +78,7 @@
   booktitle    = {Proceedings of the 28th Annual ACM Symposium on Theory of Computing (STOC '96)},
   pages        = {212--219},
   year         = {1996},
+  doi          = {10.1145/237814.237866},
   note         = {arXiv:quant-ph/9605043},
   url          = {https://arxiv.org/abs/quant-ph/9605043},
 }
@@ -97,28 +91,9 @@
   pages        = {163--169},
   publisher    = {Springer},
   year         = {1998},
-  note         = {Original conference talk 1997. Also arXiv:quant-ph/9705002},
-}
-
-@techreport{nist80057,
-  author       = {Barker, E.},
-  title        = {{Recommendation for Key Management: Part 1 --- General}},
-  institution  = {National Institute of Standards and Technology},
-  number       = {SP 800-57 Part 1, Revision 5},
-  year         = {2020},
-  month        = {May},
-  url          = {https://doi.org/10.6028/NIST.SP.800-57pt1r5},
-}
-
-@techreport{fips203,
-  author       = {{NIST}},
-  title        = {{Module-Lattice-Based Key-Encapsulation Mechanism Standard}},
-  institution  = {National Institute of Standards and Technology},
-  number       = {FIPS 203},
-  year         = {2024},
-  month        = {August},
-  note         = {Defines ML-KEM, formerly known as CRYSTALS-Kyber},
-  url          = {https://doi.org/10.6028/NIST.FIPS.203},
+  doi          = {10.1007/BFb0054319},
+  note         = {Also arXiv:quant-ph/9705002},
+  url          = {https://arxiv.org/abs/quant-ph/9705002},
 }
 
 @techreport{fips204,
@@ -132,12 +107,13 @@
   url          = {https://doi.org/10.6028/NIST.FIPS.204},
 }
 
+
 @misc{crockford,
   author       = {Crockford, D.},
   title        = {Base 32},
   howpublished = {Personal specification},
   year         = {2002},
-  note         = {Defines the human-typable Base32 alphabet 0-9 + A-Z minus I, L, O, U},
+  note         = {Defines the human-typable Base32 alphabet 0-9 + A-Z minus I, L, O, U; page revised 2019-03-04},
   url          = {https://www.crockford.com/base32.html},
 }
 
@@ -150,6 +126,7 @@
   url          = {https://www.rfc-editor.org/rfc/rfc5905},
 }
 
+
 @misc{ieee1588,
   author       = {{IEEE}},
   title        = {{IEEE Standard for a Precision Clock Synchronization Protocol for Networked Measurement and Control Systems}},
@@ -157,6 +134,7 @@
   note         = {PTP version 2.1},
   url          = {https://standards.ieee.org/ieee/1588/6825/},
 }
+
 
 @misc{rfc2104,
   author       = {Krawczyk, H. and Bellare, M. and Canetti, R.},
@@ -167,6 +145,7 @@
   url          = {https://www.rfc-editor.org/rfc/rfc2104},
 }
 
+
 @misc{rfc3161,
   author       = {Adams, C. and Cain, P. and Pinkas, D. and Zuccherato, R.},
   title        = {{Internet X.509 Public Key Infrastructure Time-Stamp Protocol (TSP)}},
@@ -176,6 +155,7 @@
   url          = {https://www.rfc-editor.org/rfc/rfc3161},
 }
 
+
 @misc{rfc7519,
   author       = {Jones, M. and Bradley, J. and Sakimura, N.},
   title        = {{JSON Web Token (JWT)}},
@@ -184,6 +164,7 @@
   month        = {May},
   url          = {https://www.rfc-editor.org/rfc/rfc7519},
 }
+
 
 @article{chandylamport1985,
   author       = {Chandy, K. M. and Lamport, L.},
@@ -197,20 +178,21 @@
   url          = {https://doi.org/10.1145/214451.214456},
 }
 
+
 @misc{cockroachdb_hlc,
   author       = {{Cockroach Labs}},
-  title        = {{CockroachDB Architecture: Time and Hybrid Logical Clocks}},
-  howpublished = {Technical documentation},
+  title        = {{Transaction Layer: Time and Hybrid Logical Clocks}},
+  howpublished = {CockroachDB architecture documentation},
   note         = {Production use of HLC for distributed transactions},
-  url          = {https://www.cockroachlabs.com/docs/stable/architecture/transaction-layer.html},
+  url          = {https://docs.cockroachlabs.com/docs/stable/architecture/transaction-layer#time-and-hybrid-logical-clocks},
 }
 
 @misc{paseto,
-  author       = {{PASETO Working Group}},
+  author       = {{Paragon Initiative Enterprises}},
   title        = {{PASETO}: Platform-Agnostic Security Tokens},
-  howpublished = {Specification at paseto.io},
+  howpublished = {Specification},
   year         = {2018},
-  url          = {https://paseto.io/},
+  url          = {https://github.com/paseto-standard/paseto-spec},
 }
 
 @techreport{fips197,
@@ -223,6 +205,7 @@
   url          = {https://doi.org/10.6028/NIST.FIPS.197-upd1},
 }
 
+
 @techreport{fips180,
   author       = {{NIST}},
   title        = {{Secure Hash Standard (SHS)}},
@@ -234,63 +217,41 @@
   url          = {https://doi.org/10.6028/NIST.FIPS.180-4},
 }
 
+
 @misc{roughtime,
-  author       = {{Roughtime Working Group}},
-  title        = {{Roughtime: Securing Time with Digital Signatures}},
-  howpublished = {Internet-Draft draft-ietf-ntp-roughtime, IETF},
-  year         = {2024},
-  url          = {https://datatracker.ietf.org/doc/draft-ietf-ntp-roughtime/},
-}
-
-@misc{euaiact,
-  author       = {{European Parliament and Council}},
-  title        = {{Regulation (EU) 2024/1689 laying down harmonised rules on artificial intelligence (AI Act)}},
-  howpublished = {Official Journal of the European Union},
-  year         = {2024},
-  month        = {July},
-  url          = {https://eur-lex.europa.eu/eli/reg/2024/1689/oj},
-}
-
-@techreport{nistairmf,
-  author       = {{NIST}},
-  title        = {{Artificial Intelligence Risk Management Framework (AI RMF 1.0)}},
-  institution  = {National Institute of Standards and Technology},
-  number       = {AI 100-1},
-  year         = {2023},
-  month        = {January},
-  url          = {https://doi.org/10.6028/NIST.AI.100-1},
-}
-
-@misc{gdpr,
-  author       = {{European Parliament and Council}},
-  title        = {{Regulation (EU) 2016/679 (General Data Protection Regulation)}},
-  howpublished = {Official Journal of the European Union},
-  year         = {2016},
-  month        = {April},
-  url          = {https://eur-lex.europa.eu/eli/reg/2016/679/oj},
-}
-
-@misc{ccpa,
-  author       = {{California State Legislature}},
-  title        = {{California Consumer Privacy Act of 2018 (CCPA)}},
-  howpublished = {California Civil Code §§ 1798.100 et seq.},
-  year         = {2018},
-  url          = {https://oag.ca.gov/privacy/ccpa},
-}
-
-@misc{commoncrawl,
-  author       = {{Common Crawl Foundation}},
-  title        = {{Common Crawl}: An open repository of web crawl data},
-  howpublished = {Foundation website and dataset releases},
-  year         = {2008--present},
-  url          = {https://commoncrawl.org/},
+  author       = {Ladd, W. and Dansarie, M.},
+  title        = {{Roughtime: A Protocol for Rough Time Synchronization}},
+  howpublished = {RFC 10049 (Experimental), IETF},
+  year         = {2026},
+  month        = {October},
+  url          = {https://www.rfc-editor.org/rfc/rfc10049},
 }
 
 @techreport{fips202,
   author       = {{National Institute of Standards and Technology}},
   title        = {{SHA-3 Standard: Permutation-Based Hash and Extendable-Output Functions}},
-  institution  = {U.S. Department of Commerce},
+  institution  = {National Institute of Standards and Technology},
   number       = {FIPS PUB 202},
   year         = {2015},
-  url          = {https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.202.pdf},
+  month        = {August},
+  doi          = {10.6028/NIST.FIPS.202},
+  url          = {https://doi.org/10.6028/NIST.FIPS.202},
+}
+
+@misc{rfc2119,
+  author       = {Bradner, S.},
+  title        = {{Key words for use in RFCs to Indicate Requirement Levels}},
+  howpublished = {BCP 14, RFC 2119, IETF},
+  year         = {1997},
+  month        = {March},
+  url          = {https://www.rfc-editor.org/rfc/rfc2119},
+}
+
+@misc{rfc8174,
+  author       = {Leiba, B.},
+  title        = {{Ambiguity of Uppercase vs Lowercase in RFC 2119 Key Words}},
+  howpublished = {BCP 14, RFC 8174, IETF},
+  year         = {2017},
+  month        = {May},
+  url          = {https://www.rfc-editor.org/rfc/rfc8174},
 }

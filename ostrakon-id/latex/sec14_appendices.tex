@@ -112,7 +112,7 @@ The first 12 characters (\code{06FB6VBCF80G}) are identical across all 12: those
 
 \textbf{Crockford Base32.} Douglas Crockford's Base32 alphabet (\code{0--9} then \code{A--Z} minus \code{I/L/O/U}). Case-insensitive on decode, with I/L→1 and O→0 confusables canonicalized, so the decoder is not a bijection: one value has many accepted spellings, and only the canonical (encoder) output is unique. ASCII-sort-preserving for canonical strings.
 
-\textbf{CSPRNG.} Cryptographically Secure Pseudo-Random Number Generator. The OS source OstrakonID generators draw from: \code{getrandom(2)} on Linux, \code{arc4random\_buf(3)} on macOS/BSD, \code{BCryptGenRandom} on Windows.
+\textbf{CSPRNG.} Cryptographically Secure Pseudo-Random Number Generator. The OS source OstrakonID generators draw from, directly (C, C++: \code{getrandom(2)} on Linux, \code{getentropy(3)} on macOS/BSD) or through the language runtime's wrapper.
 
 \textbf{Drift bound.} The maximum amount by which an HLC's logical time may exceed local physical time before generation is rejected. OstrakonID: 60{,}000 ms, the normative maximum and default; per-generator overrides may only tighten it (§\ref{sec:spec}).
 
@@ -204,7 +204,7 @@ This document is built from LaTeX sources under \texttt{ostrakon-id/latex/} (\te
 \item Canonical encodings: Base64URL (55 chars, no padding) and Crockford Base32 (66 chars, case-insensitive on decode). The final Crockford character carries 3 bits of value plus 2 bits of zero padding; Crockford decode rejects inputs whose 2 trailing low padding bits of that final character are non-zero (the implementations reject a non-zero low-2-bit pad).
 \item HLC drift bound: \texttt{HLC\_MAX\_DRIFT\_MS = 60\_000} ms. Peer HLC more than 60 s ahead of local physical time is a hard \texttt{HLCDriftError}, not a silent clamp.
 \item \texttt{StandardGenerator} is \emph{not} internally locked (deliberate); \texttt{HLCGenerator} \emph{is} internally locked (the \texttt{(l, c)} RMW must be atomic); since TID-00032 this holds in every port with shared-memory threads (the C library locks it; Rust enforces it with \code{\&mut self} and a process-wide default). Per-port table: \texttt{ostrakon-id/README.md}. An HLC observation must carry variant \code{0x02}.
-\item Randomness comes from the OS CSPRNG only: \texttt{getrandom(2)} / \texttt{getentropy(3)} / \texttt{BCryptGenRandom} / \texttt{os.urandom} / \texttt{SecureRandom} / \texttt{crypto.getRandomValues}. No userspace PRNG fallback.
+\item Randomness comes from the OS CSPRNG only: \texttt{getrandom(2)} / \texttt{getentropy(3)} / \texttt{/dev/urandom} (C, C++), \texttt{os.urandom}, \texttt{crypto/rand}, the \texttt{getrandom} crate, \texttt{SecureRandom}, \texttt{node:crypto} / \texttt{crypto.getRandomValues}. No userspace PRNG fallback.
 \end{itemize}
 
-\textbf{Conformance gate}: \texttt{tools/conformance/run.sh} is the branch-protection check on \texttt{main}. OstrakonID, \ostrakonhash{}, and \ostrakonseal{} all flow through the same harness; the latest cross-language run (2026-06-10) reports 0 failures across all eight languages.
+\textbf{Conformance gate}: \texttt{tools/conformance/run.sh} runs in the \texttt{cross-language} job of \texttt{.github/workflows/conformance.yml}, which feeds the \texttt{verdict} merge check. OstrakonID, \ostrakonhash{}, and \ostrakonseal{} all flow through the same harness; its expected per-language PASS and SKIP counts are pinned in \texttt{tools/conformance/expected.json}, and any difference fails the run.

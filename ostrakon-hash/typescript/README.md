@@ -6,7 +6,7 @@ See [../README.md](../README.md) for the format and [../CLAUDE.md](../CLAUDE.md)
 **Support status:** **Conformance-only** port for OstrakonHash. Tier, checked platforms, minimum toolchain and review status are in the
 [support table](../../SECURITY.md#support-table) (the single source of truth).
 
-SHAKE-256 is sourced from `node:crypto` (OpenSSL-backed) — Node 18+, Node-only (no browser build).
+SHAKE-256 is sourced from `node:crypto` (OpenSSL-backed) — Node 22+, Node-only (no browser build).
 
 ## Build and test
 
@@ -19,9 +19,12 @@ npm test
 ## Usage
 
 ```ts
-import { hashOnly, decodeBase64URL } from "./ostrakon_hash";
-const h = hashOnly(Buffer.from("hello"));
-console.log(h.toBase64URL()); // 98-char canonical text form
+import { Generator, hashOnly, encodeBase64URL, verify } from "./ostrakon_hash";
+const content = new TextEncoder().encode("hello");
+const h = new Generator().newId(content);   // 73-byte Uint8Array (header + tail)
+console.log(encodeBase64URL(h));            // 98-char canonical text form
+console.log(verify(h, content));            // true
+const tail = hashOnly(content);             // just the 64-byte SHAKE-256 tail
 ```
 
 `Generator.newId` never blocks (TESS-00054, THASH-00016): one clock read per call; counter exhaustion emits

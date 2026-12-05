@@ -80,12 +80,12 @@ c/           Canonical C ABI (ostrakon_hash.h pins offsets); Keccak from ../comm
 cpp/         Header-only C++ port (ostrakon_hash.hpp); Keccak from ../common/
 go/          Idiomatic Go, `go test ./...`
 rust/        Rust port, `cargo test --release`
-typescript/  Node 18+ (node:crypto SHAKE-256), tsc + node test runner
+typescript/  Node 22+ (node:crypto SHAKE-256), tsc + node test runner
 java/        Plain make-driven build; Keccak from ../common/java/
-cpython/     CPython C extension — planned, not implemented
+cpython/     README only: the CPython bindings ship inside ostrakon-id/cpython (ostrakon_id_ext)
 examples/    Runnable use-as-a-library examples (Python + Go + interop pipe)
 conformance/ Cross-language KAT vectors + generator script (see conformance/README.md)
-benchmarks/  Bench harness + checked-in output
+benchmarks/  Python bench harness (bench.py) + checked-in output; no other language has a bench yet
 latex/       LaTeX source for the typeset whitepaper PDF
 ```
 
@@ -147,7 +147,9 @@ python3 ostrakon-hash/python/cli.py hash --stdin < file
 **Support tiers.** Python, Go, Rust and C are Tier 1 (they receive new behaviour); C++, TypeScript
 and Java are conformance-only (they must keep passing the frozen vectors and gain nothing new). The C++
 port is an independent implementation of the format that shares only the `common/c` Keccak. There is no
-CPython extension. Platforms, minimum toolchains and review status:
+standalone CPython extension: the OstrakonID extension `ostrakon_id_ext` carries `ostrakon_hash_*` bindings
+(built from [c/](c/) and `common/c/keccak.c`), and the conformance harness runs every OstrakonHash vector
+through them. Platforms, minimum toolchains and review status:
 [support table](../SECURITY.md#support-table).
 
 ### Python
@@ -192,18 +194,19 @@ cd latex && make
 
 ## SHAKE-256 sources
 
-No third-party crypto beyond the pinned table below; C, C++, and Java use the
-shared vendored Keccak under [../common/](../common/) — never a second copy
-inside this project.
+No third-party crypto beyond the pinned table below (versions as in each
+port's manifest); C, C++, and Java use the vendored Keccak under
+[../common/](../common/) — never a second copy inside this project.
 
 | Language    | SHAKE-256 source                                        |
 |-------------|---------------------------------------------------------|
 | Python      | stdlib [`hashlib.shake_256`](python/ostrakon_hash.py)    |
 | C           | vendored [`../common/c/keccak.h`](../common/c/keccak.h) |
-| C++         | vendored `../common/` Keccak                            |
-| Go          | [`golang.org/x/crypto/sha3`](go/ostrakon_hash.go)        |
-| Rust        | [`sha3` crate 0.10](rust/src/lib.rs)                    |
-| TypeScript  | `node:crypto` `createHash("shake256")` (Node 18+, OpenSSL-backed) |
+| CPython ext | same C Keccak, compiled into `ostrakon_id_ext`          |
+| C++         | vendored [`../common/c/keccak.c`](../common/c/keccak.c) (compiled in) |
+| Go          | [`golang.org/x/crypto/sha3`](go/ostrakon_hash.go) — a module outside the standard library (`go.mod` pins it), not stdlib |
+| Rust        | RustCrypto [`sha3` crate 0.11](rust/src/lib.rs) (third-party; Base64 from the `base64` crate 0.23) |
+| TypeScript  | `node:crypto` `createHash("shake256")` (Node 22+, OpenSSL-backed) |
 | Java        | vendored [`../common/java/com/ostrakon/common/Keccak.java`](../common/java/com/ostrakon/common/Keccak.java) |
 
 ## Invariants that hold across every implementation

@@ -1,6 +1,8 @@
 % OstrakonHash whitepaper bibliography.
 % Style: abbrvnat with (round,authoryear) citations.
 % Conventions match ostrakon-id/latex/references.bib and ostrakon-seal/latex/references.bib.
+% Every entry is cited; each was checked against its RFC, DOI, ePrint or
+% publisher page on 2026-12-05 (TID-00035).
 
 @techreport{fips202,
   title       = {{SHA-3} Standard: Permutation-Based Hash and Extendable-Output Functions},
@@ -8,6 +10,7 @@
   institution = {National Institute of Standards and Technology},
   year        = 2015,
   month       = aug,
+  doi         = {10.6028/NIST.FIPS.202},
   url         = {https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.202.pdf}
 }
 
@@ -20,6 +23,7 @@
   url         = {https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.203.pdf}
 }
 
+
 @techreport{fips204,
   title       = {Module-Lattice-Based Digital Signature Standard},
   number      = {FIPS PUB 204},
@@ -29,6 +33,7 @@
   url         = {https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.204.pdf}
 }
 
+
 @misc{rfc2119,
   author      = {Bradner, Scott},
   title       = {Key words for use in {RFCs} to Indicate Requirement Levels},
@@ -36,6 +41,7 @@
   howpublished= {BCP 14, RFC 2119, IETF},
   url         = {https://www.rfc-editor.org/rfc/rfc2119}
 }
+
 
 @misc{rfc8174,
   author      = {Leiba, Barry},
@@ -45,6 +51,7 @@
   url         = {https://www.rfc-editor.org/rfc/rfc8174}
 }
 
+
 @misc{rfc4648,
   author      = {Josefsson, Simon},
   title       = {The {Base16}, {Base32}, and {Base64} Data Encodings},
@@ -52,6 +59,7 @@
   howpublished= {RFC 4648, IETF},
   url         = {https://www.rfc-editor.org/rfc/rfc4648}
 }
+
 
 @misc{rfc2104,
   author      = {Krawczyk, Hugo and Bellare, Mihir and Canetti, Ran},
@@ -61,6 +69,7 @@
   url         = {https://www.rfc-editor.org/rfc/rfc2104}
 }
 
+
 @misc{rfc8032,
   author      = {Josefsson, Simon and Liusvaara, Ilari},
   title       = {Edwards-Curve Digital Signature Algorithm ({EdDSA})},
@@ -68,6 +77,7 @@
   howpublished= {RFC 8032, IETF},
   url         = {https://www.rfc-editor.org/rfc/rfc8032}
 }
+
 
 @misc{rfc9106,
   author      = {Biryukov, Alex and Dinu, Daniel and Khovratovich, Dmitry and Josefsson, Simon},
@@ -77,40 +87,34 @@
   url         = {https://www.rfc-editor.org/rfc/rfc9106}
 }
 
+
 @misc{crockford,
   author      = {Crockford, Douglas},
-  title       = {Base32},
+  title       = {Base 32},
+  year        = 2002,
+  note        = {Personal specification; page revised 2019-03-04},
   url         = {https://www.crockford.com/base32.html}
 }
 
 @inproceedings{grover1996,
   author      = {Grover, Lov K.},
   title       = {A Fast Quantum Mechanical Algorithm for Database Search},
-  booktitle   = {Proceedings of the Twenty-Eighth Annual ACM Symposium on Theory of Computing},
+  booktitle   = {Proceedings of the Twenty-Eighth Annual ACM Symposium on Theory of Computing (STOC '96)},
   year        = 1996,
   pages       = {212--219},
+  doi         = {10.1145/237814.237866},
   url         = {https://arxiv.org/abs/quant-ph/9605043}
 }
 
 @inproceedings{bht1998,
   author      = {Brassard, Gilles and H{\o}yer, Peter and Tapp, Alain},
   title       = {Quantum Cryptanalysis of Hash and Claw-Free Functions},
-  booktitle   = {LATIN '98},
+  booktitle   = {LATIN '98: Theoretical Informatics, LNCS 1380},
+  pages       = {163--169},
+  publisher   = {Springer},
   year        = 1998,
+  doi         = {10.1007/BFb0054319},
   url         = {https://arxiv.org/abs/quant-ph/9705002}
-}
-
-@misc{ulid,
-  author      = {Feerasta, Alizain},
-  title       = {{ULID}: Universally Unique Lexicographically Sortable Identifier},
-  year        = 2016,
-  url         = {https://github.com/ulid/spec}
-}
-
-@misc{paseto-v4,
-  author      = {{Paragon Initiative Enterprises}},
-  title       = {{PASETO}: Platform-Agnostic Security Tokens, v4},
-  url         = {https://github.com/paseto-standard/paseto-spec}
 }
 
 @inproceedings{bernstein2009,
@@ -118,14 +122,19 @@
   title       = {Cost Analysis of Hash Collisions: Will Quantum Computers Make {SHARCS} Obsolete?},
   booktitle   = {Workshop Record of SHARCS '09: Special-purpose Hardware for Attacking Cryptographic Systems},
   year        = 2009,
-  url         = {https://cr.yp.to/papers.html#collisioncost}
+  note        = {Version dated 2009-08-23},
+  url         = {https://cr.yp.to/hash/collisioncost-20090823.pdf}
 }
 
 @inproceedings{cns2017,
   author      = {Chailloux, Andr{\'e} and Naya-Plasencia, Mar{\'\i}a and Schrottenloher, Andr{\'e}},
   title       = {An Efficient Quantum Collision Search Algorithm and Implications on Symmetric Cryptography},
-  booktitle   = {Advances in Cryptology -- ASIACRYPT 2017},
+  booktitle   = {Advances in Cryptology -- ASIACRYPT 2017, LNCS},
+  pages       = {211--240},
+  publisher   = {Springer},
   year        = 2017,
+  doi         = {10.1007/978-3-319-70697-9_8},
+  note        = {Also Cryptology ePrint Archive, Paper 2017/847},
   url         = {https://eprint.iacr.org/2017/847}
 }
 
@@ -136,6 +145,7 @@
   year        = 2016,
   url         = {https://csrc.nist.gov/CSRC/media/Projects/Post-Quantum-Cryptography/documents/call-for-proposals-final-dec-2016.pdf}
 }
+
 
 @misc{multicodec,
   author      = {{Multiformats}},
