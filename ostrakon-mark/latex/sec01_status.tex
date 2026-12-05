@@ -1,0 +1,58 @@
+\section{Status and Summary}
+\label{sec:status}
+
+\notevidencebanner
+
+\subsection{Status of this document}
+\label{sec:status:doc}
+
+This paper is the whitepaper for \ostrakonmark{} spec \textbf{v0.2} (ticket TMARK-00004, remediation plan tasks T4.3 and T4.4, owner decision D7 = option~A). It transcribes the normative text of \code{ostrakon-mark/SPEC.md} v0.2 and adds the threat model (\cref{sec:threat-model}), the accusation analysis (\cref{sec:attribution}) and a security analysis table (\cref{sec:security-analysis}). \code{SPEC.md} and this paper are kept in lockstep: a change to either is made to both in the same pull request, and a divergence between them is a defect to be fixed, never resolved by changing the specification to match an implementation.
+
+v0.2 replaces the v0 design (kept as history in \code{ostrakon-mark/docs/spec-v0.md}), whose two high-severity flaws are reproduced by \code{ostrakon-mark/python/test\_v0\_flaws.py}:
+
+\begin{itemize}
+\item \textbf{\code{mark-design-0}.} The v0 accusation bound counted repeated cycles of the same 48-bit word as independent evidence; observing one cycle ten times turned a $4.2 \times 10^{-6}$ bound into $10^{-104}$.
+\item \textbf{\code{mark-design-1}.} The v0 whitening was shared by every session of an asset, so anyone who observed one cycle of a victim's stream could stamp the victim's mark onto other content (40 of 40 trials).
+\end{itemize}
+
+The Python reference (TMARK-00009), the Rust port (TMARK-00010, Tier~1) and the TypeScript port (TMARK-00011, conformance-only) implement v0.2 and pass every v0.2 vector file; the reproduction tests pass against the Python reference. The Go port (Tier~1, task T4.10) is not written yet, and \ostrakonmark{} is not yet in the cross-language conformance harness (task T4.8). The format is pre-1.0: the wire, the vectors and the APIs may still change, and the vector set, completed at task T4.7 (TMARK-00012), becomes append-only when spec v0.2 is accepted (task T4.11).
+
+\subsection{What it is}
+\label{sec:status:what}
+
+An \ostrakonmark{} ties a copy of a work to the \textbf{delivered stream of one session}. The work is cut into segments that exist in two variants (A/B segment watermarking, or any channel carrying one keyed bit per segment). Each session receives a \textbf{per-session pseudo-random variant pattern} derived with KMAC256 from a secret key and the session's code. A leaked copy is attributed by \textbf{scoring a fixed set of candidate sessions} against the variants observed in the copy, with a false-match bound computed over independent segments only (\cref{sec:attribution}).
+
+\begin{itemize}
+\item \textbf{Code.} Each session is allocated a 40-bit code, a keyed permutation of a per-asset allocation index (\cref{sec:prp}). Codes are unique per (asset, PROFILE, MODE, epoch) by construction, do not reveal issue order or session counts, and are what the 16-byte \textbf{record} (\cref{sec:record}) stores. The code is never embedded; only the pattern it seeds is.
+\item \textbf{Pattern.} The variant of segment $s$ for a session is a keyed function of (code, $s$) and of nothing that other sessions share (\cref{sec:pattern}). Observing a session's segments reveals nothing about its variants on any other segment.
+\item \textbf{Scoring only.} There is \textbf{no keyless direct decode}, no channel word, no check tag and no session-independent whitening. Attribution requires the asset key and a candidate set.
+\item \textbf{Binding.} A 256-bit binding tag ties the code to the full session \ostrakonid{} server-side (\cref{sec:binding}).
+\end{itemize}
+
+\subsection{What a mark can and cannot show}
+\label{sec:status:cannot}
+
+\begin{calloutwarning}[A mark attributes a stream, not a person]
+A sound attribution shows that the copy's observed segments match the \textbf{delivered stream} of a session far better than chance. It cannot show \textbf{who} made the copy: anyone who obtained that stream (a shared or compromised account, an intercepted or recorded stream, a malicious device) produces the same copy. This is why the accusation policy (\cref{sec:policy}) never turns a score into an accusation of a person, and why it is suspended altogether until the Phase~4 exit.
+\end{calloutwarning}
+
+\ostrakonmark{} is not an identifier for general use (\ostrakonid{}), not a content hash (\ostrakonhash{}) and not encryption (\ostrakonseal{}). Its variant byte \code{0x05} appears only in the storage record; the other \ostrakon{} decoders reject it.
+
+\subsection{Summary of v0.2}
+\label{sec:status:summary}
+
+\begin{tabularx}{\textwidth}{@{}lX@{}}
+\toprule
+Aspect & v0.2 \\
+\midrule
+Keyed primitive & KMAC256 (NIST SP~800-185); FF1-AES-256 (SP~800-38G) as an alternative allocation PRP only \\
+Profile & MS40 (\code{0x06}): binary Tardos family with bias fixed at $1/2$, 40-bit code \\
+PRP modes & \code{0x01} KMAC256 Feistel (default), \code{0x02} FF1-AES-256 radix~2 \\
+Embedded & one pattern bit per segment, nothing else \\
+Decode & scoring of a fixed candidate set only; no keyless decode \\
+False-match bound & $\min(1, N \cdot P[\Bin(\Lcov, 1/2) \ge j])$, exact, floor $N/2^{\Lcov}$ \\
+Collusion & two colluders traced (proof) for full-window captures; three or more: none \\
+Record & 16 bytes: ATAG, \code{0x05}, PROFILE, MODE, EPOCH, CODE \\
+Coverage needed & $\Lcov \ge 50$ clean segments at $N = 10^6$ (\cref{sec:numbers}) \\
+\bottomrule
+\end{tabularx}

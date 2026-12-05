@@ -6,8 +6,9 @@ on:
 permissions:
   contents: read
 
-# Builds the three project whitepapers (TP-012). The umbrella paper (latex/) was
-# retired in TESS-00045 and is no longer built.
+# Builds the four project whitepapers (TP-012; OstrakonMark added by TMARK-00013,
+# remediation task T4.9). The umbrella paper (latex/) was retired in TESS-00045
+# and is no longer built.
 # Every main.tex loads lmodern, so the apt set must include the `lmodern`
 # package (texlive-fonts-recommended alone does not ship lmodern.sty).
 jobs:
@@ -26,6 +27,9 @@ jobs:
           - paper: ostrakon-seal
             dir: ostrakon-seal/latex
             pdf: ostrakon-seal/latex/OstrakonSeal_Whitepaper.pdf
+          - paper: ostrakon-mark
+            dir: ostrakon-mark/latex
+            pdf: ostrakon-mark/latex/OstrakonMark_Whitepaper.pdf
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install TeX Live

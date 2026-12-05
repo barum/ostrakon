@@ -1,0 +1,72 @@
+\section{Construction}
+\label{sec:construction}
+
+\subsection{Code: keyed permutation of the allocation index (MODE \texorpdfstring{\code{0x01}}{0x01})}
+\label{sec:prp}
+
+Balanced Feistel over $n = 40$ bits, $R = 12$ rounds, halves of $h = 20$ bits, $B = 3$ bytes:
+
+\begin{lstlisting}
+(Lft, Rgt) = (index >> h, index mod 2^h)
+for r in 0..R-1:
+    F = KMAC256(K_prp, left_encode(r) || I2OSP(Rgt, B), 8 bytes, "prp") as integer, masked to h bits
+    (Lft, Rgt) = (Rgt, Lft XOR F)
+code = (Lft << h) | Rgt
+\end{lstlisting}
+
+The inverse runs the rounds backwards. \code{index} and \code{code} MUST be in $[0, 2^{40})$ (\code{INDEX\_RANGE}, \code{CODE\_RANGE}). Allocation SHOULD start at 0 or a random offset; the permutation hides order either way. Codes within one (asset, PROFILE, MODE, epoch) never collide.
+
+\subsection{Code under FF1 (MODE \texorpdfstring{\code{0x02}}{0x02})}
+\label{sec:ff1}
+
+$\mathit{code} = \mathrm{FF1.Encrypt}(K_{\mathrm{ff1}}, T, X)$ per SP~800-38G \S5.1 (Algorithm~7) \citep{sp80038g} with AES-256, where $K_{\mathrm{ff1}} = K_x$ for $x = \code{"ff1"}$, radix~2, $X$ = the 40 index bits most significant first, and tweak $T = \code{ctx}$ (4 bytes). The domain $2^{40}$ satisfies the SP~800-38G Rev.~1 draft minimum $\mathit{radix}^{\mathit{len}} \ge 10^6$ \citep{sp80038gr1}.
+
+Any exported FF1 function MUST enforce:
+
+\begin{itemize}
+\item $2 \le \mathit{radix} \le 2^{16}$;
+\item $\mathit{radix}^{\mathit{minlen}} \ge 1\,000\,000$;
+\item $2 \le \mathit{minlen} \le \mathit{len} \le \mathit{maxlen} < 2^{32}$;
+\item tweak length $\le \mathit{maxTlen}$, with $\mathit{maxTlen}$ stated by the implementation;
+\item inside \ostrakonmark{}, exactly radix~2, $\mathit{len} = 40$ and a 4-byte tweak.
+\end{itemize}
+
+Anything else is \code{CODE\_RANGE} / \code{INDEX\_RANGE}. FF3 and FF3-1 MUST NOT be used (removed in the SP~800-38G Rev.~1 2nd public draft after the attacks of \citet{durak2017ff3} and \citet{beyne2021ff3}). The pattern (\cref{sec:pattern}), binding (\cref{sec:binding}) and record (\cref{sec:record}) are identical in both modes; the mode changes only which code an index maps to.
+
+\subsection{Per-session pattern (MS40)}
+\label{sec:pattern}
+
+For segment index $s$ (the absolute media-timeline index, $0 \le s < 2^{64}$), block $b = s \gg 12$ and offset $o = s \mathbin{\&} 4095$:
+
+\begin{lstlisting}
+X_b(code)  = KMAC256(K_pattern, I2OSP(code, 5) || I2OSP(b, 8), 4096 bits, "pattern")   (512 bytes)
+x(code, s) = bit o of X_b(code), MSB first: (X_b[o >> 3] >> (7 - (o & 7))) & 1
+\end{lstlisting}
+
+$x(\mathit{code}, s) = 0$ means variant A, $1$ means variant B. One KMAC call yields 4096 segments of a session's pattern.
+
+\paragraph{Why this closes \code{mark-design-1}.} In v0 the variant was $\mathit{word}[s \bmod L] \oplus w(s)$ with $w$ shared by every session of the asset, so one observed cycle of a victim plus one's own copy determined the victim's variant on every segment. Here $x(\mathit{code}, s)$ for distinct $(\mathit{code}, s)$ are outputs of a PRF on distinct inputs. An adversary without $K_{\mathrm{pattern}}$ who has seen any set of segments of any set of sessions learns nothing about a victim's variant on a segment it has not seen; predicting it is a fair coin (\code{test\_one\_cycle\_restamp\_does\_not\_frame\_victim}). Replaying the victim's \textbf{actually delivered} segments is still possible for whoever holds them, which is the limitation of \cref{sec:status:cannot}, not a forgery.
+
+\paragraph{Why this is a Tardos-family code.} Tardos codes \citep{tardos2008} draw a secret bias $p_i$ per position from a distribution $F$ and give each user an independent $\mathrm{Bernoulli}(p_i)$ bit. MS40 is the member with $F$ concentrated at $1/2$ (the discrete Tardos codes of \citet{nuida2009} use exactly this distribution for coalitions of at most two). The symmetric Tardos score \citep{skoric2008} then reduces to $2j - \Lcov$, a monotone function of the agreement count $j$, which is why \cref{sec:bound} can use an exact binomial bound.
+
+\subsection{Delivery requirements (the marking assumption)}
+\label{sec:delivery}
+
+The collusion statement of \cref{sec:collusion}, and any useful attribution, hold only if:
+
+\begin{enumerate}
+\item \textbf{A session can obtain only its own variant of each segment.} Variant URLs or keys MUST be bound to the session (signed per-session URLs, per-session manifests or per-variant keys delivered through the licence). If both variants of a segment are freely fetchable, anyone can assemble a copy with arbitrary variants: such a copy is unattributable. It still cannot frame a chosen session, because nobody without the key knows that session's pattern.
+\item \textbf{Segment indices are absolute and stable.} The same $s$ names the same content position for every session; ad insertion, time-shifting and rendition switches do not renumber segments.
+\item \textbf{Both variants are perceptually equivalent} and survive the expected transformations; the detector reports per segment either a variant or ``unreadable''. Colluders who can make chosen segments unreadable defeat the two-colluder statement (they erase where their variants agree); see \cref{sec:obs-set,sec:threat-model:table}.
+\end{enumerate}
+
+Requirement~1 is the \emph{marking assumption} of \citet{boneh1998}.
+
+\subsection{Binding tag (server side, never embedded)}
+\label{sec:binding}
+
+\begin{lstlisting}
+bind = KMAC256(K_bind, ctx || I2OSP(code, 5) || encode_string(session_OstrakonID), 256, "bind")
+\end{lstlisting}
+
+Stored with the allocation row. Verification MUST recompute the tag and compare it in constant time (\code{verify\_binding}). A tag computed under a different PROFILE, MODE or epoch never verifies. It shows that the row was not edited after issuance by anyone without $K_{\mathrm{bind}}$; combine it with a hash-chained audit log for the history of the row. The binding tag is the only keyed tag in v0.2 and the only KMAC output used as a MAC.

@@ -98,8 +98,9 @@ is the real lever and should be raised with embedding partners.
 ## 6. Post-quantum
 - All keys ≥ 256 bits; KMAC256 has 256-bit security classically, ≥128-bit under Grover.
 - **v0.2:** there are no short tags any more. Scoring needs the key, so an attacker can only submit
-  copies to the operator one at a time; a quantum computer gives no speedup on that, and guessing a
-  victim's pattern on `L_cov` unseen segments succeeds with probability `2^-L_cov`.
+  copies to the operator one at a time; a quantum computer gives no speedup on that. With no scoring
+  feedback (SPEC §5.3), guessing a victim's pattern on `L_cov` unseen segments succeeds with
+  probability `2^-L_cov`; an attacker who observes the outcome of its submissions is not covered.
 - Key recovery from observed codes is a 256-bit key search (≥ 2¹²⁸ quantum).
 - The record and binding tags are stored, not transmitted; long-term confidentiality of the
   allocation table (exports, backups) should use OstrakonSeal (ML-KEM-1024).

@@ -1,0 +1,66 @@
+\section{Profiles, PRP Modes and Keys}
+\label{sec:profiles}
+
+\subsection{Profiles}
+\label{sec:profiles:table}
+
+\begin{longtable}{@{}P{0.11\textwidth}P{0.12\textwidth}P{0.23\textwidth}P{0.23\textwidth}P{0.20\textwidth}@{}}
+\toprule
+PROFILE & Name & Pattern family (\cref{sec:pattern}) & Collusion (\cref{sec:collusion}) & Status \\
+\midrule
+\endhead
+\code{0x06} & \textbf{MS40} & binary Tardos family, bias fixed at $1/2$; 40-bit code; agreement-count score with the \cref{sec:bound} bound & at most 2 colluders, proven for full-window captures (\cref{sec:collusion-2}; not under selective erasure); \textbf{none} for 3 or more & v0.2 draft, \textbf{default} \\
+\code{0x07}--\code{0x0F} & --- & reserved for Tardos-family profiles with a non-trivial bias distribution (\cref{sec:collusion-tardos}) & --- & reserved \\
+\code{0x01}--\code{0x05} & TM24, TM32, TM40, TM48, TM64 & v0 (\code{docs/spec-v0.md}) & --- & \textbf{retired}: never reissued, never reinterpreted; v0.2 decoders reject them (\code{UNKNOWN\_PROFILE}) \\
+\bottomrule
+\end{longtable}
+
+\code{0x00} and \code{0xFF} are permanently reserved; \code{0x10}--\code{0xFE} are reserved-future. Decoders MUST reject every PROFILE byte they do not implement (\code{UNKNOWN\_PROFILE}).
+
+The profile does not choose a channel width: there is no fixed-length word. The width that matters is the number of \textbf{independent covered segments} $\Lcov$ a capture needs before the \cref{sec:bound} bound can fall below the \cref{sec:policy} threshold at the number of candidates scored. \Cref{sec:numbers} tabulates it ($\Lcov \ge 50$ for a clean capture at $N = 10^6$).
+
+\subsection{PRP modes}
+\label{sec:profiles:modes}
+
+\begin{tabularx}{\textwidth}{@{}lX@{}}
+\toprule
+MODE & PRP for the allocation permutation \\
+\midrule
+\code{0x01} & KMAC256 Feistel (default, \cref{sec:prp}) \\
+\code{0x02} & FF1-AES-256, radix 2 (\cref{sec:ff1}) \\
+\bottomrule
+\end{tabularx}
+
+\code{0x00} and \code{0xFF} are permanently reserved; \code{0x03}--\code{0xFE} are reserved-future (\code{UNKNOWN\_MODE}). The mode is carried in the record (\cref{sec:record}), so a decode under the wrong mode is an error, not a wrong index.
+
+\subsection{No ``FIPS mode''}
+\label{sec:profiles:nofips}
+
+v0 offered FF1 as an ``opt-in FIPS mode''. v0.2 drops the term and keeps FF1 only as PRP mode \code{0x02} (remediation task T4.4, finding \code{mark-design-6}). Reasons:
+
+\begin{enumerate}
+\item No \ostrakonmark{} implementation is a FIPS~140-3 validated module, and none is planned; a mode named ``FIPS'' reads as a compliance claim nobody can back.
+\item v0's FIPS mode swapped only the PRP. Its keyed check tag stayed at 12--16 bits, below the 32-bit minimum that NIST SP~800-185 \S8.4.2 \citep{sp800185} sets for KMAC used as a MAC. Raising it to 32 bits would have lengthened every embedded cycle by 16--20 segments.
+\item v0.2 removes the embedded check tag together with direct decode (D7). The only KMAC output used as a MAC is the 256-bit binding tag; every other KMAC output is a derived key or a PRF stream of at least 24 bits, and the security of an attribution rests on the \cref{sec:bound} statistical bound, not on a MAC forgery bound. The SP~800-185 floor is therefore met by construction.
+\end{enumerate}
+
+FF1 stays available because some deployments are required to use a NIST-approved format-preserving encryption for an identifier permutation. Choosing mode \code{0x02} makes no compliance claim. \Cref{sec:ff1} sets the SP~800-38G limits an implementation MUST enforce.
+
+\subsection{Keys and epochs}
+\label{sec:keys}
+
+All keyed functions are KMAC256 \citep[\S4]{sp800185} over Keccak \citep{fips202}.
+
+\begin{lstlisting}
+K_master[e] : >= 32 bytes per tenant and key epoch e (0 <= e < 2^16), held by the key service
+K_asset     = KMAC256(K_master[e], encode_string(tenant) || encode_string(asset_OstrakonID)
+                                   || encode_string(asset_OstrakonHash or ""), 256,
+                      "TesseraMark v1 asset key")
+ctx         = PROFILE || MODE || I2OSP(e, 2)                       (4 bytes)
+K_x         = KMAC256(K_asset, x || ctx, 256, "TesseraMark v1 subkey")
+              for x in {"prp", "ff1", "pattern", "bind"}
+\end{lstlisting}
+
+Keys shorter than 32 bytes MUST be rejected (\code{SHORT\_KEY}). A deployment MAY store a random 32-byte $K_{\mathrm{asset}}$ per (asset, epoch), wrapped under the tenant KEK, instead of deriving it. The epoch selects $K_{\mathrm{master}}[e]$ (or the stored $K_{\mathrm{asset}}$) and is bound into every subkey through \code{ctx}, so key rotation is a new epoch and old records stay attributable under their own epoch. An epoch the key service does not hold is \code{UNKNOWN\_EPOCH}. Binding the \ostrakonhash{} makes a re-encoded or substituted asset a different key domain.
+
+Because \code{ctx} enters every subkey, PROFILE, MODE and epoch separate every keyed output: a code, pattern or binding tag computed under one triple is unrelated to the one computed under another.

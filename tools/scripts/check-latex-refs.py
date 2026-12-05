@@ -5,7 +5,7 @@ Reads <dir>/main.tex, follows its \\input{...} files, and reports any reference
 whose label is not defined in that set and any \\input that names a missing
 file. Exit status 1 on any problem.
 
-    python3 tools/scripts/check-latex-refs.py                 # the three project papers
+    python3 tools/scripts/check-latex-refs.py                 # the four project papers
     python3 tools/scripts/check-latex-refs.py ostrakon-id/latex
 """
 import argparse
@@ -13,7 +13,7 @@ import os
 import re
 import sys
 
-DEFAULT_DIRS = ["ostrakon-id/latex", "ostrakon-hash/latex", "ostrakon-seal/latex"]
+DEFAULT_DIRS = ["ostrakon-id/latex", "ostrakon-hash/latex", "ostrakon-seal/latex", "ostrakon-mark/latex"]
 INPUT_RE = re.compile(r"\\input\{([^}]+)\}")
 LABEL_RE = re.compile(r"\\label\{([^}]+)\}")
 # Environments such as lstlisting take their label as an option: label={lst:x} or label=lst:x.
@@ -48,7 +48,7 @@ def check(paper_dir):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("dirs", nargs="*", help="whitepaper directories (default: the three project papers)")
+    parser.add_argument("dirs", nargs="*", help="whitepaper directories (default: the four project papers)")
     args = parser.parse_args()
     root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
     dirs = args.dirs or [os.path.join(root, d) for d in DEFAULT_DIRS]

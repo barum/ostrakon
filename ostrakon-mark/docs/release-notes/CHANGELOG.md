@@ -5,6 +5,7 @@ pre-1.0 until the Phase 4 exit criteria in
 [docs/decisions/2026-12-04-tesseramark-admission.md](../../../docs/decisions/2026-12-04-tesseramark-admission.md)
 are met.
 
+- 2026-12-05 — [TMARK-00013 — OstrakonMark whitepaper (`ostrakon-mark/latex/`, spec v0.2): normative text, threat model, accusation analysis with propositions, Security analysis table; experimental / not-evidence banner on the title page; built by `latex.yml`, PDF tracked (docs)](2026-12-05-tmark-00013-whitepaper.md)
 - 2026-12-05 — [TMARK-00012 — v0.2 vector set completed (T4.7): new `text.json`, decoder-order/text/record-string/range negatives in `invalid.json`, a multi-block KMAC256 KAT, a guard against bare JSON numbers ≥ 2^53; still unfrozen until v0.2 is accepted (fix)](2026-12-05-tmark-00012-vectors.md)
 - 2026-12-05 — [TMARK-00010 — Rust port implements spec v0.2 (MS40, per-session pattern, scoring only with the exact §5.3 bound in in-crate integers, record with MODE and EPOCH, §6 record strings, FF1 limits); v0 codec removed; Rust suite reads every v0.2 vector; the unread `*_v0.json` files deleted (sec)](2026-12-05-tmark-00010-rust-v0.2.md)
 - 2026-12-05 — [TMARK-00011 — TypeScript port implements spec v0.2 (MS40, per-session pattern, scoring only with the exact §5.3 bound, v0.2 record and text form, SPEC §4.2 FF1 limits); replays every v0.2 vector file and no longer reads `*_v0.json` (sec)](2026-12-05-tmark-00011-typescript-v0.2.md)

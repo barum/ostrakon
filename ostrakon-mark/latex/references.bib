@@ -1,0 +1,147 @@
+% OstrakonMark whitepaper bibliography.
+% Style: abbrvnat with (round,authoryear) citations.
+% Conventions match ostrakon-hash/latex/references.bib.
+
+@misc{rfc2119,
+  author      = {Bradner, Scott},
+  title       = {Key words for use in {RFCs} to Indicate Requirement Levels},
+  year        = 1997,
+  howpublished= {BCP 14, RFC 2119, IETF},
+  url         = {https://www.rfc-editor.org/rfc/rfc2119}
+}
+
+@misc{rfc8174,
+  author      = {Leiba, Barry},
+  title       = {Ambiguity of Uppercase vs Lowercase in {RFC} 2119 Key Words},
+  year        = 2017,
+  howpublished= {BCP 14, RFC 8174, IETF},
+  url         = {https://www.rfc-editor.org/rfc/rfc8174}
+}
+
+@misc{rfc4648,
+  author      = {Josefsson, Simon},
+  title       = {The {Base16}, {Base32}, and {Base64} Data Encodings},
+  year        = 2006,
+  howpublished= {RFC 4648, IETF},
+  url         = {https://www.rfc-editor.org/rfc/rfc4648}
+}
+
+@techreport{fips202,
+  title       = {{SHA-3} Standard: Permutation-Based Hash and Extendable-Output Functions},
+  number      = {FIPS PUB 202},
+  institution = {National Institute of Standards and Technology},
+  year        = 2015,
+  month       = aug,
+  url         = {https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.202.pdf}
+}
+
+@techreport{sp800185,
+  author      = {Kelsey, John and Chang, Shu-jen and Perlner, Ray},
+  title       = {{SHA-3} Derived Functions: {cSHAKE}, {KMAC}, {TupleHash} and {ParallelHash}},
+  number      = {NIST SP 800-185},
+  institution = {National Institute of Standards and Technology},
+  year        = 2016,
+  month       = dec,
+  url         = {https://doi.org/10.6028/NIST.SP.800-185}
+}
+
+@techreport{sp80038g,
+  author      = {Dworkin, Morris},
+  title       = {Recommendation for Block Cipher Modes of Operation: Methods for Format-Preserving Encryption},
+  number      = {NIST SP 800-38G},
+  institution = {National Institute of Standards and Technology},
+  year        = 2016,
+  month       = mar,
+  url         = {https://doi.org/10.6028/NIST.SP.800-38G}
+}
+
+@techreport{sp80038gr1,
+  author      = {Dworkin, Morris},
+  title       = {Recommendation for Block Cipher Modes of Operation: Methods for Format-Preserving Encryption},
+  number      = {NIST SP 800-38G Rev. 1, 2nd Public Draft},
+  institution = {National Institute of Standards and Technology},
+  year        = 2025,
+  month       = feb,
+  url         = {https://csrc.nist.gov/pubs/sp/800/38/g/r1/2pd}
+}
+
+@article{tardos2008,
+  author      = {Tardos, G{\'a}bor},
+  title       = {Optimal Probabilistic Fingerprint Codes},
+  journal     = {Journal of the ACM},
+  volume      = 55,
+  number      = 2,
+  year        = 2008,
+  note        = {Preliminary version in STOC 2003}
+}
+
+@article{skoric2008,
+  author      = {{\v{S}}kori{\'c}, Boris and Katzenbeisser, Stefan and Celik, Mehmet U.},
+  title       = {Symmetric {Tardos} Fingerprinting Codes for Arbitrary Alphabet Sizes},
+  journal     = {Designs, Codes and Cryptography},
+  volume      = 46,
+  number      = 2,
+  year        = 2008,
+  doi         = {10.1007/s10623-007-9142-x}
+}
+
+@article{nuida2009,
+  author      = {Nuida, Koji and Fujitsu, Satoshi and Hagiwara, Manabu and Kitagawa, Takashi and Watanabe, Hajime and Ogawa, Kazuto and Imai, Hideki},
+  title       = {An Improvement of Discrete {Tardos} Fingerprinting Codes},
+  journal     = {Designs, Codes and Cryptography},
+  volume      = 52,
+  year        = 2009
+}
+
+@article{boneh1998,
+  author      = {Boneh, Dan and Shaw, James},
+  title       = {Collusion-Secure Fingerprinting for Digital Data},
+  journal     = {IEEE Transactions on Information Theory},
+  volume      = 44,
+  number      = 5,
+  year        = 1998
+}
+
+@misc{crockford,
+  author      = {Crockford, Douglas},
+  title       = {{Base32} Encoding},
+  year        = {n.d.},
+  howpublished= {\url{https://www.crockford.com/base32.html}}
+}
+
+@article{lubyrackoff1988,
+  author      = {Luby, Michael and Rackoff, Charles},
+  title       = {How to Construct Pseudorandom Permutations from Pseudorandom Functions},
+  journal     = {SIAM Journal on Computing},
+  volume      = 17,
+  number      = 2,
+  year        = 1988
+}
+
+@inproceedings{bellare2016fpe,
+  author      = {Bellare, Mihir and Hoang, Viet Tung and Tessaro, Stefano},
+  title       = {Message-Recovery Attacks on {Feistel}-Based Format Preserving Encryption},
+  booktitle   = {ACM Conference on Computer and Communications Security (CCS)},
+  year        = 2016
+}
+
+@inproceedings{durak2017ff3,
+  author      = {Durak, F. Bet{\"u}l and Vaudenay, Serge},
+  title       = {Breaking the {FF3} Format-Preserving Encryption Standard over Small Domains},
+  booktitle   = {Advances in Cryptology -- CRYPTO 2017},
+  year        = 2017
+}
+
+@inproceedings{hoang2018fpe,
+  author      = {Hoang, Viet Tung and Tessaro, Stefano and Trieu, Ni},
+  title       = {The Curse of Small Domains: New Attacks on Format-Preserving Encryption},
+  booktitle   = {Advances in Cryptology -- CRYPTO 2018},
+  year        = 2018
+}
+
+@inproceedings{beyne2021ff3,
+  author      = {Beyne, Tim},
+  title       = {Linear Cryptanalysis of {FF3-1} and {FEA}},
+  booktitle   = {Advances in Cryptology -- CRYPTO 2021},
+  year        = 2021
+}

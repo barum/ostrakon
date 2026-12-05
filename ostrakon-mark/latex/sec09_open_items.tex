@@ -1,0 +1,16 @@
+\section{Open Items for the External Review}
+\label{sec:open-items}
+
+The Phase~4 exit (remediation task T4.11) requires one external reviewer to read the accusation analysis (\cref{sec:attribution}) before any 1.0 label or any use of a score as evidence. The review is asked to examine:
+
+\begin{enumerate}
+\item The independence argument of \cref{prop:innocent} (PRF model, adversary-independent observation set) and the hypothesis count $N$ of \cref{sec:candidates}, including how an operator's compliance with both can be audited.
+\item The two-colluder proof (\cref{prop:two-colluders}), including noisy channels and partial captures, and its precondition: selective erasure of the segments where the colluders agree removes the guarantee, so whether a capture pipeline can tell adversarial erasure from channel loss, and what to claim for windows with unread segments, is open.
+\item Adaptive (oracle) framing: \cref{prop:innocent} and the ``no framing'' row assume no scoring feedback reaches the adversary (\cref{sec:no-feedback}). A Framer who submits copies and observes scores, \code{accusable} flags or only whether a takedown followed can learn a victim's bits query by query. The review should decide whether to bound this by counting oracle queries (the crude $2^q$ factor of \cref{sec:no-feedback} or better), to forbid scoring untrusted submissions, or both.
+\item The statement that MS40 is the bias-$1/2$ member of the Tardos family \citep{nuida2009} and that nothing beyond two colluders is claimed.
+\item Whether the delivery requirements of \cref{sec:delivery} are achievable in the target CDN set-ups.
+\end{enumerate}
+
+\begin{calloutwarning}[Until the review closes]
+The banner on the title page and in \cref{sec:status} stays. The accusation policy of \cref{sec:policy} stays suspended. A decoded or scored mark MUST NOT be used as the basis of an accusation, as evidence, or to trigger any action against a person or account.
+\end{calloutwarning}

@@ -23,7 +23,9 @@
 > **Status: v0.2 draft (pre-1.0).** Variant byte `0x05` in the shared ostrakon namespace
 > ([../REGISTRY.md](../REGISTRY.md)); OstrakonID, OstrakonHash and OstrakonSeal decoders reject it.
 > Reference implementation: Python (complete reference), then Rust and Go (Tier 1) and TypeScript
-> (conformance-only), per owner decision D12.
+> (conformance-only), per owner decision D12. Whitepaper source: [latex/](latex/README.md)
+> (TMARK-00013), which transcribes this spec and adds the threat model, accusation analysis and
+> security analysis table; the two change together.
 
 Key words MUST, SHOULD, MAY are per RFC 2119 / RFC 8174.
 
@@ -269,6 +271,15 @@ segments one cycle apart repeated the same bit; observing one 48-bit cycle ten t
 `4.2 × 10⁻⁶` bound into `10⁻¹⁰⁴` (`analysis.py --v0`). That is `mark-design-0`, reproduced by
 `test_repeated_cycles_do_not_inflate_evidence`.
 
+**Assumption: no scoring feedback.** The argument needs the adversary's choices to be independent of
+`u`'s pattern, so it holds only if no scoring output (score, bound, `accusable` flag), and no action
+that depends on one (takedown, account action), reaches whoever built or supplied the copy before
+the copy is fixed. With feedback an adaptive framer can flip one segment per submission and learn a
+victim's bits query by query; that case is not analysed (open item, §15). An operator MUST NOT
+return scores, bounds or flags to the submitter of a capture. Crude counting (for review, not relied
+on): `q` binary outcomes seen before the copy is fixed multiply the non-adaptive framing probability
+by at most `2^q`.
+
 A score is **accusable** only if its bound is below `α = 10⁻⁹` (§5.5). Equivalently there is a
 threshold `j*(N, L_cov)`, fixed before scoring, and a candidate is accusable iff `j_u ≥ j*`.
 
@@ -341,7 +352,9 @@ require all of:
 2. the record's PROFILE, MODE and epoch equal to the parameters the scoring used;
 3. a stored binding tag (§4.5) that verifies, compared in constant time;
 4. human review that treats the result as "this copy derives from session X's delivered stream",
-   never as "the holder of session X made the copy" (§1).
+   never as "the holder of session X made the copy" (§1);
+5. no score, bound or `accusable` flag returned to whoever submitted or built the capture (§5.3,
+   no scoring feedback).
 
 Anything weaker is flagged for human review and MUST NOT trigger an automatic action. A result
 for a capture that violates §4.4 or §5.1 is not accusable.
@@ -385,7 +398,7 @@ grammar cases; `invalid.json` the malformed inputs).
 | Threat | Mitigation | Residual |
 |---|---|---|
 | Enumeration / counting sessions | keyed PRP: codes are a pseudorandom permutation of indices | none without `K_prp` / `K_ff1` |
-| Framing: forge a copy that accuses a chosen victim | per-session PRF pattern (§4.3); predicting an unseen segment is a coin flip | replay of segments actually delivered to the victim (§1); key-holder insiders |
+| Framing: forge a copy that accuses a chosen victim | per-session PRF pattern (§4.3); predicting an unseen segment is a coin flip | replay of segments actually delivered to the victim (§1); key-holder insiders; adaptive framing through scoring feedback, not analysed (§5.3) |
 | Re-stamping from one observed cycle (`mark-design-1`) | no shared whitening, no cycle structure | none beyond the replay residual |
 | Inflated evidence from repeated observations (`mark-design-0`) | §5.1 one observation per distinct segment; §5.3 bound over `L_cov` | — |
 | Multiple-testing (many candidates, alignments, retries) | §5.2 counts every hypothesis in `N` | operator discipline; audit the run log |
@@ -505,6 +518,10 @@ Key rotation is a new epoch (§3).
 3. The statement that MS40 is the bias-1/2 member of the Tardos family (Nuida et al.) and that
    nothing beyond two colluders is claimed.
 4. Whether §4.4's delivery requirements are achievable in the target CDN set-ups.
+5. Adaptive (oracle) framing: the §5.3 bound and the "no framing" property assume no scoring
+   feedback reaches the adversary. A framer who submits copies and observes scores, flags or only
+   whether a takedown followed can learn a victim's bits query by query; decide whether to bound this
+   by counting oracle queries, to forbid scoring untrusted submissions, or both.
 
 ## References
 
