@@ -1,9 +1,9 @@
 ---
 name: ostrakon-mark-impl
 description: This skill should be used when the user wants to "add an OstrakonMark feature", "port OstrakonMark across languages", "change the OstrakonMark wire format", "add an OstrakonMark profile", "regenerate OstrakonMark vectors", "fix an OstrakonMark cross-language mismatch", "audit OstrakonMark invariants", "work on the TesseraMark redesign", "implement spec v0.2 / Tardos scoring", "touch KMAC256 or FF1 in OstrakonMark", "add the OstrakonMark Go port", or any request that touches variant byte 0x05, the 16-byte mark record, profiles TM24–TM64, the keyed check/binding tags, the A/B segment channel, accusation or false-match math, or the polyglot implementations under ostrakon-mark/.
-version: 1.5.0
+version: 1.6.0
 created: 2026-12-04T00:00:00Z
-updated: 2026-12-05T04:05:54Z
+updated: 2026-12-05T05:38:54Z
 ---
 
 # ostrakon-mark-impl — Working on OstrakonMark (variant `0x05`)
@@ -97,7 +97,10 @@ umbrella discipline is in [../../../CLAUDE.md](../../../CLAUDE.md).
    `gen_vectors.apply_op`). The Python reference is the only generator (TMARK-00005 removed the
    Rust FF1 example); `test_ostrakon_mark.py` fails when a committed file differs from the
    generator output.
-6. Run all three suites (the harness does not cover OstrakonMark until T4.8):
+6. Run all three suites, then the harness, which covers OstrakonMark since TMARK-00015 (T4.8: Python, Rust and
+   TypeScript mark runners report, `judge.py mark-records` decides; `OSTRAKON_CONFORMANCE_SKIP="c cpp go java cpython" bash tools/conformance/run.sh`).
+   After a vector rewrite, re-pin with `OSTRAKON_CONFORMANCE_UPDATE_EXPECTED=1`. `unit:python:ostrakon-mark` deselects the
+   statistical tests marked `slow`; `bash tools/check/all.sh --langs python slow` runs them (CI job `mark-slow`):
 
    ```bash
    cargo test -p ostrakon-mark
@@ -110,7 +113,7 @@ umbrella discipline is in [../../../CLAUDE.md](../../../CLAUDE.md).
    add a CHANGELOG line. Update `ostrakon-mark/CLAUDE.md` and this skill (refresh `updated:`) when a
    fact they state changes.
 8. Cross-cutting: compose with [ostrakon-conformance](../ostrakon-conformance/SKILL.md) (vectors,
-   harness from T4.8) and [ostrakon-security](../ostrakon-security/SKILL.md) (keyed tags, accusation
+   harness since T4.8 / TMARK-00015) and [ostrakon-security](../ostrakon-security/SKILL.md) (keyed tags, accusation
    math, dependencies).
 
 ## Known gaps (do not mistake for design)
@@ -122,6 +125,6 @@ umbrella discipline is in [../../../CLAUDE.md](../../../CLAUDE.md).
 | Variable-time tag comparison, no `verify_binding`, unchecked ranges/arithmetic, divergent text grammar, zeroisation claim, §6 string encodings unimplemented | T4.5: closed in every existing port — Rust (TMARK-00006), TypeScript (TMARK-00007) and Python (TMARK-00008) — and carried into v0.2 by TMARK-00009/10/11, which follow the v0.2 text-form grammar in [SPEC.md](../../../ostrakon-mark/SPEC.md) §7. Only Rust makes a (scoped) zeroisation claim; Python and TypeScript make none |
 | Python lacks FF1 and `false_match_probability`; re-vendored `keccak.py`; `ff1.json` generated from Rust | T4.6: closed by TMARK-00005 (Python is the complete reference; `kmac.py` replaces `keccak.py`; every vector file, including `ff1.json` and `false_match.json`, comes from `gen_vectors.py`) |
 | Missing negative vectors, bare JSON numbers above 2^53, vectors not frozen | T4.7: first step done for the v0.2 files by TMARK-00009 (every SPEC §10 code has a negative vector; values that can exceed 2^53 are decimal strings; `context.json` is named records); Rust and TypeScript consume every v0.2 record (TMARK-00010/11); set completed by TMARK-00012 (`text.json`, more negatives, a multi-block KMAC KAT, no bare JSON number ≥ 2^53). The freeze itself waits for v0.2 acceptance (T4.11) |
-| Not in `tools/conformance/run.sh`, `expected.json` or CI | T4.8 |
+| Not in `tools/conformance/run.sh`, `expected.json` or CI | T4.8: done by TMARK-00015 (mark runners for Python, Rust and TypeScript judged by `judge.py mark-records`; pins in `expected.json`; `slow` stage and `mark-slow` CI job) |
 | No whitepaper | T4.9: done by TMARK-00013 (`ostrakon-mark/latex/`, built by `latex.yml`) |
 | No Go port | T4.10 |
