@@ -50,10 +50,11 @@ and reference implementations as the source of truth:
   crypto.getRandomValues / `/dev/urandom`). NO userspace PRNG fallback; CSPRNG failure surfaces
   an error and produces no output.
 - OstrakonMark check and binding tags are keyed and secret-correlated: compare them in constant time
-  (the current `==` comparisons are a known gap, remediation T4.5). Keep the crate `publish = false`
+  (Rust, TypeScript and Python all do since TMARK-00006/7/8; never compare a keyed tag with `==`). Keep the crate `publish = false`
   and the npm package `"private": true` until remediation Phase 4 exits.
-- OstrakonSeal invariants (key-committing AEAD, single `DecryptionError`, deterministic nonce, no
-  "Kyber"/"ECDH"/"Curve25519" naming in public APIs) are detailed in
+- OstrakonSeal invariants (key-committing AEAD, single `DecryptionError`, one combined constant-time
+  verdict on decrypt with C evidence from `tools/ct/memcheck.sh`, deterministic nonce, no key-on-disk
+  format, no "Kyber"/"ECDH"/"Curve25519" naming in public APIs) are detailed in
   [ostrakon-seal/CLAUDE.md](ostrakon-seal/CLAUDE.md) and [CLAUDE.md](CLAUDE.md) §Security invariants.
 - Post-quantum safety (CLAUDE.md invariant 9): classical public-key primitives only inside an
   allow-listed hybrid path (today OstrakonSeal suite `0x06`), symmetric keys of 256 bits, collision

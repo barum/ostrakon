@@ -1,9 +1,9 @@
 ---
 name: ostrakon-id-impl
 description: This skill should be used when the user wants to "add an OstrakonID feature", "port OstrakonID across languages", "change the OstrakonID wire format", "modify the HLC drift bound", "add a new variant byte", "update OstrakonID encoders/decoders", "regenerate OstrakonID benchmarks", "fix an OstrakonID cross-language mismatch", "audit OstrakonID invariants", or any request that touches generator semantics, encodings (Base64URL/Crockford), variant bytes, HLC behavior, or the 41-byte layout across the polyglot reference implementations under ostrakon-id/.
-version: 1.1.0
+version: 1.2.0
 created: 2026-05-19T13:18:49Z
-updated: 2026-12-05T01:00:00Z
+updated: 2026-12-05T12:00:00Z
 ---
 
 # ostrakon-id-impl — Working on the OstrakonID reference implementations
@@ -21,7 +21,7 @@ When sources disagree, resolve in this order:
 
 Never resolve a cross-language disagreement by changing the spec to match the outlier.
 
-## The five invariants (do not silently break)
+## The invariants (do not silently break)
 
 1. **41-byte layout**: `TS(6) || VAR(1) || CTR(2) || RAND(32)`, big-endian. Offsets are baked into `ostrakon_id.h` macros and asserted by every test suite.
 2. **Variants**: `0x01` = Standard, `0x02` = HLC. Any other byte → decode error — including `0x03` (OstrakonHash), `0x04` (OstrakonSeal) and `0x05` (OstrakonMark). Allocation table: [REGISTRY.md](../../../REGISTRY.md) (adding a variant = edit there + spec + cross-rejection vectors everywhere).
@@ -30,6 +30,7 @@ Never resolve a cross-language disagreement by changing the spec to match the ou
    - `StandardGenerator` — **not** internally locked. Per-thread or wrap externally.
    - `HLCGenerator` — **must** be internally locked. Atomic (l, c) RMW.
 5. **HLC drift bound**: `HLC_MAX_DRIFT_MS = 60_000`. Peer HLC > 60s ahead of local physical clock → hard error, never a clamp.
+6. **Standard generator never stalls (TESS-00054, whitepaper sec03 part 2).** Read the clock **once** per call; a reading later than `last_ts` becomes the timestamp, a reading at or behind it stays on `last_ts` (never backward, never blocks); counter exhaustion emits at `last_ts + 1`, counter 0, without consulting the clock — no spin, no second read; a reading `< 0` or `≥ 2^48` raises `ClockRangeError` with state unchanged, and exhaustion at `2^48 − 1` raises the same error; `lead_ms()` = `max(0, last_ts − now)` lets callers alarm. No resync or strict-mode policy. The Python reference (`ostrakon_id.py`, `ostrakon_id_fast.py`) implements it; Go, Rust and C follow in per-port T8.1 PRs, and until then they (and the conformance-only ports) still spin — do not copy the spin. HLC clock-range rules are T8.2.
 
 A change that needs to alter any of these is a **spec change**, not an implementation change. See "Spec change workflow" below.
 

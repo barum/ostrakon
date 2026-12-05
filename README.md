@@ -131,8 +131,6 @@ AES-256-GCM + UtC) for callers who want a defense-in-depth layer; non-hybrid sui
 - Side-channel disclaimer: [ostrakon-seal/docs/side-channel-disclaimer.md](ostrakon-seal/docs/side-channel-disclaimer.md)
 - Security audit notes: [ostrakon-seal/docs/security-audit-v1.2.md](ostrakon-seal/docs/security-audit-v1.2.md)
 - Release notes index: [ostrakon-seal/docs/release-notes/CHANGELOG.md](ostrakon-seal/docs/release-notes/CHANGELOG.md)
-- CLI (Python): `ostrakon-seal` after `pip install -e ostrakon-seal/python`, or
-  `python3 ostrakon-seal/python/cli.py` from a checkout (keygen / pubkey / encrypt / decrypt / info)
 
 ## Shared infrastructure
 

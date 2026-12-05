@@ -502,8 +502,8 @@ random-access reader cannot verify the signer trailer and MUST NOT report a sign
 
 **Uniform failure.** Steps 4–8 produce a single error class, `DecryptionError`, for every
 authentication failure. An implementation MUST NOT expose which step failed through error type,
-message, or any observable other than timing that depends only on public lengths. Unlike v1, v2
-does **not** require a synthetic-key verification on failure paths: every check after step 4
+message, or any observable other than timing that depends only on public lengths. Like v1 since
+TSEAL-00064, v2 does **not** require a synthetic-key verification on failure paths: every check after step 4
 depends on a file key the attacker does not know, and the secret-dependent comparisons (steps 5–7)
 are constant-time (open question Q7).
 
@@ -754,8 +754,9 @@ paid review scoped to this file and V2.11).
 - **Q6 — First-opening stanza wins.** After a header-MAC failure the opener does not try further
   stanzas. An attacker who can insert a stanza that opens for the victim makes the envelope fail
   (they could corrupt it anyway). Is there any reason to try every opening stanza instead?
-- **Q7 — No synthetic-key path.** v1 runs a synthetic-key AEAD verify on structural failures to keep
-  timing flat. v2 drops that requirement (section 11, "Uniform failure") because every check after
+- **Q7 — No synthetic-key path.** v1 once required a synthetic-key AEAD verify on structural failures
+  to keep timing flat; no port implemented it, and TSEAL-00064 replaced it with one combined verdict
+  over every authentication-class check. v2 has no such requirement either (section 11, "Uniform failure") because every check after
   the stanza open depends on an unknown key and the comparisons are constant-time. Is that sound,
   including the timing difference between "no candidate opens" and "header MAC fails"?
 - **Q8 — HPKE combinations.** Is ML-KEM-1024 (KEM `0x0042`) with HKDF-SHA384 (KDF `0x0002`) an
