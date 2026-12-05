@@ -60,7 +60,10 @@ Apache-2.0 everywhere: `LICENSE` and `NOTICE` at the root and inside every built
 (TESS-00069), the manifests' licence fields, and since TESS-00073 an `SPDX-License-Identifier:
 Apache-2.0` header in every tracked source file, enforced by
 [tools/scripts/check_spdx_headers.py](../../tools/scripts/check_spdx_headers.py)
-(`validator:spdx-headers`). NOTICE states the provenance of the Keccak code.
+(`validator:spdx-headers`). NOTICE states the provenance of every Keccak-f[1600] permutation in
+the tree. One exception to "Apache-2.0 only": the permutation in `common/c/hkdf_sha3.c` is treated
+as derived from tiny_sha3 (MIT, Markku-Juhani O. Saarinen), so that file is tagged
+`Apache-2.0 AND MIT` and NOTICE carries the MIT notice until T8.13 removes the copy.
 
 ## Amendment 2026-12-05 — one version story and correct artefacts (TESS-00069)
 

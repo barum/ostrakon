@@ -1,9 +1,39 @@
-/* SPDX-License-Identifier: Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 AND MIT */
 
 /*
  * hkdf_sha3.c — Implementation of SHA3-256, HMAC-SHA3-256, and HKDF-SHA3-256.
  *
- * Derived from FIPS 202 (SHA-3 standard) and RFC 5869 (HKDF). This file
+ * Third-party notice (see NOTICE, "Keccak-f[1600] provenance", item 3): the
+ * Keccak-f[1600] permutation below (keccakf_rndc / keccakf_rotc / keccakf_piln
+ * and keccakf()) matches tiny_sha3 by Markku-Juhani O. Saarinen
+ * (https://github.com/mjosaarinen/tiny_sha3) and is treated as derived from it.
+ * That part is under the MIT licence:
+ *
+ *   Copyright (c) 2015 Markku-Juhani O. Saarinen
+ *
+ *   Permission is hereby granted, free of charge, to any person obtaining a
+ *   copy of this software and associated documentation files (the
+ *   "Software"), to deal in the Software without restriction, including
+ *   without limitation the rights to use, copy, modify, merge, publish,
+ *   distribute, sublicense, and/or sell copies of the Software, and to permit
+ *   persons to whom the Software is furnished to do so, subject to the
+ *   following conditions:
+ *
+ *   The above copyright notice and this permission notice shall be included
+ *   in all copies or substantial portions of the Software.
+ *
+ *   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+ *   OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+ *   MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN
+ *   NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+ *   DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+ *   OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE
+ *   USE OR OTHER DEALINGS IN THE SOFTWARE.
+ *
+ * The rest of this file is under Apache-2.0. Remediation task T8.13 replaces
+ * this permutation with a call into keccak.c, which removes the MIT part.
+ *
+ * SHA-3 sponge, HMAC and HKDF follow FIPS 202 and RFC 5869. This file
  * intentionally keeps a self-contained copy of the Keccak-f permutation
  * (re-defined inline below) to isolate the SHA3 0x06 suffix without exposing
  * keccak.c's internals; SHA3-256 differs from SHAKE-256 only in the suffix

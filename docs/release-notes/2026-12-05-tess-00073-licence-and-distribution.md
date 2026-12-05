@@ -31,6 +31,14 @@ Keccak/SHAKE-256 code in `common/c/keccak.{c,h}` (first commit `b63a6ed`, 2026-0
 `common/java/com/ostrakon/common/Keccak.java` (`da73a59`) and `ostrakon-mark/typescript/keccak.ts`
 (`298f8dd`) was written for this repository from FIPS 202 / SP 800-185, copies no third-party source,
 and is Apache-2.0 like every other file; the file headers say the same instead of "public-domain".
+NOTICE lists all five Keccak-f[1600] permutations in the tree, not only those three. The minimal
+sponge in `ostrakon-mark/python/kmac.py` was also written here, transcribing the FIPS 202 round
+pseudo-code. The second C permutation in `common/c/hkdf_sha3.c` (the one `seed_hash-3` flagged) uses
+the table names `keccakf_rndc` / `keccakf_rotc` / `keccakf_piln` and the combined rho+pi loop of
+Markku-Juhani O. Saarinen's MIT-licensed tiny_sha3, and nothing records an independent origin, so it
+is treated as derived: NOTICE and the file header now carry the tiny_sha3 copyright and MIT
+permission notice, and the file's tag is `SPDX-License-Identifier: Apache-2.0 AND MIT`. T8.13
+(one Keccak permutation in `common/c`) removes that copy and with it the MIT entry.
 The nine package copies of NOTICE are re-synced (`versions.py --check`).
 
 **Distribution posture (T10.6).** [docs/decisions/2026-06-10-distribution-posture.md](../decisions/2026-06-10-distribution-posture.md)
