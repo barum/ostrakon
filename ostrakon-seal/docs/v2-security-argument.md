@@ -104,12 +104,12 @@ as far as each section needs):
 
 | Goal | Short name | Section |
 |------|-----------|---------|
-| Multi-recipient IND-CCA confidentiality of `P` against outsiders | MR-IND-CCA | 5, 6 |
+| Multi-recipient confidentiality of `P` against outsiders, with a re-wrap oracle (RCCA-style derived-ciphertext restriction, §5) | MR-IND-CCA | 5, 6 |
 | One envelope commits to one file key, and through it to one `(AD, P)` | CMT | 7 |
 | Two recipients that both accept one envelope output the same `(AD, P)` | CONSISTENCY | 7 |
 | Truncation, reordering, extension and splicing of the payload are rejected | INT | 8 |
 | Header fields (profile, flags, `TS`, `AD`, recipient count) are authenticated and bound to the payload | BIND | 8, 9 |
-| An accepted signed envelope was signed by the trusted signer for that `(M, AD, profile, recipient list)` and lists the opener | SA, RB | 10 |
+| An accepted signed envelope was signed by the trusted signer for that `(M, AD, profile, recipient list)` and lists the opener (RB: only when the opener's kid comes from the key that opened the stanza) | SA, RB | 10 |
 | Envelopes captured in transit stay confidential after the epoch seed is deleted and every other key is later exposed | FS-DEL | 11 |
 
 ## 3. Assumptions
@@ -175,42 +175,85 @@ gives the adversary the public keys. The adversary may ask:
 
 - `Open(j, env, expected_AD, …)`: honest identity `j` runs SPEC-v2 §11 and returns the result or the
   error class (with the timing allowed by A13, see §6).
-- `Rewrap(j, env, new_recipients)`: honest identity `j` runs SPEC-v2 §12; for the challenge envelope
-  only to honest keys (re-wrapping it to an adversary key reveals `fk` trivially).
+- `Rewrap(j, env, new_recipients)`: honest identity `j` runs SPEC-v2 §12 and returns the new envelope
+  or the error class. **Restriction:** a `Rewrap` query in which identity `j` recovers the challenge
+  file key `fk*` may name only honest keys in `new_recipients` (re-wrapping to an adversary key reveals
+  `fk*` trivially). The challenger runs the oracle, so it can enforce this; it is not a syntactic test
+  the adversary must pass.
 - Signing queries for honest signer keys (if the envelope is signed; the trailer is part of `P`).
 
 Once, the adversary submits `(M_0, M_1, AD, R ⊆ honest keys, FLAGS, signer)` with `|P_0| = |P_1|` (the
 padded lengths if `PADDED`, which hides less than equal message lengths do; trailer lengths are equal
-because `R` is fixed) and receives `env* = Seal(M_b, …)`. It may not query `Open` on `env*` itself. It
-wins by guessing `b`.
+because `R` is fixed) and receives `env* = Seal(M_b, …)`. Write `PAY*` for the payload bytes of `env*`,
+`salt* ‖ cmt* ‖ CHUNK*_0 ‖ … ‖ CHUNK*_m`. It wins by guessing `b`.
+
+**Derived-ciphertext restriction.** After the challenge, `Open` returns the fixed symbol `test` (and
+runs nothing) on **every** query whose payload bytes equal `PAY*`, whatever its header. This covers
+`env*` itself and every envelope `Rewrap` outputs on `env*` or on a re-wrap of it: SPEC-v2 §12 copies
+the payload byte for byte, so such an envelope has a fresh `FIXED'`, fresh stanzas and a fresh
+`HEADER_MAC'` but `PAY*` unchanged, and it opens to `P_b`. Without this rule the game is won with
+probability 1: query `Rewrap(j, env*, {pk_k})` for an honest `k`, then `Open(k, ·)` on the result. The
+rule is a syntactic, derived-ciphertext condition in the spirit of replayable CCA (RCCA, [CKN03]):
+re-wrapping produces a different ciphertext with the same plaintext **by design**, so ordinary IND-CCA
+with a re-wrap oracle is unattainable for any re-wrappable format. Refusing every query with payload
+`PAY*`, rather than only those `Rewrap` produced, costs the adversary nothing it could otherwise use:
+an envelope with payload `PAY*` under a header the adversary built itself fails the header MAC or the
+commitment (C7), and one under a header carrying `fk*` exists only as an oracle output. A query whose
+payload differs from `PAY*` in any byte is answered normally.
+
+If the `Rewrap` oracle is dropped for envelopes that recover `fk*`, the restriction can shrink to the
+usual "no `Open` on `env*`" and the target becomes plain MR-IND-CCA; we have not written that variant
+out, and the format's purpose (archival re-wrap, SPEC-v2 §13) makes the RCCA-style game the relevant one.
 
 **Claim C1.** Under A1 (profile `0x01`) or A2 (profile `0x02`), A3, A4, A5, A8, A9 and A11, the
-advantage of any efficient adversary in MR-IND-CCA is small. **[SKETCH]** — the hop sequence is given;
-the simulation of `Open` on queries that reuse challenge components is written out in §6; no concrete
-bound is computed.
+advantage of any efficient adversary in MR-IND-CCA as defined above (with the derived-ciphertext
+restriction) is small. **[SKETCH]** — the hop sequence is given; the simulation of `Open` on queries
+that reuse challenge components is written out in §6; no concrete bound is computed.
+
+**Challenge-derived stanzas.** Let `S*` be the list of pairs `(stanza, info)` that wrap `fk*` and were
+made by the challenger: first the `n` challenge stanzas of `env*` with the challenge `info`, then, in
+the order they are produced, every stanza a `Rewrap` query emits while re-wrapping `fk*` (each with the
+`info` over that output's `FIXED'`; `FIXED'` differs from `FIXED` at most in `NRECIP`). Let `q_r` be the number of
+Rewrap-emitted entries, so `|S*| = n + q_r`; every entry is addressed to an honest key by the `Rewrap`
+restriction.
 
 Game hops:
 
 1. **G0** is the real game.
-2. **G1:** the `Open` and `Rewrap` oracles, when the candidate stanza is byte-identical to a challenge
-   stanza `(enc*_i, ct*_i)` **and** `info` equals the challenge `info`, use `fk` directly instead of
-   calling HPKE. Identical view (HPKE decryption is correct for honestly produced ciphertexts). **[PROOF]**
-3. **G1.i (i = 1 … n):** challenge stanza `i` wraps an independent uniform `fk'_i` instead of `fk`, while
-   the oracles still answer challenge-stanza queries with `fk` (as in G1). Each hop G1.(i−1) → G1.i is a
-   reduction to the IND-CCA2 security of HPKE base mode under `pk_i` with label `info` (A3, A4, and A1 or
-   A2 underneath) **[SKETCH]**: the reduction chooses `fk` and `fk'_i`, submits them as the two
-   challenge messages, builds the other stanzas itself, computes `HEADER_MAC` and the payload from `fk`
-   (it knows `fk`; HPKE's keys do not depend on `fk`, so there is no key-dependent-message issue), and
-   answers `Open` on non-challenge stanzas with HPKE decryption-oracle queries; a query with the
-   challenge `(enc, ct)` under a **different** `info` (any change to `FIXED`) is a legal decryption query.
-   Multi-user: the hops run over the `n` stanzas of the challenge and across the `u` honest keys with the
-   usual multi-user loss [BBM00] **[CITED]**.
-4. **G2:** after G1.n the stanzas are independent of `fk`. By Lemma 1 and A5, replace `HMAC(fk, ·)` by a
-   random function `F` everywhere, including in the oracles' handling of challenge-stanza queries.
-   **[SKETCH]** (a direct PRF reduction; Lemma 1 is what makes it direct.)
+2. **G1:** the `Open` and `Rewrap` oracles, when the candidate stanza and `info` equal an entry of `S*`
+   byte for byte, use `fk*` directly instead of calling HPKE. Identical view (HPKE decryption is correct
+   for honestly produced ciphertexts). **[PROOF]**
+3. **G1.i (i = 1 … n + q_r):** the `i`-th entry of `S*` wraps an independent uniform `fk'_i` instead of
+   `fk*`, while the oracles still answer queries on entries of `S*` with `fk*` (as in G1). Each hop
+   G1.(i−1) → G1.i is a reduction to the IND-CCA2 security of HPKE base mode under the entry's
+   recipient key with the entry's `info` as label (A3, A4, and A1 or A2 underneath) **[SKETCH]**: the
+   reduction chooses `fk*` and every `fk'_k` itself, produces entries `k < i` (wrapping `fk'_k`) and
+   `k > i` (wrapping `fk*`) itself, and obtains entry `i` from its HPKE challenge oracle with the pair
+   `(fk*, fk'_i)` — at challenge time if the entry is a challenge stanza, or at the moment the `Rewrap`
+   query emits it otherwise (an adaptive, left-or-right challenge; the reduction answers that `Rewrap`
+   query with the returned stanza). It computes `HEADER_MAC`, every `HEADER_MAC'` of a `Rewrap` output,
+   and the payload from `fk*` (it knows `fk*`; HPKE's keys do not depend on `fk*`, so there is no
+   key-dependent-message issue), and answers `Open` and `Rewrap` on stanzas outside `S*` with HPKE
+   decryption-oracle queries; a query with an entry's `(enc, ct)` under a **different** `info` (any
+   change to the `FIXED` it was made for) is a legal decryption query. Multi-user: the hops run over
+   the `n + q_r` entries of `S*` and across the `u` honest keys with the usual multi-user loss [BBM00]
+   **[CITED]**.
+4. **G2:** after G1.(n + q_r) **every** stanza that the challenger made under `fk*` — the challenge
+   stanzas and all Rewrap-emitted ones — wraps an independent value, so `fk*` enters the adversary's
+   view only through `HMAC(fk*, ·)`: `HEADER_MAC` of `env*`, each `HEADER_MAC'` of a Rewrap output on
+   it, the payload of `env*`, and oracle answers to queries on entries of `S*`. By Lemma 1 and A5,
+   replace `HMAC(fk*, ·)` by a random function `F` everywhere, including in the `Rewrap` oracle's
+   computation of `HEADER_MAC'` and in the oracles' handling of queries on `S*`. The PRF reduction does
+   not know `fk*` and needs no HPKE wrap of it: every stanza it must output wraps an `fk'_k` it chose.
+   **[SKETCH]** (a direct PRF reduction; Lemma 1 is what makes it direct.) A query that recovers `fk*`
+   through a stanza **outside** `S*` requires an HPKE ciphertext of `fk*` the adversary made itself;
+   in G2 its view is independent of `fk*` except through `F`, so this has probability about
+   `(queries) · 2^-256` and is folded into this hop.
 5. **G3:** the payload of `env*` is now chunked-encryption under a uniform key that appears nowhere else
-   except in oracle answers to queries that reuse the challenge stanza and the challenge `(salt, ctx)`.
-   Those answers are exactly the decryption oracle of chunked-encryption, and A9 bounds the advantage.
+   except in oracle answers to queries that reuse an entry of `S*` and the challenge `(salt, ctx)` (a
+   re-wrap keeps `ctx`, which covers `PREFIX = FIXED[0:14]` and not `NRECIP`). By the derived-ciphertext
+   restriction none of those queries has payload `PAY*`, so their answers are exactly the decryption
+   oracle of chunked-encryption on ciphertexts other than the challenge, and A9 bounds the advantage.
    **[CITED for A9, SKETCH for the embedding]**
 
 **Payload data limit [HEURISTIC, flagged for the reviewer].** A9's confidentiality is not a 2^-256
@@ -236,13 +279,16 @@ probability, a function of public data: the query, the challenge envelope and th
 
 Argument, by the kind of `Open` query:
 
-1. **No candidate reuses a challenge stanza with the challenge `info`.** The reduction of §5 gets the
+1. **No candidate reuses an entry of `S*` (§5) with its `info`.** The reduction of §5 gets the
    HPKE plaintext (or the failure) from its decryption oracle and then runs every later step itself
    with the recovered `fk`, so it reproduces the error class and the failing step exactly. Whether
    "no candidate opens" or "the header MAC fails" is visible from timing does not matter: the HPKE
    decryption oracle already reveals more (the plaintext). **[SKETCH]**
-2. **A candidate reuses a challenge stanza with the challenge `info`.** In G2 the opener's `fk`-derived
-   values are `F`-outputs the adversary has not seen except through the challenge.
+2. **A candidate reuses an entry of `S*` (a challenge stanza or a Rewrap-emitted one) with its
+   `info`.** In G2 the opener's `fk*`-derived values are `F`-outputs the adversary has seen only
+   through `env*` and the `Rewrap` outputs. "The challenge header" below means the header of the
+   envelope (`env*` or the `Rewrap` output) that the entry came from; queries with payload `PAY*` never
+   reach these steps (derived-ciphertext restriction, §5).
    - If the header bytes (`FIXED ‖ stanzas ‖ AD`) differ from the challenge header, the MAC check fails
      except with the probability of forging HMAC-SHA-512 under a random 64-byte key (A5 implies MAC
      unforgeability). Failure step: header MAC — predictable.
@@ -390,12 +436,31 @@ gives equal hashes of `M` and `AD`, so either equal values or a SHA-512 collisio
 unforgeability is not needed: a second valid signature on a message the signer did sign authenticates
 the same content.
 
-**Claim C10 (RB, recipient binding).** The opener checks that its own recipient kid is in
-`RECIPIENT_KIDS`. A recipient that forwards `M` with the trailer to a party not on the list is
-detected, which closes the surreptitious-forwarding problem of naive sign-then-encrypt [Dav01].
-**[PROOF, given C9 and A7]** If the forwardee's kid is not in the signed list, it rejects; a different
-key with a listed kid is a SHA-384 second preimage (or a collision if the adversary chose both keys,
-2^192 work, category 4).
+**Claim C10 (RB, recipient binding), direct-open path only.** SPEC-v2 §9.3 step 3 defines the
+opener's recipient kid in two ways: (i) the kid of the recipient key that opened the stanza, or
+(ii) when opening through an epoch key or an archive key after a re-wrap, "the kid the caller supplies
+as the original recipient (the archive records it)"; SPEC-v2 §12 adds that a new recipient not on the
+list "opens with the archive kid recorded at re-wrap time". C10 covers path (i) only:
+
+> If an opener whose recipient kid is computed from the key that opened the stanza accepts a signed
+> envelope, that kid is in the signed `RECIPIENT_KIDS`. So a recipient that forwards `M` with the
+> trailer, in a fresh envelope or by re-wrap, to a party not on the list is detected by that party when
+> it opens with its own key, which closes the surreptitious-forwarding problem of naive
+> sign-then-encrypt [Dav01].
+
+**[PROOF, given C9 and A7, for path (i)]** If the forwardee's kid is not in the signed list, it
+rejects; a different key with a listed kid is a SHA-384 second preimage (or a collision if the
+adversary chose both keys, 2^192 work, category 4).
+
+**Path (ii) is not covered: the supplied kid is trusted input [no claim].** On path (ii) the kid is not
+derived from the opening key, so the check is only as good as whoever supplies it. A listed recipient
+`A` that wants to forward to an unlisted party `B` can re-wrap the envelope to `B`'s key (or to an
+"archive" key `B` holds) and hand `B` a listed kid — its own — as the "original recipient"; `B`'s
+opener then passes step 3. More generally, an opener on path (ii) learns every listed kid from the
+decrypted trailer, so a caller that does not control the provenance of the supplied kid can always
+satisfy the check. On this path recipient binding holds only when the supplied kid comes from a record
+the opener itself trusts (for example, an archive record the identity wrote when it re-wrapped its own
+envelope, or the identity kid of a verified epoch bundle the opener holds). This is spec issue I7 (§16).
 
 **Claim C11 (outsiders cannot strip, replace or read the trailer).** The trailer is payload plaintext,
 `FLAGS.SIGNED` is in the header MAC and in `ctx`. Stripping or replacing it changes the payload (C6) or
@@ -504,6 +569,9 @@ These are the boundary of the argument; nothing above should be read as covering
 - **Sender authentication for unsigned envelopes.** Anyone with a recipient public key can seal; any
   insider can forge new envelopes to co-recipients (SPEC-v2 §18).
 - **That a signature binds an envelope.** It binds `(PROFILE, M, AD, recipients)` only (§10, Q9).
+- **Recipient binding when the recipient kid is caller-supplied** (opening through an epoch or archive
+  key after a re-wrap, SPEC-v2 §9.3 step 3 and §12). C10 covers only openers that use the kid of the
+  key that opened the stanza (§10, I7).
 - **Deniability.** Signed envelopes are non-repudiable.
 - **Agreement on acceptance.** C5 is "accept ⇒ same output", not "all recipients accept".
 - **Forward secrecy** without epoch keys; against an adversary holding the archive key and the archived
@@ -556,7 +624,8 @@ change SPEC-v2.md.
 | I3 | SPEC-v2 §7 and §18 call the header commitment "NIST category 5". The NIST categories define 2 and 4 by SHA-256/SHA-384 collisions and 5 by AES-256 key search; SHA-512 collisions are not listed. | Say "generic 2^256 classical work (at least category 4)" unless the reviewer endorses the category-5 label. |
 | I4 | SPEC-v2 §18 lists confidentiality assumptions without the payload's data-dependent bound. Upstream estimates ≈ 2^-33 single-file advantage at 4 PiB. | Add the bound, or a recommended lower payload limit, to §16 or §18. |
 | I5 | SPEC-v2 §18's forward-secrecy row names "later compromise of recipient long-term **and archive** keys" as the adversary. With the archive key **and** the archived copy, the plaintext is exposed (§11 proviso (a)). | Qualify the row: archive-key compromise is covered only for adversaries without the archived copy. |
-| I6 | The multi-user, multi-challenge loss of C1 (n stanzas × u keys × challenges) is not quantified. | Compute the bound in the review, using HPKE multi-user results. |
+| I6 | The multi-user, multi-challenge loss of C1 ((n + q_r) challenge-derived stanzas × u keys × challenges, where q_r counts the stanzas `Rewrap` emits for a challenge file key, §5) is not quantified. | Compute the bound in the review, using HPKE multi-user results. |
+| I7 | SPEC-v2 §9.3 step 3 and §12 let the recipient kid used for recipient binding be "the kid the caller supplies as the original recipient" when opening through an epoch or archive key after a re-wrap. The opener sees every listed kid in the decrypted trailer, so a listed recipient that re-wraps to an unlisted party and hands over a listed kid defeats recipient binding; C10 holds only for the direct-open path (§10). | State in §9.3 that a supplied kid is trusted input and that binding on that path holds only for kids from the opener's own records. Better: derive it instead of accepting it — for an epoch key, the identity kid of the verified epoch bundle that issued it; for an archive key, only a kid from an archive record the identity wrote itself when re-wrapping its own envelope; never a kid received with the envelope. |
 
 ## 17. References
 
@@ -619,6 +688,8 @@ Papers:
 - **[CDM23]** C. Cremers, A. Dax, N. Medinger, *Keeping Up with the KEMs: Stronger Security Notions for
   KEMs and Automated Analysis of KEM-based Protocols*, ePrint 2023/1933 (cited by draft-ietf-hpke-pq-05
   for the LEAK-BIND properties of ML-KEM; not relied on here because the header MAC binds the stanzas).
+- **[CKN03]** R. Canetti, H. Krawczyk, J. B. Nielsen, *Relaxing Chosen-Ciphertext Security*, CRYPTO 2003
+  (replayable CCA, RCCA).
 - **[CS03]** R. Cramer, V. Shoup, *Design and Analysis of Practical Public-Key Encryption Schemes Secure
   against Adaptive Chosen Ciphertext Attack*, SIAM J. Computing 33(1), 2003 (RFC 9180's [CS01] is the
   2001 ePrint version).

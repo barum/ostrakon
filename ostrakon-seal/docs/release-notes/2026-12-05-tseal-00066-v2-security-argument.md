@@ -11,13 +11,15 @@ Date: 2026-12-05 · Type: `sec` · Branch: `sec/tseal-00066-v2-security-argument
   end-to-end concrete bound is computed.
 - **Content:** construction recap; adversary model (quantum adversary with classical oracle access);
   13 explicit assumptions (A1–A13) with primary sources; a domain-separation lemma for every use of the
-  file key as an HMAC-SHA-512 key; arguments for multi-recipient IND-CCA confidentiality (HPKE hop per
-  stanza, then PRF, then chunked-encryption), the error-class and timing oracle (answers the timing part
+  file key as an HMAC-SHA-512 key; arguments for multi-recipient confidentiality in an RCCA-style game that
+  allows re-wrapping the challenge (HPKE hop per challenge-derived stanza, including the ones re-wrap
+  emits, then PRF, then chunked-encryption), the error-class and timing oracle (answers the timing part
   of Q7), key commitment and recipient consistency (a tight standard-model reduction to SHA-512 collision
   resistance), payload integrity and header binding, downgrade and v1/v2 key reuse, sender
-  authentication and recipient binding (ML-DSA-87 EUF-CMA, an injective signed message), forward secrecy
+  authentication and recipient binding (ML-DSA-87 EUF-CMA, an injective signed message; binding
+  proved only when the opener uses the kid of the key that opened the stanza), forward secrecy
   in a deletion model, stanza tags and anonymity, decapsulator recipients; the non-claims; how each of
-  SPEC-v2 §22's open questions Q1–Q17 affects the argument; and six issues found while writing (I1–I6).
+  SPEC-v2 §22's open questions Q1–Q17 affects the argument; and seven issues found while writing (I1–I7).
 - **Primary sources checked at the source on 2026-12-05:** RFC 9180 (TOC, §9.1–§9.2),
   draft-ietf-hpke-pq-05 (§3, §5, §7, references), c2sp.org/chunked-encryption@v1. FIPS 203/204, RFC 5869
   and NIST PQC-call section numbers are marked "to confirm".
@@ -47,6 +49,7 @@ Revert the commit. Nothing depends on the document except the V2.12 review.
 - The document states what v2 does **not** claim (insider confidentiality, sender authentication without
   a signature, binding of a signature to one envelope, deniability, agreement on acceptance, forward
   secrecy against an adversary with the archive key and the archived copy, post-compromise security,
+  recipient binding with a caller-supplied recipient kid,
   recipient anonymity of the stanza body, detached-payload commitment beyond 128 bits, side channels
   beyond software timing). Docs must not cite it as a proof.
 - **Issues for the next SPEC-v2 revision** (not changed here, so the reviewer sees the draft they were
@@ -61,4 +64,8 @@ Revert the commit. Nothing depends on the document except the V2.12 review.
   - **I5** — the forward-secrecy row in §18 should exclude adversaries who hold the archive key *and*
     the archived copy.
   - **I6** — the multi-user, multi-challenge loss is not quantified.
+  - **I7** — SPEC-v2 §9.3 step 3 and §12 let the recipient kid for recipient binding be supplied by
+    the caller when opening through an epoch or archive key after a re-wrap; a listed recipient can
+    re-wrap to an unlisted party and hand it a listed kid. The kid should be derived (verified epoch
+    bundle, the identity's own archive record), never accepted with the envelope.
 - Pending owner items unchanged: counsel's export determination and the "Ostrakon" trademark search.
