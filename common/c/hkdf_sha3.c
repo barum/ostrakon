@@ -14,6 +14,25 @@
 
 #include <string.h>
 
+/* ------------------------- Non-elidable wipe (TESS-00059) ----------------- */
+
+/* Zero `n` bytes at `p` so the compiler cannot drop the stores as dead even
+ * though the buffer is never read again. memset is called through a volatile
+ * function pointer (the compiler cannot prove which function it is), and on
+ * GCC/Clang an empty asm statement that takes `p` and clobbers memory forces
+ * the zeroed bytes to be treated as observed. Same technique as BoringSSL's
+ * OPENSSL_cleanse; avoids a dependency on explicit_bzero / memset_s /
+ * SecureZeroMemory, none of which is portable. */
+static void *(*const volatile ostrakon_memset_v)(void *, int, size_t) = memset;
+
+static void secure_wipe(void *p, size_t n) {
+    if (n == 0) return;
+    ostrakon_memset_v(p, 0, n);
+#if defined(__GNUC__) || defined(__clang__)
+    __asm__ __volatile__("" : : "r"(p) : "memory");
+#endif
+}
+
 /* Forward-declared SHA3-256 — defined below. The implementation duplicates
  * the keccak sponge mechanics so the SHA3 suffix can be applied without
  * exposing keccak.c's internals. ~80 lines of code; small enough to audit. */
@@ -101,7 +120,8 @@ static void keccak_sponge(const uint8_t *in, size_t in_len,
 
     /* Final block: copy remainder, append suffix and final 0x80 bit. */
     memset(block, 0, rate);
-    memcpy(block, in, in_len);
+    /* `in` may be NULL when in_len == 0; memcpy(dst, NULL, 0) is UB. */
+    if (in_len > 0) memcpy(block, in, in_len);
     block[in_len]    ^= suffix;
     block[rate - 1]  ^= 0x80;
     for (size_t i = 0; i < rate / 8; i++) {
@@ -121,6 +141,11 @@ static void keccak_sponge(const uint8_t *in, size_t in_len,
         out_len -= chunk;
         if (out_len > 0) keccakf(st);
     }
+
+    /* The sponge state and block hold key-derived bytes when called from
+     * HMAC (ipad / opad absorb); wipe them on every call. */
+    secure_wipe(st, sizeof(st));
+    secure_wipe(block, sizeof(block));
 }
 
 /* ----------------------------- SHA3-256 --------------------------------- */
@@ -172,6 +197,8 @@ void ostrakon_hmac_sha3_256(const uint8_t *key, size_t key_len,
             memcpy(buf, ipad, OSTRAKON_SHA3_256_BLOCK_BYTES);
             if (msg_len > 0) memcpy(buf + OSTRAKON_SHA3_256_BLOCK_BYTES, msg, msg_len);
             ostrakon_sha3_256(buf, OSTRAKON_SHA3_256_BLOCK_BYTES + msg_len, inner);
+            /* ipad (key-derived) plus the message copy (secret in HKDF). */
+            secure_wipe(buf, OSTRAKON_SHA3_256_BLOCK_BYTES + msg_len);
         } else {
             /* Streaming fallback. Build absorb manually so we don't need
              * dynamic allocation. This path is used only when msg_len
@@ -217,6 +244,8 @@ void ostrakon_hmac_sha3_256(const uint8_t *key, size_t key_len,
             for (size_t i = 0; i < 32; i++) {
                 inner[i] = (uint8_t)(st[i / 8] >> (8 * (i % 8)));
             }
+            secure_wipe(st, sizeof(st));
+            secure_wipe(block, sizeof(block));
         }
     }
 
@@ -226,7 +255,14 @@ void ostrakon_hmac_sha3_256(const uint8_t *key, size_t key_len,
         memcpy(outer_buf, opad, OSTRAKON_SHA3_256_BLOCK_BYTES);
         memcpy(outer_buf + OSTRAKON_SHA3_256_BLOCK_BYTES, inner, OSTRAKON_SHA3_256_DIGEST_BYTES);
         ostrakon_sha3_256(outer_buf, sizeof(outer_buf), out);
+        secure_wipe(outer_buf, sizeof(outer_buf));
     }
+
+    /* Step 5: wipe every key-derived intermediate (c-family-id-hash-7). */
+    secure_wipe(k_block, sizeof(k_block));
+    secure_wipe(ipad, sizeof(ipad));
+    secure_wipe(opad, sizeof(opad));
+    secure_wipe(inner, sizeof(inner));
 }
 
 /* ----------------------------- HKDF ------------------------------------- */
@@ -245,15 +281,23 @@ void ostrakon_hkdf_sha3_256_extract(const uint8_t *salt, size_t salt_len,
 int ostrakon_hkdf_sha3_256_expand(const uint8_t prk[OSTRAKON_SHA3_256_DIGEST_BYTES],
                               const uint8_t *info, size_t info_len,
                               uint8_t *out, size_t out_len) {
+    /* RFC 5869 §2.3 hard limit, checked BEFORE any arithmetic on out_len:
+     * the ceiling division below wraps for out_len near SIZE_MAX, giving
+     * N == 0 and a success return with nothing written (c-family-id-hash-6). */
+    if (out_len > OSTRAKON_HKDF_SHA3_256_MAX_OUT) return -1;
+    if (prk == NULL) return -1;
+    if (out == NULL && out_len > 0) return -1;
+    if (info == NULL && info_len > 0) return -1;
+    /* Scratch buffer for T(i) input: T(i-1) || info || counter.
+     * Max size: digest + info + 1. Cap info for stack safety. */
+    if (info_len > OSTRAKON_HKDF_SHA3_256_MAX_INFO) return -1;
+
     const size_t N = (out_len + OSTRAKON_SHA3_256_DIGEST_BYTES - 1)
-                     / OSTRAKON_SHA3_256_DIGEST_BYTES;
-    if (N > 255) return -1;  /* RFC 5869 §2.3 hard limit */
+                     / OSTRAKON_SHA3_256_DIGEST_BYTES;   /* <= 255 */
 
     uint8_t T[OSTRAKON_SHA3_256_DIGEST_BYTES];
-    /* Scratch buffer for T(i) input: T(i-1) || info || counter.
-     * Max size: digest + info + 1. Cap info at 4 KB for stack safety. */
-    if (info_len > 4096) return -1;
-    uint8_t buf[OSTRAKON_SHA3_256_DIGEST_BYTES + 4096 + 1];
+    uint8_t buf[OSTRAKON_SHA3_256_DIGEST_BYTES + OSTRAKON_HKDF_SHA3_256_MAX_INFO + 1];
+    size_t buf_used = 0;  /* high-water mark of buf, for the wipe */
 
     size_t written = 0;
     for (size_t i = 1; i <= N; i++) {
@@ -267,6 +311,7 @@ int ostrakon_hkdf_sha3_256_expand(const uint8_t prk[OSTRAKON_SHA3_256_DIGEST_BYT
             buf_len += info_len;
         }
         buf[buf_len++] = (uint8_t)i;
+        if (buf_len > buf_used) buf_used = buf_len;
 
         ostrakon_hmac_sha3_256(prk, OSTRAKON_SHA3_256_DIGEST_BYTES,
                            buf, buf_len, T);
@@ -276,5 +321,8 @@ int ostrakon_hkdf_sha3_256_expand(const uint8_t prk[OSTRAKON_SHA3_256_DIGEST_BYT
         memcpy(out + written, T, take);
         written += take;
     }
+    /* T(i) and its copy in buf are output key material. */
+    secure_wipe(T, sizeof(T));
+    secure_wipe(buf, buf_used);
     return 0;
 }

@@ -3,6 +3,10 @@
 # Targets:
 #   make test     — build and run common/c self-tests (SHA3-256, HMAC-SHA3-256,
 #                   HKDF-SHA3-256 round-trip, CSPRNG smoke) and then `make kat`
+#   make sanitize — the same self-tests under AddressSanitizer + UBSan
+#                   (TESS-00059: catches the NULL-pointer memcpy UB and
+#                   out-of-bounds reads the plain build cannot see); part of
+#                   `make test`
 #   make kat      — upstream known-answer tests (TESS-00053): NIST ACVP SHA3-256
 #                   and SHAKE-256 plus Wycheproof HMAC-SHA3-256 from the pinned
 #                   subsets in ../../tools/upstream-vectors/data/
@@ -29,7 +33,7 @@ PCDIR       = $(LIBDIR)/pkgconfig
 
 HEADERS := keccak.h hkdf_sha3.h random.h
 
-.PHONY: all test kat clean install
+.PHONY: all test kat sanitize clean install
 
 KAT_DATA ?= ../../tools/upstream-vectors/data
 
@@ -38,8 +42,17 @@ all: test
 test_common: test_common.c hkdf_sha3.c random.c hkdf_sha3.h random.h
 	$(CC) $(CFLAGS) test_common.c hkdf_sha3.c random.c -o test_common
 
-test: test_common kat
+test: test_common kat sanitize
 	./test_common
+
+SAN_FLAGS ?= -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer
+
+test_common_san: test_common.c hkdf_sha3.c random.c hkdf_sha3.h random.h
+	$(CC) $(CFLAGS) -O1 -g $(SAN_FLAGS) test_common.c hkdf_sha3.c random.c -o test_common_san
+
+sanitize: test_common_san
+	./test_common_san > /dev/null
+	@echo "PASS common/c self-tests under ASan+UBSan"
 
 test_upstream_kat: test_upstream_kat.c keccak.c hkdf_sha3.c keccak.h hkdf_sha3.h
 	$(CC) $(CFLAGS) test_upstream_kat.c keccak.c hkdf_sha3.c -o test_upstream_kat
@@ -69,4 +82,4 @@ install: libostrakon_common.a ostrakon-common.pc
 	install -m 644 ostrakon-common.pc $(DESTDIR)$(PCDIR)/
 
 clean:
-	rm -f test_common test_upstream_kat *.o *.a ostrakon-common.pc
+	rm -f test_common test_common_san test_upstream_kat *.o *.a ostrakon-common.pc

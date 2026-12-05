@@ -33,6 +33,22 @@ extern "C" {
 /* HMAC-SHA3-256 block size (SHA3-256 rate = 1088 bits = 136 bytes). */
 #define OSTRAKON_SHA3_256_BLOCK_BYTES    136
 
+/* HKDF-Expand limits: RFC 5869 §2.3 caps L at 255 * HashLen; `info` is capped
+ * at 4096 bytes because the expand scratch buffer lives on the stack. */
+#define OSTRAKON_HKDF_SHA3_256_MAX_OUT   ((size_t)255 * OSTRAKON_SHA3_256_DIGEST_BYTES)
+#define OSTRAKON_HKDF_SHA3_256_MAX_INFO  ((size_t)4096)
+
+/* Pointer contract (TESS-00059): every `(ptr, len)` input pair may pass
+ * ptr == NULL when len == 0; that case is defined and equals the empty
+ * input, so ostrakon_sha3_256(NULL, 0, out) is SHA3-256 of the empty
+ * string. A NULL pointer with len > 0 is a caller error.
+ *
+ * Key hygiene (TESS-00059): HMAC and HKDF wipe every stack copy of key
+ * material and key-derived state (padded key, ipad / opad, sponge state,
+ * inner digest, HKDF T(i) and its scratch buffer) with a non-elidable wipe
+ * before returning. The caller owns, and must wipe, its own key, PRK and
+ * output buffers. */
+
 /* Compute SHA3-256(msg) into out[0..31]. */
 void ostrakon_sha3_256(const uint8_t *msg, size_t msg_len,
                    uint8_t out[OSTRAKON_SHA3_256_DIGEST_BYTES]);
@@ -49,9 +65,12 @@ void ostrakon_hkdf_sha3_256_extract(const uint8_t *salt, size_t salt_len,
                                 uint8_t prk[OSTRAKON_SHA3_256_DIGEST_BYTES]);
 
 /* HKDF-Expand (RFC 5869 §2.3). Writes `out_len` bytes into `out`.
- * `out_len` must satisfy `out_len <= 255 * 32` (RFC 5869 limit); the
- * function returns -1 if violated, 0 on success.
- * `info` may be NULL when `info_len == 0`. */
+ * Returns 0 on success. Returns -1 and writes nothing to `out` when
+ * `out_len > OSTRAKON_HKDF_SHA3_256_MAX_OUT` (255 * 32, the RFC 5869 limit,
+ * checked before any arithmetic on `out_len`), when
+ * `info_len > OSTRAKON_HKDF_SHA3_256_MAX_INFO`, when `prk` is NULL, or when
+ * `out` or `info` is NULL with a non-zero length. `out_len == 0` succeeds
+ * and writes nothing. `info` may be NULL when `info_len == 0`. */
 int ostrakon_hkdf_sha3_256_expand(const uint8_t prk[OSTRAKON_SHA3_256_DIGEST_BYTES],
                               const uint8_t *info, size_t info_len,
                               uint8_t *out, size_t out_len);

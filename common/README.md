@@ -16,6 +16,21 @@ Current shared code:
 | `random.{h,c}` | OS-CSPRNG wrapper (`ostrakon_csprng`) — `getrandom`/`getentropy`/`/dev/urandom` fallback chain | ostrakon-id, ostrakon-seal |
 | `hkdf_sha3.{h,c}` | SHA3-256, HMAC-SHA3-256, HKDF-Extract/Expand over SHA3-256 (RFC 5869) | ostrakon-seal |
 
+`hkdf_sha3` contract (TESS-00059):
+
+- **Limits checked first.** `ostrakon_hkdf_sha3_256_expand` returns -1 and writes nothing when
+  `out_len > OSTRAKON_HKDF_SHA3_256_MAX_OUT` (255 × 32, RFC 5869) or `info_len >
+  OSTRAKON_HKDF_SHA3_256_MAX_INFO` (4096). The length check comes before any arithmetic, so an
+  `out_len` near `SIZE_MAX` no longer wraps to a zero-block success.
+- **NULL with length 0 is the empty input.** Every `(ptr, len)` input may pass `NULL` when `len == 0`
+  (`ostrakon_sha3_256(NULL, 0, out)` is SHA3-256 of the empty string); expand rejects `NULL` with a
+  non-zero length, and `prk == NULL`, with -1.
+- **Key material is wiped.** HMAC and HKDF zero every stack copy of key material and key-derived
+  state (padded key, ipad/opad, sponge state, inner digest, HKDF `T(i)` and its scratch buffer) with a
+  wipe the compiler cannot elide (memset through a volatile function pointer plus a GCC/Clang memory
+  barrier). Callers still own and wipe their own key, PRK and output buffers.
+- `make -C common/c test` also runs the self-tests under ASan + UBSan (`make sanitize`).
+
 There is no shared wire-header file. The only field common to every Ostrakon wire form is the variant
 byte at offset 6; its allocations live in [../REGISTRY.md](../REGISTRY.md). The former
 `ostrakon_header.h`, which claimed a 9-byte header shared by all projects and had no users of its
