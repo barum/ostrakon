@@ -41,6 +41,11 @@ pub enum OstrakonHashError {
     /// the maximum timestamp `2^48 - 1`. Generator state is left unchanged
     /// (TESS-00054 / THASH-00014). `now_ms` is the offending reading.
     ClockRange { now_ms: i64 },
+    /// An argument to [`hash_at`] is outside its wire field: `timestamp_ms`
+    /// above `2^48 - 1` (THASH-00015). The one range-error class across ports:
+    /// Python `ValueError`, C `OSTRAKON_HASH_E_RANGE`, Go `ErrRange`.
+    /// Never masked to the field width.
+    Range { timestamp_ms: u64 },
 }
 
 impl std::fmt::Display for OstrakonHashError {
@@ -55,6 +60,11 @@ impl std::fmt::Display for OstrakonHashError {
                 f,
                 "ostrakon_hash: clock reading {} ms outside [0, {}] or counter exhausted at the maximum 48-bit timestamp",
                 now_ms, MAX_TIMESTAMP_MS
+            ),
+            OstrakonHashError::Range { timestamp_ms } => write!(
+                f,
+                "ostrakon_hash: timestamp_ms {} out of range [0, {}]",
+                timestamp_ms, MAX_TIMESTAMP_MS
             ),
         }
     }
@@ -144,9 +154,12 @@ pub fn hash_only(content: &[u8]) -> [u8; OSTRAKON_HASH_TAIL_BYTES] {
 }
 
 /// Construct an OstrakonHash with an explicit (timestamp_ms, counter).
+///
+/// Returns [`OstrakonHashError::Range`] when `timestamp_ms > 2^48 - 1`
+/// (the counter is a `u16`, so it cannot be out of range).
 pub fn hash_at(content: &[u8], timestamp_ms: u64, counter: u16) -> Result<OstrakonHash, OstrakonHashError> {
     if timestamp_ms > MAX_TIMESTAMP_MS {
-        return Err(OstrakonHashError::InvalidEncoding("timestamp_ms out of range"));
+        return Err(OstrakonHashError::Range { timestamp_ms });
     }
     let mut out = [0u8; OSTRAKON_HASH_SIZE_BYTES];
     write_header(&mut out, timestamp_ms, counter);
@@ -439,6 +452,22 @@ mod tests {
         let p = g.new_id(b"roundtrip").unwrap();
         assert_eq!(OstrakonHash::from_base64url(&p.to_base64url()).unwrap(), p);
         assert_eq!(OstrakonHash::from_crockford(&p.to_crockford()).unwrap(), p);
+    }
+
+    // THASH-00015: an out-of-range timestamp is the range class, not an
+    // encoding error, and is never masked.
+    #[test]
+    fn hash_at_range_error() {
+        let max = (1u64 << 48) - 1;
+        assert!(hash_at(b"x", max, u16::MAX).is_ok());
+        assert_eq!(
+            hash_at(b"x", max + 1, 0),
+            Err(OstrakonHashError::Range { timestamp_ms: max + 1 })
+        );
+        assert_eq!(
+            hash_at(b"x", u64::MAX, 0),
+            Err(OstrakonHashError::Range { timestamp_ms: u64::MAX })
+        );
     }
 
     // THASH-00010: identity is the tail; the header is a receipt.
