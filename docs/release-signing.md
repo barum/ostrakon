@@ -74,8 +74,8 @@ for the release's date in [tools/release/keys/README.md](../tools/release/keys/R
 
 ## Key generation (owner, once)
 
-The key is the owner's to create; no key exists in this repository until then, and the workflow
-skips the signature meanwhile. On a trusted machine with Go ≥ 1.26 and an authenticated `gh`:
+The current key was generated on 2026-12-05 (TESS-00083) with the commands below; its key id is
+`634b413a1b2de49dc85cb6b193cde718ca29983643c451fb5f3767b9fa456916`. Use the same commands to rotate. On a trusted machine with Go ≥ 1.26 and an authenticated `gh`:
 
 ```bash
 go run ./tools/release/pqsign keygen -pub tools/release/keys/release-mldsa87.pub.pem \
