@@ -71,6 +71,7 @@ when opening the archive copy), and destroys the epoch seed at NOT_AFTER plus it
 - `pytest test_ostrakon_seal_v2.py test_ostrakon_seal_v2_epoch.py` (Python reads the Rust fixture through
   `TestRustInterop`): green.
 - `python3 -B tools/conformance/seal_v2_matrix.py`: GREEN (9 of 9 seal/open pairs).
+- `bash tools/scripts/check-pq-invariant.sh` and `bash tools/check/all.sh lint validators`: green.
 
 ## Rollback
 
@@ -92,5 +93,10 @@ wire byte depends on this change.
 - **No new dependency**, no `unsafe`, no new randomness source. The Rust port remains unmeasured for
   constant time ([../side-channel-disclaimer.md](../side-channel-disclaimer.md)); bundle verification
   handles public data only.
+- **PQ-invariant allow-list:** `tools/scripts/pq-invariant-allowlist.txt` gains two `p-?384` entries
+  (TSEAL-00082) for `rust/src/v2/epoch.rs` and `rust/tests/v2_epoch.rs`, matching the existing
+  TSEAL-00069 entries for `v2/mod.rs`, `v2/tests.rs` and `tests/v2_interop.rs`. Both files only *name*
+  profile `0x02` (MLKEM1024-P384) to give its public-key length and to refuse it (`issue_epoch_key` →
+  `Unsupported`, `epoch_recipient` → `BadKey`); no P-384 code is added to the Rust port.
 - **Forward secrecy is a deletion model:** it holds only once the epoch seed is destroyed, and only as far
   as backups and snapshots allow (forward-secrecy.md section 3).
