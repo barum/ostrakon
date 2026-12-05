@@ -845,8 +845,10 @@ print(n)
         # + 14 low-order X25519 ephemeral envelopes in upstream_import.json
         # (TESS-00053)
         # + 12 invalid.json + 11 hybrid_ad_binding.json tamper / tampered-seed
-        # negatives (TSEAL-00067).
-        assert int(out.stdout.strip()) == 74
+        # negatives (TSEAL-00067)
+        # + 2 hybrid_ad_binding.json envelopes built over the all-zero X25519
+        # secret (TSEAL-00087).
+        assert int(out.stdout.strip()) == 76
 
 
 # ---------------------------------------------------------------------------

@@ -134,6 +134,8 @@ extern "C" {
  * larger plaintext, and decrypt rejects an envelope whose AEAD ciphertext is
  * larger, with OSTRAKON_SEAL_E_INVALID_LEN before any KEM or AEAD work. */
 #define OSTRAKON_SEAL_MAX_PLAINTEXT             ((uint64_t)4294967296ULL)
+/* Largest timestamp the 48-bit TS field can carry (TSEAL-00087). */
+#define OSTRAKON_SEAL_MAX_TIMESTAMP_MS          ((uint64_t)0xFFFFFFFFFFFFULL)
 /* Loose upper bound on any well-formed v1 envelope (any suite): the plaintext
  * cap plus the largest header + KEM_CT + AD + nonce + tag + commit. Bindings
  * use it to refuse an oversized input before allocating an output buffer
@@ -183,10 +185,20 @@ typedef enum {
     OSTRAKON_SEAL_E_BUF_TOO_SMALL      = -6,
     OSTRAKON_SEAL_E_BAD_KEY            = -7,
     OSTRAKON_SEAL_E_INTERNAL           = -8,
-    /* Sender-context counter exhausted: 0xFFFF envelopes already issued in
-     * the current millisecond (TSEAL-00047). Structural, sender-side only —
-     * never produced by the decrypt path. Retry on a later millisecond. */
-    OSTRAKON_SEAL_E_CTR_EXHAUSTED      = -9
+    /* RETIRED (TSEAL-00087): no function returns this code any more. It was
+     * the sender context's within-millisecond counter exhaustion
+     * (TSEAL-00047); the sender now borrows last_ts + 1 instead (whitepaper
+     * sec03 "Sender timestamp and counter"). The value stays reserved so it
+     * is never reused. */
+    OSTRAKON_SEAL_E_CTR_EXHAUSTED      = -9,
+    /* The clock reading is outside the 48-bit timestamp range [0, 2^48-1]
+     * (e.g. a pre-1970 clock), or the sender counter is exhausted at the
+     * maximum timestamp 2^48-1 (TESS-00054, TSEAL-00087; Python
+     * ClockRangeError). Returned by ostrakon_seal_sender_ctx_next_counter()
+     * with the context unchanged, and by the encrypt entry points when
+     * ts_ms == UINT64_MAX asks for the wall clock. Sender-side only — never
+     * produced by the decrypt path. */
+    OSTRAKON_SEAL_E_CLOCK_RANGE        = -10
 } ostrakon_seal_status_t;
 
 /* ----- Opaque key handles -----
@@ -493,12 +505,17 @@ int ostrakon_seal_peek_ad(const uint8_t *env, size_t env_len,
  * across threads MUST serialize access themselves; the C++ wrapper
  * (ostrakon_seal.hpp SenderContext) does this with an internal mutex.
  *
- * The counter is a monotonic uint16 within a millisecond. On the 65537th
- * envelope in a single millisecond `ostrakon_seal_sender_ctx_next_counter()`
- * returns OSTRAKON_SEAL_E_CTR_EXHAUSTED and leaves the context unchanged
- * (deliberately stricter than the Go/Rust/Python/TS ports, which bump the
- * timestamp on wrap; the C ABI surfaces the condition instead of silently
- * borrowing a future millisecond). Retry on a later millisecond.
+ * Never stalls (TESS-00054, whitepaper sec03 "Sender timestamp and
+ * counter"; C port TSEAL-00087): the clock is read exactly once per call; a
+ * reading later than last_ts becomes the timestamp with counter 0; otherwise
+ * the context stays on last_ts and increments the counter, so a backward
+ * clock step never moves TS back and never blocks issuance; on counter
+ * exhaustion it borrows last_ts + 1 with counter 0, without reading the
+ * clock again (as every other port does). A reading outside [0, 2^48-1], or
+ * exhaustion at last_ts = 2^48-1, returns OSTRAKON_SEAL_E_CLOCK_RANGE with
+ * the context unchanged. (Before TSEAL-00087 exhaustion returned
+ * OSTRAKON_SEAL_E_CTR_EXHAUSTED, so the context refused to issue for the
+ * rest of a backward clock step.)
  */
 typedef struct {
     uint8_t  suite;        /* v1 suite this sender issues (0x01 or 0x02) */
@@ -515,10 +532,16 @@ int ostrakon_seal_sender_ctx_init(ostrakon_seal_sender_ctx_t *ctx, uint8_t suite
 /* Produces the next monotonic (timestamp_ms, counter) pair: pass the
  * outputs straight to ostrakon_seal_encrypt(). Uses the same clock source as
  * encrypt (including the test override). Returns OSTRAKON_SEAL_OK, or
- * OSTRAKON_SEAL_E_CTR_EXHAUSTED when 0xFFFF envelopes were already issued in
- * the current millisecond (context unchanged; retry on a later ms). */
+ * OSTRAKON_SEAL_E_CLOCK_RANGE (context unchanged) as described above. */
 int ostrakon_seal_sender_ctx_next_counter(ostrakon_seal_sender_ctx_t *ctx,
                                     uint64_t *ts_ms, uint16_t *counter);
+
+/* Milliseconds by which the last issued timestamp is ahead of the clock
+ * now: max(0, last_ts - now) (a pre-1970 reading counts as its signed
+ * value; saturates at UINT64_MAX). Non-zero after a backward clock step or
+ * sustained counter exhaustion; callers may alarm on it (TESS-00054).
+ * Returns 0 for a NULL context. */
+uint64_t ostrakon_seal_sender_ctx_lead_ms(const ostrakon_seal_sender_ctx_t *ctx);
 
 /* ----- Validation helpers (structural, NOT authenticated) ----- */
 

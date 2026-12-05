@@ -70,6 +70,7 @@ static int raise_status(int rc, const char *where) {
          * (seal-kem-input-validation-6). */
         case OSTRAKON_SEAL_E_BAD_KEY:          exc = BadKeyError; msg = "bad key"; break;
         case OSTRAKON_SEAL_E_INTERNAL:         msg = "internal error"; break;
+        case OSTRAKON_SEAL_E_CLOCK_RANGE:      msg = "clock reading outside the 48-bit timestamp range"; break;
         default:                               break;
     }
     PyErr_Format(exc, "%s: %s (rc=%d)", where, msg, rc);

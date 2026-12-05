@@ -392,8 +392,22 @@ int main() {
             }
             prev = static_cast<int>(h.counter);
         }
-        set_now_ms_for_testing(UINT64_MAX);
         EXPECT(monotonic, "sender_context_monotonic");
+
+        // Never stall (TSEAL-00087): a backward clock step keeps issuing on
+        // the last timestamp and lead_ms() reports it; a pre-1970 clock is
+        // ClockRangeError.
+        set_now_ms_for_testing(1699999990000ULL);
+        auto [ts_b, ctr_b] = ctx.next_counter();
+        EXPECT(ts_b == 1700000000000ULL && ctr_b == 5, "sender_context_backward_step");
+        EXPECT(ctx.lead_ms() == 10000, "sender_context_lead_ms");
+        set_now_ms_for_testing(static_cast<std::uint64_t>(static_cast<std::int64_t>(-5)));
+        bool range_threw = false;
+        try { (void)ctx.next_counter(); }
+        catch (const ClockRangeError&) { range_threw = true; }
+        catch (...) {}
+        EXPECT(range_threw, "sender_context_clock_range");
+        set_now_ms_for_testing(UINT64_MAX);
 
         bool init_threw = false;
         try { SenderContext bad(0x06); }  // hybrid: C SenderContext is 0x01/0x02 only
@@ -639,9 +653,10 @@ int main() {
                 else ++records;
             }
             // 2 negatives since TSEAL-00031, + 11 tamper / tampered-seed
-            // negatives appended by TSEAL-00067.
-            EXPECT(all_ok && records == 15 && positives == 2 && negatives == 13,
-                   "kat_hybrid_ad_binding_json_byte_identical (2 pos + 13 neg)");
+            // negatives appended by TSEAL-00067, + 2 envelopes built over
+            // the all-zero X25519 secret appended by TSEAL-00087.
+            EXPECT(all_ok && records == 17 && positives == 2 && negatives == 15,
+                   "kat_hybrid_ad_binding_json_byte_identical (2 pos + 15 neg)");
         }
     }
 

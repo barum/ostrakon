@@ -42,6 +42,9 @@ mod commitment_tests;
 // Crafted low-order X25519 ephemeral (TSEAL-00080).
 #[cfg(test)]
 mod low_order_tests;
+// Sender-context never-stall rule (TESS-00054, TSEAL-00087).
+#[cfg(test)]
+mod sender_tests;
 pub use key_id::{KEY_ID_BYTES, KEY_ID_HINT_BYTES, key_id};
 
 /// OstrakonSeal v2 DRAFT (variant 0x06, SPEC-v2.md; TSEAL-00069). Not frozen;
@@ -75,6 +78,8 @@ pub const COMMIT_BYTES: usize = 32;
 pub const MAX_KEM_CT_LEN: usize = 4096;
 pub const MAX_AD_LEN: usize = 65_536;
 pub const MAX_PLAINTEXT: u64 = 4 * 1024 * 1024 * 1024;
+/// Largest timestamp the 48-bit TS field can carry.
+pub const MAX_TIMESTAMP_MS: u64 = (1u64 << 48) - 1;
 
 const SALT_LABEL: &[u8] = b"pqcrypt v1 header";              // frozen v1 wire tag — not a rebrandable name
 const INFO_AEAD_KEY: &[u8] = b"pqcrypt v1 aead k";           // frozen v1 wire tag — not a rebrandable name
@@ -110,6 +115,13 @@ pub enum Error {
     /// from `DecryptFailed` and `BadKey`; may be retried. Carries the
     /// custodian's error.
     CustodyFailed(Box<dyn std::error::Error + Send + Sync>),
+    /// The sender clock reading is outside `[0, 2^48 - 1]` (e.g. a pre-1970
+    /// clock), or the sender counter is exhausted at the maximum timestamp
+    /// `2^48 - 1` (TESS-00054, TSEAL-00087; Python `ClockRangeError`).
+    /// Returned by [`SenderContext::encrypt`] (and [`encrypt`] with
+    /// `ts_ms = None`) before any KEM or AEAD work, with sender state
+    /// unchanged. Never produced by the decrypt path.
+    ClockRange { now_ms: i64 },
 }
 
 impl std::fmt::Display for Error {
@@ -122,6 +134,9 @@ impl std::fmt::Display for Error {
             Error::BadKey(s)         => write!(f, "ostrakon_seal: bad key: {}", s),
             Error::Internal(s)       => write!(f, "ostrakon_seal: internal: {}", s),
             Error::CustodyFailed(e)  => write!(f, "ostrakon_seal: decapsulator custody failure: {}", e),
+            Error::ClockRange { now_ms } => write!(
+                f, "ostrakon_seal: clock reading {} ms outside [0, {}] or counter exhausted at the maximum timestamp",
+                now_ms, MAX_TIMESTAMP_MS),
         }
     }
 }
@@ -152,7 +167,7 @@ fn aead_is_aesgcm(suite: u8) -> bool {
 // `test-hooks` Cargo feature (TESS-00062); a default build reads the wall
 // clock and nothing else.
 #[cfg(any(test, feature = "test-hooks"))]
-static CLOCK_OVERRIDE: Mutex<Option<u64>> = Mutex::new(None);
+static CLOCK_OVERRIDE: Mutex<Option<i64>> = Mutex::new(None);
 
 /// Pin the envelope timestamp source (`None` restores the wall clock).
 ///
@@ -160,15 +175,43 @@ static CLOCK_OVERRIDE: Mutex<Option<u64>> = Mutex::new(None);
 /// `test-hooks` Cargo feature (TESS-00062). Never enable it in production.
 #[cfg(any(test, feature = "test-hooks"))]
 pub fn set_now_ms_for_testing(value: Option<u64>) {
+    *CLOCK_OVERRIDE.lock().unwrap() = value.map(|v| i64::try_from(v).unwrap_or(i64::MAX));
+}
+
+/// Pin the clock to a signed reading (negative = before 1970), for the
+/// clock-range tests (TSEAL-00087). Same `test-hooks` gate as
+/// [`set_now_ms_for_testing`]; never enable it in production.
+#[cfg(any(test, feature = "test-hooks"))]
+pub fn set_signed_now_ms_for_testing(value: Option<i64>) {
     *CLOCK_OVERRIDE.lock().unwrap() = value;
 }
 
-fn now_ms() -> u64 {
+/// Clock reading in signed milliseconds since the Unix epoch. A pre-1970
+/// clock is negative (it used to map to 0), so it is refused as
+/// [`Error::ClockRange`] instead of silently issuing TS = 0 (TSEAL-00087).
+fn now_ms() -> i64 {
     #[cfg(any(test, feature = "test-hooks"))]
     if let Some(v) = *CLOCK_OVERRIDE.lock().unwrap() {
         return v;
     }
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+    match SystemTime::now().duration_since(UNIX_EPOCH) {
+        Ok(d) => i64::try_from(d.as_millis()).unwrap_or(i64::MAX),
+        Err(e) => {
+            // Before the epoch: floor to whole negative milliseconds.
+            let behind = e.duration();
+            let ms = i64::try_from(behind.as_millis()).unwrap_or(i64::MAX);
+            if behind.subsec_nanos() % 1_000_000 != 0 { -ms - 1 } else { -ms }
+        }
+    }
+}
+
+/// One clock read, checked against the 48-bit timestamp range.
+fn clock_reading() -> Result<u64, Error> {
+    let now = now_ms();
+    if now < 0 || now as u64 > MAX_TIMESTAMP_MS {
+        return Err(Error::ClockRange { now_ms: now });
+    }
+    Ok(now as u64)
 }
 
 // ---------------------------------------------------------------------------
@@ -671,7 +714,7 @@ fn encrypt_with(pt: &[u8], recipient_pub: &PublicKey, suite: u8, ad: &[u8],
     }
     if ad.len() > MAX_AD_LEN { return Err(Error::InvalidLength("ad too large")); }
     if pt.len() as u64 > MAX_PLAINTEXT { return Err(Error::InvalidLength("pt too large")); }
-    let ts_ms = ts_ms.unwrap_or_else(now_ms);
+    let ts_ms = match ts_ms { Some(t) => t, None => clock_reading()? };
     if ts_ms >= (1u64 << 48) { return Err(Error::InvalidLength("ts overflow")); }
 
     let (ss_session, kem_ct) = suite_encaps(suite, recipient_pub, rnd)?;
@@ -860,6 +903,32 @@ pub fn decrypt_with<D: Decapsulator + ?Sized>(env: &[u8], dk: &D, suite: u8, exp
 // SenderContext
 // ---------------------------------------------------------------------------
 
+/// One sender-context step from state `(last_ts, counter)` and one clock
+/// reading `now` (TESS-00054). Pure, so the unit tests drive it without the
+/// global clock override.
+fn sender_step((last_ts, counter): (u64, u16), now: i64) -> Result<(u64, u16), Error> {
+    if now < 0 || now as u64 > MAX_TIMESTAMP_MS {
+        return Err(Error::ClockRange { now_ms: now });
+    }
+    let now = now as u64;
+    if now > last_ts {
+        Ok((now, 0))
+    } else if counter == u16::MAX {
+        if last_ts >= MAX_TIMESTAMP_MS {
+            return Err(Error::ClockRange { now_ms: now as i64 });
+        }
+        Ok((last_ts + 1, 0))
+    } else {
+        Ok((last_ts, counter + 1))
+    }
+}
+
+/// `max(0, last_ts - now)`, saturating.
+fn sender_lead(last_ts: u64, now: i64) -> u64 {
+    let lead = i128::from(last_ts) - i128::from(now);
+    u64::try_from(lead.max(0)).unwrap_or(u64::MAX)
+}
+
 pub struct SenderContext {
     pub suite: u8,
     state: Mutex<(u64, u16)>,
@@ -870,19 +939,31 @@ impl SenderContext {
         check_suite(suite)?;
         Ok(Self { suite, state: Mutex::new((0, 0)) })
     }
-    fn next_ts_ctr(&self) -> (u64, u16) {
+    /// Never blocks (TESS-00054, whitepaper sec03 "Sender timestamp and
+    /// counter"): one clock read; a reading later than `last_ts` becomes the
+    /// timestamp with counter 0; otherwise stay on `last_ts` and advance the
+    /// counter (a backward clock step never moves TS back); on counter
+    /// exhaustion borrow `last_ts + 1`, counter 0, without reading the clock
+    /// again. A reading outside `[0, 2^48 - 1]`, or exhaustion at
+    /// `2^48 - 1`, is [`Error::ClockRange`] with the state unchanged.
+    fn next_ts_ctr(&self) -> Result<(u64, u16), Error> {
         let mut st = self.state.lock().unwrap();
-        let now = now_ms();
-        if now > st.0 {
-            st.0 = now; st.1 = 0;
-        } else {
-            st.1 = st.1.wrapping_add(1);
-            if st.1 == 0 { st.0 = st.0.wrapping_add(1); }
-        }
-        (st.0, st.1)
+        let next = sender_step(*st, now_ms())?;
+        *st = next;
+        Ok(next)
     }
+    /// Milliseconds by which the last issued timestamp is ahead of the clock
+    /// now: `max(0, last_ts - now)`. Non-zero after a backward clock step or
+    /// sustained counter exhaustion; callers may alarm on it (TESS-00054).
+    pub fn lead_ms(&self) -> u64 {
+        let st = self.state.lock().unwrap();
+        sender_lead(st.0, now_ms())
+    }
+    /// Encrypt with the next `(ts, counter)` pair. Returns
+    /// [`Error::ClockRange`] before any KEM or AEAD work when the clock is
+    /// outside the 48-bit range.
     pub fn encrypt(&self, pt: &[u8], pub_key: &PublicKey, ad: &[u8]) -> Result<Vec<u8>, Error> {
-        let (ts, ctr) = self.next_ts_ctr();
+        let (ts, ctr) = self.next_ts_ctr()?;
         encrypt(pt, pub_key, self.suite, ad, Some(ts), ctr)
     }
 }

@@ -387,7 +387,7 @@
       "skip_ids": []
     },
     "ostrakon-seal/conformance/vectors/hybrid_ad_binding.json": {
-      "pass": 15,
+      "pass": 17,
       "skip": 0,
       "skip_ids": []
     },
@@ -831,7 +831,7 @@
       "skip_ids": []
     },
     "ostrakon-seal/conformance/vectors/hybrid_ad_binding.json": {
-      "pass": 15,
+      "pass": 17,
       "skip": 0,
       "skip_ids": []
     },
@@ -1163,7 +1163,7 @@
       "skip_ids": []
     },
     "ostrakon-seal/conformance/vectors/hybrid_ad_binding.json": {
-      "pass": 15,
+      "pass": 17,
       "skip": 0,
       "skip_ids": []
     },
@@ -1393,7 +1393,7 @@
       "skip_ids": []
     },
     "ostrakon-seal/conformance/vectors/hybrid_ad_binding.json": {
-      "pass": 15,
+      "pass": 17,
       "skip": 0,
       "skip_ids": []
     },
