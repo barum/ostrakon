@@ -49,6 +49,10 @@ var (
 	ErrUnknownVariant  = errors.New("ostrakon_hash: variant must be 0x03")
 	ErrInvalidEncoding = errors.New("ostrakon_hash: invalid encoding")
 	ErrRange           = errors.New("ostrakon_hash: timestamp_ms out of range")
+	// ErrClockRange is returned by Generator.New when the clock reading is
+	// outside [0, 2^48-1] or the counter is exhausted at 2^48-1; generator
+	// state is left unchanged (TESS-00054; Python ClockRangeError).
+	ErrClockRange = errors.New("ostrakon_hash: clock reading outside the 48-bit timestamp range")
 )
 
 // nowMS returns the current time as ms since the Unix epoch. Indirected
@@ -137,37 +141,71 @@ func (g *Generator) SetStateForTesting(ts uint64, counter uint16) {
 	g.counter = counter
 }
 
+// LeadMS returns the milliseconds by which the last emitted timestamp is
+// ahead of the clock now: max(0, lastTS - now). It is non-zero after a
+// backward clock step or sustained counter exhaustion; callers may alarm on
+// it (TESS-00054). A clock reading outside the 48-bit range is treated as
+// its signed value (a pre-1970 reading yields a large lead).
+func (g *Generator) LeadMS() uint64 {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	now := nowMS()
+	if now < 0 {
+		return g.lastTS + uint64(-now)
+	}
+	if uint64(now) >= g.lastTS {
+		return 0
+	}
+	return g.lastTS - uint64(now)
+}
+
 // New returns an OstrakonHash for the given content using the live clock.
-func (g *Generator) New(content []byte) [SizeBytes]byte {
+//
+// It never blocks (TESS-00054, whitepaper sec03 "Counter"): the clock is
+// read exactly once; a reading at or behind the last emitted timestamp stays
+// on that timestamp and advances the counter; on counter exhaustion it emits
+// at lastTS + 1, counter 0, without consulting the clock again.
+//
+// It returns ErrClockRange, with generator state unchanged, when the clock
+// reading is outside [0, 2^48-1] (e.g. a pre-1970 clock) or when the counter
+// is exhausted at the maximum timestamp 2^48-1.
+func (g *Generator) New(content []byte) ([SizeBytes]byte, error) {
+	var out [SizeBytes]byte
 	tail := shake256(content)
 
 	g.mu.Lock()
 	defer g.mu.Unlock()
 
-	ts := uint64(nowMS())
-	if ts < g.lastTS {
-		ts = g.lastTS
+	now := nowMS()
+	if now < 0 || uint64(now) > MaxTimestampMS {
+		return out, fmt.Errorf("%w: clock reading %d ms outside [0, %d]",
+			ErrClockRange, now, MaxTimestampMS)
 	}
-	if ts == g.lastTS {
-		next := uint32(g.counter) + 1
-		if next > uint32(maxCounter) {
-			// Spin to next ms.
-			for uint64(nowMS()) <= g.lastTS {
-			}
-			ts = uint64(nowMS())
-			g.counter = 0
-		} else {
-			g.counter = uint16(next)
-		}
+	var ts uint64
+	var counter uint16
+	if uint64(now) > g.lastTS {
+		ts = uint64(now)
+		counter = 0
 	} else {
-		g.counter = 0
+		// Same ms, or a backward clock step: timestamps never regress.
+		ts = g.lastTS
+		if g.counter == maxCounter {
+			if g.lastTS >= MaxTimestampMS {
+				return out, fmt.Errorf("%w: counter exhausted at the maximum 48-bit timestamp",
+					ErrClockRange)
+			}
+			ts = g.lastTS + 1
+			counter = 0
+		} else {
+			counter = g.counter + 1
+		}
 	}
 	g.lastTS = ts
+	g.counter = counter
 
-	var out [SizeBytes]byte
-	writeHeader(out[:], ts, g.counter)
+	writeHeader(out[:], ts, counter)
 	copy(out[TailOffset:], tail[:])
-	return out
+	return out, nil
 }
 
 // Decoded is a parsed OstrakonHash.

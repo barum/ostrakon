@@ -10,7 +10,7 @@ import (
 
 func TestOstrakonHashSize(t *testing.T) {
 	g := &Generator{}
-	h := g.New([]byte("hello"))
+	h := mustNew(t, g, []byte("hello"))
 	if len(h) != 73 {
 		t.Fatalf("size = %d want 73", len(h))
 	}
@@ -22,8 +22,8 @@ func TestOstrakonHashSize(t *testing.T) {
 func TestOstrakonHashDeterminism(t *testing.T) {
 	g1 := &Generator{}
 	g2 := &Generator{}
-	h1 := g1.New([]byte("hello, world"))
-	h2 := g2.New([]byte("hello, world"))
+	h1 := mustNew(t, g1, []byte("hello, world"))
+	h2 := mustNew(t, g2, []byte("hello, world"))
 	// Tails must match across generators.
 	if !bytes.Equal(h1[9:], h2[9:]) {
 		t.Fatal("same content must produce same tail")
@@ -37,7 +37,7 @@ func TestOstrakonHashDeterminism(t *testing.T) {
 
 func TestOstrakonHashMonotonic(t *testing.T) {
 	g := &Generator{}
-	prev := g.New([]byte("0"))
+	prev := mustNew(t, g, []byte("0"))
 	for i := 1; i < 10_000; i++ {
 		var content []byte
 		if i%2 == 0 {
@@ -45,7 +45,7 @@ func TestOstrakonHashMonotonic(t *testing.T) {
 		} else {
 			content = []byte("diff")
 		}
-		cur := g.New(content)
+		cur := mustNew(t, g, content)
 		if bytes.Compare(cur[:], prev[:]) <= 0 {
 			t.Fatalf("not monotonic at i=%d", i)
 		}
@@ -57,7 +57,7 @@ func TestOstrakonHashMonotonic(t *testing.T) {
 // byte other than 0x03 with ErrUnknownVariant (TESS-00052 / T7.6 killer).
 func TestOstrakonHashDecodeUnknownVariant(t *testing.T) {
 	g := &Generator{}
-	h := g.New([]byte("x"))
+	h := mustNew(t, g, []byte("x"))
 	for v := 0; v < 256; v++ {
 		b := byte(v)
 		if b == VariantHash {
@@ -79,7 +79,7 @@ func TestOstrakonHashCrossRejectOstrakonID(t *testing.T) {
 	}
 	// OstrakonHash buffer must not decode as OstrakonID.
 	g := &Generator{}
-	h := g.New([]byte("x"))
+	h := mustNew(t, g, []byte("x"))
 	if _, err := ostrakonid.Decode(h[:]); err == nil {
 		t.Fatal("ostrakonid.Decode accepted a 73-byte OstrakonHash buffer")
 	}
@@ -90,7 +90,7 @@ func TestOstrakonHashCrossRejectOstrakonID(t *testing.T) {
 
 func TestOstrakonHashRoundtrip(t *testing.T) {
 	g := &Generator{}
-	h := g.New([]byte("roundtrip"))
+	h := mustNew(t, g, []byte("roundtrip"))
 	s64 := EncodeBase64URL(h)
 	if len(s64) != 98 {
 		t.Fatalf("b64 len %d", len(s64))
@@ -151,7 +151,7 @@ func TestOstrakonHashGeneratorClockRegressionClamps(t *testing.T) {
 
 	g := &Generator{}
 	g.SetStateForTesting(T, 7)
-	h := g.New([]byte("regressed clock"))
+	h := mustNew(t, g, []byte("regressed clock"))
 	d, err := Decode(h[:])
 	if err != nil {
 		t.Fatal(err)
@@ -164,41 +164,126 @@ func TestOstrakonHashGeneratorClockRegressionClamps(t *testing.T) {
 	}
 }
 
-func TestOstrakonHashGeneratorClockRegressionCounterExhaustSpins(t *testing.T) {
-	// Counter exhaustion during a backward clock jump must spin until the
-	// clock passes last_ts (strictly greater) — the emitted ID must never
-	// sort before its predecessor.
+// mustNew calls g.New and fails the test on error.
+func mustNew(t *testing.T, g *Generator, content []byte) [SizeBytes]byte {
+	t.Helper()
+	h, err := g.New(content)
+	if err != nil {
+		t.Fatalf("Generator.New: %v", err)
+	}
+	return h
+}
+
+// Counter exhaustion during a backward clock jump borrows lastTS + 1 with one
+// clock read and no wait (TESS-00054); the emitted ID never sorts before its
+// predecessor. The clock is frozen behind lastTS: the old spin never exited.
+func TestOstrakonHashGeneratorClockRegressionCounterExhaustBorrows(t *testing.T) {
 	const T = uint64(1_750_000_000_000)
-	seq := []int64{int64(T - 5), int64(T - 5), int64(T - 4), int64(T - 1), int64(T), int64(T + 1)}
-	i := 0
+	reads := 0
 	prev := SetNowMSForTesting(func() int64 {
-		if i < len(seq) {
-			v := seq[i]
-			i++
-			return v
-		}
-		return int64(T + 1)
+		reads++
+		return int64(T - 5)
 	})
 	defer SetNowMSForTesting(prev)
 
 	g := &Generator{}
 	g.SetStateForTesting(T, 0xFFFF)
-	h := g.New([]byte("exhausted during regression"))
+	h := mustNew(t, g, []byte("exhausted during regression"))
 	d, err := Decode(h[:])
 	if err != nil {
 		t.Fatal(err)
 	}
 	if uint64(d.TimestampMS) != T+1 {
-		t.Fatalf("spin must wait for clock > last_ts; emitted ts %d, last_ts %d", d.TimestampMS, T)
+		t.Fatalf("expected borrow to T+1, got %d", d.TimestampMS)
 	}
 	if d.Counter != 0 {
-		t.Fatalf("counter must reset after exhaust spin, got %d", d.Counter)
+		t.Fatalf("counter must reset after borrow, got %d", d.Counter)
+	}
+	if g.lastTS != T+1 {
+		t.Fatalf("lastTS = %d, want %d", g.lastTS, T+1)
+	}
+	if reads != 1 {
+		t.Fatalf("clock read %d times in one call, want 1", reads)
+	}
+	if lead := g.LeadMS(); lead != 6 {
+		t.Fatalf("LeadMS = %d, want 6", lead)
+	}
+}
+
+// A frozen clock never stalls the generator; order stays strict.
+func TestOstrakonHashGeneratorFrozenClockNeverStalls(t *testing.T) {
+	const T = int64(1_750_000_000_000)
+	prev := SetNowMSForTesting(func() int64 { return T })
+	defer SetNowMSForTesting(prev)
+
+	g := &Generator{}
+	last := mustNew(t, g, []byte("x"))
+	for i := 0; i < 70_000; i++ { // > 2^16: at least one exhaustion
+		cur := mustNew(t, g, []byte("x"))
+		if bytes.Compare(cur[:9], last[:9]) <= 0 {
+			t.Fatalf("header not strictly increasing at i=%d", i)
+		}
+		last = cur
+	}
+	d, err := Decode(last[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.TimestampMS != T+1 {
+		t.Fatalf("expected borrowed ts %d, got %d", T+1, d.TimestampMS)
+	}
+}
+
+// Readings outside [0, 2^48-1] return ErrClockRange and leave state
+// unchanged; a pre-1970 reading does not poison the generator; exhaustion at
+// 2^48-1 returns ErrClockRange (TESS-00054).
+func TestOstrakonHashGeneratorClockRange(t *testing.T) {
+	const T = int64(1_750_000_000_000)
+	clock := T
+	prev := SetNowMSForTesting(func() int64 { return clock })
+	defer SetNowMSForTesting(prev)
+
+	g := &Generator{}
+	mustNew(t, g, []byte("a"))
+	wantTS, wantCtr := g.lastTS, g.counter
+	for _, bad := range []int64{-1, -86_400_000, 1 << 48} {
+		clock = bad
+		if _, err := g.New([]byte("a")); !errors.Is(err, ErrClockRange) {
+			t.Fatalf("clock %d: got %v, want ErrClockRange", bad, err)
+		}
+		if g.lastTS != wantTS || g.counter != wantCtr {
+			t.Fatalf("clock %d: state changed to (%d, %d)", bad, g.lastTS, g.counter)
+		}
+	}
+	clock = T
+	h := mustNew(t, g, []byte("a"))
+	if d, _ := Decode(h[:]); d.TimestampMS != T {
+		t.Fatalf("after pre-1970 reading: ts %d, want %d", d.TimestampMS, T)
+	}
+
+	top := int64(MaxTimestampMS)
+	clock = top
+	g2 := &Generator{}
+	h = mustNew(t, g2, []byte("a"))
+	if d, _ := Decode(h[:]); d.TimestampMS != top {
+		t.Fatalf("ts %d, want 2^48-1", d.TimestampMS)
+	}
+	g2.SetStateForTesting(MaxTimestampMS, 0xFFFF)
+	if _, err := g2.New([]byte("a")); !errors.Is(err, ErrClockRange) {
+		t.Fatalf("exhaustion at 2^48-1: got %v, want ErrClockRange", err)
+	}
+	if g2.lastTS != MaxTimestampMS || g2.counter != 0xFFFF {
+		t.Fatalf("state changed to (%d, %d)", g2.lastTS, g2.counter)
+	}
+	// LeadMS is 0 when the clock is at or past lastTS.
+	if lead := g2.LeadMS(); lead != 0 {
+		t.Fatalf("LeadMS = %d, want 0", lead)
 	}
 }
 
 func TestOstrakonHashVerify(t *testing.T) {
 	g := &Generator{}
-	h := g.New([]byte("verify me"))
+	h := mustNew(t, g, []byte("verify me"))
 	if !Verify(h[:], []byte("verify me")) {
 		t.Fatal("verify(correct) returned false")
 	}
@@ -213,7 +298,7 @@ func TestOstrakonHashVerify(t *testing.T) {
 
 func TestOstrakonHashValidate(t *testing.T) {
 	g := &Generator{}
-	h := g.New([]byte("validate me"))
+	h := mustNew(t, g, []byte("validate me"))
 	if err := Validate(h[:]); err != nil {
 		t.Fatalf("Validate(valid) = %v", err)
 	}
