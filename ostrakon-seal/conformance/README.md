@@ -178,7 +178,8 @@ return nothing. An envelope is `envelope_hex` or `envelope_segments`, a list of
 `{"hex"}` literals, concatenated (the tamper matrix uses it to stay small).
 
 Random access (`range.json`, TSEAL-00099, SPEC-v2.md §11): `v2_open_range` opens with the port's
-random-access API (`open_random_access` / `OpenRandomAccess`), compares `message_length`, `signed`,
+random-access API (`open_random_access` / `OpenRandomAccess`; the TypeScript in-suite test uses
+`openRandomAccess`, TSEAL-00105), compares `message_length`, `signed`,
 `profile`, `flags`, `nrecip` and `recipient_kid_hex`, then performs every read in `range.reads`
 (`{offset, length}` plus `plaintext_hex` or `plaintext_sha512`; a range past the end is clamped).
 `v2_open_range_should_fail` either fails at open with `error_kind` (truncation, extension, header

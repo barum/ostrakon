@@ -8,9 +8,10 @@
 //      v2_* ops and pass/fail rules as the Python, Go and Rust runners
 //      (tools/conformance/{python/seal_v2_ops.py, go/.../v2.go,
 //      rust/src/seal_v2.rs}), through the public API of ostrakon_seal_v2.ts.
-//      The only SKIPs allowed are the profile 0x02 sealing record (profile
-//      0x02 is parsed but not sealed or opened in this port) and, by op, the
-//      range.json random-access records (TSEAL-00099; not in this port);
+//      The only SKIPs allowed are the profile 0x02 records (profile 0x02 is
+//      parsed but not sealed or opened in this port); range.json runs through
+//      openRandomAccess (TSEAL-00105) with the rules of
+//      tools/conformance/python/seal_v2_range_ops.py;
 //   2. unit/seal_kat.json opened verify-only (this port has no
 //      derandomisation seam, by design: TSEAL-00063);
 //   3. Wycheproof hpke_mlkem1024_decrypt and c2sp chunked-encryption
@@ -30,6 +31,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
+import * as fsp from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { createInterface } from "node:readline";
@@ -39,6 +41,8 @@ import * as v2 from "./ostrakon_seal_v2.js";
 import {
     Identity, RecipientPublicKey, SignerKey, SignerPublicKey, EpochBundle,
     seal, openEnvelope, openStream, openFile, rewrap, rewrapStream, sealStream, inspect, padme, keyId,
+    openRandomAccess, randomAccessFileSource, RandomAccessReader, MAX_RANDOM_ACCESS_READ,
+    type RandomAccessSource,
     epochRecipient, verifyEpochBundle, issueEpochKey, envelopeSize,
     SealV2Error, InvalidFormat, BadKey, NoMatchingRecipient, DecryptionError, SignerError, Unsupported,
     PROFILE_MLKEM1024, PROFILE_MLKEM1024_P384, MAX_RECIPIENTS, PREFIX_LEN, CHUNK_SIZE, TRAILER_MAX_LEN,
@@ -48,6 +52,7 @@ import {
 import { ChunkOpener, ChunkWriter, cobblestoneKeys, hpkeOpenBase } from "./ostrakon_seal_v2_core.js";
 import * as core from "./ostrakon_seal_v2_core.js";
 import { ml_kem1024 } from "@noble/post-quantum/ml-kem.js";
+import { gcm } from "@noble/ciphers/aes.js";
 
 const V2_DIR = "../conformance/vectors-v2-draft";
 const UPSTREAM_DIR = "../../tools/upstream-vectors/data";
@@ -359,8 +364,86 @@ function runEpochRewrapThenOpen(r: Rec): void {
     wantKind({ error_kind: exp.without_record_error_kind }, () => openEnvelope(arch, [archive], ad, opts), "opened without the record");
 }
 
+// Random access (TSEAL-00105), the rules of
+// tools/conformance/python/seal_v2_range_ops.py: "reads" must each return
+// exactly the recorded bytes; with "fail_read" the open and the reads succeed,
+// then that read fails with error_kind and the reader is spent.
+
+/** The envelope as a RandomAccessSource that is not a Uint8Array, so both
+ * source kinds run every record. */
+function objectSource(env: Uint8Array): RandomAccessSource {
+    return { size: env.length, readAt: async (o, n) => env.slice(o, o + n) };
+}
+
+async function rangeReads(rd: RandomAccessReader, reads: Rec[]): Promise<string> {
+    for (const x of reads) {
+        const got = await rd.readAt(x.offset, x.length);
+        if (!plaintextMatches(got, x)) return `read ${x.offset}+${x.length}: plaintext differs (${got.length} bytes)`;
+    }
+    return "";
+}
+
+async function asyncKind(f: () => Promise<unknown>): Promise<string | null> {
+    try {
+        await f();
+        return null;
+    } catch (e) {
+        return kind(e);
+    }
+}
+
+async function runOpenRange(r: Rec): Promise<void> {
+    const env = unhex(r.envelope_hex);
+    const ad = unhex(r.expected_ad_hex);
+    const ids = lib("identity", () => identities(r.identities));
+    for (const src of [env, objectSource(env)]) {
+        let rd: RandomAccessReader;
+        try {
+            rd = await openRandomAccess(src, ids, ad);
+        } catch (e) {
+            throw new Error(`openRandomAccess: ${kind(e)}`);
+        }
+        const got = {
+            message_length: rd.messageLength, signed: rd.signed, profile: rd.profile, flags: rd.flags,
+            nrecip: rd.nrecip, recipient_kid_hex: hx(rd.recipientKid),
+        };
+        const d = diff(got, r.expected) || await rangeReads(rd, r.range.reads);
+        if (d) throw new Error(d);
+    }
+}
+
+async function runOpenRangeShouldFail(r: Rec): Promise<void> {
+    const want = r.error_kind as string;
+    const env = unhex(r.envelope_hex);
+    const ad = unhex(r.expected_ad_hex);
+    const ids = lib("identity", () => identities(r.identities));
+    const rng = r.range ?? {};
+    for (const src of [env, objectSource(env)]) {
+        if (rng.fail_read === undefined) {
+            const got = await asyncKind(() => openRandomAccess(src, ids, ad));
+            if (got === null) throw new Error(`expected ${want}, opened`);
+            if (got !== want) throw new Error(`got=${got} want=${want}`);
+            continue;
+        }
+        let rd: RandomAccessReader;
+        try {
+            rd = await openRandomAccess(src, ids, ad);
+        } catch (e) {
+            throw new Error(`open raised ${kind(e)}`);
+        }
+        const d = await rangeReads(rd, rng.reads);
+        if (d) throw new Error(d);
+        const got = await asyncKind(() => rd.readAt(rng.fail_read.offset, rng.fail_read.length));
+        if (got === null) throw new Error(`expected ${want}, read succeeded`);
+        if (got !== want) throw new Error(`got=${got} want=${want}`);
+        if (await asyncKind(() => rd.readAt(0, 1)) !== "DECRYPT_FAILED") throw new Error("reader not spent after a failed read");
+    }
+}
+
 async function dispatch(r: Rec): Promise<void> {
     switch (r.op) {
+        case "v2_open_range": return runOpenRange(r);
+        case "v2_open_range_should_fail": return runOpenRangeShouldFail(r);
         case "v2_open": return runOpen(r);
         case "v2_open_should_fail": return runOpenShouldFail(r);
         case "v2_inspect": return runInspect(r);
@@ -421,8 +504,6 @@ const ALLOWED_SKIPS = new Set([
     "p2_invalid_point_anonymous", "p2_enc_mlkem_half_flip", "p2_enc_p384_half_flip",
     "p2_enc_p384_half_other_point", "p2_identity_p1_envelope",
 ]);
-// Ops this port does not implement: random-access opening (TSEAL-00099).
-const ALLOWED_SKIP_OPS = new Set(["v2_open_range", "v2_open_range_should_fail"]);
 
 const draftFiles = readdirSync(V2_DIR).filter((f) => f.endsWith(".json")).sort();
 
@@ -440,10 +521,8 @@ for (const file of draftFiles) {
         const fails: string[] = [];
         const skips: string[] = [];
         let pass = 0;
-        let opSkips = 0;
         for (const r of records) {
             if (r.name === "doc") continue;
-            if (ALLOWED_SKIP_OPS.has(r.op)) { opSkips++; continue; }
             try {
                 await dispatch(r);
                 pass++;
@@ -452,11 +531,11 @@ for (const file of draftFiles) {
                 else fails.push(`${r.name}: ${(e as Error).message}`);
             }
         }
-        t.diagnostic(`PASS ${pass} SKIP ${skips.length + opSkips}${skips.length ? ` (${skips.join(", ")})` : ""}`);
+        t.diagnostic(`PASS ${pass} SKIP ${skips.length}${skips.length ? ` (${skips.join(", ")})` : ""}`);
         assert.deepEqual(fails, [], fails.join("\n"));
         for (const s of skips) assert.ok(ALLOWED_SKIPS.has(s), `unexpected SKIP ${s}`);
-        assert.ok(pass > 0 || opSkips === records.length - 1);
-        assert.equal(pass + skips.length + opSkips, records.length - 1);
+        assert.ok(pass > 0);
+        assert.equal(pass + skips.length, records.length - 1);
     });
 }
 
@@ -1048,6 +1127,237 @@ test("TSEAL-00103 sealer freshness: HPKE enc, payload salt and file key differ b
     assert.notEqual(parts[0]!.mac, parts[1]!.mac, "header MAC repeated");
 });
 
+// ---------------------------------------------------------------------------
+// Random access (SPEC-v2.md 11, TSEAL-00105)
+// ---------------------------------------------------------------------------
+
+/** A source over `env.current`, so a test can change it under an open reader. */
+function mutableSource(env: { current: Uint8Array }, size: number): RandomAccessSource {
+    return { size, readAt: (o, n) => env.current.slice(o, o + n) };
+}
+
+test("TSEAL-00105 random access: every flag set and size agrees with a full open; file source", async () => {
+    const a = Identity.generate(), b = Identity.generate();
+    const s = SignerKey.generate();
+    const dir = mkdtempSync(join(tmpdir(), "ostrakon-seal-v2-ra-"));
+    try {
+        const sizes = [0, 1, CHUNK_SIZE - 1, CHUNK_SIZE, CHUNK_SIZE + 1, 2 * CHUNK_SIZE, 3 * CHUNK_SIZE + 77];
+        for (const len of sizes) {
+            const m = randomBytes(len);
+            for (const opts of [{}, { pad: true }, { anonymous: true }, { signer: s }, { signer: s, pad: true, anonymous: true }] as SealOptions[]) {
+                const what = `len ${len} ${JSON.stringify(Object.keys(opts))}`;
+                const env = seal(m, [a.publicKey, b.publicKey], AD, PROFILE_MLKEM1024, opts);
+                const full = openEnvelope(env, b, AD, { trustedSigners: [s.publicKey] });
+                const path = join(dir, "env");
+                writeFileSync(path, env);
+                const fh = await fsp.open(path, "r");
+                try {
+                    for (const src of [env, await randomAccessFileSource(fh)]) {
+                        const r = await openRandomAccess(src, [a, b], AD);
+                        assert.equal(r.messageLength, len, what);
+                        assert.equal(r.signed, opts.signer !== undefined, what);
+                        assert.equal(r.flags, full.result.flags, what);
+                        assert.equal(r.nrecip, 2);
+                        assert.equal(r.tsMs, full.result.tsMs);
+                        assert.equal(hx(r.ad), hx(AD));
+                        assert.ok([hx(a.keyId()), hx(b.keyId())].includes(hx(r.recipientKid)), what);
+                        assert.equal(hx(await r.readAt(0, len)), hx(full.message), what);
+                        for (const off of [0, 1, CHUNK_SIZE - 2, CHUNK_SIZE, len - 1, len, len + 5]) {
+                            if (off < 0) continue;
+                            assert.equal(hx(await r.readAt(off, 7)), hx(m.subarray(off, off + 7)), `${what} @${off}`);
+                        }
+                        assert.equal((await r.readAt(2n ** 70n, 3)).length, 0);
+                        r.close();
+                        await assert.rejects(r.readAt(0, 1), InvalidFormat, "a closed reader refuses reads");
+                    }
+                } finally {
+                    await fh.close();
+                }
+            }
+        }
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test("TSEAL-00105 random access: options, argument errors and the single-read bound", async () => {
+    const a = Identity.generate();
+    const s = SignerKey.generate();
+    const m = randomBytes(2 * CHUNK_SIZE + 9);
+    const env = seal(m, a.publicKey, AD, PROFILE_MLKEM1024, { signer: s });
+    // No signer options: a caller must not believe they were honoured (SPEC-v2.md 11).
+    for (const bad of [{ trustedSigners: [s.publicKey] }, { requireSigner: true }, { recipientKid: a.keyId() }, { other: 1 }]) {
+        await assert.rejects(openRandomAccess(env, a, AD, bad as any), TypeError, JSON.stringify(Object.keys(bad)));
+    }
+    await assert.rejects(openRandomAccess(42 as any, a, AD), TypeError);
+    await assert.rejects(openRandomAccess({ size: -1, readAt: () => new Uint8Array(0) }, a, AD), TypeError);
+    // Structure, then key, then authentication, as a full open.
+    await assert.rejects(openRandomAccess(env.subarray(0, 10), a, AD), InvalidFormat);
+    await assert.rejects(openRandomAccess(env.subarray(0, 100), a, AD), InvalidFormat);
+    await assert.rejects(openRandomAccess(env, Identity.generate(), AD), NoMatchingRecipient);
+    await assert.rejects(openRandomAccess(env, a, new TextEncoder().encode("other")), DecryptionError);
+    const r = await openRandomAccess(env, a, AD);
+    assert.equal(MAX_RANDOM_ACCESS_READ, 1 << 24);
+    await assert.rejects(r.readAt(0, MAX_RANDOM_ACCESS_READ + 1), InvalidFormat);
+    await assert.rejects(r.readAt(-1, 1), InvalidFormat);
+    await assert.rejects(r.readAt(-1n, 1), InvalidFormat);
+    await assert.rejects(r.readAt(0, -1), InvalidFormat);
+    await assert.rejects(r.readAt(0.5, 1), TypeError);
+    await assert.rejects(r.readAt(0, 1.5), TypeError);
+    // None of those spent the reader; a read at the cap is allowed (clamped).
+    assert.equal(hx(await r.readAt(0, MAX_RANDOM_ACCESS_READ)), hx(m));
+    // DecryptionError never names the check.
+    await assert.rejects(openRandomAccess(env, a, new TextEncoder().encode("other")),
+        (e: Error) => e instanceof DecryptionError && e.message === "envelope failed authentication");
+});
+
+test("TSEAL-00105 random access: maxAnonymousStanzas as the full open (undefined = 1 024, 0 refuses)", async () => {
+    const a = Identity.generate(), b = Identity.generate();
+    const m = randomBytes(100);
+    const anon = seal(m, [a.publicKey, b.publicKey], AD, PROFILE_MLKEM1024, { anonymous: true });
+    assert.equal(hx(await (await openRandomAccess(anon, b, AD)).readAt(0, 100)), hx(m));
+    assert.equal(hx(await (await openRandomAccess(anon, b, AD, { maxAnonymousStanzas: 2 })).readAt(0, 100)), hx(m));
+    await assert.rejects(openRandomAccess(anon, b, AD, { maxAnonymousStanzas: 1 }), InvalidFormat);
+    await assert.rejects(openRandomAccess(anon, b, AD, { maxAnonymousStanzas: 0 }), InvalidFormat);
+    await assert.rejects(openRandomAccess(anon, b, AD, { maxAnonymousStanzas: -1 }), InvalidFormat);
+    await assert.rejects(openRandomAccess(anon, b, AD, { maxAnonymousStanzas: 1.5 }), TypeError);
+    // 0 refuses anonymous envelopes only; a tagged one still opens.
+    const tagged = seal(m, a.publicKey, AD);
+    assert.equal(hx(await (await openRandomAccess(tagged, a, AD, { maxAnonymousStanzas: 0 })).readAt(0, 100)), hx(m));
+});
+
+test("TSEAL-00105 random access: tagged-mode bound, tamper, reorder and a shrinking source", async () => {
+    const a = Identity.generate();
+    const pk = a.publicKey.toBytes();
+    const m = randomBytes(3 * CHUNK_SIZE + 5);
+    // At most MAX_TAGGED_CANDIDATES stanzas per identity, as every opener.
+    const fourth = await openRandomAccess(handEnvelope({ pks: [pk, pk, pk, pk], corrupt: [0, 1, 2], P: m }), a, AD);
+    assert.equal(hx(await fourth.readAt(0, 3)), hx(m.subarray(0, 3)));
+    await assert.rejects(openRandomAccess(handEnvelope({ pks: [pk, pk, pk, pk, pk], corrupt: [0, 1, 2, 3], P: m }), a, AD), DecryptionError);
+
+    const env = seal(m, a.publicKey, AD);
+    const hl = inspect(env).headerLength;
+    const chunk = (i: number) => hl + 56 + i * (CHUNK_SIZE + 16);
+    // A flip in chunk 1: open and reads of chunks 0 and 3 succeed; a read
+    // touching chunk 1 fails, releases nothing and spends the reader.
+    const mid = env.slice();
+    mid[chunk(1) + 100]! ^= 1;
+    const r = await openRandomAccess(mid, a, AD);
+    assert.equal(hx(await r.readAt(0, 10)), hx(m.subarray(0, 10)));
+    assert.equal(hx(await r.readAt(3 * CHUNK_SIZE, 5)), hx(m.subarray(3 * CHUNK_SIZE)));
+    await assert.rejects(r.readAt(CHUNK_SIZE - 2, 4), DecryptionError);
+    await assert.rejects(r.readAt(0, 1), DecryptionError);
+    // Chunks 0 and 1 swapped: the nonce binds each chunk to its index.
+    const swapped = cat(env.subarray(0, chunk(0)), env.subarray(chunk(1), chunk(2)), env.subarray(chunk(0), chunk(1)), env.subarray(chunk(2)));
+    const rs = await openRandomAccess(swapped, a, AD);
+    assert.equal(hx(await rs.readAt(2 * CHUNK_SIZE, 4)), hx(m.subarray(2 * CHUNK_SIZE, 2 * CHUNK_SIZE + 4)));
+    await assert.rejects(rs.readAt(0, 4), DecryptionError);
+    // Truncation and extension fail at open, before any byte.
+    await assert.rejects(openRandomAccess(env.subarray(0, env.length - 1), a, AD), DecryptionError);
+    await assert.rejects(openRandomAccess(env.subarray(0, chunk(3)), a, AD), DecryptionError);
+    await assert.rejects(openRandomAccess(cat(env, Uint8Array.of(0)), a, AD), DecryptionError);
+    // A source that becomes shorter after the open: DecryptionError, and the reader is spent.
+    const cur = { current: env };
+    const rr = await openRandomAccess(mutableSource(cur, env.length), a, AD);
+    assert.equal(hx(await rr.readAt(5, 5)), hx(m.subarray(5, 10)));
+    cur.current = env.subarray(0, chunk(2));
+    await assert.rejects(rr.readAt(2 * CHUNK_SIZE, 4), DecryptionError);
+    cur.current = env;
+    await assert.rejects(rr.readAt(0, 4), DecryptionError);
+    // A source whose own read fails: that error propagates unchanged.
+    let calls = 0;
+    const flaky: RandomAccessSource = {
+        size: env.length,
+        readAt: (o, n) => {
+            if (++calls > 4) throw new Error("io failure");
+            return env.slice(o, o + n);
+        },
+    };
+    const rf = await openRandomAccess(flaky, a, AD);
+    await assert.rejects(rf.readAt(0, 1), /io failure/);
+});
+
+test("TSEAL-00105 random access: padding checked only in chunks it reads", async () => {
+    const a = Identity.generate();
+    // LEN = 196 592: 8 + LEN = 196 600, padme = 196 608 = 12 chunks exactly,
+    // so the 8 padding bytes sit at the end of chunk 11 and the final chunk
+    // 12 is empty. A non-zero padding byte there is caught only by a read
+    // that touches chunk 11, and always by a full open.
+    const LEN = 196_592;
+    assert.equal(padme(8 + LEN), 12 * CHUNK_SIZE);
+    const msg = randomBytes(LEN);
+    const P = new Uint8Array(12 * CHUNK_SIZE);
+    P.set(core.beBytes(LEN, 8), 0);
+    P.set(msg, 8);
+    const pk = a.publicKey.toBytes();
+    const ok = await openRandomAccess(handEnvelope({ pks: [pk], flags: v2.FLAG_PADDED, P }), a, AD);
+    assert.equal(ok.messageLength, LEN);
+    assert.equal(hx(await ok.readAt(LEN - 4, 10)), hx(msg.subarray(LEN - 4)));
+    P[8 + LEN + 3] = 1;
+    const bad = handEnvelope({ pks: [pk], flags: v2.FLAG_PADDED, P });
+    assert.throws(() => openEnvelope(bad, a, AD), DecryptionError);
+    const r = await openRandomAccess(bad, a, AD);
+    assert.equal(hx(await r.readAt(0, 16)), hx(msg.subarray(0, 16)));
+    await assert.rejects(r.readAt(LEN - 1, 1), DecryptionError);
+    // A length prefix that breaks the Padmé rule fails at open.
+    P[8 + LEN + 3] = 0;
+    P.set(core.beBytes(100, 8), 0);                       // padme(108) = 112, not 196 608
+    await assert.rejects(openRandomAccess(handEnvelope({ pks: [pk], flags: v2.FLAG_PADDED, P }), a, AD), DecryptionError);
+});
+
+test("TSEAL-00105 random access: close() during a pending source read refuses the read, never returns data", async () => {
+    const a = Identity.generate();
+    const m = new Uint8Array(3 * CHUNK_SIZE + 5).fill(0x41);
+    const env = seal(m, a.publicKey, AD);
+    const hl = inspect(env).headerLength;
+    const chunk = (i: number) => hl + 56 + i * (CHUNK_SIZE + 16);
+    // Chunk 1 replaced by one sealed under the all-zero key and nonce 0 XOR 1:
+    // a read that went on with a wiped key would accept it.
+    const evil = gcm(new Uint8Array(32), core.chunkNonce(new Uint8Array(12), 1)).encrypt(new Uint8Array(CHUNK_SIZE).fill(0x45));
+    const forged = env.slice();
+    forged.set(evil, chunk(1));
+    assert.throws(() => openEnvelope(forged, a, AD), DecryptionError);
+    for (const [name, data, off] of [
+        ["forged chunk", forged, CHUNK_SIZE], ["honest envelope", env, CHUNK_SIZE],
+        ["second chunk of a two-chunk read", env, CHUNK_SIZE - 4],
+    ] as [string, Uint8Array, number][]) {
+        let hook: (() => void) | null = null;
+        let reads = 0;
+        const src: RandomAccessSource = {
+            size: data.length,
+            readAt: async (o, n) => {
+                await new Promise((res) => setImmediate(res));
+                // Close on the source call that serves the last chunk this read touches.
+                if (hook !== null && ++reads === (off === CHUNK_SIZE ? 1 : 2)) {
+                    const h = hook;
+                    hook = null;
+                    h();
+                }
+                return data.slice(o, o + n);
+            },
+        };
+        const r = await openRandomAccess(src, a, AD);
+        hook = () => r.close();
+        const p = r.readAt(off, 8);
+        await assert.rejects(p, InvalidFormat, `${name}: a read pending at close() must be refused, not answered`);
+        await assert.rejects(r.readAt(0, 1), InvalidFormat, `${name}: a read after close`);
+    }
+    // close() with no read pending, and twice: later reads are refused.
+    const r2 = await openRandomAccess(env, a, AD);
+    r2.close();
+    r2.close();
+    await assert.rejects(r2.readAt(0, 1), InvalidFormat);
+});
+
+test("TSEAL-00105 random access: concurrent reads are serialised and all verified", async () => {
+    const a = Identity.generate();
+    const m = randomBytes(5 * CHUNK_SIZE + 123);
+    const r = await openRandomAccess(seal(m, a.publicKey, AD), a, AD);
+    const offs = Array.from({ length: 40 }, (_, i) => (i * 7919) % m.length);
+    const got = await Promise.all(offs.map((o) => r.readAt(o, 3000)));
+    offs.forEach((o, i) => assert.equal(hx(got[i]!), hx(m.subarray(o, o + 3000))));
+});
+
 test("TSEAL-00102 ChunkOpener and cobblestoneKeys wipe key material on every path", () => {
     const key = new Uint8Array(randomBytes(32)), ctx = new Uint8Array(8);
     const salt = new Uint8Array(randomBytes(24));
@@ -1110,6 +1420,10 @@ function pythonOrSkip(t: { skip: (m: string) => void }): string | null {
     return null;
 }
 
+// Ranges read through random access in the interop test: inside, across a
+// chunk boundary, at and past the end.
+const RA_READS: [number, number][] = [[0, 5], [CHUNK_SIZE - 3, 10], [2 * CHUNK_SIZE + 700, 200], [3 * CHUNK_SIZE + 770, 50], [1 << 20, 4]];
+
 test("interop with the Python reference (both directions)", async (t) => {
     const py = pythonOrSkip(t);
     if (py === null) return;
@@ -1165,6 +1479,14 @@ test("interop with the Python reference (both directions)", async (t) => {
                 const flipped = env.slice();
                 flipped[flipped.length - 1] ^= 1;
                 assert.throws(() => openEnvelope(flipped, tsId, AD), DecryptionError, `py->ts ${what} tampered`);
+                // Random access over Python's envelope (TSEAL-00105).
+                const ra = await openRandomAccess(env, tsId, AD);
+                assert.equal(ra.messageLength, m.length, `py->ts ${what} random access`);
+                assert.equal(ra.signed, fs.signed === true);
+                for (const [off, len] of RA_READS) {
+                    assert.equal(hx(await ra.readAt(off, len)), hx(m.subarray(off, off + len)), `py->ts ${what} readAt ${off}+${len}`);
+                }
+                await assert.rejects(openRandomAccess(flipped, tsId, AD), DecryptionError, `py->ts ${what} tampered random access`);
 
                 // TypeScript seals to Python (and itself); Python opens.
                 const tenv = seal(m, [pyPK, tsId.publicKey], AD, PROFILE_MLKEM1024,
@@ -1180,6 +1502,11 @@ test("interop with the Python reference (both directions)", async (t) => {
                 assert.equal(r.error, "DecryptionError", `ts->py ${what} tampered`);
                 r = await call({ op: "open", env: hx(tenv), handles: [g.handle], ad: hx(new TextEncoder().encode("other")) });
                 assert.equal(r.error, "DecryptionError", `ts->py ${what} wrong AD`);
+                // Python random access over TypeScript's envelope (TSEAL-00105).
+                r = await must({ op: "range", env: hx(tenv), handles: [g.handle], ad: hx(AD), reads: RA_READS });
+                assert.equal(r.message_length, m.length, `ts->py ${what} random access`);
+                assert.equal(r.signed, fs.signed === true);
+                assert.deepEqual(r.reads, RA_READS.map(([off, len]) => hx(m.subarray(off, off + len))), `ts->py ${what} reads`);
             }
         }
 

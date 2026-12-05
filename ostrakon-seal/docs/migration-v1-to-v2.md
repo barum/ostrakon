@@ -61,8 +61,8 @@ rejecting variant `0x06`; the v1 C entry points reject it too. **TypeScript** ha
 profile `0x01` (TSEAL-00095, V2.13; v2 Tier 1 for profile `0x01` under TSEAL-00093, as draft as the
 other ports): seal, open, rewrap, inspect, streaming with release after verify and `openFile`
 (temporary name, rename on success), signer trailer and epoch bundles; profile `0x02` keys parse but
-sealing is `Unsupported` and opening is `BadKey`; no decapsulator identities, no random-access opening
-and no `reseal_v1_to_v2`. Its v1 decoder still rejects `0x06`; the v2 module is not exported from the
+sealing is `Unsupported` and opening is `BadKey`; random-access opening since TSEAL-00105
+(`openRandomAccess`); no decapsulator identities and no `reseal_v1_to_v2`. Its v1 decoder still rejects `0x06`; the v2 module is not exported from the
 npm package and is not verified constant-time ([typescript/README.md](../typescript/README.md)).
 Packages: none of the v2 code
 is packaged or published; `ostrakon_seal_v2.py` and `ostrakon_seal_migrate.py` are not in
