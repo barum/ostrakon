@@ -178,8 +178,9 @@ return nothing. An envelope is `envelope_hex` or `envelope_segments`, a list of
 `{"hex"}` literals, concatenated (the tamper matrix uses it to stay small).
 
 Random access (`range.json`, TSEAL-00099, SPEC-v2.md §11): `v2_open_range` opens with the port's
-random-access API (`open_random_access` / `OpenRandomAccess`; the TypeScript in-suite test uses
-`openRandomAccess`, TSEAL-00105), compares `message_length`, `signed`,
+random-access API (`open_random_access` / `OpenRandomAccess`; the C runner
+`ostrakon_seal_v2_open_random_access`, TSEAL-00104; the TypeScript and Java in-suite tests
+`openRandomAccess`, TSEAL-00105 and TSEAL-00106), compares `message_length`, `signed`,
 `profile`, `flags`, `nrecip` and `recipient_kid_hex`, then performs every read in `range.reads`
 (`{offset, length}` plus `plaintext_hex` or `plaintext_sha512`; a range past the end is clamped).
 `v2_open_range_should_fail` either fails at open with `error_kind` (truncation, extension, header
@@ -192,8 +193,8 @@ Not covered yet (each waits for its reference code): opening profile `0x02` enve
 import for MLKEM1024-P384 in `cryptography` 51), decapsulator identities
 (V2.9), and byte-exact sealing KATs with fixed HPKE encapsulation randomness (from the
 Go port's `crypto/mlkem/mlkemtest` seam, V2.4). Runners: Python (TSEAL-00070), Go and Rust
-(TSEAL-00073), C (TSEAL-00094, profile `0x01`; it SKIPs the profile `0x02` records and, by op, the
-`range.json` random-access records, and passes everything else), listed in `v2_draft_supported()` in `tools/conformance/run.sh`; the Rust runner runs
+(TSEAL-00073), C (TSEAL-00094, profile `0x01`; it SKIPs the profile `0x02` records and passes everything else,
+every `range.json` record included since TSEAL-00104), listed in `v2_draft_supported()` in `tools/conformance/run.sh`; the Rust runner runs
 the profile `0x02` records since TSEAL-00097 and SKIPs only the one wrong-length signer-kid record
 (not expressible in its API), allow-listed in `expected.json`; it runs every `epoch.json` record
 (TSEAL-00082, `recipient_p2` since TSEAL-00097). `generate_v2_draft.py --write --only epoch.json`
@@ -202,9 +203,10 @@ byte for byte through its `OSTRAKON_SEAL_TEST_SEAMS` seams (TSEAL-00094). The cr
 V2.6 (Python, Go, Rust and C each seal, every port opens, profile `0x01`) is `tools/conformance/seal_v2_matrix.py`, run by
 `tools/check/all.sh matrix` and the CI job `seal-v2-matrix`. The Java v2 draft port (TSEAL-00096)
 has no seal runner: its unit suite (`make -C ostrakon-seal/java test-v2`) reads every file here with
-the Python runner's record semantics, SKIPs only `seal.json` `p2_seal_only` and, by op, every
-`range.json` record (random-access opening, TSEAL-00099, is not in the Java port; both allow-listed in the
-test), and replays `unit/seal_kat.json` through package-private seams.
+the Python runner's record semantics, SKIPs only the profile-`0x02` sealing records and the open
+records that need a profile-`0x02` identity (allow-listed by name in the test), runs every
+`range.json` record through `openRandomAccess` (TSEAL-00106), and replays `unit/seal_kat.json`
+through package-private seams.
 
 ## Running
 

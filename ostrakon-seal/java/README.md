@@ -174,6 +174,35 @@ review; SPEC-v2.md §24):
   (`ArithmeticException` on overflow).
 - **Streaming**: the final (short) chunk is released only after end of input is confirmed, so
   trailing data releases nothing from it.
+
+**Random-access opening** (TSEAL-00106, SPEC-v2.md 11 "Random access"; as Python, Go and Rust since
+TSEAL-00099, TypeScript since TSEAL-00105 and C since TSEAL-00104):
+
+- `openRandomAccess(byte[] envelope, identities, expectedAd, RandomAccessOptions)` and
+  `openRandomAccess(SeekableByteChannel src, ...)` return a `RandomAccessReader`. Before returning
+  they run opening steps 1–7 (structure, stanza, header MAC compared with `MessageDigest.isEqual`
+  before any payload byte is read, AD, payload commitment), verify the final chunk at the position
+  the envelope length gives (truncation and extension are `DecryptionError`), and locate the message:
+  with `PADDED` the length prefix and Padmé rule (padding bytes of every chunk read must be zero),
+  with `SIGNED` the trailer's recipient count (structure only; `SignerError`).
+- `RandomAccessReader.readAt(long offset, int length)` verifies and decrypts only the chunks the
+  range touches and returns only verified bytes; a range past the end is clamped. One read is capped
+  at `MAX_RANDOM_ACCESS_READ` = 16 MiB (as Rust): a larger `length` is `InvalidFormat` before any
+  chunk is read and does not spend the reader. Any authentication failure (a source that shrank
+  included) is `DecryptionError` and **spends** the reader: every later read fails too, and the
+  envelope must be treated as invalid. Reads are serialised on a private lock. `close()` wipes the
+  base nonce, re-keys the cipher with a throwaway key and drops the reader's reference to the payload
+  key (it does not close the channel); it **cannot guarantee** that the JDK's copies of the key are
+  wiped (`SecretKeySpec.destroy()` is unsupported on current JDKs), only the nonce and the library's
+  own buffers. A `FileChannel` is read positionally (its position is not moved); a channel that keeps
+  returning 0 bytes is an `IOException`. Accessors:
+  `messageLength()`, `signed`, `profile`, `flags`, `tsMs`, `nrecip`, `ad()`, `recipientKid()`.
+- **No signer.** A random-access reader never verifies the signature, the recipient binding or the
+  kid order and reports no signer; `RandomAccessOptions` has only `maxAnonymousStanzas` (same meaning
+  as in `OpenOptions`: default 1 024, 0 refuses every anonymous envelope), no `trustedSigners`,
+  `requireSigner` or `recipientKid`. A signed envelope read this way has no sender authentication and
+  no forwarding detection: use `open`, `openStream` or `openFile` when you need either. Padding in
+  chunks never read is not checked (a full open would reject non-zero padding there).
 - **`openFile`**: the temporary file is created once with `CREATE_NEW` and `NOFOLLOW_LINKS` (an
   existing file or symbolic link is refused), mode `0600` where POSIX attributes exist, written through
   that one channel and `force(true)`d before the rename.
@@ -184,8 +213,7 @@ review; SPEC-v2.md §24):
 Profile `0x02` (MLKEM1024-P384): public keys and epoch bundles parse and are checked (FIPS 203 check
 on the ML-KEM half; the P-384 point uncompressed and on the curve), `keyId` and `inspect` work;
 sealing to profile `0x02` and every profile-`0x02` identity throw `Unsupported`, so opening a
-profile-`0x02` envelope is `BadKey`. It waits for D15's RFC gate (plan §6). No random-access opening
-(no port has it).
+profile-`0x02` envelope is `BadKey`. It waits for D15's RFC gate (plan §6).
 
 **Providers.** SunJCE and SUN only, each class-checked as in v1 (TSEAL-00079): ML-KEM-1024 from SunJCE
 `KEM`, AES-256-GCM from SunJCE `Cipher`, SHA-384/512 and ML-DSA-87 from SUN, randomness from
@@ -207,8 +235,9 @@ Tests (`make test-v2`, [src/test-v2/](src/test-v2/java/com/ostrakon/seal/)):
 
 - every record of [../conformance/vectors-v2-draft/](../conformance/vectors-v2-draft/) with the Python
   runner's record semantics, through the public API; the one profile-`0x02` sealing record
-  (`seal.json` `p2_seal_only`) is an allow-listed SKIP, as is every `range.json` record (random-access
-  opening, TSEAL-00099, is not implemented here; skipped by op), and any other SKIP fails the suite;
+  (`seal.json` `p2_seal_only`) and the open records that need a profile-`0x02` identity are
+  allow-listed SKIPs by name, and any other SKIP fails the suite; every `range.json` record runs
+  through `openRandomAccess` since TSEAL-00106 (byte[] and channel sources);
 - the byte-exact sealing KATs of `vectors-v2-draft/unit/seal_kat.json`, replayed through the
   package-private `Seams` interface (never public; a test checks that no public method takes it);
   the 2^32 + 17-byte record runs with `OSTRAKON_SEAL_V2_LARGE=1`;
@@ -224,7 +253,13 @@ Tests (`make test-v2`, [src/test-v2/](src/test-v2/java/com/ostrakon/seal/)):
   one identity with a supplied kid, unverified trailers, epoch decapsulator / previous bundle / window
   at sealing, declared lengths refused before writing, no release of the final chunk before end of
   input, and the `openFile` temporary file (exclusive, no symlink follow, mode `0600` checked where
-  POSIX attributes exist).
+  POSIX attributes exist);
+- random access (TSEAL-00106): round trip for every flag combination and chunk boundary over both
+  sources, every open failure class, header MAC checked before any payload byte (reads counted),
+  the anonymous and tagged bounds, a failed read spends the reader, a shrinking source (in memory and
+  a real file), padding (non-zero padding in the final chunk, in a read chunk, and unread), signed
+  structure only, the 16 MiB read cap, `close()`, concurrent reads (worker exceptions fail the
+  test), a channel that makes no progress, positional `FileChannel` reads.
 
 `JAVA_TOOL_OPTIONS=-Djdk.mlkem.pkcs8.encoding=...` is not needed for v1 or v2 on JDK 27 (checked
 2026-12-05 on 27.0.1, TSEAL-00102).

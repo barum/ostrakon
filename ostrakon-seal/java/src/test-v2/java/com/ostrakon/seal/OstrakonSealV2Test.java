@@ -11,8 +11,9 @@
  *    the public API only. Records that need profile 0x02 sealing or a
  *    profile 0x02 identity hit Unsupported and are SKIPped; every SKIP must
  *    be listed in ALLOWED_SKIPS or the suite fails. The random-access ops of
- *    range.json (TSEAL-00099, Python/Go/Rust only) are SKIPped by op, listed
- *    in ALLOWED_SKIP_OPS.
+ *    range.json (v2_open_range, v2_open_range_should_fail) run through
+ *    openRandomAccess since TSEAL-00106, with the semantics of
+ *    tools/conformance/python/seal_v2_range_ops.py.
  * 2. The byte-exact sealing KATs of vectors-v2-draft/unit/seal_kat.json,
  *    replayed through the package-private Seams (never public).
  * 3. Wycheproof: hpke_mlkem1024 decrypt and encap, c2sp chunked-encryption
@@ -22,7 +23,10 @@
  *    and the TSEAL-00102 fixes (internal AI adversarial review of the v2
  *    draft): tagged-mode bound, anonymous bound, supplied recipient kid,
  *    unverified trailers, epoch window/previous bundle/decapsulator, declared
- *    lengths, end-of-input before the final chunk, the openFile temporary file.
+ *    lengths, end-of-input before the final chunk, the openFile temporary file;
+ *    random-access opening (TSEAL-00106: round trip over byte[] and channel
+ *    sources, open failures, MAC before payload, bounds, spent reader,
+ *    shrinking source, padding, signed structure only, read cap, threads).
  * 5. Interop with the Python reference through go/v2/testdata/py_interop.py
  *    (skipped without Python 3.11+ and cryptography >= 51 unless
  *    OSTRAKON_SEAL_V2_INTEROP=require; interpreter $OSTRAKON_PYTHON or python3).
@@ -53,11 +57,6 @@ public class OstrakonSealV2Test {
         "seal.json:p2_single_open", "profile 0x02 sealing is deferred in the Java v2 port",
         "seal.json:p2_all_flags", "profile 0x02 sealing is deferred in the Java v2 port",
         "unit/seal_kat.json:synthetic_4gib_plus_17", "4 GiB stream; set OSTRAKON_SEAL_V2_LARGE=1 to run it");
-
-    /** Ops this port does not implement, SKIPped for every record that uses them. */
-    static final Map<String, String> ALLOWED_SKIP_OPS = Map.of(
-        "v2_open_range", "random-access opening (TSEAL-00099) is not in the Java v2 port",
-        "v2_open_range_should_fail", "random-access opening (TSEAL-00099) is not in the Java v2 port");
 
     private static void expect(boolean ok, String name) {
         if (ok) { System.out.println("PASS " + name); gPass++; }
@@ -118,6 +117,14 @@ public class OstrakonSealV2Test {
         testMacBeforePayloadCountingSource();
         testByteAfterEndOfInput();
         testSealerFreshness();
+        testRandomAccessRoundTrip();
+        testRandomAccessOpenFailures();
+        testRandomAccessSpentAndShrink();
+        testRandomAccessPadding();
+        testRandomAccessSigned();
+        testRandomAccessArguments();
+        testRandomAccessConcurrent();
+        testRandomAccessChannelSources();
         testInteropPython();
         System.out.println();
         System.out.println(gPass + " passed, " + gFail + " failed, " + gSkip + " skipped (allow-listed)");
@@ -255,6 +262,8 @@ public class OstrakonSealV2Test {
         OPS.put("v2_epoch_open", OstrakonSealV2Test::runEpochOpen);
         OPS.put("v2_epoch_open_should_fail", OstrakonSealV2Test::runEpochOpenShouldFail);
         OPS.put("v2_epoch_rewrap_then_open", OstrakonSealV2Test::runEpochRewrapThenOpen);
+        OPS.put("v2_open_range", OstrakonSealV2Test::runOpenRange);
+        OPS.put("v2_open_range_should_fail", OstrakonSealV2Test::runOpenRangeShouldFail);
     }
 
     static List<Map<String, Object>> records(Path p) throws IOException {
@@ -291,13 +300,6 @@ public class OstrakonSealV2Test {
                 if ("doc".equals(name)) continue;
                 String key = file + ":" + name;
                 Handler h = OPS.get((String) rec.get("op"));
-                String skipOp = ALLOWED_SKIP_OPS.get((String) rec.get("op"));
-                if (h == null && skipOp != null) {
-                    System.out.println("SKIP " + key + " (" + skipOp + ")");
-                    gSkip++;
-                    skipped++;
-                    continue;
-                }
                 if (h == null) {
                     expect(false, key + " (unknown op " + rec.get("op") + ")");
                     fail++;
@@ -692,6 +694,117 @@ public class OstrakonSealV2Test {
             return "archive open without the recorded kid succeeded";
         } catch (SealV2Error e) {
             if (!kind(e).equals(exp.get("without_record_error_kind"))) return "without record: got=" + kind(e);
+        }
+        return null;
+    }
+
+    // ---- range.json: random-access opening (TSEAL-00106) ---------------------------
+    //
+    // Semantics of tools/conformance/python/seal_v2_range_ops.py: every read of
+    // "reads" returns exactly its bytes; with "fail_read" (should_fail only) the
+    // open and the reads succeed, then that read fails with error_kind and the
+    // reader is spent; without it the open itself fails with error_kind.
+
+    /** An in-memory SeekableByteChannel whose size the test can shrink. */
+    static class MemChannel implements java.nio.channels.SeekableByteChannel {
+        byte[] data;
+        long pos;
+        boolean open = true;
+        MemChannel(byte[] data) { this.data = data; }
+        @Override public int read(java.nio.ByteBuffer dst) {
+            if (pos >= data.length) return -1;
+            int n = (int) Math.min(dst.remaining(), data.length - pos);
+            dst.put(data, (int) pos, n);
+            pos += n;
+            return n;
+        }
+        @Override public int write(java.nio.ByteBuffer src) { throw new java.nio.channels.NonWritableChannelException(); }
+        @Override public long position() { return pos; }
+        @Override public MemChannel position(long p) { pos = p; return this; }
+        @Override public long size() { return data.length; }
+        @Override public MemChannel truncate(long size) {
+            if (size < data.length) data = Arrays.copyOf(data, (int) size);
+            return this;
+        }
+        @Override public boolean isOpen() { return open; }
+        @Override public void close() { open = false; }
+    }
+
+    static long lg(Object o) { return (Long) o; }
+
+    static String rangeReads(RandomAccessReader r, Object reads) {
+        for (Object o : l(reads)) {
+            Map<String, Object> rd = m(o);
+            byte[] got = r.readAt(lg(rd.get("offset")), i(rd.get("length")));
+            if (!plaintextMatches(got, rd)) {
+                return "read " + rd.get("offset") + "+" + rd.get("length") + ": plaintext differs (" + got.length + " bytes)";
+            }
+        }
+        return null;
+    }
+
+    static String runOpenRange(Map<String, Object> rec) throws Exception {
+        byte[] env = hex(rec.get("envelope_hex"));
+        byte[] ad = hex(rec.get("expected_ad_hex"));
+        List<Identity> ids = ids(rec.get("identities"));
+        for (int src = 0; src < 2; src++) {
+            RandomAccessReader r;
+            try {
+                r = src == 0 ? OstrakonSealV2.openRandomAccess(env, ids, ad, null)
+                             : OstrakonSealV2.openRandomAccess(new MemChannel(env), ids, ad, null);
+            } catch (SealV2Error e) {
+                kind(e);
+                return "raised " + e;
+            }
+            Map<String, Object> g = new HashMap<>();
+            g.put("message_length", r.messageLength());
+            g.put("signed", r.signed);
+            g.put("profile", (long) r.profile);
+            g.put("flags", (long) r.flags);
+            g.put("nrecip", (long) r.nrecip);
+            g.put("recipient_kid_hex", hx(r.recipientKid()));
+            String d = diff(g, m(rec.get("expected")));
+            if (d == null) d = rangeReads(r, m(rec.get("range")).get("reads"));
+            if (d != null) return (src == 0 ? "byte[]: " : "channel: ") + d;
+        }
+        return null;
+    }
+
+    static String runOpenRangeShouldFail(Map<String, Object> rec) throws Exception {
+        byte[] env = hex(rec.get("envelope_hex"));
+        byte[] ad = hex(rec.get("expected_ad_hex"));
+        String want = (String) rec.get("error_kind");
+        List<Identity> ids = ids(rec.get("identities"));
+        Map<String, Object> rng = rec.containsKey("range") ? m(rec.get("range")) : Map.of();
+        if (!rng.containsKey("fail_read")) {
+            try {
+                OstrakonSealV2.openRandomAccess(env, ids, ad, null);
+                return "expected " + want + ", opened";
+            } catch (RuntimeException e) {
+                String got = kind(e);
+                return got.equals(want) ? null : "got=" + got + " want=" + want;
+            }
+        }
+        RandomAccessReader r;
+        try {
+            r = OstrakonSealV2.openRandomAccess(env, ids, ad, null);
+            String d = rangeReads(r, rng.get("reads"));
+            if (d != null) return d;
+        } catch (SealV2Error e) {
+            return "open or read raised " + kind(e);
+        }
+        Map<String, Object> fr = m(rng.get("fail_read"));
+        try {
+            r.readAt(lg(fr.get("offset")), i(fr.get("length")));
+            return "expected " + want + ", read succeeded";
+        } catch (RuntimeException e) {
+            if (!kind(e).equals(want)) return "got=" + kind(e) + " want=" + want;
+        }
+        try {
+            r.readAt(0, 1);
+            return "reader not spent after a failed read";
+        } catch (DecryptionError e) {
+            // spent
         }
         return null;
     }
@@ -1695,6 +1808,380 @@ public class OstrakonSealV2Test {
             ok &= Arrays.equals(good.toByteArray(), msg);
         }
         expect(ok, "tseal00103_one_read_after_final_chunk_byte_after_eof_fails");
+    }
+
+    // ---- random-access opening (TSEAL-00106), mirroring the Python, Go and Rust tests ----
+
+    static final int RA_CHUNK = OstrakonSealV2.CHUNK_SIZE, RA_E = RA_CHUNK + OstrakonSealV2.AEAD_TAG_LEN;
+
+    /** An envelope whose payload plaintext is exactly {@code p} (no framing applied), profile 0x01, tagged. */
+    static byte[] raRawEnvelope(byte[] p, List<RecipientPublicKey> recipients, int flags) {
+        byte[] fixed = SealV2Primitives.concat(SealV2Primitives.be(0, 6), new byte[] { 0x06, 0x01 },
+            SealV2Primitives.be(flags, 2), SealV2Primitives.be(AD.length, 4), SealV2Primitives.be(recipients.size(), 2));
+        byte[] fk = OstrakonSealV2.PRODUCTION.fileKey();
+        List<byte[]> stanzas = new ArrayList<>();
+        for (RecipientPublicKey r : recipients) stanzas.add(OstrakonSealV2.makeStanza(fk, r, fixed, false));
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        out.writeBytes(fixed);
+        for (byte[] s : stanzas) out.writeBytes(s);
+        out.writeBytes(OstrakonSealV2.headerMac(fk, fixed, stanzas, AD));
+        out.writeBytes(AD);
+        byte[] salt = OstrakonSealV2.PRODUCTION.salt();
+        byte[][] k = OstrakonSealV2.cobblestoneKeys(fk, salt, OstrakonSealV2.payloadContext(Arrays.copyOf(fixed, 14), AD));
+        out.writeBytes(salt);
+        out.writeBytes(k[2]);
+        SealV2Primitives.Gcm g = new SealV2Primitives.Gcm(k[0]);
+        for (long i = 0, off = 0; ; i++, off += RA_CHUNK) {
+            int len = (int) Math.min(RA_CHUNK, p.length - off);
+            byte[] nonce = k[1].clone();
+            for (int b = 0; b < 8; b++) nonce[11 - b] ^= (byte) (i >>> (8 * b));
+            out.writeBytes(g.seal(nonce, p, (int) off, len));
+            if (len < RA_CHUNK) break;
+        }
+        return out.toByteArray();
+    }
+
+    static byte[] raPadded(byte[] body, int padByte) {
+        int total = (int) OstrakonSealV2.padme(8 + body.length);
+        byte[] p = new byte[total];
+        System.arraycopy(SealV2Primitives.be(body.length, 8), 0, p, 0, 8);
+        System.arraycopy(body, 0, p, 8, body.length);
+        Arrays.fill(p, 8 + body.length, total, (byte) padByte);
+        return p;
+    }
+
+    /** m ‖ signer kid ‖ kids ‖ N ‖ a signature-sized blob (random access never verifies it). */
+    static byte[] raSignedRaw(byte[] m, List<byte[]> kids, int n, RecipientPublicKey r) {
+        ByteArrayOutputStream b = new ByteArrayOutputStream();
+        b.writeBytes(m);
+        b.writeBytes(rnd(OstrakonSealV2.KEY_ID_LEN));
+        for (byte[] k : kids) b.writeBytes(k);
+        b.writeBytes(SealV2Primitives.be(n, 2));
+        b.writeBytes(rnd(OstrakonSealV2.MLDSA87_SIG_LEN));
+        return raRawEnvelope(b.toByteArray(), List.of(r), OstrakonSealV2.FLAG_SIGNED);
+    }
+
+    static byte[] clampSlice(byte[] m, long off, int n) {
+        int a = (int) Math.min(off, m.length);
+        int z = off > m.length ? m.length : (int) Math.min(off + n, m.length);
+        return Arrays.copyOfRange(m, a, z);
+    }
+
+    static void testRandomAccessRoundTrip() throws Exception {
+        Identity a = Identity.generate(1), b = Identity.generate(1);
+        SignerKey s = SignerKey.generate();
+        boolean ok = true;
+        for (int n : new int[] { 0, 1, RA_CHUNK - 1, RA_CHUNK, RA_CHUNK + 1, 3 * RA_CHUNK + 100 }) {
+            byte[] m = rnd(n);
+            for (int flags = 0; flags < 8; flags++) {
+                SealOptions so = new SealOptions().pad((flags & 4) != 0).anonymous((flags & 2) != 0);
+                if ((flags & 1) != 0) so.signer(s);
+                byte[] env = OstrakonSealV2.seal(m, List.of(b.publicKey(), a.publicKey()), AD, 1, so);
+                for (int src = 0; src < 2; src++) {
+                    RandomAccessReader r = src == 0 ? OstrakonSealV2.openRandomAccess(env, List.of(a), AD, null)
+                        : OstrakonSealV2.openRandomAccess(new MemChannel(env), List.of(a), AD, null);
+                    ok &= r.messageLength() == n && r.signed == ((flags & 1) != 0) && r.nrecip == 2 && r.profile == 1
+                        && r.flags == flags && Arrays.equals(r.ad(), AD) && Arrays.equals(r.recipientKid(), a.recipientKid());
+                    long[][] reads = { { 0, n }, { 0, 5 }, { n / 2, RA_CHUNK + 7 }, { Math.max(n - 3, 0), 10 },
+                        { RA_CHUNK - 2, 4 }, { n + 5, 3 }, { Long.MAX_VALUE, 16 } };
+                    for (long[] rd : reads) {
+                        if (!Arrays.equals(r.readAt(rd[0], (int) rd[1]), clampSlice(m, rd[0], (int) rd[1]))) {
+                            System.out.println("  n=" + n + " flags=" + flags + " read " + rd[0] + "+" + rd[1]);
+                            ok = false;
+                        }
+                    }
+                    r.close();
+                }
+            }
+        }
+        // No signer is ever reported: the reader has no signer accessor at all.
+        for (java.lang.reflect.Method mt : RandomAccessReader.class.getMethods()) {
+            ok &= !mt.getName().toLowerCase(Locale.ROOT).contains("signer");
+        }
+        for (java.lang.reflect.Method mt : RandomAccessOptions.class.getMethods()) {
+            String nm = mt.getName().toLowerCase(Locale.ROOT);
+            ok &= !nm.contains("signer") && !nm.contains("kid");
+        }
+        expect(ok, "tseal00106_random_access_round_trip_every_flag_and_source");
+    }
+
+    static void testRandomAccessOpenFailures() {
+        Identity a = Identity.generate(1), b = Identity.generate(1);
+        byte[] m = rnd(2 * RA_CHUNK + 10);
+        byte[] env = OstrakonSealV2.seal(m, List.of(a.publicKey()), AD, 1, null);
+        int hl = OstrakonSealV2.inspect(env, List.of()).headerLength;
+        int pay = hl + OstrakonSealV2.SALT_LEN + OstrakonSealV2.COMMITMENT_LEN;
+        java.util.function.IntFunction<byte[]> flip = p -> { byte[] t = env.clone(); t[p] ^= 1; return t; };
+        Object[][] cases = {
+            { "header MAC", flip.apply(hl - AD.length - 1), a, AD, DecryptionError.class },
+            { "AD", env, a, "record-0002".getBytes(StandardCharsets.US_ASCII), DecryptionError.class },
+            { "salt", flip.apply(hl), a, AD, DecryptionError.class },
+            { "commitment", flip.apply(hl + OstrakonSealV2.SALT_LEN), a, AD, DecryptionError.class },
+            { "final chunk", flip.apply(env.length - 1), a, AD, DecryptionError.class },
+            { "truncated 1", Arrays.copyOf(env, env.length - 1), a, AD, DecryptionError.class },
+            { "cut at boundary", Arrays.copyOf(env, pay + 2 * RA_E), a, AD, DecryptionError.class },
+            { "cut to 15", Arrays.copyOf(env, pay + 2 * RA_E + 15), a, AD, DecryptionError.class },
+            { "no chunks", Arrays.copyOf(env, pay), a, AD, DecryptionError.class },
+            { "no payload", Arrays.copyOf(env, hl + 10), a, AD, DecryptionError.class },
+            { "extended 1", SealV2Primitives.concat(env, new byte[1]), a, AD, DecryptionError.class },
+            { "extended chunk", SealV2Primitives.concat(env, new byte[RA_E]), a, AD, DecryptionError.class },
+            { "wrong identity", env, b, AD, NoMatchingRecipient.class },
+            { "bad variant", SealV2Primitives.concat(Arrays.copyOf(env, 6), new byte[] { 4 }, Arrays.copyOfRange(env, 7, env.length)),
+                a, AD, InvalidFormat.class },
+            { "truncated header", Arrays.copyOf(env, OstrakonSealV2.FIXED_LEN + 5), a, AD, InvalidFormat.class },
+        };
+        boolean ok = true;
+        for (Object[] c : cases) {
+            @SuppressWarnings("unchecked") Class<? extends Throwable> want = (Class<? extends Throwable>) c[4];
+            boolean hit = throwsKind(want, () -> OstrakonSealV2.openRandomAccess((byte[]) c[1], List.of((Identity) c[2]), (byte[]) c[3], null));
+            if (!hit) System.out.println("  random access open failure case: " + c[0]);
+            ok &= hit;
+        }
+        // One message for every authentication failure.
+        try {
+            OstrakonSealV2.openRandomAccess(flip.apply(env.length - 1), List.of(a), AD, null);
+            ok = false;
+        } catch (DecryptionError e) {
+            ok &= e.getMessage().equals("envelope failed authentication");
+        }
+        // Header MAC checked before any payload byte: a MAC flip reads only the header.
+        byte[] bad = flip.apply(hl - AD.length - 1);
+        CountingChannel cc = new CountingChannel(bad);
+        ok &= throwsKind(DecryptionError.class, () -> {
+            try { OstrakonSealV2.openRandomAccess(cc, List.of(a), AD, null); }
+            catch (IOException e) { throw new UncheckedIOException(e); }
+        }) && cc.maxEnd == hl;
+        // maxAnonymousStanzas: 0 refuses every anonymous envelope, n bounds NRECIP.
+        byte[] anon = OstrakonSealV2.seal(m, List.of(b.publicKey(), a.publicKey()), AD, 1, new SealOptions().anonymous(true));
+        ok &= throwsKind(InvalidFormat.class, () -> OstrakonSealV2.openRandomAccess(anon, List.of(a), AD,
+            new RandomAccessOptions().maxAnonymousStanzas(0)));
+        ok &= throwsKind(InvalidFormat.class, () -> OstrakonSealV2.openRandomAccess(anon, List.of(a), AD,
+            new RandomAccessOptions().maxAnonymousStanzas(1)));
+        ok &= OstrakonSealV2.openRandomAccess(anon, List.of(a), AD, new RandomAccessOptions().maxAnonymousStanzas(2))
+            .messageLength() == m.length;
+        ok &= OstrakonSealV2.openRandomAccess(anon, List.of(a), AD, null).messageLength() == m.length;
+        ok &= throwsKind(InvalidFormat.class, () -> new RandomAccessOptions().maxAnonymousStanzas(-1));
+        // Tagged bound: the real stanza fifth among tag matches is never attempted.
+        Identity real = Identity.generate(1);
+        byte[] five = decoyEnvelope(real.publicKey(), 4, m, false);
+        byte[] four = decoyEnvelope(real.publicKey(), 3, m, false);
+        ok &= throwsKind(DecryptionError.class, () -> OstrakonSealV2.openRandomAccess(five, List.of(real), AD, null));
+        ok &= Arrays.equals(OstrakonSealV2.openRandomAccess(four, List.of(real), AD, null).readAt(0, m.length), m);
+        // Wrong profile (no identity of the envelope's profile): BadKey, via a profile 0x02 header.
+        byte[] p2 = env.clone();
+        p2[7] = 0x02;
+        ok &= throwsKind(BadKey.class, () -> OstrakonSealV2.openRandomAccess(p2, List.of(a), AD, null));
+        expect(ok, "tseal00106_random_access_open_failures");
+    }
+
+    /** Records the furthest byte any read touched. */
+    static final class CountingChannel extends MemChannel {
+        long maxEnd;
+        CountingChannel(byte[] d) { super(d); }
+        @Override public int read(java.nio.ByteBuffer dst) {
+            int n = super.read(dst);
+            if (n > 0) maxEnd = Math.max(maxEnd, pos);
+            return n;
+        }
+    }
+
+    static void testRandomAccessSpentAndShrink() throws Exception {
+        Identity a = Identity.generate(1);
+        byte[] m = rnd(3 * RA_CHUNK + 10);
+        byte[] env = OstrakonSealV2.seal(m, List.of(a.publicKey()), AD, 1, null);
+        int pay = env.length - (m.length + 16 * 4);
+        boolean ok = true;
+        byte[] bad = env.clone();
+        bad[pay + RA_E + 5] ^= (byte) 0x80;                                   // chunk 1, not read at open
+        RandomAccessReader r = OstrakonSealV2.openRandomAccess(bad, List.of(a), AD, null);
+        ok &= Arrays.equals(r.readAt(0, 100), Arrays.copyOf(m, 100));
+        ok &= throwsKind(DecryptionError.class, () -> r.readAt(RA_CHUNK + 1, 10));
+        ok &= throwsKind(DecryptionError.class, () -> r.readAt(0, 10));      // spent after a failure
+        // Reordered chunks 0 and 1.
+        byte[] sw = env.clone();
+        System.arraycopy(env, pay + RA_E, sw, pay, RA_E);
+        System.arraycopy(env, pay, sw, pay + RA_E, RA_E);
+        RandomAccessReader r2 = OstrakonSealV2.openRandomAccess(sw, List.of(a), AD, null);
+        ok &= throwsKind(DecryptionError.class, () -> r2.readAt(0, 1));
+        // A source that shrinks after the open: DecryptionError, reader spent.
+        MemChannel ch = new MemChannel(env.clone());
+        RandomAccessReader r3 = OstrakonSealV2.openRandomAccess(ch, List.of(a), AD, null);
+        ok &= Arrays.equals(r3.readAt(RA_CHUNK + 3, 4), Arrays.copyOfRange(m, RA_CHUNK + 3, RA_CHUNK + 7));
+        ch.truncate(env.length - 2 * RA_E);
+        ok &= throwsKind(DecryptionError.class, () -> r3.readAt(RA_CHUNK + 3, 4));
+        ok &= throwsKind(DecryptionError.class, () -> r3.readAt(0, 1));
+        // The same over a real file channel.
+        Path dir = Files.createTempDirectory("ostrakon-ra");
+        Path f = dir.resolve("env");
+        Files.write(f, env);
+        try (java.nio.channels.FileChannel fc = java.nio.channels.FileChannel.open(f, StandardOpenOption.READ)) {
+            RandomAccessReader r4 = OstrakonSealV2.openRandomAccess(fc, List.of(a), AD, null);
+            ok &= Arrays.equals(r4.readAt(2 * RA_CHUNK - 5, 20), Arrays.copyOfRange(m, 2 * RA_CHUNK - 5, 2 * RA_CHUNK + 15));
+            try (java.nio.channels.FileChannel w = java.nio.channels.FileChannel.open(f, StandardOpenOption.WRITE)) {
+                w.truncate(env.length - 2 * RA_E);
+            }
+            ok &= throwsKind(DecryptionError.class, () -> r4.readAt(RA_CHUNK + 3, 4));
+        } finally {
+            Files.deleteIfExists(f);
+            Files.deleteIfExists(dir);
+        }
+        expect(ok, "tseal00106_random_access_failed_read_spends_reader_and_shrinking_source");
+    }
+
+    static void testRandomAccessPadding() {
+        Identity a = Identity.generate(1);
+        List<RecipientPublicKey> rs = List.of(a.publicKey());
+        int fp = OstrakonSealV2.FLAG_PADDED;
+        byte[] body = rnd(3 * RA_CHUNK + 500);
+        boolean ok = true;
+        // Non-zero padding in the final chunk.
+        ok &= throwsKind(DecryptionError.class, () -> OstrakonSealV2.openRandomAccess(raRawEnvelope(raPadded(body, 1), rs, fp),
+            List.of(a), AD, null));
+        // 8 + LEN > len(P); Padmé rule broken; LEN >= 2^63 (negative as a long).
+        for (long ln : new long[] { body.length + (1L << 20), 0, -8, -1, Long.MIN_VALUE }) {
+            byte[] p = raPadded(body, 0);
+            System.arraycopy(SealV2Primitives.be(ln, 8), 0, p, 0, 8);
+            ok &= throwsKind(DecryptionError.class, () -> OstrakonSealV2.openRandomAccess(raRawEnvelope(p, rs, fp), List.of(a), AD, null));
+        }
+        // P shorter than the prefix.
+        ok &= throwsKind(DecryptionError.class, () -> OstrakonSealV2.openRandomAccess(raRawEnvelope(new byte[3], rs, fp), List.of(a), AD, null));
+        // 8 + LEN = 2^21 + 1: Padmé pads to 2^21 + 65 536, so chunks 129-131 are all
+        // padding. Non-zero padding there: random access opens (never read), a full open rejects.
+        int blen = (1 << 21) - 7;
+        byte[] p = raPadded(new byte[blen], 0);
+        int mid = ((8 + blen) / RA_CHUNK + 1) * RA_CHUNK;
+        p[mid + 3] = 7;
+        byte[] env = raRawEnvelope(p, rs, fp);
+        RandomAccessReader r = OstrakonSealV2.openRandomAccess(env, List.of(a), AD, null);
+        ok &= r.messageLength() == blen;
+        ok &= Arrays.equals(r.readAt(0, 16), new byte[16]) && Arrays.equals(r.readAt(blen - 1, 1), new byte[1]);
+        ok &= throwsKind(DecryptionError.class, () -> OstrakonSealV2.open(env, List.of(a), AD, null));
+        // Non-zero padding in a (non-final) chunk a read touches: chunk 128 holds the
+        // last body byte (P offset 2^21) and padding after it. The open succeeds, a
+        // read away from it succeeds, a read touching it fails and spends the reader.
+        byte[] p2 = raPadded(new byte[blen], 0);
+        p2[(1 << 21) + 5] = 1;
+        RandomAccessReader r2 = OstrakonSealV2.openRandomAccess(raRawEnvelope(p2, rs, fp), List.of(a), AD, null);
+        ok &= Arrays.equals(r2.readAt(0, 16), new byte[16]);
+        ok &= throwsKind(DecryptionError.class, () -> r2.readAt(blen - 1, 1));
+        ok &= throwsKind(DecryptionError.class, () -> r2.readAt(0, 1));
+        expect(ok, "tseal00106_random_access_padding");
+    }
+
+    static void testRandomAccessSigned() {
+        Identity a = Identity.generate(1), b = Identity.generate(1);
+        byte[] m = rnd(RA_CHUNK + 77);
+        boolean ok = true;
+        // Not listed / bogus signature: random access checks the structure only and reports no signer.
+        for (byte[] kid : List.of(b.recipientKid(), a.recipientKid())) {
+            RandomAccessReader r = OstrakonSealV2.openRandomAccess(raSignedRaw(m, List.of(kid), 1, a.publicKey()), List.of(a), AD, null);
+            ok &= r.signed && r.messageLength() == m.length && Arrays.equals(r.readAt(0, m.length + 100), m);
+            // A full open with that signer untrusted still works (unverified); random access agrees on M.
+        }
+        List<byte[]> ka = List.of(a.recipientKid());
+        ok &= throwsKind(SignerError.class, () -> OstrakonSealV2.openRandomAccess(raSignedRaw(m, ka, 0, a.publicKey()), List.of(a), AD, null));
+        ok &= throwsKind(SignerError.class, () -> OstrakonSealV2.openRandomAccess(raSignedRaw(m, ka, 1025, a.publicKey()), List.of(a), AD, null));
+        ok &= throwsKind(SignerError.class, () -> OstrakonSealV2.openRandomAccess(raSignedRaw(new byte[0], ka, 2, a.publicKey()), List.of(a), AD, null));
+        ok &= throwsKind(SignerError.class, () -> OstrakonSealV2.openRandomAccess(
+            raRawEnvelope(rnd(OstrakonSealV2.TRAILER_MIN_LEN - 1), List.of(a.publicKey()), OstrakonSealV2.FLAG_SIGNED), List.of(a), AD, null));
+        // A really signed envelope: M located correctly, still no signer reported.
+        SignerKey s = SignerKey.generate();
+        byte[] env = OstrakonSealV2.seal(m, List.of(a.publicKey()), AD, 1, new SealOptions().signer(s).pad(true));
+        RandomAccessReader r = OstrakonSealV2.openRandomAccess(env, List.of(a), AD, null);
+        ok &= r.signed && r.messageLength() == m.length && Arrays.equals(r.readAt(0, 1 << 20), m);
+        expect(ok, "tseal00106_random_access_signed_structure_only_no_signer");
+    }
+
+    static void testRandomAccessArguments() throws Exception {
+        Identity a = Identity.generate(1);
+        byte[] m = "hello".getBytes(StandardCharsets.US_ASCII);
+        RandomAccessReader r = OstrakonSealV2.openRandomAccess(OstrakonSealV2.seal(m, List.of(a.publicKey()), AD, 1, null), List.of(a), AD, null);
+        boolean ok = true;
+        ok &= throwsKind(InvalidFormat.class, () -> r.readAt(-1, 1));
+        ok &= throwsKind(InvalidFormat.class, () -> r.readAt(0, -1));
+        ok &= r.readAt(5, 3).length == 0 && r.readAt(Long.MAX_VALUE, Integer.MAX_VALUE >>> 8).length == 0;
+        // The read bound: refused with InvalidFormat before any chunk is read, reader not spent.
+        ok &= OstrakonSealV2.MAX_RANDOM_ACCESS_READ == 1 << 24;
+        ok &= throwsKind(InvalidFormat.class, () -> r.readAt(0, OstrakonSealV2.MAX_RANDOM_ACCESS_READ + 1));
+        ok &= Arrays.equals(r.readAt(0, OstrakonSealV2.MAX_RANDOM_ACCESS_READ), m);
+        ok &= throwsKind(InvalidFormat.class, () -> OstrakonSealV2.openRandomAccess((byte[]) null, List.of(a), AD, null));
+        ok &= throwsKind(BadKey.class, () -> OstrakonSealV2.openRandomAccess(new byte[100], null, AD, null));
+        // Close: later reads refused, close is idempotent.
+        r.close();
+        r.close();
+        ok &= throwsKind(InvalidFormat.class, () -> r.readAt(0, 1));
+        // A null expected AD means the empty AD.
+        byte[] noAd = OstrakonSealV2.seal(m, List.of(a.publicKey()), new byte[0], 1, null);
+        ok &= Arrays.equals(OstrakonSealV2.openRandomAccess(noAd, List.of(a), null, null).readAt(0, 5), m);
+        expect(ok, "tseal00106_random_access_arguments_read_bound_close");
+    }
+
+    static void testRandomAccessConcurrent() throws Exception {
+        Identity a = Identity.generate(1);
+        byte[] m = rnd(5 * RA_CHUNK + 123);
+        RandomAccessReader r = OstrakonSealV2.openRandomAccess(new MemChannel(OstrakonSealV2.seal(m, List.of(a.publicKey()), AD, 1, null)),
+            List.of(a), AD, null);
+        // Every worker failure (a wrong byte or any Throwable) is collected; a
+        // worker that dies is a failure, never a silent pass.
+        List<String> errors = Collections.synchronizedList(new ArrayList<>());
+        int[] done = new int[1];
+        List<Thread> ts = new ArrayList<>();
+        for (int t = 0; t < 6; t++) {
+            final int seed = t;
+            ts.add(new Thread(() -> {
+                try {
+                    byte[] rs = rnd(8 * 60 + seed);      // test data stream, not a PRNG
+                    for (int k = 0; k < 60; k++) {
+                        long v = SealV2Primitives.readBe(rs, seed + 8 * k, 8) & Long.MAX_VALUE;
+                        int off = (int) (v % m.length), n = 1 + (int) ((v >>> 32) % (3 * RA_CHUNK));
+                        if (!Arrays.equals(r.readAt(off, n), clampSlice(m, off, n))) errors.add("thread " + seed + ": read " + off + "+" + n);
+                    }
+                    synchronized (done) { done[0]++; }
+                } catch (Throwable e) {
+                    errors.add("thread " + seed + ": " + e);
+                }
+            }));
+        }
+        for (Thread t : ts) t.start();
+        for (Thread t : ts) t.join();
+        for (String e : errors) System.out.println("  " + e);
+        expect(errors.isEmpty() && done[0] == ts.size(), "tseal00106_random_access_concurrent_reads");
+    }
+
+    /** A channel whose read() makes no progress: never data, never end of stream. */
+    static final class StuckChannel extends MemChannel {
+        StuckChannel(byte[] d) { super(d); }
+        @Override public int read(java.nio.ByteBuffer dst) { return 0; }
+    }
+
+    static void testRandomAccessChannelSources() throws Exception {
+        Identity a = Identity.generate(1);
+        byte[] m = rnd(2 * RA_CHUNK + 9);
+        byte[] env = OstrakonSealV2.seal(m, List.of(a.publicKey()), AD, 1, null);
+        boolean ok = true;
+        // A channel returning 0 forever: an I/O error after a bounded number of tries, no busy loop.
+        try {
+            OstrakonSealV2.openRandomAccess(new StuckChannel(env), List.of(a), AD, null);
+            ok = false;
+        } catch (IOException e) {
+            ok &= e.getMessage().contains("no progress");
+        }
+        // A FileChannel is read positionally: its own position is never moved.
+        Path dir = Files.createTempDirectory("ostrakon-ra-pos");
+        Path f = dir.resolve("env");
+        Files.write(f, env);
+        try (java.nio.channels.FileChannel fc = java.nio.channels.FileChannel.open(f, StandardOpenOption.READ)) {
+            fc.position(7);
+            RandomAccessReader r = OstrakonSealV2.openRandomAccess(fc, List.of(a), AD, null);
+            ok &= Arrays.equals(r.readAt(RA_CHUNK - 4, 20), Arrays.copyOfRange(m, RA_CHUNK - 4, RA_CHUNK + 16));
+            ok &= fc.position() == 7;
+            r.close();
+            ok &= throwsKind(InvalidFormat.class, () -> r.readAt(0, 1));
+        } finally {
+            Files.deleteIfExists(f);
+            Files.deleteIfExists(dir);
+        }
+        expect(ok, "tseal00106_random_access_channel_no_progress_and_positional_file_reads");
     }
 
     static void testSealerFreshness() {

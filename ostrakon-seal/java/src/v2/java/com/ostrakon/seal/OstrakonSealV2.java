@@ -43,7 +43,13 @@
  * profile-0x02 envelope is BadKey (no identity of its profile). The plan
  * (ostrakon-seal/docs/v2-tier2-plan.md section 6) defers it until D15's RFC
  * gate, and Java has no public "P-384 point from scalar" call for the seed
- * import. Not implemented either: random-access opening (no port has it).
+ * import.
+ *
+ * Random-access opening (TSEAL-00106, SPEC-v2.md 11 "Random access"; the
+ * Python, Go and Rust ports have it since TSEAL-00099): openRandomAccess over a
+ * byte[] or a SeekableByteChannel, RandomAccessReader.readAt (one read capped
+ * at MAX_RANDOM_ACCESS_READ = 16 MiB, InvalidFormat above it). It never
+ * verifies or reports a signer and takes no signer options.
  *
  * Primitives: SunJCE / SUN only, every object from the named class-checked
  * JDK provider (TSEAL-00079); HMAC, HKDF and the RFC 9180 key schedule are
@@ -1719,6 +1725,429 @@ public final class OstrakonSealV2 {
                 java.nio.file.attribute.PosixFilePermissions.fromString("rw-------")));
         }
         return java.nio.channels.FileChannel.open(p, opts);
+    }
+
+    // ---- Random-access opening (SPEC-v2.md 11, "Random access"; TSEAL-00106) ---
+    //
+    // Mirrors open_random_access / RandomAccessReader in
+    // ../../../../../../python/ostrakon_seal_v2.py, OpenRandomAccess in
+    // go/v2/random_access.go and open_random_access in
+    // rust/src/v2/random_access.rs (TSEAL-00099, with the TSEAL-00102 read bound).
+
+    /**
+     * The most bytes one {@link RandomAccessReader#readAt} call may request
+     * (16 MiB, as the Rust port; SPEC-v2.md 11 "Random access" step 4 lets a
+     * port bound a single read and requires it to document the bound). A larger
+     * {@code length} is refused with InvalidFormat before any chunk is read,
+     * and the reader stays usable; one call never allocates more than this.
+     */
+    public static final int MAX_RANDOM_ACCESS_READ = 1 << 24;
+
+    /**
+     * Options of {@link #openRandomAccess}. There is deliberately no
+     * trustedSigners, requireSigner or recipientKid: a random-access reader
+     * cannot honour them (SPEC-v2.md 11, "What random access does not give").
+     */
+    public static final class RandomAccessOptions {
+        int maxAnonymousStanzas = MAX_RECIPIENTS;
+
+        /**
+         * As {@link OpenOptions#maxAnonymousStanzas}: not set = 1 024 (the
+         * format maximum); {@code n} ≥ 1 refuses an anonymous envelope with
+         * NRECIP > n; 0 refuses every anonymous envelope (InvalidFormat).
+         * Negative: InvalidFormat here.
+         */
+        public RandomAccessOptions maxAnonymousStanzas(int v) {
+            if (v < 0) throw new InvalidFormat("max_anonymous_stanzas must be >= 0");
+            maxAnonymousStanzas = v;
+            return this;
+        }
+    }
+
+    /** Positional reads over the whole envelope; a short read means the source ended. */
+    private interface RaSource {
+        long size() throws IOException;
+        /** Reads up to {@code len} bytes at {@code pos}; returns how many were read (fewer only at the end). */
+        int readAt(long pos, byte[] b, int off, int len) throws IOException;
+    }
+
+    private static final class BytesSource implements RaSource {
+        private final byte[] data;
+        BytesSource(byte[] data) { this.data = data; }
+        @Override public long size() { return data.length; }
+        @Override public int readAt(long pos, byte[] b, int off, int len) {
+            if (pos >= data.length) return 0;
+            int n = (int) Math.min(len, data.length - pos);
+            System.arraycopy(data, (int) pos, b, off, n);
+            return n;
+        }
+    }
+
+    /**
+     * A SeekableByteChannel source. A FileChannel is read positionally
+     * ({@code read(buffer, position)}, its shared position untouched); any
+     * other channel is positioned, then read. A channel that returns 0 bytes
+     * {@value #MAX_ZERO_READS} times in a row (no progress, no end of stream)
+     * is an IOException, never a busy loop.
+     */
+    private static final class ChannelSource implements RaSource {
+        static final int MAX_ZERO_READS = 16;
+        private final java.nio.channels.SeekableByteChannel ch;
+        ChannelSource(java.nio.channels.SeekableByteChannel ch) { this.ch = ch; }
+        @Override public long size() throws IOException { return ch.size(); }
+        @Override public int readAt(long pos, byte[] b, int off, int len) throws IOException {
+            java.nio.channels.FileChannel fc = ch instanceof java.nio.channels.FileChannel f ? f : null;
+            if (fc == null) ch.position(pos);
+            ByteBuffer bb = ByteBuffer.wrap(b, off, len);
+            int zeros = 0;
+            while (bb.hasRemaining()) {
+                int n = fc != null ? fc.read(bb, pos + (len - bb.remaining())) : ch.read(bb);
+                if (n < 0) break;
+                if (n == 0) {
+                    if (++zeros >= MAX_ZERO_READS) throw new IOException("channel made no progress (read returned 0 repeatedly)");
+                } else {
+                    zeros = 0;
+                }
+            }
+            return len - bb.remaining();
+        }
+    }
+
+    /** A sequential view of a source from offset 0, for the header parser. */
+    private static final class SourceStream extends InputStream {
+        private final RaSource src;
+        long pos;
+        SourceStream(RaSource src) { this.src = src; }
+        @Override public int read() throws IOException {
+            byte[] b = new byte[1];
+            return read(b, 0, 1) == 1 ? b[0] & 0xff : -1;
+        }
+        @Override public int read(byte[] b, int off, int len) throws IOException {
+            if (len == 0) return 0;
+            int n = src.readAt(pos, b, off, len);
+            if (n <= 0) return -1;
+            pos += n;
+            return n;
+        }
+    }
+
+    /**
+     * The payload chunks of one envelope: verifies and decrypts chunk {@code i}
+     * (nonce {@code i}; the final chunk with the length fixed at open). Not
+     * thread-safe on its own: the reader calls it under its lock.
+     */
+    private static final class ChunkSource {
+        private final RaSource src;
+        private Gcm aead;
+        private final byte[] base;
+        private final long chunksStart, nChunks;
+        private final int finalLen;                 // sealed length of the final chunk
+
+        ChunkSource(RaSource src, Gcm aead, byte[] base, long chunksStart, long nChunks, int finalLen) {
+            this.src = src;
+            this.aead = aead;
+            this.base = base;
+            this.chunksStart = chunksStart;
+            this.nChunks = nChunks;
+            this.finalLen = finalLen;
+        }
+
+        /** Verify and decrypt chunk i; with {@code padStart} ≥ 0 the padding bytes in it must be zero. */
+        byte[] chunk(long i, long padStart) throws IOException {
+            int n = i == nChunks - 1 ? finalLen : SEALED_CHUNK;
+            byte[] buf = new byte[n];
+            if (src.readAt(chunksStart + i * SEALED_CHUNK, buf, 0, n) != n) {
+                throw new DecryptionError();            // the source shrank since it was opened
+            }
+            byte[] pt = aead.openOrNull(chunkNonce(base, i), buf, 0, n);
+            if (pt == null) throw new DecryptionError();
+            if (padStart >= 0 && !zeroFrom(pt, padStart - i * CHUNK_SIZE)) {
+                Arrays.fill(pt, (byte) 0);
+                throw new DecryptionError();
+            }
+            return pt;
+        }
+
+        /** Payload plaintext bytes [start, end), every touched chunk verified; nothing returned on failure. */
+        byte[] readP(long start, long end, long padStart) throws IOException {
+            if (start >= end) return new byte[0];
+            byte[] out = new byte[(int) (end - start)];
+            boolean ok = false;
+            try {
+                int o = 0;
+                for (long i = start / CHUNK_SIZE; i <= (end - 1) / CHUNK_SIZE; i++) {
+                    byte[] pt = chunk(i, padStart);
+                    long cb = i * CHUNK_SIZE;
+                    int lo = (int) Math.max(start - cb, 0), hi = (int) Math.min(end - cb, pt.length);
+                    System.arraycopy(pt, lo, out, o, hi - lo);
+                    o += hi - lo;
+                    Arrays.fill(pt, (byte) 0);
+                }
+                ok = true;
+                return out;
+            } finally {
+                if (!ok) Arrays.fill(out, (byte) 0);
+            }
+        }
+
+        /**
+         * Wipe the base nonce, re-key the cipher with a throwaway all-zero key
+         * and drop the reference to the real one. The JDK's own copies of the
+         * key (inside SecretKeySpec and the SunJCE cipher state) cannot be
+         * guaranteed wiped: SecretKeySpec.destroy() is not supported.
+         */
+        void wipe() {
+            Arrays.fill(base, (byte) 0);
+            if (aead != null) {
+                aead.forgetKey();
+                aead = null;
+            }
+        }
+    }
+
+    /**
+     * A message opened for random access (SPEC-v2.md 11, "Random access").
+     *
+     * <p>Built by {@link #openRandomAccess}, which has already run opening
+     * steps 1-7 (header MAC, AD, payload commitment), verified the final chunk
+     * (which fixes the payload length) and located the message inside the
+     * payload plaintext (padding prefix, signer trailer length).
+     * {@link #readAt} then verifies and decrypts only the chunks a byte range
+     * touches, and returns only bytes of chunks whose tag verified.
+     *
+     * <p>What it does NOT check, by design (SPEC-v2.md 11):
+     * <ul>
+     *   <li>the signer trailer: no signature, no recipient binding and no kid
+     *       order is verified, and no signer is reported ({@link #signed} only
+     *       says the flag is set). A signed envelope read this way has no
+     *       sender authentication and no forwarding detection; a caller that
+     *       needs either must use {@link OstrakonSealV2#openStream},
+     *       {@link OstrakonSealV2#open} or {@link OstrakonSealV2#openFile};</li>
+     *   <li>padding bytes in chunks it never decrypts (a full open rejects an
+     *       envelope whose sender wrote non-zero padding; random access rejects
+     *       it only when a read touches such a chunk).</li>
+     * </ul>
+     *
+     * <p>After a failed read (DecryptionError, including a source that became
+     * shorter than when it was opened) the reader is spent: every later read
+     * throws DecryptionError too, and the caller must treat the envelope as
+     * invalid. Bytes already returned came from chunks whose tags verified.
+     *
+     * <p>{@link #recipientKid} is the kid of the identity that opened the
+     * stanza (for an epoch identity, its bundle's IDENTITY_KID). It is
+     * reported only: no recipient binding happened on this path.
+     *
+     * <p>Thread safety: reads are serialised on a private lock, so one reader
+     * may be used from several threads; the source must not be used by anyone
+     * else (and must not change) while the reader is in use. Every layout field
+     * is final and fixed before the reader is constructed.
+     *
+     * <p>{@link #close} wipes the base nonce, re-keys the cipher with a
+     * throwaway key and drops the reader's reference to the payload key; later
+     * reads are InvalidFormat. It does NOT guarantee that the key bytes are
+     * gone from memory: the JDK keeps its own copies (SecretKeySpec cannot be
+     * destroyed, and the cipher's internal key schedule is outside this
+     * class's control). It does not close the source.
+     */
+    public static final class RandomAccessReader implements AutoCloseable {
+        private final Object lock = new Object();
+        private final ChunkSource chunks;
+        private final long padStart;                // -1: not padded
+        private final long msgStart, msgLen;
+        private boolean failed, closed;             // guarded by lock
+
+        public final int profile, flags, nrecip;
+        public final long tsMs;
+        /** FLAGS.SIGNED is set. The signature is NOT verified and no signer is reported. */
+        public final boolean signed;
+        private final byte[] ad, recipientKid;
+
+        private RandomAccessReader(ChunkSource chunks, Header h, byte[] recipientKid, long padStart,
+                                   long msgStart, long msgLen) {
+            this.chunks = chunks;
+            this.padStart = padStart;
+            this.msgStart = msgStart;
+            this.msgLen = msgLen;
+            this.profile = h.profile;
+            this.flags = h.flags;
+            this.nrecip = h.nrecip;
+            this.tsMs = h.tsMs;
+            this.signed = (h.flags & FLAG_SIGNED) != 0;
+            this.ad = h.ad.clone();
+            this.recipientKid = recipientKid;
+        }
+
+        /** The length of the message M (padding and signer trailer excluded). */
+        public long messageLength() { return msgLen; }
+        public byte[] ad() { return ad.clone(); }
+        public byte[] recipientKid() { return recipientKid.clone(); }
+
+        /**
+         * Message bytes [offset, offset + length), clamped to the message end
+         * (an offset at or past the end returns an empty array).
+         *
+         * @throws InvalidFormat a negative argument, {@code length} above
+         *         {@link OstrakonSealV2#MAX_RANDOM_ACCESS_READ} (the reader stays usable), or
+         *         a closed reader
+         * @throws DecryptionError a touched chunk failed (the reader is spent)
+         * @throws UncheckedIOException the source failed to read
+         */
+        public byte[] readAt(long offset, int length) {
+            if (offset < 0 || length < 0) throw new InvalidFormat("offset and length must be non-negative");
+            synchronized (lock) {
+                if (closed) throw new InvalidFormat("reader is closed");
+                if (failed) throw new DecryptionError();
+                if (length > MAX_RANDOM_ACCESS_READ) {
+                    throw new InvalidFormat("readAt length above the " + MAX_RANDOM_ACCESS_READ + "-byte cap");
+                }
+                long start = Math.min(offset, msgLen);
+                long end = offset > Long.MAX_VALUE - length ? msgLen : Math.min(offset + length, msgLen);
+                try {
+                    return chunks.readP(msgStart + start, msgStart + end, padStart);
+                } catch (DecryptionError e) {
+                    failed = true;
+                    throw e;
+                } catch (IOException e) {
+                    throw new UncheckedIOException(e);
+                }
+            }
+        }
+
+        /** See the class comment: best-effort key hygiene; idempotent; does not close the source. */
+        @Override public void close() {
+            synchronized (lock) {
+                if (closed) return;
+                closed = true;
+                chunks.wipe();
+            }
+        }
+    }
+
+    private static boolean zeroFrom(byte[] pt, long lo) {
+        if (lo < 0) lo = 0;
+        int acc = 0;
+        for (long k = lo; k < pt.length; k++) acc |= pt[(int) k];
+        return acc == 0;
+    }
+
+    /**
+     * Open an in-memory envelope for random access. See
+     * {@link #openRandomAccess(java.nio.channels.SeekableByteChannel, Collection, byte[], RandomAccessOptions)}.
+     * The array is not copied and must not change while the reader is used.
+     */
+    public static RandomAccessReader openRandomAccess(byte[] envelope, Collection<Identity> identities,
+                                                      byte[] expectedAd, RandomAccessOptions opts) {
+        if (envelope == null) throw new InvalidFormat("no envelope");
+        try {
+            return openRandomAccess(new BytesSource(envelope), identities, expectedAd, opts);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    /**
+     * Open an envelope for random access (SPEC-v2.md 11, "Random access").
+     *
+     * <p>{@code src} holds the whole envelope from position 0; its size is
+     * {@code src.size()}, and it must stay open and unchanged while the reader
+     * is used (the reader does not close it). A FileChannel is read with
+     * positional reads; any other channel's position is moved. Before
+     * returning, this runs opening steps 1-7 (structure, stanza, header MAC
+     * compared in constant time before any payload byte, AD, payload
+     * commitment), verifies the final chunk at the position the envelope
+     * length gives (which fixes the payload length and rejects truncation and
+     * extension) and locates the message: with FLAGS.PADDED the length prefix
+     * in chunk 0 and the Padmé length rule are verified (and the padding bytes
+     * of every chunk read must be zero); with FLAGS.SIGNED the trailer's
+     * recipient count is read from the end of the body so the message length
+     * excludes the trailer (a malformed count is SignerError). The signature
+     * itself is NOT verified and no signer is reported; see
+     * {@link RandomAccessReader}.
+     *
+     * <p>In a tagged envelope each identity attempts at most
+     * {@link #MAX_TAGGED_CANDIDATES} tag-matching stanzas; an anonymous
+     * envelope is bounded by {@link RandomAccessOptions#maxAnonymousStanzas}.
+     *
+     * <p>Errors: as {@link #openStream} steps 1-8 (InvalidFormat, BadKey,
+     * NoMatchingRecipient, CustodyError, DecryptionError), plus SignerError for
+     * a malformed trailer length.
+     */
+    public static RandomAccessReader openRandomAccess(java.nio.channels.SeekableByteChannel src,
+                                                      Collection<Identity> identities, byte[] expectedAd,
+                                                      RandomAccessOptions opts) throws IOException {
+        if (src == null) throw new InvalidFormat("no envelope");
+        return openRandomAccess(new ChannelSource(src), identities, expectedAd, opts);
+    }
+
+    private static RandomAccessReader openRandomAccess(RaSource src, Collection<Identity> identities,
+                                                       byte[] expectedAd, RandomAccessOptions opts) throws IOException {
+        RandomAccessOptions o = opts != null ? opts : new RandomAccessOptions();
+        long total = src.size();
+        SourceStream in = new SourceStream(src);
+        Opened0 op = openHeader(in, asIdentities(identities), o.maxAnonymousStanzas);          // steps 1-5
+        Header h = op.h;
+        byte[][] k = null;
+        try {
+            byte[] exp = expectedAd == null ? new byte[0] : expectedAd;
+            if (!ctEq(h.ad, exp)) throw new DecryptionError();                                  // step 6
+            byte[] head = readExact(in, SALT_LEN + COMMITMENT_LEN);                             // step 7
+            if (head.length != SALT_LEN + COMMITMENT_LEN) throw new DecryptionError();
+            k = cobblestoneKeys(op.fileKey, Arrays.copyOf(head, SALT_LEN), payloadContext(h.prefix(), h.ad));
+            if (!ctEq(Arrays.copyOfRange(head, SALT_LEN, head.length), k[2])) throw new DecryptionError();
+            // Random access step 2: the payload length from the envelope length.
+            long chunksStart = (long) h.length() + SALT_LEN + COMMITMENT_LEN;
+            long c = total - chunksStart;
+            if (c < 0) throw new DecryptionError();
+            long full = c / SEALED_CHUNK;
+            int finalLen = (int) (c % SEALED_CHUNK);
+            // No valid final chunk: empty payload, a cut at a chunk boundary, or a cut inside the final tag.
+            if (finalLen < AEAD_TAG_LEN || full >= MAX_CHUNKS) throw new DecryptionError();
+            long pLen = full * CHUNK_SIZE + finalLen - AEAD_TAG_LEN;
+            ChunkSource cs = new ChunkSource(src, new Gcm(k[0]), k[1].clone(), chunksStart, full + 1, finalLen);
+            boolean ok = false;
+            byte[] fin = null, first = null;
+            try {
+                fin = cs.chunk(full, -1);                                   // the final chunk, before any plaintext
+                long bodyStart = 0, bodyLen = pLen, padStart = -1;
+                if ((h.flags & FLAG_PADDED) != 0) {                         // step 3, PADDED
+                    if (pLen < 8) throw new DecryptionError();
+                    first = full == 0 ? fin : cs.chunk(0, -1);
+                    long blen = readBe(first, 0, 8);
+                    // blen is unsigned on the wire: a negative long is >= 2^63, larger than any payload.
+                    if (blen < 0 || blen > pLen - 8 || pLen != padme(8 + blen)) throw new DecryptionError();
+                    bodyStart = 8;
+                    bodyLen = blen;
+                    padStart = 8 + blen;
+                    // Padding in the chunks already read must be zero.
+                    if (!zeroFrom(first, padStart) || !zeroFrom(fin, padStart - full * CHUNK_SIZE)) {
+                        throw new DecryptionError();
+                    }
+                }
+                long msgLen = bodyLen;
+                if ((h.flags & FLAG_SIGNED) != 0) {                         // step 3, SIGNED (structure only)
+                    if (bodyLen < TRAILER_MIN_LEN) throw new SignerError("signer trailer too short");
+                    long nAt = bodyStart + bodyLen - MLDSA87_SIG_LEN - 2;
+                    int n = (int) readBe(cs.readP(nAt, nAt + 2, padStart), 0, 2);
+                    if (n < 1 || n > MAX_RECIPIENTS) throw new SignerError("signer trailer recipient count outside 1..1 024");
+                    long tlen = TRAILER_FIXED_LEN + (long) KEY_ID_LEN * n;
+                    if (bodyLen < tlen) throw new SignerError("signer trailer too short");
+                    msgLen = bodyLen - tlen;
+                }
+                RandomAccessReader r = new RandomAccessReader(cs, h, op.identity.recipientKid(), padStart, bodyStart, msgLen);
+                ok = true;
+                return r;
+            } finally {
+                if (fin != null) Arrays.fill(fin, (byte) 0);
+                if (first != null) Arrays.fill(first, (byte) 0);
+                if (!ok) cs.wipe();
+            }
+        } finally {
+            Arrays.fill(op.fileKey, (byte) 0);
+            if (k != null) {
+                Arrays.fill(k[0], (byte) 0);
+                Arrays.fill(k[1], (byte) 0);
+            }
+        }
     }
 
     // ---- Re-wrapping (SPEC-v2.md 12) ------------------------------------------
