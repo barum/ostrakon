@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+
 """
 bench.py — OstrakonSeal Python reference micro-benchmarks.
 

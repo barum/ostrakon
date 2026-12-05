@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+
 """Python side of the OstrakonSeal v2 Go <-> Python interop test (TSEAL-00068).
 
 Driven by ../interop_test.go over stdin/stdout, one JSON object per line in

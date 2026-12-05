@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 // OstrakonHash basics: hash content, verify, decode.
 //
 // Run from the repo root (resolved via go.work):

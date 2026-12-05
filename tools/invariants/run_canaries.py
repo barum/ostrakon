@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+
 """tools/invariants/run_canaries.py — canary mutants for the Tier 1 ports (TESS-00052 / T7.6).
 
 Each entry in ``canaries.toml`` names one security invariant in one Tier 1 port, an *anchor* (an exact

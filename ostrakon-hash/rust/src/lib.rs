@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! OstrakonHash — SHAKE-256 Content Identifier (Rust implementation).
 //!
 //! 73-byte sortable content identifier with a 512-bit SHAKE-256 tail.

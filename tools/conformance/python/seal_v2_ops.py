@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+
 """OstrakonSeal v2 DRAFT ops for the Python conformance runner (TSEAL-00070, remediation V2.6).
 
 Consumes ostrakon-seal/conformance/vectors-v2-draft/*.json (see

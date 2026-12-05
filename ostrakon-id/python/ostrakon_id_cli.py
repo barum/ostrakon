@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+
 """ostrakon-id — command-line interface for the OstrakonID Python reference.
 
 Invocation forms:

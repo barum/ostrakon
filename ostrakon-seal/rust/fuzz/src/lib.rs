@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Harness bodies for the OstrakonSeal fuzz targets (TESS-00016 / TP-096).
 //!
 //! The `fuzz_targets/*.rs` binaries call these functions under libFuzzer

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 import {
   newOstrakonId, newHlcOstrakonId, decode, encodeBase64URL, decodeBase64URL,
   encodeCrockford, decodeCrockford, StandardGenerator, HLCGenerator,

@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+
 /*
  * ostrakon_id_ext.c — CPython C extension module for OstrakonID.
  *

@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+
 /*
  * test_upstream_kat.c — upstream known-answer tests for common/c (TESS-00053).
  *

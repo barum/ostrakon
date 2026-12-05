@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+
 """
 Python conformance runner. Usage: python_runner.py <vectors.json>
 

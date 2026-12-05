@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Harness body for the OstrakonHash fuzz target (TESS-00016 / TP-096).
 //!
 //! One target covers the full decode surface: the 73-byte binary form plus

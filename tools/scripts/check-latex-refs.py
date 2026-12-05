@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+
 """Check that every \\ref/\\cref in a whitepaper resolves to a \\label (TESS-00045).
 
 Reads <dir>/main.tex, follows its \\input{...} files, and reports any reference

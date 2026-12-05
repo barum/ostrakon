@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+
 """OstrakonSeal basics: keygen, encrypt, decrypt with OstrakonID-as-AD.
 
 Run from the repo root:

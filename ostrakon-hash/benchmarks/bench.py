@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+
 """bench.py — OstrakonHash Python reference micro-benchmarks.
 
 Measures single-threaded throughput of the canonical Python reference

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package ostrakonseal
 
 // Structured fuzzing for the parser-heavy decode surfaces (TESS-00016 / TP-096).

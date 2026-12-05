@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! `commitment.json` through the library's own commitment code (TSEAL-00067,
 //! remediation T7.2, finding `harness-seal-scripts-11`).
 //!

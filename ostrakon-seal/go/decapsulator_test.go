@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 // Tests for DecryptWith, the decapsulator interface (TSEAL-00059, remediation
 // T6.5). The shim test runs every frozen decrypt-class KAT record through a
 // decapsulate-only key.

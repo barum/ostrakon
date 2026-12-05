@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 // Package ostrakonseal is the Go reference implementation of OstrakonSeal v1.
 //
 // OstrakonSeal is a pure post-quantum encryption envelope: ML-KEM-1024 +

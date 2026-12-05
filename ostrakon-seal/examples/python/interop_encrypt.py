@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+
 """Interop, encrypt side: keypair from seed, encrypt with OstrakonID-as-AD.
 
 Emits four hex lines: keypair seed, AD (an OstrakonID), envelope, plaintext.

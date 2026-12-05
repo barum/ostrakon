@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+
 """Self-test for tools/conformance/judge.py (TESS-00061).
 
 Every planted wrong report must FAIL, every right one must PASS, and the

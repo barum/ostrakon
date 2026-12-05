@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 // C++ conformance runner for OstrakonID and OstrakonHash (report-only).
 //
 // Usage:

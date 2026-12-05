@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+
 """Pinned upstream test-vector subsets (TESS-00053, remediation T7.5).
 
 The files under tools/upstream-vectors/data/ are deterministic, line-oriented

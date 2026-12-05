@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 // OstrakonSeal basics: keygen, encrypt, decrypt with OstrakonID-as-AD.
 //
 // Run from the repo root (resolved via go.work):

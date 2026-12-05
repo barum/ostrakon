@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! A hybrid envelope built on purpose over a low-order X25519 ephemeral
 //! (TSEAL-00080, review finding RS-1).
 //!

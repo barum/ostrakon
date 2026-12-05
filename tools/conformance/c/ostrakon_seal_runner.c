@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+
 /*
  * ostrakon_seal_runner.c — Dedicated C conformance runner for OstrakonSeal KAT vectors.
  *

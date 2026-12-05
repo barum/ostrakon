@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+
 /*
  * ostrakon_seal.c — Reference C implementation of OstrakonSeal v1.
  *

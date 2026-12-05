@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 /**
  * Conformance + behaviour tests for the TypeScript OstrakonMark spec v0.2 port (TMARK-00011).
  *

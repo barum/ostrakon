@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+
 """Build script for the ostrakon_id_ext CPython extension.
 
 Run with:

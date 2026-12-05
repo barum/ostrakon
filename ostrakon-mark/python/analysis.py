@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+
 """Prints the OstrakonMark tables used in SPEC.md / RATIONALE.md (pure math, no keys).
 
     python3 -B analysis.py          # spec v0.2 tables (SPEC.md §9)

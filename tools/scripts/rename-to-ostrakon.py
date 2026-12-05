@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+
 """rename-to-ostrakon.py — the mechanical Tessera -> Ostrakon rename (TESS-00039, plan task T10.0).
 
 Owner decision D2 (2026-12-04) renamed the project family to Ostrakon. This script performs the whole

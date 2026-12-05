@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 // ostrakon_hash.hpp — SHAKE-256 Content Identifier C++ reference.
 //
 // 73-byte sortable content identifier. Variant byte 0x03. Tail is the

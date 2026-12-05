@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+
 """
 OstrakonHash — SHAKE-256 Content Identifier (Python reference implementation)
 

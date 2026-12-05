@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+
 # check-latest.sh — current vs latest release for every manifest pin, lockfile,
 # toolchain and CI action (TESS-00065 / remediation T10.4a).
 #

@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+
 """From-checkout launcher for the OstrakonID CLI.
 
 The implementation lives in ostrakon_id_cli.py, which pyproject.toml installs

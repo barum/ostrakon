@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! libFuzzer target: random bytes -> ostrakon_seal structural inspectors
 //! (peek_header / peek_ad / validate). Must never panic (TESS-00016 / TP-096).
 #![no_main]

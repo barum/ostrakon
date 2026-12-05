@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 // TypeScript decoder fuzz harness.
 //
 // Drives randomized inputs into decodeBase64URL, decodeCrockford, and

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package ostrakonseal
 
 // Byte-exact encrypt KATs (TSEAL-00063, remediation T7.3).

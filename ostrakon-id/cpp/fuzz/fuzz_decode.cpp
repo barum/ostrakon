@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 // C++ decoder fuzz harness.
 //
 // Drives randomized inputs into ostrakon_id::decode_b64url and ostrakon_id::decode_crockford

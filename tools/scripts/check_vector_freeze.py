@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+
 """check_vector_freeze.py: the append-only conformance-vector contract (TESS-00007, rewritten TESS-00041).
 
 Shipped vectors under ``<project>/conformance/vectors/**/*.json`` are frozen. Regeneration may append

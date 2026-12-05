@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 // Package sealv2 is the Go port of the OstrakonSeal v2 DRAFT (TSEAL-00068,
 // remediation task V2.4).
 //

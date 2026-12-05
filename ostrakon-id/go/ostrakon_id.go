@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 // Package ostrakonid provides OstrakonIDs — 41-byte time-sortable identifiers
 // with a 256-bit CSPRNG random tail (unguessability and collision margin; no
 // post-quantum claim).

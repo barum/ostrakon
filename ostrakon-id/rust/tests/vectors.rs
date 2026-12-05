@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Frozen conformance vectors, checked by the Rust unit suite (TID-00028, T7.11).
 //!
 //! Loads every `*.json` file under `ostrakon-id/conformance/vectors/` (the

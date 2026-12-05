@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+
 # check-advisories.sh — known-vulnerability scan of every committed lockfile
 # (TESS-00065 / remediation T10.4). Blocking in the merge gate (`advisories`
 # stage of tools/check/all.sh, `advisories` job of conformance.yml).
@@ -127,7 +129,7 @@ scan_npm() {
   return "$rc"
 }
 
-[ $# -gt 0 ] || { sed -n '2,30p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+[ $# -gt 0 ] || { sed -n '4,32p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 ecos=()
 for a in "$@"; do
   case "$a" in

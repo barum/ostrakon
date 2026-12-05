@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+
 """Tests for OstrakonSeal v2 DRAFT epoch recipient keys (SPEC-v2.md 13;
 TSEAL-00078, remediation V2.8). Mirrors ../go/v2/epoch_test.go.
 

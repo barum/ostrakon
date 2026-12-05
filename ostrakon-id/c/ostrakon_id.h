@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+
 /*
  * ostrakon_id.h — OstrakonID time-sortable identifier reference implementation in C.
  *

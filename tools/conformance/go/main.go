@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 // Go conformance runner. Usage: conformance_runner <vectors.json>
 //
 // Report-only (TESS-00061, remediation T7.1): for every OstrakonID /

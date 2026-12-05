@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package sealv2
 
 // The payload layer against Wycheproof's Cobblestone-256 file

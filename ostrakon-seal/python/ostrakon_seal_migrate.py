@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+
 """
 ostrakon_seal_migrate.py — re-seal OstrakonSeal v1 envelopes as v2 (TSEAL-00074, remediation V2.10).
 

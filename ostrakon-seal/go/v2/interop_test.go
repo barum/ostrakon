@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package sealv2
 
 // Interop with the merged Python reference (TSEAL-00065): Go opens envelopes

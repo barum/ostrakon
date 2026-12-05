@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 // Smoke tests for the C++ OstrakonHash header.
 #include "ostrakon_hash.hpp"
 

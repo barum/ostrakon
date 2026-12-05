@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 // Invariant tests named as killers in tools/invariants/canaries.toml
 // (TESS-00052 / T7.6). Each pins one security invariant precisely enough that
 // the matching canary mutant fails it.

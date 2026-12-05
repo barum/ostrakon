@@ -1,10 +1,18 @@
 Ostrakon — OstrakonID, OstrakonHash, OstrakonSeal
 Copyright 2026 Bahram Samani
 
-Licensed under the Apache License, Version 2.0 (see LICENSE).
+Licensed under the Apache License, Version 2.0 (see LICENSE). Every tracked source file
+carries the tag "SPDX-License-Identifier: Apache-2.0" (checked in CI by
+tools/scripts/check_spdx_headers.py).
 
-This product includes a vendored implementation of Keccak/SHAKE-256 under common/
-(see common/c/ source headers for provenance).
+Keccak/SHAKE-256: the implementations in common/c/keccak.{c,h} (first commit b63a6ed,
+2026-05-20), common/java/com/ostrakon/common/Keccak.java (da73a59, 2026-05-20) and
+ostrakon-mark/typescript/keccak.ts (298f8dd, 2026-10-23) were written for this repository
+from FIPS 202 and NIST SP 800-185. They copy no third-party source; the round constants
+and rotation offsets are the published FIPS 202 values. They are covered by the Apache
+License above like every other file. (Earlier file headers called the C and Java code
+"public-domain"; that described its origin in a public standard, not a third-party
+licence.)
 
 Copyright ownership: see docs/decisions/2026-06-10-ip-provenance.md (closed 2026-12-04).
 

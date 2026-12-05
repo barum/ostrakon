@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+
 /*
  * ostrakon_hash.h — SHAKE-256 Content Identifier (C reference).
  *

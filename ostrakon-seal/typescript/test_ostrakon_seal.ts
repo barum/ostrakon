@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 // OstrakonSeal TypeScript test suite.
 //
 // Mirrors python/test_ostrakon_seal.py in coverage, consumes the same KAT vectors

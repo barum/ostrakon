@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Seals the OstrakonSeal v2 DRAFT interop cases with the Rust port and
 //! writes them as JSON (TSEAL-00069). The Python reference opens the result:
 //! `python/test_ostrakon_seal_v2.py::TestRustInterop` reads the committed

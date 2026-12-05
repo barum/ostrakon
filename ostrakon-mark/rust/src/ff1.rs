@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! FF1 format-preserving encryption (NIST SP 800-38G §5.1, Algorithms 7 and 8) with AES-256.
 //!
 //! Used by PRP MODE `0x02` (SPEC v0.2 §4.2). No FIPS claim (SPEC §2). The SP 800-38G limits of SPEC

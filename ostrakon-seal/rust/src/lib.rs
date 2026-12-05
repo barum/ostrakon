@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! OstrakonSeal v1 — Rust reference implementation.
 //!
 //! Pure post-quantum encryption envelope: ML-KEM-1024 + AES-256-GCM (or

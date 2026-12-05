@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! 16-byte record (SPEC v0.2 §6), its Base64URL / Crockford strings (§6) and the human text form
 //! (§7).
 

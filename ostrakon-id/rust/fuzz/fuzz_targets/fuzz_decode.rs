@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! libFuzzer target: random bytes -> OstrakonID decoders (binary + both text
 //! forms). Must never panic (TESS-00016 / TP-096).
 #![no_main]

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 // ostrakon_seal.hpp — C++ wrapper over the C reference (../c/ostrakon_seal.h).
 //
 // Pure post-quantum encryption envelope: ML-KEM-1024 + AES-256-GCM (or

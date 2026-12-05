@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! PROFILE and PRP MODE bytes (SPEC v0.2 §2) and the 4-byte context `ctx` (SPEC §3).
 
 use crate::MarkError;

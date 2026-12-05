@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+
 # check-doc-vectors.sh — verify that every example OstrakonID string published in
 # the OstrakonID documentation decodes against the Python reference.
 #

@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+
 /*
  * bench_ostrakon_id.c — micro-benchmarks for the C reference implementation.
  * Reports ops/sec for std/hlc generation and encode/decode operations.

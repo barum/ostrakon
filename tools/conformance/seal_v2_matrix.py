@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+
 """OstrakonSeal v2 DRAFT cross-port matrix (TSEAL-00073, remediation V2.6).
 
 Every Tier 1 v2 port seals, every Tier 1 v2 port opens: Python, Go and Rust.

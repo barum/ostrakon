@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+
 """One version story: check (or write) every package version against tools/release/versions.toml.
 
 TESS-00069 / remediation tasks T10.2 + T10.3. See docs/versioning.md.

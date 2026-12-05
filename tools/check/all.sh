@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+
 # tools/check/all.sh — the one merge verdict for the monorepo (TESS-00040 / T1.3).
 #
 # Runs every check the `verdict` status check stands for, in nine stages:
@@ -13,8 +15,9 @@
 #               tools/upstream-vectors/extract.py --verify (pinned upstream subsets),
 #               the canary manifest check, the non-CSPRNG API ban (tools/invariants/)
 #               the action SHA-pin and Python lock agreement check (check_latest.py --check-pins),
-#               the one version story and LICENSE/NOTICE copies (tools/release/versions.py --check)
-#   unit        every port's unit suite (python c cpp go rust typescript java cpython)
+#               the one version story and LICENSE/NOTICE copies (tools/release/versions.py --check),
+#               the SPDX licence header on every tracked source file (check_spdx_headers.py)
+#   unit       every port's unit suite (python c cpp go rust typescript java cpython)
 #   harness     the full cross-language conformance harness (tools/conformance/run.sh)
 #   canaries    canary mutants for the Tier 1 ports (python go rust c): each anchored
 #               mutant must be killed by a listed test or vector (TESS-00052 / T7.6)
@@ -62,7 +65,7 @@ KNOWN_RED="$HERE/known_red.txt"
 ALL_STAGES="lint validators unit harness canaries advisories matrix slow packaging"
 ALL_LANGS="python c cpp go rust typescript java cpython"
 
-usage() { sed -n '2,51p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '4,54p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 STAGES=""
 LANGS="${CHECK_LANGS:-$ALL_LANGS}"
@@ -132,6 +135,7 @@ validators - validator:conformance-judge python3 -B tools/conformance/test_judge
 validators - validator:csprng-apis python3 -B tools/invariants/check_csprng_apis.py --self-test && python3 -B tools/invariants/check_csprng_apis.py
 validators - validator:pins python3 -B tools/scripts/check_latest.py --check-pins
 validators - validator:release-metadata python3 -B tools/release/versions.py --check
+validators - validator:spdx-headers python3 -B tools/scripts/check_spdx_headers.py --self-test && python3 -B tools/scripts/check_spdx_headers.py
 unit python unit:python:ostrakon-id cd ostrakon-id/python && python3 -m pytest -q -p no:cacheprovider test_ostrakon_id.py test_properties.py
 unit python unit:python:ostrakon-hash cd ostrakon-hash/python && python3 -m pytest -q -p no:cacheprovider test_ostrakon_hash.py test_properties.py
 unit python unit:python:ostrakon-seal cd ostrakon-seal/python && python3 -m pytest -q -p no:cacheprovider test_ostrakon_seal.py test_properties.py test_ostrakon_seal_v2.py test_ostrakon_seal_v2_epoch.py test_ostrakon_seal_migrate.py

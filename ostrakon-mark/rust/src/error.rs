@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Error codes (SPEC v0.2 §10). Messages never reveal more than the code.
 
 use core::fmt;

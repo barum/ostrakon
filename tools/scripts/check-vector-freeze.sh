@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+
 # check-vector-freeze.sh — enforce the append-only conformance-vector contract (TESS-00007; rewritten as a
 # path-independent record-set check in TESS-00041).
 #

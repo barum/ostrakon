@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 // Internal test-hook module (TESS-00070). NOT part of the public API: the
 // package's "exports" map exposes only the main entry point, so
 // `import ... from "ostrakon-id"` cannot reach this file. The generators keep

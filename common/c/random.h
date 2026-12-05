@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+
 /*
  * random.h — OS-CSPRNG wrapper shared across ostrakon C implementations.
  *

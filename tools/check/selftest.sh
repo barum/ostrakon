@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+
 # tools/check/selftest.sh — prove the merge verdict can fail (TESS-00040 / T1.5).
 #
 # Copies the working tree (tracked and untracked-but-not-ignored files) into a private
@@ -30,6 +32,7 @@
 #   csprng-ban        `import random` added to the OstrakonID Python reference     -> validators
 #   canary-anchor     the code a canary anchors on edited, so the anchor is gone   -> validators
 #   unpinned-action   a workflow `uses:` moved from a commit SHA to a tag          -> validators
+#   spdx-missing      the SPDX licence header removed from a tracked source file   -> validators
 #
 # Usage: bash tools/check/selftest.sh            (needs python3, go, a C++ compiler,
 #                                                 actionlint and shellcheck, like all.sh)
@@ -132,6 +135,9 @@ PY
     unpinned-action) sed -i.bak -E '0,/uses: actions\/checkout@[0-9a-f]{40}/s//uses: actions\/checkout@v7/' \
                        "$S/.github/workflows/conformance.yml" && rm -f "$S/.github/workflows/conformance.yml.bak"
                      grep -q 'uses: actions/checkout@v7 ' "$S/.github/workflows/conformance.yml" ;;
+    spdx-missing)    sed -i.bak '/^# SPDX-License-Identifier: Apache-2.0$/d' "$S/ostrakon-id/python/ostrakon_id.py" \
+                       && rm -f "$S/ostrakon-id/python/ostrakon_id.py.bak"
+                     ! grep -q 'SPDX-License-Identifier' "$S/ostrakon-id/python/ostrakon_id.py" ;;
     *) echo "unknown fault $1" >&2; return 1 ;;
   esac
 }
@@ -139,7 +145,7 @@ PY
 stages_for() {
   case "$1" in
     doc-rename|empty-vectors|flipped-byte|mark-flipped-bit) echo "--langs python harness" ;;
-    freeze-edit|known-red-bad|known-red-stale|pq-classical|csprng-ban|canary-anchor|unpinned-action) echo "validators" ;;
+    freeze-edit|known-red-bad|known-red-stale|pq-classical|csprng-ban|canary-anchor|unpinned-action|spdx-missing) echo "validators" ;;
     go-syntax|run-sh-and) echo "--langs go harness" ;;
     cpp-accept-all) echo "--langs cpp harness" ;;
     red-unit-suite) echo "--langs go unit" ;;
@@ -149,7 +155,7 @@ stages_for() {
 
 FAULTS="doc-rename empty-vectors flipped-byte freeze-edit mark-flipped-bit go-syntax cpp-accept-all run-sh-and
         red-unit-suite workflow-lint shell-lint known-red-bad known-red-stale pq-classical
-        csprng-ban canary-anchor unpinned-action"
+        csprng-ban canary-anchor unpinned-action spdx-missing"
 
 echo
 echo "=== planted faults: all.sh must exit 1 for each ==="

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 // test_hlc_threads.cpp — C++ HLCGenerator locking (TID-00032, remediation T8.2).
 //
 // One HLCGenerator shared by 4 threads calling next() while a fifth calls

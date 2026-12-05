@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+
 """cSHAKE256 and KMAC256 (NIST SP 800-185) for the OstrakonMark Python reference.
 
 Source decision (TMARK-00005, remediation T4.6; umbrella CLAUDE.md security invariant 7):

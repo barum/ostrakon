@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Minimal unsigned big integer for the exact SPEC §5.3 bound (no new dependency).
 //!
 //! Only what the bound needs: add, multiply and exact divide by a `u64`, powers of two, shifts,

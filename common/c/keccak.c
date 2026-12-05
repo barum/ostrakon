@@ -1,9 +1,14 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+
 /*
  * keccak.c — Minimal Keccak-f[1600] permutation + SHAKE-256.
  *
- * Public-domain. FIPS-202 reference. Adapted to be self-contained and
- * dependency-free; not optimized for SIMD; constant-time in the sense
- * that all operations are on fixed-shape state regardless of input.
+ * Provenance: written for this repository (commit b63a6ed, 2026-05-20)
+ * directly from FIPS 202; the round constants and rotation offsets are the
+ * published FIPS 202 values. No third-party source is copied. Apache-2.0 like
+ * the rest of the repository (see NOTICE). Self-contained and dependency-free;
+ * not optimized for SIMD; constant-time in the sense that all operations are
+ * on fixed-shape state regardless of input.
  *
  * Tested against ostrakon-hash/conformance/vectors/tessera_hash_hash_only.json (KATs
  * generated from Python's hashlib.shake_256). Any deviation from the

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 // Interop, decrypt side: consume the four hex lines emitted by the Python
 // encrypt side (../../python/interop_encrypt.py prints keypair seed, AD —
 // an OstrakonID — envelope, and plaintext), derive the same keypair from the

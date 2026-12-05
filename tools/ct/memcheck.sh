@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+
 # tools/ct/memcheck.sh — constant-time evidence for the OstrakonSeal C decrypt
 # path that can fail (TSEAL-00064, remediation task T7.7).
 #
@@ -49,7 +51,7 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 MODE="${1:-all}"
 case "$MODE" in
   all|memcheck|callgrind) ;;
-  -h|--help) sed -n '2,45p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  -h|--help) sed -n '4,47p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
   *) echo "memcheck.sh: unknown mode '$MODE' (all|memcheck|callgrind)" >&2; exit 2 ;;
 esac
 TOL="${CT_TOLERANCE_PCT:-0.5}"

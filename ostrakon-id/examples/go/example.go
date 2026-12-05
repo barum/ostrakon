@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 // OstrakonID basics: generate, encode, decode, sort.
 //
 // Run from the repo root (resolved via go.work):

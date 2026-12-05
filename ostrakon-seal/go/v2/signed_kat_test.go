@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package sealv2
 
 // Cross-port check of the deterministic signed-envelope KATs (TSEAL-00077,

@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+
 """Variant-byte registry sweep (TESS-00044).
 
 Sweeps all 256 values of the shared variant byte (offset 6) through every

@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+
 # latest-leg.sh — build and test the tree against the newest dependency releases
 # the manifests allow, ignoring the committed lockfiles (TESS-00065 / T10.4a).
 #
@@ -35,7 +37,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --no-python) PY=0; shift ;;
     --keep) KEEP=1; shift ;;
-    -h|--help) sed -n '2,31p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '4,33p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) STAGES+=("$1"); shift ;;
   esac
 done

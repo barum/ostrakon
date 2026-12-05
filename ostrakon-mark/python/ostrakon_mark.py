@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+
 """OstrakonMark spec v0.2 reference (../SPEC.md; TMARK-00009). Experimental, pre-1.0.
 
 A decoded or scored mark MUST NOT be used as the basis of an accusation (SPEC banner, §5.5): the

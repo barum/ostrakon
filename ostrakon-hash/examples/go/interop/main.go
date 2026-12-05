@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 // Interop, decode side: consume the Crockford OstrakonHash emitted by the
 // Python encoder (../../python/interop_encode.py hashes a fixed content at a
 // fixed (ts, counter)), verify the SHAKE-256 tail against the same content,

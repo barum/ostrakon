@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 // Interop, decode side: consume one OstrakonID emitted by the Python encoder
 // (../../python/interop_encode.py prints a Base64URL line then a Crockford
 // line) and assert both text forms carry the same 41 bytes — wire output

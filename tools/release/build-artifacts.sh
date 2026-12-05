@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+
 # tools/release/build-artifacts.sh — build every release artefact the hub publishes (TESS-00069, T10.2).
 #
 # Usage: bash tools/release/build-artifacts.sh OUTDIR
@@ -24,7 +26,7 @@
 #                   release.yml and CI never set it)
 set -euo pipefail
 
-[ $# -eq 1 ] || { sed -n '2,23p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+[ $# -eq 1 ] || { sed -n '4,26p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 mkdir -p "$1"
 OUT="$(cd "$1" && pwd)"

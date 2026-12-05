@@ -106,6 +106,9 @@ Purely internal changes state it explicitly in the PR description, e.g.
 - Python: 3.9+, lowercase underscore-separated `.py`, `argparse` for CLIs.
 - Markdown: ATX headings, fenced code blocks with a language specifier, relative links.
 - Directories: lowercase, hyphen-separated.
+- Licence header: every source file starts with `SPDX-License-Identifier: Apache-2.0` in a comment
+  (after a shebang). `python3 -B tools/scripts/check_spdx_headers.py --fix` adds it; the merge gate
+  checks it (`validator:spdx-headers`).
 
 ## Code of conduct
 

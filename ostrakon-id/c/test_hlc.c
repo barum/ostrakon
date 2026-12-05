@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+
 /*
  * test_hlc.c — HLC rules for the C reference (TID-00032, remediation T8.2).
  *
