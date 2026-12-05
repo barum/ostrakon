@@ -34,10 +34,58 @@ A draft GitHub release carries the same tarball. CI installs it from a clean dir
 ```bash
 cd ostrakon-seal/typescript
 npm install
-npm test        # tsc && node --test dist/test_ostrakon_seal.js
+npm test        # tsc && node --test dist/test_ostrakon_seal.js dist/test_ostrakon_seal_v2.js
 ```
 
-The test suite consumes the shared KAT vectors under `../conformance/vectors/`.
+The v1 suite consumes the shared KAT vectors under `../conformance/vectors/`; the v2 draft suite is
+described below.
+
+## OstrakonSeal v2 draft, profile `0x01` (TSEAL-00095)
+
+**DRAFT. Do not seal data you need to keep with it.** [`ostrakon_seal_v2.ts`](ostrakon_seal_v2.ts)
+ports the v2 draft ([../SPEC-v2.md](../SPEC-v2.md), variant `0x06`, *draft* in the registry) after the
+Python reference `../python/ostrakon_seal_v2.py`, which outranks it. It is **not exported** from the
+npm package (the `exports` map names only the v1 entry point) until the V2.12 freeze, and it is
+**not verified constant-time**: pure JavaScript gives no timing guarantee, and `@noble/post-quantum`
+says its ML-KEM and ML-DSA are not constant time (ML-DSA signing has secret-dependent rejection
+loops), so long-term signer and epoch identity keys are the most exposed.
+
+- **Profile `0x01`** (HPKE KEM `0x0042` ML-KEM-1024, HKDF-SHA384, AES-256-GCM). The RFC 9180 base-mode
+  key schedule is written by hand in [`ostrakon_seal_v2_core.ts`](ostrakon_seal_v2_core.ts) over the
+  four `@noble` packages already pinned: **no new dependency**, no HPKE library.
+- **API:** `seal` / `openEnvelope` / `rewrap` / `inspect` (one-shot), `sealStream` / `openStream` /
+  `rewrapStream` (Node `Readable` or any async iterable in; a function or Node `Writable` out; constant
+  memory), `openFile(src, dst, ...)`, `Identity` (64-byte seed only), `RecipientPublicKey`,
+  `SignerKey` / `SignerPublicKey` (ML-DSA-87, 32-byte seed, hedged, empty context), `keyId`, `padme`,
+  `envelopeSize`, epoch keys `issueEpochKey` / `epochRecipient` / `verifyEpochBundle` /
+  `Identity.fromEpochSeed`.
+- **Release after verify:** a chunk's plaintext is released only after its tag verified (and after the
+  header MAC, AD and payload commitment); with `FLAGS.SIGNED` the last 53 829 message bytes are held
+  back until the signature and recipient binding verified. A later failure rejects the
+  `openStream` promise and invalidates what was written. `openFile` writes to a temporary
+  `.<name>.<random>.partial` file (mode `0600`) in the destination directory and renames it only after
+  everything verified; on failure it removes the temporary file and leaves the destination untouched.
+- **Errors:** `InvalidFormat`, `BadKey`, `NoMatchingRecipient`, `DecryptionError` (one class, one
+  message), `SignerError`, all subclasses of `SealV2Error`; `Unsupported` for what this port does not
+  do yet.
+- **Profile `0x02`** (MLKEM1024-P384): recipient keys parse and validate (FIPS 203 check plus a P-384
+  on-curve check), key ids and `inspect` work; sealing, profile `0x02` identities and seed import throw
+  `Unsupported`, so opening a profile `0x02` envelope is `BadKey`. It waits for D15 (an RFC for
+  draft-ietf-hpke-pq) and a separate PR.
+- **Not implemented:** decapsulator (KMS/HSM) identities, random-access opening.
+- **Randomness:** file key, salt and stanza order from `node:crypto` (`randomBytes` / `randomInt`);
+  ML-KEM encapsulation randomness and the ML-DSA-87 hedge from `@noble`'s `randomBytes`
+  (`crypto.getRandomValues`). There is no derandomisation seam (TSEAL-00063), so this port proves
+  sealing by interop, not by byte-exact KATs.
+
+There is no TypeScript seal conformance runner. [`test_ostrakon_seal_v2.ts`](test_ostrakon_seal_v2.ts)
+is the conformance proof: every record of `../conformance/vectors-v2-draft/*.json` through the public
+API with the Python/Go/Rust runners' pass/fail rules (only `p2_seal_only`, profile `0x02` sealing, and,
+by op, the `range.json` random-access records may SKIP), `unit/seal_kat.json` opened verify-only, Wycheproof `hpke_mlkem1024_decrypt` and Cobblestone-256
+against the primitive layer, streaming / holdback / `openFile` tests, and a live interop test with the
+Python reference in both directions (through `../go/v2/testdata/py_interop.py`). The interop test needs
+a Python 3.11+ with `cryptography` >= 51 (`OSTRAKON_PYTHON`, else `python3`) and is skipped without one
+unless `OSTRAKON_SEAL_V2_INTEROP=require`.
 
 ## Keys (TSEAL-00056)
 

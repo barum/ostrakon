@@ -33,7 +33,7 @@
   "scripts": {
     "build": "tsc",
     "prepare": "npm run build",
-    "test": "tsc && node --test dist/test_ostrakon_seal.js"
+    "test": "tsc && node --test dist/test_ostrakon_seal.js dist/test_ostrakon_seal_v2.js"
   },
   "dependencies": {
     "@noble/ciphers": "2.4.0",

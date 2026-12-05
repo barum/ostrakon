@@ -24,7 +24,9 @@ Requests (field "op"):
                                                  (random access, TSEAL-00099)
 Any exception is reported as {error: <class name>, detail}.
 
-Run only by the Go test; not a CLI and not shipped.
+Run only by the Go test and by the TypeScript v2 interop test
+(../../../typescript/test_ostrakon_seal_v2.ts, TSEAL-00095, profile 0x01
+only); keep the protocol above stable for both. Not a CLI and not shipped.
 """
 from __future__ import annotations
 
