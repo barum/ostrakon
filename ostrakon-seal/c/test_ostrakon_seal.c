@@ -675,6 +675,44 @@ done:
     ostrakon_seal_zeroize_priv_hybrid(&priv);
 }
 
+static void test_commit_flip_each_path(void) {
+    /* TESS-00052 / T7.6: flipping the last commit-tag byte fails with exactly
+     * DECRYPT_FAILED on both decrypt paths (pure ostrakon_seal_decrypt and
+     * ostrakon_seal_decrypt_hybrid), so neither path can skip the commitment. */
+    const char *name = "commit_flip_each_path";
+    const uint8_t pt[] = "commit";
+    const size_t pt_len = sizeof(pt) - 1;
+    uint8_t env[4096]; size_t env_len = sizeof(env);
+    uint8_t out[64];   size_t out_len = sizeof(out);
+
+    ostrakon_seal_priv_t priv;
+    ostrakon_seal_pub_t  pub;
+    ostrakon_seal_priv_hybrid_t hpriv;
+    ostrakon_seal_pub_hybrid_t  hpub;
+    int have_pure = 0, have_hybrid = 0;
+    ASSERT_OK(ostrakon_seal_generate_keypair(OSTRAKON_SEAL_SUITE_MLKEM1024_AESGCM, &priv, &pub), name);
+    have_pure = 1;
+    ASSERT_OK(ostrakon_seal_encrypt(pt, pt_len, &pub, OSTRAKON_SEAL_SUITE_MLKEM1024_AESGCM,
+                              NULL, 0, UINT64_MAX, 0, env, sizeof(env), &env_len), name);
+    env[env_len - 1] ^= 0x01;
+    ASSERT_RC(ostrakon_seal_decrypt(env, env_len, &priv, NULL, 0, out, sizeof(out), &out_len),
+              OSTRAKON_SEAL_E_DECRYPT_FAILED, name);
+
+    ASSERT_OK(ostrakon_seal_generate_keypair_hybrid(&hpriv, &hpub), name);
+    have_hybrid = 1;
+    env_len = sizeof(env);
+    ASSERT_OK(ostrakon_seal_encrypt_hybrid(pt, pt_len, &hpub, NULL, 0, UINT64_MAX, 0,
+                                     env, sizeof(env), &env_len), name);
+    env[env_len - 1] ^= 0x01;
+    out_len = sizeof(out);
+    ASSERT_RC(ostrakon_seal_decrypt_hybrid(env, env_len, &hpriv, NULL, 0, out, sizeof(out), &out_len),
+              OSTRAKON_SEAL_E_DECRYPT_FAILED, name);
+    PASS(name);
+done:
+    if (have_pure) ostrakon_seal_zeroize_priv(&priv);
+    if (have_hybrid) ostrakon_seal_zeroize_priv_hybrid(&hpriv);
+}
+
 static void test_hybrid_from_seed_determinism(void) {
     /* 96-byte seed (ML-KEM seed 64 || X25519 scalar 32) reconstructs a stable
      * keypair, and the seed-derived key round-trips an envelope. */
@@ -1691,6 +1729,7 @@ int main(void) {
     test_hybrid_envelope_size_and_kem_ct_len();
     test_hybrid_ad_binding();
     test_hybrid_x25519_tamper();
+    test_commit_flip_each_path();
     test_hybrid_from_seed_determinism();
     test_kat_hybrid_decrypt();
     test_seed_keypair_determinism();

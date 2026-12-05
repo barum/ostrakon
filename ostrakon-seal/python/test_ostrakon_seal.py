@@ -686,6 +686,18 @@ class TestHybridSuite:
         with pytest.raises(BadKey):
             ostrakon_seal.encrypt(b"x", bad, suite=self.SUITE)
 
+    def test_flip_commit_tag(self):
+        """TESS-00052 / T7.6: a hybrid envelope whose last commit-tag byte is
+        flipped fails with exactly DecryptionError (commitment checked on the
+        hybrid path; single error class)."""
+        priv, pub = ostrakon_seal.generate_keypair(suite=self.SUITE)
+        env = ostrakon_seal.encrypt(b"x", pub, suite=self.SUITE, associated_data=b"a")
+        tampered = bytearray(env)
+        tampered[-1] ^= 0x01
+        with pytest.raises(DecryptionError) as exc:
+            ostrakon_seal.decrypt(bytes(tampered), priv, expected_ad=b"a")
+        assert type(exc.value) is DecryptionError
+
 
 class TestKeyWrappers:
     def test_public_key_size(self):

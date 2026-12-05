@@ -1,0 +1,11 @@
+# csprng-allowlist.txt — files allowed to name a userspace PRNG (tools/invariants/check_csprng_apis.py).
+#
+# One entry per line: <repo-relative path or fnmatch glob> <reason>
+# Only test, fuzz and simulation code that needs reproducible pseudo-randomness belongs here; library
+# code never does (security invariant 1). An entry that no longer matches a banned use fails the
+# check (stale): remove it in the PR that removed the use.
+
+ostrakon-id/python/fuzz/fuzz_decode.py         seeded input mutation for the decode fuzzer (reproducible corpus)
+ostrakon-id/cpython/fuzz/fuzz_decode.py        seeded input mutation for the CPython-ext decode fuzzer
+ostrakon-mark/python/test_ostrakon_mark.py     seeded collusion/channel simulation in tests, not key or mark material
+ostrakon-mark/python/test_v0_flaws.py          seeded simulation that demonstrates the v0 flaws, not key or mark material

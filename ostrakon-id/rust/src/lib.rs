@@ -467,6 +467,20 @@ mod tests {
         }
     }
 
+    /// TESS-00052 / T7.6: the 32-byte random tail changes between two IDs.
+    /// `uniqueness` passes with a constant random source (the counter moves);
+    /// this fails. It does not show the bytes come from `getrandom`
+    /// (tools/invariants/check-csprng-apis.sh bans userspace PRNG crates).
+    #[test]
+    fn two_ids_have_different_tails() {
+        let mut g = StandardGenerator::new();
+        let (a, b) = (g.new_id().unwrap(), g.new_id().unwrap());
+        assert_ne!(a.random(), b.random(), "StandardGenerator repeated its random tail");
+        let mut h = HlcGenerator::new();
+        let (a, b) = (h.new_id(None).unwrap(), h.new_id(None).unwrap());
+        assert_ne!(a.random(), b.random(), "HlcGenerator repeated its random tail");
+    }
+
     #[test]
     fn monotonic() {
         let mut g = StandardGenerator::new();

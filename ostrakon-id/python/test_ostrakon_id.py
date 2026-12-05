@@ -41,6 +41,23 @@ def test_uniqueness():
     print(f"✓ uniqueness: {n} IDs all distinct in all variants")
 
 
+def test_two_ids_have_different_tails():
+    """TESS-00052 / T7.6: the 32-byte random tail changes between two IDs.
+
+    Uniqueness above passes with a constant random source (the counter moves);
+    this fails. It does not show the bytes come from the OS CSPRNG
+    (tools/invariants/check-csprng-apis.sh bans userspace PRNG imports).
+    """
+    for mod in (ostrakon_id, ostrakon_id_fast):
+        g = mod.StandardGenerator()
+        a, b = g.new(), g.new()
+        assert a[9:] != b[9:], f"{mod.__name__} StandardGenerator repeated its random tail"
+        h = mod.HLCGenerator()
+        a, b = h.new(), h.new()
+        assert a[9:] != b[9:], f"{mod.__name__} HLCGenerator repeated its random tail"
+        assert len(a[9:]) == 32
+
+
 def test_monotonic_within_generator():
     """IDs from a single Standard generator should sort monotonically."""
     g = ostrakon_id.StandardGenerator()

@@ -43,6 +43,31 @@ func TestUniqueness(t *testing.T) {
 	}
 }
 
+// TestTwoIDsHaveDifferentTails (TESS-00052 / T7.6): the 32-byte random tail
+// changes between two IDs. TestUniqueness passes with a constant random source
+// (the counter moves); this fails. It does not show the bytes come from
+// crypto/rand (tools/invariants/check-csprng-apis.sh bans math/rand).
+func TestTwoIDsHaveDifferentTails(t *testing.T) {
+	var g StandardGenerator
+	a, errA := g.New()
+	b, errB := g.New()
+	if errA != nil || errB != nil {
+		t.Fatal(errA, errB)
+	}
+	if bytes.Equal(a[9:], b[9:]) {
+		t.Fatal("StandardGenerator repeated its 32-byte random tail")
+	}
+	var h HLCGenerator
+	a, errA = h.New(nil)
+	b, errB = h.New(nil)
+	if errA != nil || errB != nil {
+		t.Fatal(errA, errB)
+	}
+	if bytes.Equal(a[9:], b[9:]) {
+		t.Fatal("HLCGenerator repeated its 32-byte random tail")
+	}
+}
+
 func TestMonotonic(t *testing.T) {
 	const n = 10_000
 	var g StandardGenerator
@@ -138,6 +163,26 @@ func TestCounterExhaustClockRegression(t *testing.T) {
 // TestStringDecodeUnknownVariant pins the string-decode contract: both text
 // decoders MUST reject unknown variant bytes at decode (not only in a
 // separate validate step).
+// TestDecodeUnknownVariant: binary Decode rejects every variant byte other
+// than 0x01/0x02 with ErrUnknownVariant (TESS-00052 / T7.6 killer).
+func TestDecodeUnknownVariant(t *testing.T) {
+	id, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for v := 0; v < 256; v++ {
+		b := byte(v)
+		if b == VariantStandard || b == VariantHLC {
+			continue
+		}
+		bad := id
+		bad[6] = b
+		if _, err := Decode(bad[:]); !errors.Is(err, ErrUnknownVariant) {
+			t.Fatalf("variant 0x%02x: got %v, want ErrUnknownVariant", v, err)
+		}
+	}
+}
+
 func TestStringDecodeUnknownVariant(t *testing.T) {
 	id, err := New()
 	if err != nil {

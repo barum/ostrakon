@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # tools/check/all.sh — the one merge verdict for the monorepo (TESS-00040 / T1.3).
 #
-# Runs every check the `verdict` status check stands for, in four stages:
+# Runs every check the `verdict` status check stands for, in five stages:
 #
 #   lint        actionlint (which runs ShellCheck over every workflow `run:` block),
 #               then ShellCheck at -S warning over every tracked *.sh file
@@ -9,20 +9,24 @@
 #               check-md-links.sh, check-vector-freeze.sh <base>,
 #               check-expected-growth.sh <base>, the OstrakonSeal vector
 #               generator's --check (shipped seal vectors reproduce byte for byte),
-#               tools/registry/test_variant_registry.py, check-pq-invariant.sh and
-#               tools/upstream-vectors/extract.py --verify (pinned upstream subsets)
+#               tools/registry/test_variant_registry.py, check-pq-invariant.sh,
+#               tools/upstream-vectors/extract.py --verify (pinned upstream subsets),
+#               the canary manifest check and the non-CSPRNG API ban (tools/invariants/)
 #   unit        every port's unit suite (python c cpp go rust typescript java cpython)
 #   harness     the full cross-language conformance harness (tools/conformance/run.sh)
+#   canaries    canary mutants for the Tier 1 ports (python go rust c): each anchored
+#               mutant must be killed by a listed test or vector (TESS-00052 / T7.6)
 #
 # Usage:
 #   bash tools/check/all.sh                        # every stage, every language
 #   bash tools/check/all.sh unit harness           # a subset of stages
+#   bash tools/check/all.sh --langs go canaries    # one Tier 1 port's canaries
 #   bash tools/check/all.sh --langs "go rust" unit # a subset of languages (unit + harness)
 #   bash tools/check/all.sh --base origin/main     # ref the freeze/growth checks compare against
 #   bash tools/check/all.sh --list                 # print every check id and exit
 #
 # Environment (each overridden by the matching flag):
-#   CHECK_LANGS   languages for the unit and harness stages (default: all eight)
+#   CHECK_LANGS   languages for the unit, harness and canaries stages (default: all eight)
 #   CHECK_BASE    base ref for the freeze/growth validators (default: merge-base of
 #                 origin/main and HEAD; HEAD when origin/main does not exist)
 #
@@ -40,10 +44,10 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 KNOWN_RED="$HERE/known_red.txt"
 
-ALL_STAGES="lint validators unit harness"
+ALL_STAGES="lint validators unit harness canaries"
 ALL_LANGS="python c cpp go rust typescript java cpython"
 
-usage() { sed -n '2,32p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,37p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 STAGES=""
 LANGS="${CHECK_LANGS:-$ALL_LANGS}"
@@ -55,7 +59,7 @@ while [ $# -gt 0 ]; do
     --base)   [ $# -ge 2 ] || { usage >&2; exit 2; }; BASE="$2"; shift 2 ;;
     --list)   LIST_ONLY=1; shift ;;
     -h|--help) usage; exit 0 ;;
-    lint|validators|unit|harness) STAGES="$STAGES $1"; shift ;;
+    lint|validators|unit|harness|canaries) STAGES="$STAGES $1"; shift ;;
     *) echo "all.sh: unknown argument '$1'" >&2; usage >&2; exit 2 ;;
   esac
 done
@@ -107,6 +111,8 @@ validators - validator:seal-generator python3 ostrakon-seal/conformance/scripts/
 validators - validator:variant-registry python3 -B tools/registry/test_variant_registry.py
 validators - validator:pq-invariant bash tools/scripts/check-pq-invariant.sh
 validators - validator:upstream-vectors python3 -I -B tools/upstream-vectors/extract.py --verify
+validators - validator:canary-manifest python3 -B tools/invariants/run_canaries.py --check
+validators - validator:csprng-apis python3 -B tools/invariants/check_csprng_apis.py --self-test && python3 -B tools/invariants/check_csprng_apis.py
 unit python unit:python:ostrakon-id cd ostrakon-id/python && python3 -m pytest -q -p no:cacheprovider test_ostrakon_id.py test_properties.py
 unit python unit:python:ostrakon-hash cd ostrakon-hash/python && python3 -m pytest -q -p no:cacheprovider test_ostrakon_hash.py test_properties.py
 unit python unit:python:ostrakon-seal cd ostrakon-seal/python && python3 -m pytest -q -p no:cacheprovider test_ostrakon_seal.py test_properties.py
@@ -133,6 +139,10 @@ unit java unit:java:ostrakon-seal make -s -C ostrakon-seal/java test
 unit cpython unit:cpython:ostrakon-id cd ostrakon-id/cpython && rm -f ostrakon_id_ext*.so && python3 setup.py -q build_ext --inplace && python3 test_ostrakon_id_ext.py
 unit cpython unit:cpython:ostrakon-seal cd ostrakon-seal/cpython && rm -f ostrakon_seal_ext*.so && python3 setup.py -q build_ext --inplace && python3 test_ostrakon_seal_ext.py
 harness - harness:conformance bash tools/conformance/run.sh $CHECK_HARNESS_LANGS
+canaries python canaries:python python3 -B tools/invariants/run_canaries.py --port python
+canaries go canaries:go python3 -B tools/invariants/run_canaries.py --port go
+canaries rust canaries:rust python3 -B tools/invariants/run_canaries.py --port rust
+canaries c canaries:c python3 -B tools/invariants/run_canaries.py --port c
 EOF
 }
 
