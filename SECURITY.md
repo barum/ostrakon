@@ -133,7 +133,7 @@ OstrakonSeal v2 (draft, Phase 3A) tiers, per the D4 amendment of 2026-12-05 (TSE
 | Rust | **Tier 1** | profile `0x01`; `0x02` follows the D15 gate | Rust 1.85 |
 | C | **Tier 1** — no v2 code yet | profile `0x01` in full (seal, open, rewrap, inspect, signer, epoch keys); `0x02` follows the D15 gate | C11 + OpenSSL 3.5; secret draws via `RAND_priv_bytes` |
 | TypeScript | **Tier 1** — no v2 code yet | as C | Node.js 22 |
-| Java | **Tier 1** — no v2 code yet | as C | **JDK 25** for the v2 module (KDF API, JEP 510); v1 stays JDK 24–27 |
+| Java | **Tier 1** — v2 draft code for profile `0x01` (TSEAL-00096, `java/src/v2/`) | as C | **JDK 25** for the v2 module (KDF API, JEP 510); v1 stays JDK 24–27 |
 | C++ | wraps the C v2 API — no code yet | whatever the C v2 API offers | C++20 + the C library + OpenSSL 3.5 |
 | CPython ext | **no v2 surface** unless a measured need appears | — | — |
 
