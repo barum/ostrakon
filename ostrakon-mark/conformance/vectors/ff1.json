@@ -1,177 +1,56 @@
 [
   {
-    "name": "ff1_tm24_index_0",
-    "op": "allocate_ff1",
-    "profile": "TM24",
-    "index": 0,
-    "code": 14198881
+    "name": "nist_sp800_38g_ff1_aes256_sample7",
+    "op": "ff1_encrypt",
+    "key_hex": "2b7e151628aed2a6abf7158809cf4f3cef4359d8d580aa4f7f036d6f04fc6a94",
+    "radix": 10,
+    "tweak_hex": "",
+    "plaintext": "0123456789",
+    "expected": "6657667009"
   },
   {
-    "name": "ff1_tm24_index_1",
-    "op": "allocate_ff1",
-    "profile": "TM24",
-    "index": 1,
-    "code": 14722966
+    "name": "nist_sp800_38g_ff1_aes256_sample8",
+    "op": "ff1_encrypt",
+    "key_hex": "2b7e151628aed2a6abf7158809cf4f3cef4359d8d580aa4f7f036d6f04fc6a94",
+    "radix": 10,
+    "tweak_hex": "39383736353433323130",
+    "plaintext": "0123456789",
+    "expected": "1001623463"
   },
   {
-    "name": "ff1_tm24_index_2",
-    "op": "allocate_ff1",
-    "profile": "TM24",
-    "index": 2,
-    "code": 13381040
+    "name": "nist_sp800_38g_ff1_aes256_sample9",
+    "op": "ff1_encrypt",
+    "key_hex": "2b7e151628aed2a6abf7158809cf4f3cef4359d8d580aa4f7f036d6f04fc6a94",
+    "radix": 36,
+    "tweak_hex": "3737373770717273373737",
+    "plaintext": "0123456789abcdefghi",
+    "expected": "xs8a0azh2avyalyzuwd"
   },
   {
-    "name": "ff1_tm24_index_1000",
-    "op": "allocate_ff1",
-    "profile": "TM24",
-    "index": 1000,
-    "code": 5895169
+    "name": "ms40_ff1_e1_raw_index_0",
+    "op": "ff1_encrypt",
+    "key_hex": "37c4a86801e8b174f20f55eb0ecb4dc4e5187656d9395d4b51561de7bb2fd950",
+    "radix": 2,
+    "tweak_hex": "06020001",
+    "plaintext": "0000000000000000000000000000000000000000",
+    "expected": "0001001110010000100110111001011101101000"
   },
   {
-    "name": "ff1_tm24_index_16777215",
-    "op": "allocate_ff1",
-    "profile": "TM24",
-    "index": 16777215,
-    "code": 9252527
+    "name": "ms40_ff1_e1_raw_index_1000",
+    "op": "ff1_encrypt",
+    "key_hex": "37c4a86801e8b174f20f55eb0ecb4dc4e5187656d9395d4b51561de7bb2fd950",
+    "radix": 2,
+    "tweak_hex": "06020001",
+    "plaintext": "0000000000000000000000000000001111101000",
+    "expected": "1101111100110111011101011010010101100000"
   },
   {
-    "name": "ff1_tm32_index_0",
-    "op": "allocate_ff1",
-    "profile": "TM32",
-    "index": 0,
-    "code": 224300693
-  },
-  {
-    "name": "ff1_tm32_index_1",
-    "op": "allocate_ff1",
-    "profile": "TM32",
-    "index": 1,
-    "code": 1671458500
-  },
-  {
-    "name": "ff1_tm32_index_2",
-    "op": "allocate_ff1",
-    "profile": "TM32",
-    "index": 2,
-    "code": 886367729
-  },
-  {
-    "name": "ff1_tm32_index_1000",
-    "op": "allocate_ff1",
-    "profile": "TM32",
-    "index": 1000,
-    "code": 1349506172
-  },
-  {
-    "name": "ff1_tm32_index_4294967295",
-    "op": "allocate_ff1",
-    "profile": "TM32",
-    "index": 4294967295,
-    "code": 1096602706
-  },
-  {
-    "name": "ff1_tm40_index_0",
-    "op": "allocate_ff1",
-    "profile": "TM40",
-    "index": 0,
-    "code": 1032982520030
-  },
-  {
-    "name": "ff1_tm40_index_1",
-    "op": "allocate_ff1",
-    "profile": "TM40",
-    "index": 1,
-    "code": 21427720550
-  },
-  {
-    "name": "ff1_tm40_index_2",
-    "op": "allocate_ff1",
-    "profile": "TM40",
-    "index": 2,
-    "code": 375708191603
-  },
-  {
-    "name": "ff1_tm40_index_1000",
-    "op": "allocate_ff1",
-    "profile": "TM40",
-    "index": 1000,
-    "code": 268603177906
-  },
-  {
-    "name": "ff1_tm40_index_1099511627775",
-    "op": "allocate_ff1",
-    "profile": "TM40",
-    "index": 1099511627775,
-    "code": 889886029977
-  },
-  {
-    "name": "ff1_tm48_index_0",
-    "op": "allocate_ff1",
-    "profile": "TM48",
-    "index": 0,
-    "code": 139412461205828
-  },
-  {
-    "name": "ff1_tm48_index_1",
-    "op": "allocate_ff1",
-    "profile": "TM48",
-    "index": 1,
-    "code": 65180916732057
-  },
-  {
-    "name": "ff1_tm48_index_2",
-    "op": "allocate_ff1",
-    "profile": "TM48",
-    "index": 2,
-    "code": 171460222685030
-  },
-  {
-    "name": "ff1_tm48_index_1000",
-    "op": "allocate_ff1",
-    "profile": "TM48",
-    "index": 1000,
-    "code": 163958689549316
-  },
-  {
-    "name": "ff1_tm48_index_281474976710655",
-    "op": "allocate_ff1",
-    "profile": "TM48",
-    "index": 281474976710655,
-    "code": 125396717941333
-  },
-  {
-    "name": "ff1_tm64_index_0",
-    "op": "allocate_ff1",
-    "profile": "TM64",
-    "index": 0,
-    "code": 2075856561955742600
-  },
-  {
-    "name": "ff1_tm64_index_1",
-    "op": "allocate_ff1",
-    "profile": "TM64",
-    "index": 1,
-    "code": 16950084014355764531
-  },
-  {
-    "name": "ff1_tm64_index_2",
-    "op": "allocate_ff1",
-    "profile": "TM64",
-    "index": 2,
-    "code": 11142248510187413475
-  },
-  {
-    "name": "ff1_tm64_index_1000",
-    "op": "allocate_ff1",
-    "profile": "TM64",
-    "index": 1000,
-    "code": 6905818679063661787
-  },
-  {
-    "name": "ff1_tm64_index_18446744073709551615",
-    "op": "allocate_ff1",
-    "profile": "TM64",
-    "index": 18446744073709551615,
-    "code": 2687689811750251041
+    "name": "ms40_ff1_e1_raw_index_1099511627775",
+    "op": "ff1_encrypt",
+    "key_hex": "37c4a86801e8b174f20f55eb0ecb4dc4e5187656d9395d4b51561de7bb2fd950",
+    "radix": 2,
+    "tweak_hex": "06020001",
+    "plaintext": "1111111111111111111111111111111111111111",
+    "expected": "0110011100101110111011101110100111111100"
   }
 ]

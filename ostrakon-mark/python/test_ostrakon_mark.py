@@ -1,23 +1,40 @@
-"""Tests for the OstrakonMark prototype: python3 -m unittest -v test_ostrakon_mark"""
+"""Tests for the OstrakonMark spec v0.2 Python reference: python3 -B -m unittest -v test_ostrakon_mark"""
 import base64
 import json
 import os
 import random
 import unittest
+from fractions import Fraction
 
+import analysis
 import gen_vectors
 import kmac
 import ostrakon_mark as tm
 
 K = tm.derive_asset_key(bytes(32), b"t", b"asset-1", b"")
+MS40, KMAC, FF1 = tm.MS40, tm.MODE_KMAC, tm.MODE_FF1
+CROCKFORD32 = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+
+
+def code_of(test, err, fn, *args):
+    with test.assertRaises(tm.MarkError, msg=(fn, args)) as e:
+        fn(*args)
+    test.assertEqual(e.exception.code, err, (fn, args))
 
 
 class Kmac(unittest.TestCase):
-    def test_kmac256_nist_sample6(self):
-        # SP 800-185 KMAC_samples.pdf, Sample #6 (KMAC256, 32-byte key, S = "My Tagged Application").
+    def test_kmac256_nist_sample4(self):
+        # SP 800-185 KMAC_samples.pdf, Sample #4 (KMAC256, 4-byte message, S = "My Tagged
+        # Application"). Earlier test names called this "sample 6" (mark-design-8).
         out = kmac.kmac256(bytes(range(0x40, 0x60)), bytes(range(4)), 64, b"My Tagged Application")
         self.assertEqual(out.hex(), "20c570c31346f703c9ac36c61c03cb64c3970d0cfc787e9b79599d273a68d2f7"
                          "f69d4cc3de9d104a351689f27cf6f5951f0103f33f4f24871024d9c27773a8dd")
+
+    def test_kmac256_nist_sample6_multiblock_message(self):
+        # Sample #6 (KMAC256, 200-byte message 00..C7, S = "My Tagged Application").
+        out = kmac.kmac256(bytes(range(0x40, 0x60)), bytes(range(200)), 64, b"My Tagged Application")
+        self.assertEqual(out.hex(), "b58618f71f92e1d56c1b8c55ddd7cd188b97b4ca4d99831eb2699a837da2e4d9"
+                         "70fbacfde50033aea585f1a2708510c32d07880801bd182898fe476876fc8965")
 
     def test_kmac256_nist_sample5_multiblock_message(self):
         # Sample #5 (KMAC256, 200-byte message 00..C7, empty S): the message spans two rate blocks.
@@ -48,13 +65,13 @@ class Kmac(unittest.TestCase):
             key = rng.randbytes(rng.choice((32, 33, 64, 200)))
             data = rng.randbytes(rng.randrange(0, 400))
             custom = rng.randbytes(rng.randrange(0, 40))
-            n = rng.choice((8, 16, 32, 64, 137))
+            n = rng.choice((8, 16, 32, 64, 137, 512))
             ref = KMAC256.new(key=key, data=data, mac_len=n, custom=custom).digest()
             self.assertEqual(kmac.kmac256(key, data, n, custom), ref)
 
 
 class Ff1(unittest.TestCase):
-    KEY = bytes.fromhex("2b7e151628aed2a6abf7158809cf4f3cef4359d8d580aa4f7f036d6f04fc6a94")
+    KEY = gen_vectors.FF1_KEY
 
     def check(self, radix, tweak_hex, pt, ct):
         f = tm.Ff1(self.KEY, radix)
@@ -68,156 +85,130 @@ class Ff1(unittest.TestCase):
         self.check(10, "39383736353433323130", "0123456789", "1001623463")
         self.check(36, "3737373770717273373737", "0123456789abcdefghi", "xs8a0azh2avyalyzuwd")
 
-    def test_ff1_mode_round_trip_and_bijective(self):
-        m = tm.Mark(K, tm.BY_NAME["TM24"], mode="ff1")
-        codes = {m.encode_index(i) for i in range(2048)}
-        self.assertEqual(len(codes), 2048)
-        for c in list(codes)[:64]:
-            self.assertEqual(m.encode_index(m.decode_code(c)), c)
-        with self.assertRaises(tm.MarkError):
-            m.encode_index(1 << 24)
-        self.assertNotEqual(m.encode_index(5), tm.Mark(K, tm.BY_NAME["TM24"]).encode_index(5))
-
-    def test_unknown_mode_rejected(self):
+    def test_sp800_38g_limits_enforced(self):
+        # SPEC §4.2: radix in [2, 2^16], radix^minlen >= 10^6, numerals < radix, tweak <= maxTlen.
+        for radix in (0, 1, (1 << 16) + 1):
+            code_of(self, "INDEX_RANGE", tm.Ff1, self.KEY, radix)
+        self.assertEqual(tm.Ff1(self.KEY, 2).minlen, 20)
+        self.assertEqual(tm.Ff1(self.KEY, 10).minlen, 6)
+        self.assertEqual(tm.Ff1(self.KEY, 1 << 16).minlen, 2)
+        f = tm.Ff1(self.KEY, 10)
+        code_of(self, "INDEX_RANGE", f.encrypt, b"", [1, 2, 3, 4, 5])
+        code_of(self, "CODE_RANGE", f.decrypt, b"", [1, 2, 3, 4, 5])
+        code_of(self, "INDEX_RANGE", f.encrypt, b"", [0] * 5 + [10])
+        code_of(self, "INDEX_RANGE", f.encrypt, bytes(tm.Ff1.MAX_TWEAK_LEN + 1), [0] * 6)
+        f.encrypt(bytes(tm.Ff1.MAX_TWEAK_LEN), [0] * 6)
+        self.assertEqual(len(tm.Ff1(self.KEY, 2).encrypt(b"", [0] * 20)), 20)
+        code_of(self, "INDEX_RANGE", tm.Ff1(self.KEY, 2).encrypt, b"", [0] * 19)
         with self.assertRaises(ValueError):
-            tm.Mark(K, tm.BY_NAME["TM32"], mode="ff3")
+            tm.Ff1(bytes(16), 2)
 
 
-class FalseMatch(unittest.TestCase):
-    def test_known_values(self):
-        self.assertLess(tm.false_match_probability(1_000_000, 200, 190), 1e-9)
-        self.assertGreater(tm.false_match_probability(1_000_000, 48, 30), 1e-9)
-        self.assertEqual(tm.false_match_probability(1, 10, 0), 1.0)
-        self.assertEqual(tm.false_match_probability(1, 10, 10), 2.0 ** -10)
-        self.assertEqual(tm.false_match_probability(3, 2, 1), 1.0)  # capped at 1
+class Keys(unittest.TestCase):
+    def test_short_key_rejected(self):
+        code_of(self, "SHORT_KEY", tm.Mark, bytes(31), MS40, KMAC, 0)
+        code_of(self, "SHORT_KEY", tm.derive_asset_key, bytes(31), b"t", b"a")
 
-    def test_rejects_invalid_arguments(self):
-        for args in ((1, 10, 11), (-1, 10, 5), (1, -1, 0), (1, 10, -1), (1.0, 10, 5)):
-            with self.assertRaises(ValueError, msg=args):
-                tm.false_match_probability(*args)
+    def test_profile_mode_epoch_checks(self):
+        for p in (0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x07, 0xFF, 256, -1):
+            code_of(self, "UNKNOWN_PROFILE", tm.Mark, K, p, KMAC, 0)
+        for m in (0x00, 0x03, 0xFF, 256):
+            code_of(self, "UNKNOWN_MODE", tm.Mark, K, MS40, m, 0)
+        for e in (-1, 1 << 16):
+            with self.assertRaises(ValueError):
+                tm.Mark(K, MS40, KMAC, e)
+        for bad in ("MS40", 6.0, True, None):
+            with self.assertRaises(TypeError):
+                tm.Mark(K, bad, KMAC, 0)
+        self.assertEqual(tm.context(MS40, FF1, 0x1234), bytes([0x06, 0x02, 0x12, 0x34]))
+
+    def test_error_codes_are_the_spec_13(self):
+        self.assertEqual(len(tm.ERROR_CODES), 13)
+        with self.assertRaises(AssertionError):
+            tm.MarkError("CHECK_FAILED")
+
+    def test_profile_mode_epoch_separate_every_output(self):
+        marks = [tm.Mark(K, MS40, m, e) for m in (KMAC, FF1) for e in (0, 1)]
+        self.assertEqual(len({m.allocate(5) for m in marks}), 4)
+        self.assertEqual(len({m.pattern_block(5, 0) for m in marks}), 4)
+        self.assertEqual(len({m.binding(5, b"s") for m in marks}), 4)
+        a, b = marks[0], marks[1]
+        self.assertFalse(b.verify_binding(5, b"s", a.binding(5, b"s")))
 
 
 class Permutation(unittest.TestCase):
-    def test_round_trip_all_profiles(self):
+    def test_round_trip_both_modes(self):
         rng = random.Random(1)
-        for p in tm.PROFILES.values():
-            m = tm.Mark(K, p)
-            for _ in range(50):
-                i = rng.randrange(1 << p.code_bits)
-                self.assertEqual(m.decode_code(m.encode_index(i)), i)
+        for mode in (KMAC, FF1):
+            m = tm.Mark(K, MS40, mode, 3)
+            for i in [0, 1, (1 << 40) - 1] + [rng.randrange(1 << 40) for _ in range(30)]:
+                c = m.allocate(i)
+                self.assertTrue(0 <= c < 1 << 40)
+                self.assertEqual(m.index_of(c), i)
 
-    def test_bijective_on_small_domain(self):
-        # A toy 12-bit profile is not registered (the public constructor says BAD_PROFILE), so
-        # build the codec through the unvalidated subkey setup to enumerate the whole domain.
-        toy = tm.Profile("T12", 0x7E, 12, 16)
-        with self.assertRaises(tm.MarkError) as e:
-            tm.Mark(K, toy)
-        self.assertEqual(e.exception.code, "BAD_PROFILE")
-        m = tm.Mark.__new__(tm.Mark)
-        m._setup(K, toy, "kmac")
-        self.assertEqual(len({m.encode_index(i) for i in range(1 << 12)}), 1 << 12)
+    def test_distinct_non_sequential_and_keyed(self):
+        a = tm.Mark(K, MS40, KMAC, 0)
+        b = tm.Mark(tm.derive_asset_key(bytes(32), b"t", b"asset-2"), MS40, KMAC, 0)
+        codes = [a.allocate(i) for i in range(2048)]
+        self.assertEqual(len(set(codes)), 2048)
+        self.assertNotEqual(codes[:64], sorted(codes[:64]))
+        self.assertNotEqual(codes[:64], [b.allocate(i) for i in range(64)])
 
-    def test_non_sequential_and_keyed(self):
-        p = tm.BY_NAME["TM32"]
-        a, b = tm.Mark(K, p), tm.Mark(tm.derive_asset_key(bytes(32), b"t", b"asset-2"), p)
-        codes = [a.encode_index(i) for i in range(64)]
-        self.assertNotEqual(codes, sorted(codes))
-        self.assertNotEqual(codes, [b.encode_index(i) for i in range(64)])
+    def test_range_checks(self):
+        for mode in (KMAC, FF1):
+            m = tm.Mark(K, MS40, mode, 0)
+            for bad in (1 << 40, -1, 1 << 80):
+                code_of(self, "INDEX_RANGE", m.allocate, bad)
+                code_of(self, "CODE_RANGE", m.index_of, bad)
+                code_of(self, "CODE_RANGE", m.pattern_bit, bad, 0)
+                code_of(self, "CODE_RANGE", m.pattern, bad, 0, 1)
+                code_of(self, "CODE_RANGE", m.binding, bad, b"s")
+                code_of(self, "CODE_RANGE", m.verify_binding, bad, b"s", bytes(32))
+                code_of(self, "CODE_RANGE", m.score, [], [bad], 1)
+                code_of(self, "CODE_RANGE", tm.to_text, MS40, mode, 0, bad)
+                code_of(self, "CODE_RANGE", tm.encode_record, b"a", MS40, mode, 0, bad)
+            for bad in (True, 1.0, "1", None):
+                with self.assertRaises(TypeError):
+                    m.allocate(bad)
+                with self.assertRaises(TypeError):
+                    m.index_of(bad)
 
-    def test_profiles_are_domain_separated(self):
-        a, b = tm.Mark(K, tm.BY_NAME["TM48"]), tm.Mark(K, tm.BY_NAME["TM32"])
-        self.assertNotEqual(a.encode_index(5) & 0xFFFFFFFF, b.encode_index(5))
 
-    def test_short_key_rejected(self):
-        with self.assertRaises(tm.MarkError):
-            tm.Mark(bytes(16), tm.BY_NAME["TM32"])
-        with self.assertRaises(tm.MarkError):
-            tm.derive_asset_key(bytes(31), b"t", b"a")
-
-
-class Channel(unittest.TestCase):
+class Pattern(unittest.TestCase):
     def setUp(self):
-        self.p = tm.BY_NAME["TM32"]
-        self.m = tm.Mark(K, self.p)
-        self.code = self.m.encode_index(4242)
+        self.m = tm.Mark(K, MS40, KMAC, 1)
+        self.code = self.m.allocate(4242)
 
-    def obs(self, start, count, flip=(), drop=()):
-        return [(s, self.m.segment_bit(self.code, s) ^ (1 if s in flip else 0))
-                for s in range(start, start + count) if s not in drop]
+    def test_block_layout_msb_first(self):
+        x = self.m.pattern_block(self.code, 1)
+        for o in (0, 7, 8, 4095):
+            self.assertEqual(self.m.pattern_bit(self.code, 4096 + o), (x[o >> 3] >> (7 - (o & 7))) & 1)
+        self.assertEqual(len(x), 512)
 
-    def test_clean_window_decodes(self):
-        code, idx, agree, er = self.m.decode_observations(self.obs(1000, 48))
-        self.assertEqual((code, idx, agree, er), (self.code, 4242, 1.0, 0))
+    def test_pattern_matches_pattern_bit_across_blocks(self):
+        for start in (0, 4090, tm.SEGMENT_MAX - 9):
+            bits = self.m.pattern(self.code, start, 10)
+            self.assertEqual(bits, [self.m.pattern_bit(self.code, s) for s in range(start, start + 10)])
+        self.assertEqual(self.m.pattern(self.code, tm.SEGMENT_MAX, 0), [])
+        code_of(self, "INDEX_RANGE", self.m.pattern, self.code, tm.SEGMENT_MAX, 2)
+        code_of(self, "INDEX_RANGE", self.m.pattern, self.code, 0, -1)
+        for seg in (-1, 1 << 64):
+            code_of(self, "INDEX_RANGE", self.m.pattern_bit, self.code, seg)
+        code_of(self, "INDEX_RANGE", self.m.pattern_block, self.code, 1 << 52)
 
-    def test_noise_is_voted_out(self):
-        o = self.obs(0, 144, flip={3, 50, 77, 100, 140})
-        code, idx, agree, _ = self.m.decode_observations(o)
-        self.assertEqual(idx, 4242)
-        self.assertLess(agree, 1.0)
-
-    def test_erasures_recovered_within_budget(self):
-        _, idx, _, er = self.m.decode_observations(self.obs(0, 48, drop={1, 9, 20, 33}))
-        self.assertEqual((idx, er), (4242, 4))
-
-    def test_too_many_erasures(self):
-        with self.assertRaises(tm.MarkError) as e:
-            self.m.decode_observations(self.obs(0, 48, drop=set(range(10))))
-        self.assertEqual(e.exception.code, "TOO_MANY_ERASURES")
-
-    def test_wrong_key_fails_check(self):
-        other = tm.Mark(tm.derive_asset_key(bytes(32), b"t", b"asset-9"), self.p)
-        with self.assertRaises(tm.MarkError):
-            other.decode_observations(self.obs(0, 96))
-
-    def test_ml_scoring_ranks_true_session_first(self):
-        codes = [self.m.encode_index(i) for i in range(200)] + [self.code]
-        best = self.m.score_candidates(self.obs(7, 96, flip={1, 2, 3}), codes)[0]
-        self.assertEqual(best[1], self.code)
-
-    def test_binding_depends_on_session(self):
-        self.assertNotEqual(self.m.binding(self.code, b"s1"), self.m.binding(self.code, b"s2"))
+    def test_patterns_are_per_session_and_balanced(self):
+        other = self.m.allocate(4243)
+        a, b = self.m.pattern(self.code, 0, 4096), self.m.pattern(other, 0, 4096)
+        self.assertTrue(1848 < sum(a) < 2248)       # ~ +-6 sigma around 2048
+        self.assertTrue(1848 < sum(x == y for x, y in zip(a, b)) < 2248)
 
 
-class WireAndText(unittest.TestCase):
-    def test_record_round_trip(self):
-        p = tm.BY_NAME["TM40"]
-        raw = tm.encode_record(b"asset-1", p, 0xABCDEF0123)
-        self.assertEqual((len(raw), raw[6]), (16, tm.VARIANT))
-        self.assertEqual(tm.decode_record(raw), (tm.asset_tag(b"asset-1"), p, 0xABCDEF0123))
-
-    def test_text_round_trip_and_confusables(self):
-        for p in tm.PROFILES.values():
-            code = tm.Mark(K, p).encode_index(77)
-            text = tm.to_text(p, code)
-            self.assertEqual(tm.from_text(text), (p, code))
-            self.assertEqual(tm.from_text(text.lower()), (p, code))
-
-    def test_text_check_catches_typo(self):
-        p = tm.BY_NAME["TM32"]
-        text = tm.to_text(p, 123456789)
-        body = text.split("-")[1]
-        swapped = body[1] + body[0] + body[2:]
-        if swapped != body:
-            with self.assertRaises(tm.MarkError):
-                tm.from_text(f"TM32-{swapped}-{text[-1]}")
-
-
-def _vectors(name):
-    with open(os.path.join(gen_vectors.HERE, "..", "conformance", "vectors", f"{name}.json")) as f:
-        return json.load(f)
-
-
-class Hardening(unittest.TestCase):
-    """T4.5 for the Python port (TMARK-00008): constant-time tags, verify_binding, range checks,
-    BAD_PROFILE, the spec-v0 §7 text grammar and the §6 record strings."""
-
-    def code_of(self, err, fn, *args):
-        with self.assertRaises(tm.MarkError) as e:
-            fn(*args)
-        self.assertEqual(e.exception.code, err, (fn, args))
-
-    def test_tag_comparisons_are_constant_time(self):
-        # Every keyed-tag comparison goes through hmac.compare_digest, never ==.
+class Binding(unittest.TestCase):
+    def test_verify_binding_constant_time_and_bound(self):
+        m = tm.Mark(K, MS40, KMAC, 0)
+        code = m.allocate(9)
+        tag = m.binding(code, b"s")
+        self.assertEqual(len(tag), 32)
         calls = []
         real = tm.hmac.compare_digest
 
@@ -225,185 +216,248 @@ class Hardening(unittest.TestCase):
             calls.append((a, b))
             return real(a, b)
 
-        m = tm.Mark(K, tm.BY_NAME["TM32"])
-        code = m.encode_index(9)
         tm.hmac.compare_digest = spy
         try:
-            m.split_word(m.channel_word(code))
-            m.verify_check(code, m.check(code))
-            m.verify_binding(code, b"s", m.binding(code, b"s"))
+            self.assertTrue(m.verify_binding(code, b"s", tag))
+            self.assertTrue(m.verify_binding(code, b"s", bytearray(tag)))
+            self.assertFalse(m.verify_binding(code, b"s", bytes([tag[0] ^ 1]) + tag[1:]))
+            self.assertFalse(m.verify_binding(code, b"s2", tag))
+            self.assertFalse(m.verify_binding(code ^ 1, b"s", tag))
+            self.assertFalse(m.verify_binding(code, b"s", tag[:31]))
         finally:
             tm.hmac.compare_digest = real
-        self.assertEqual(len(calls), 3)
-
-    def test_split_word_flags_every_check_bit(self):
-        for p in tm.PROFILES.values():
-            m = tm.Mark(K, p)
-            code = m.encode_index(31)
-            word = m.channel_word(code)
-            self.assertEqual(m.split_word(word), (code, True))
-            for bit in range(p.channel_bits):
-                c, ok = m.split_word(word ^ (1 << bit))
-                if bit < p.check_bits:
-                    self.assertEqual((c, ok), (code, False), (p.name, bit))
-            self.assertTrue(m.verify_check(code, m.check(code)))
-            self.assertFalse(m.verify_check(code, m.check(code) ^ 1))
-            self.assertFalse(m.verify_check(code, m.check(code) | (1 << p.check_bits)))
-            self.assertFalse(m.verify_check(code, -1))
-
-    def test_verify_binding_against_vectors(self):
-        ctx = _vectors("context")
-        k = bytes.fromhex(ctx["asset_key_hex"])
-        marks = {p.name: tm.Mark(k, p) for p in tm.PROFILES.values()}
-        for rec in _vectors("allocate"):
-            m, e = marks[rec["profile"]], rec["expected"]
-            sid, tag = bytes.fromhex(rec["session_id_hex"]), bytes.fromhex(rec["expected"]["binding_hex"])
-            self.assertTrue(m.verify_binding(e["code"], sid, tag), rec["name"])
-            self.assertTrue(m.verify_binding(e["code"], sid, bytearray(tag)), rec["name"])
-            flipped = bytes([tag[0] ^ 1]) + tag[1:]
-            other = (e["code"] + 1) % (1 << m.p.code_bits)
-            self.assertFalse(m.verify_binding(e["code"], sid, flipped))
-            self.assertFalse(m.verify_binding(e["code"], sid + b"\x00", tag))
-            self.assertFalse(m.verify_binding(other, sid, tag))
-            self.assertFalse(m.verify_binding(e["code"], sid, tag[:31]))
-            self.assertFalse(m.verify_binding(e["code"], sid, tag + b"\x00"))
+        self.assertEqual(len(calls), 6)
         with self.assertRaises(TypeError):
-            marks["TM32"].verify_binding(1, b"s", "00" * 32)
+            m.verify_binding(code, b"s", tag.hex())
 
-    def test_range_checks_never_truncate(self):
-        for p in tm.PROFILES.values():
-            m = tm.Mark(K, p)
-            top = 1 << p.code_bits
-            for bad in (top, top + 5, -1, 1 << 80):
-                for fn, args in ((m.check, (bad,)), (m.channel_word, (bad,)),
-                                 (m.binding, (bad, b"s")), (m.verify_binding, (bad, b"s", bytes(32))),
-                                 (m.verify_check, (bad, 0)), (m.segment_bit, (bad, 0)),
-                                 (m.sequence, (bad, 4)), (m.decode_code, (bad,)),
-                                 (m.score_candidates, ([], [bad])),
-                                 (tm.to_text, (p, bad)), (tm.encode_record, (b"a", p, bad))):
-                    self.code_of("CODE_RANGE", fn, *args)
-                self.code_of("INDEX_RANGE", m.encode_index, bad)
-            for bad in (1 << p.channel_bits, -1):
-                self.code_of("CODE_RANGE", m.split_word, bad)
-        m = tm.Mark(K, tm.BY_NAME["TM32"])
-        code = m.encode_index(1)
-        for seg in (-1, 1 << 64):
-            self.code_of("INDEX_RANGE", m.whiten, seg)
-            self.code_of("INDEX_RANGE", m.segment_bit, code, seg)
-            self.code_of("INDEX_RANGE", m.decode_observations, [(seg, 0)])
-            self.code_of("INDEX_RANGE", m.score_candidates, [(seg, 0)], [code])
-        self.assertEqual(len(m.sequence(code, 1, tm.SEGMENT_MAX)), 1)
-        self.assertEqual(m.sequence(code, 0, tm.SEGMENT_MAX), [])
-        self.code_of("INDEX_RANGE", m.sequence, code, 2, tm.SEGMENT_MAX)
-        self.code_of("INDEX_RANGE", m.sequence, code, -1)
-        with self.assertRaises(ValueError):
-            m.decode_observations([(0, 2)])
-        for bad in (True, 1.0, "1", None):
+
+class Scoring(unittest.TestCase):
+    def setUp(self):
+        self.m = tm.Mark(K, MS40, KMAC, 1)
+        self.cands = [self.m.allocate(i) for i in range(30)]
+        self.src = self.cands[11]
+
+    def obs(self, segments, flip=()):
+        return [(s, self.m.pattern_bit(self.src, s) ^ (s in flip)) for s in segments]
+
+    def test_observation_set(self):
+        self.assertEqual(tm.observation_set([(5, 1), (3, 0), (5, 1), (4, 1), (4, 0)]), [(3, 0), (5, 1)])
+        for bad in ([(0, 2)], [(-1, 0)], [(1 << 64, 0)]):
+            code_of(self, "BAD_OBSERVATION", tm.observation_set, bad)
+        for bad in ([(0, 1, 2)], [(0, True)], [("0", 1)], [5]):
             with self.assertRaises(TypeError):
-                m.check(bad)
-            with self.assertRaises(TypeError):
-                m.encode_index(bad)
-        with self.assertRaises(TypeError):
-            m.decode_observations([(0, 1, 2)])
+                tm.observation_set(bad)
 
-    def test_bad_profile(self):
-        good = tm.BY_NAME["TM32"]
-        for forged in (tm.Profile("TM32", 0x02, 32, 8), tm.Profile("TM33", 0x02, 32, 16),
-                       tm.Profile("TM31", 0x02, 31, 16), tm.Profile("TMX", 0x06, 32, 16)):
-            self.code_of("BAD_PROFILE", tm.Mark, K, forged)
-            self.code_of("BAD_PROFILE", tm.to_text, forged, 1)
-            self.code_of("BAD_PROFILE", tm.encode_record, b"a", forged, 1)
-        # An equal (not identical) Profile is accepted.
-        self.assertEqual(tm.to_text(tm.Profile("TM32", 0x02, 32, 16), 7), tm.to_text(good, 7))
+    def test_repetition_does_not_add_evidence(self):
+        once = self.m.score(self.obs(range(40)), self.cands, 30)
+        ten = self.m.score(self.obs(range(40)) * 10, self.cands, 30)
+        self.assertEqual(once, ten)
+        self.assertEqual(once[0].l_cov, 40)
+
+    def test_source_ranks_first_and_only_it_is_accusable(self):
+        scores = self.m.score(self.obs(range(5000, 5120), flip={5001, 5050, 5100}), self.cands, 10**6)
+        self.assertEqual((scores[0].code, scores[0].agreements, scores[0].l_cov), (self.src, 117, 120))
+        self.assertTrue(scores[0].accusable)
+        self.assertFalse(any(s.accusable for s in scores[1:]))
+        self.assertEqual(len(scores), 30)
+        bounds = [Fraction(s.bound) for s in scores]
+        self.assertEqual(bounds, sorted(bounds))
+
+    def test_accusable_is_exact_at_the_section_9_boundary(self):
+        # SPEC §9: at N = 10^6, 49 clean segments bound at 1.8e-9, 50 at 8.9e-10.
+        s49 = self.m.score(self.obs(range(49)), self.cands, 10**6)[0]
+        s50 = self.m.score(self.obs(range(50)), self.cands, 10**6)[0]
+        self.assertEqual((s49.code, s49.agreements, s49.accusable), (self.src, 49, False))
+        self.assertEqual((s50.code, s50.agreements, s50.accusable), (self.src, 50, True))
+        self.assertAlmostEqual(s49.bound, 1.776e-9, delta=1e-12)
+        self.assertIsNone(tm.accusation_threshold(10**6, 49))
+        self.assertEqual(tm.accusation_threshold(10**6, 50), 50)
+
+    def test_bad_count(self):
+        o = self.obs(range(10))
+        code_of(self, "BAD_COUNT", self.m.score, o, [], 1)
+        code_of(self, "BAD_COUNT", self.m.score, o, self.cands[:3], 2)
+        code_of(self, "BAD_COUNT", self.m.score, o, [self.src, self.src], 5)
+        code_of(self, "BAD_COUNT", self.m.score, o, [self.src], 0)
+        code_of(self, "BAD_OBSERVATION", self.m.score, [(0, 3)], [self.src], 1)
         with self.assertRaises(TypeError):
-            tm.Mark(K, "TM32")
+            self.m.score(o, [self.src], 1.0)
+
+    def test_empty_observation_set_never_accusable(self):
+        s = self.m.score([], [self.src], 1)[0]
+        self.assertEqual((s.agreements, s.l_cov, s.bound, s.accusable), (0, 0, 1.0, False))
+
+
+class FalseMatch(unittest.TestCase):
+    def test_known_values_and_floor(self):
+        self.assertEqual(tm.false_match_probability(1, 10, 0), 1.0)
+        self.assertEqual(tm.false_match_probability(1, 10, 10), 2.0 ** -10)
+        self.assertEqual(tm.false_match_probability(3, 2, 1), 1.0)
+        self.assertEqual(tm.false_match_fraction(10**6, 50, 50), Fraction(10**6, 1 << 50))
+
+    def test_bad_count(self):
+        for args in ((1, 10, 11), (0, 10, 5), (1, -1, 0), (1, 10, -1)):
+            code_of(self, "BAD_COUNT", tm.false_match_probability, *args)
+        for args in ((1.0, 10, 5), (1, True, 0)):
+            with self.assertRaises(TypeError):
+                tm.false_match_probability(*args)
+
+    def test_matches_analysis_module(self):
+        for n in (1, 20, 10**4, 10**6, 10**7):
+            for l_cov in (0, 1, 30, 50, 93):
+                self.assertEqual(tm.accusation_threshold(n, l_cov), analysis.threshold(n, l_cov))
+                for j in (0, l_cov // 2, l_cov):
+                    self.assertEqual(tm.false_match_fraction(n, l_cov, j),
+                                     analysis.false_match_bound(n, l_cov, j))
+
+
+class WireAndText(unittest.TestCase):
+    def test_record_round_trip_and_layout(self):
+        raw = tm.encode_record(b"asset-1", MS40, FF1, 0x0102, 0xABCDEF0123)
+        self.assertEqual(len(raw), 16)
+        self.assertEqual(raw[6:], bytes.fromhex("05 06 02 0102 abcdef0123"))
+        self.assertEqual(tm.decode_record(raw), (tm.asset_tag(b"asset-1"), MS40, FF1, 0x0102, 0xABCDEF0123))
+
+    def test_v0_record_is_rejected(self):
+        # A v0 TM32 record (ATAG || 05 || 02 || CODE(8)) must never be read as v0.2.
+        v0 = tm.asset_tag(b"a") + bytes([0x05, 0x02]) + (0x1234).to_bytes(8, "big")
+        code_of(self, "UNKNOWN_PROFILE", tm.decode_record, v0)
+
+    def test_mark_for_record(self):
+        raw = tm.encode_record(b"a", MS40, KMAC, 7, 99)
+        m, code = tm.mark_for_record(raw, {7: K})
+        self.assertEqual((m.profile, m.mode, m.epoch, code), (MS40, KMAC, 7, 99))
+        self.assertEqual(m.ctx, tm.Mark(K, MS40, KMAC, 7).ctx)
+        code_of(self, "UNKNOWN_EPOCH", tm.mark_for_record, raw, {6: K})
+
+    def test_spec_section_7_example(self):
+        self.assertEqual(tm.to_text(MS40, KMAC, 1, 0x123456789A), "MS40-040024HMASW9M-3")
+        self.assertEqual(tm.from_text("ms40-o4oo24hmasw9m-3"), (MS40, KMAC, 1, 0x123456789A))
+
+    def test_text_round_trip(self):
+        rng = random.Random(2)
+        for mode in (KMAC, FF1):
+            for epoch in (0, 1, 0xFFFF):
+                code = rng.randrange(1 << 40)
+                text = tm.to_text(MS40, mode, epoch, code)
+                self.assertEqual(len(text), 4 + 1 + 13 + 1 + 1)
+                self.assertEqual(tm.from_text(text), (MS40, mode, epoch, code))
+                self.assertEqual(tm.from_text(f" \t{text.lower()}\r\n"), (MS40, mode, epoch, code))
 
     def test_text_grammar(self):
-        p = tm.BY_NAME["TM32"]
-        code = tm.Mark(K, p).encode_index(77)
-        text = tm.to_text(p, code)
+        text = tm.to_text(MS40, KMAC, 1, 77)
         name, body, chk = text.split("-")
-        wrong = next(c for c in "0123456789ABCDEFGHJKMNPQRSTVWXYZ*~$=U" if c != chk)
-        ok = [text, text.lower(), f" \t{text}\r\n", body.replace("1", "l").join(("TM32-", f"-{chk}")),
-              f"tm32-{body.replace('0', 'o')}-{chk.lower()}"]
-        for t in ok:
-            self.assertEqual(tm.from_text(t), (p, code), repr(t))
+        wrong = next(c for c in CROCKFORD32 + "*~$=U" if c != chk)
+        last = CROCKFORD32.index(body[-1])
         cases = [
-            (f" {text}", "BAD_TEXT"), (f"{text} ", "BAD_TEXT"), (f"﻿{text}", "BAD_TEXT"),
-            (text.replace("T", "т", 1), "BAD_TEXT"), (f"{text}\v", "BAD_TEXT"),
-            (f"{text}\x00", "BAD_TEXT"), (f"TM32-{body}", "BAD_TEXT"), (f"{text}-0", "BAD_TEXT"),
-            (f"TM99-{body}-{chk}", "BAD_TEXT"), (f"TM32-{body}0-{chk}", "BAD_TEXT"),
-            (f"TM32-{body[:-1]}-{chk}", "BAD_TEXT"), (f"TM32-{body}-{chk}{chk}", "BAD_TEXT"),
-            (f"TM32-{body}-", "BAD_TEXT"), (f"TM32-{body[:-1]}U-{chk}", "BAD_TEXT"),
-            (f"TM32-{body[:-1]}*-{chk}", "BAD_TEXT"), (f"TM32-{body}-#", "BAD_CHECK"),
-            (f"TM32 -{body}-{chk}", "BAD_TEXT"), ("", "BAD_TEXT"),
-            (f"TM32-{body}-{wrong}", "BAD_CHECK"),
+            (f"\v{text}", "BAD_TEXT"), (f"{text}\x00", "BAD_TEXT"), (f"﻿{text}", "BAD_TEXT"),
+            (f"MS40-{body}", "BAD_TEXT"), (f"{text}-0", "BAD_TEXT"), (f"TM32-{body}-{chk}", "BAD_TEXT"),
+            (f"MS40-{body}0-{chk}", "BAD_TEXT"), (f"MS40-{body[:-1]}-{chk}", "BAD_TEXT"),
+            (f"MS40-{body}-{chk}{chk}", "BAD_TEXT"), (f"MS40-{body}-", "BAD_TEXT"),
+            (f"MS40-{body[:-1]}U-{chk}", "BAD_TEXT"), ("", "BAD_TEXT"),
+            (f"MS40-{body[:-1]}{CROCKFORD32[last | 1]}-{chk}", "NONCANONICAL"),
+            (f"MS40-{body}-{wrong}", "BAD_CHECK"), (f"MS40-{body}-#", "BAD_CHECK"),
         ]
-        # TM32: 7 symbols carry 35 bits, so the low 3 bits of the last symbol are pad bits.
-        last = "0123456789ABCDEFGHJKMNPQRSTVWXYZ".index(body[-1])
-        cases.append((f"TM32-{body[:-1]}{'0123456789ABCDEFGHJKMNPQRSTVWXYZ'[last | 1]}-{chk}",
-                      "NONCANONICAL"))
         for t, err in cases:
-            with self.assertRaises(tm.MarkError, msg=repr(t)) as e:
-                tm.from_text(t)
-            self.assertEqual(e.exception.code, err, repr(t))
+            code_of(self, err, tm.from_text, t)
         with self.assertRaises(TypeError):
-            tm.from_text(b"TM32-0000000-0")
+            tm.from_text(b"MS40")
 
     def test_record_strings(self):
-        for rec in _vectors("allocate"):
-            raw = bytes.fromhex(rec["expected"]["record_hex"])
-            b64, b32 = tm.record_to_base64url(raw), tm.record_to_crockford(raw)
-            self.assertEqual((len(b64), len(b32)), (tm.RECORD_B64_LEN, tm.RECORD_B32_LEN))
-            self.assertEqual(tm.record_from_base64url(b64), raw)
-            self.assertEqual(tm.record_from_crockford(b32), raw)
-            self.assertEqual(tm.record_from_crockford(b32.lower()), raw)
-            self.assertEqual(b32, b32.upper())
-        raw = bytes.fromhex(_vectors("allocate")[0]["expected"]["record_hex"])
+        raw = tm.encode_record(b"asset-1", MS40, KMAC, 1, 0xABCDEF0123)
         b64, b32 = tm.record_to_base64url(raw), tm.record_to_crockford(raw)
-        last64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_".index(b64[-1])
-        last32 = "0123456789ABCDEFGHJKMNPQRSTVWXYZ".index(b32[-1])
-        bad_variant = bytearray(raw)
-        bad_variant[6] = 0x04
-        cases = [
-            (tm.record_from_base64url, b64 + "=", "BAD_TEXT"),
-            (tm.record_from_base64url, b64[:-1], "BAD_TEXT"),
-            (tm.record_from_base64url, b64[:-1] + "+", "BAD_TEXT"),
-            (tm.record_from_base64url, " " + b64[1:], "BAD_TEXT"),
-            (tm.record_from_base64url,
-             b64[:-1] + "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"[last64 | 1],
-             "NONCANONICAL"),
-            (tm.record_from_base64url,
-             base64.urlsafe_b64encode(bytes(bad_variant)).decode().rstrip("="), "UNKNOWN_VARIANT"),
-            (tm.record_from_crockford, b32[:-1], "BAD_TEXT"),
-            (tm.record_from_crockford, b32 + "0", "BAD_TEXT"),
-            (tm.record_from_crockford, b32[:-1] + "U", "BAD_TEXT"),
-            (tm.record_from_crockford, b32[:-1] + "-", "BAD_TEXT"),
-            (tm.record_from_crockford, b32[:-1] + "é", "BAD_TEXT"),
-            (tm.record_from_crockford,
-             b32[:-1] + "0123456789ABCDEFGHJKMNPQRSTVWXYZ"[last32 | 1], "NONCANONICAL"),
-        ]
-        for fn, s, err in cases:
-            with self.assertRaises(tm.MarkError, msg=repr(s)) as e:
-                fn(s)
-            self.assertEqual(e.exception.code, err, repr(s))
-        self.code_of("UNKNOWN_VARIANT", tm.record_to_crockford, bytes(bad_variant))
-        self.code_of("INVALID_LEN", tm.record_to_base64url, raw[:15])
+        self.assertEqual((len(b64), len(b32)), (22, 26))
+        self.assertEqual(tm.record_from_base64url(b64), raw)
+        self.assertEqual(tm.record_from_crockford(b32.lower()), raw)
+        bad = bytearray(raw)
+        bad[8] = 0x03
+        code_of(self, "UNKNOWN_MODE", tm.record_from_base64url,
+                base64.urlsafe_b64encode(bytes(bad)).decode().rstrip("="))
+        code_of(self, "INVALID_LEN", tm.record_to_base64url, raw[:15])
+
+
+def _load(name):
+    with open(os.path.join(gen_vectors.VECTOR_DIR, f"{name}.json")) as f:
+        return json.load(f)
 
 
 class Vectors(unittest.TestCase):
+    """The committed v0.2 vectors equal the generator output, and replay through the reference."""
+
     def test_committed_vectors_match_generator(self):
-        header, codec, invalid, ff1, false_match = gen_vectors.build()
-        d = os.path.join(gen_vectors.HERE, "..", "conformance", "vectors")
-        for name, body in (("allocate", codec), ("context", header), ("invalid", invalid),
-                           ("ff1", ff1), ("false_match", false_match)):
-            with open(os.path.join(d, f"{name}.json")) as f:
-                self.assertEqual(json.load(f), body, name)
-        with open(os.path.join(d, "invalid.json")) as f:
-            for rec in json.load(f):
-                with self.assertRaises(tm.MarkError) as e:
-                    tm.decode_record(bytes.fromhex(rec["input_hex"]))
-                self.assertEqual(e.exception.code, rec["error"], rec["name"])
+        for name, body in gen_vectors.build().items():
+            self.assertEqual(_load(name), body, name)
+
+    def test_context_and_kmac(self):
+        c = _load("context")
+        a = c[0]
+        self.assertEqual(a["op"], "derive_asset_key")
+        k = tm.derive_asset_key(bytes.fromhex(a["master_key_hex"]), a["tenant"].encode(),
+                                bytes.fromhex(a["asset_id_hex"]), bytes.fromhex(a["asset_hash_hex"]))
+        self.assertEqual(k.hex(), a["expected"]["asset_key_hex"])
+        self.assertEqual(tm.asset_tag(bytes.fromhex(a["asset_id_hex"])).hex(), a["expected"]["asset_tag_hex"])
+        for r in c[1:]:
+            raw = tm.context(r["profile"], r["mode"], r["epoch"])
+            self.assertEqual(raw.hex(), r["expected"]["ctx_hex"])
+            for label, hexkey in r["expected"]["subkeys_hex"].items():
+                self.assertEqual(tm.subkey(k, label.encode(), raw).hex(), hexkey)
+        samples = {r["name"]: r["expected"] for r in _load("kmac")}
+        self.assertEqual(samples["nist_sp800_185_kmac256_sample4"][:8], "20c570c3")
+        self.assertEqual(samples["nist_sp800_185_kmac256_sample5"][:8], "75358cf3")
+        self.assertEqual(samples["nist_sp800_185_kmac256_sample6"][:8], "b58618f7")
+        for r in _load("kmac"):
+            out = kmac.kmac256(bytes.fromhex(r["key_hex"]), bytes.fromhex(r["data_hex"]),
+                               r["out_len"], r["custom"].encode())
+            self.assertEqual(out.hex(), r["expected"])
+
+    def test_allocate_and_pattern(self):
+        k = bytes.fromhex(_load("context")[0]["expected"]["asset_key_hex"])
+        asset_id = bytes.fromhex(_load("context")[0]["asset_id_hex"])
+        for r in _load("allocate"):
+            m, e = tm.Mark(k, r["profile"], r["mode"], r["epoch"]), r["expected"]
+            sid = bytes.fromhex(r["session_id_hex"])
+            self.assertEqual(m.allocate(r["index"]), e["code"], r["name"])
+            self.assertEqual(m.index_of(e["code"]), r["index"])
+            raw = bytes.fromhex(e["record_hex"])
+            self.assertEqual(tm.encode_record(asset_id, r["profile"], r["mode"], r["epoch"], e["code"]), raw)
+            self.assertEqual(tm.decode_record(raw)[1:], (r["profile"], r["mode"], r["epoch"], e["code"]))
+            self.assertEqual(tm.record_from_base64url(e["record_base64url"]), raw)
+            self.assertEqual(tm.record_from_crockford(e["record_crockford"]), raw)
+            self.assertEqual(tm.from_text(e["text"]), (r["profile"], r["mode"], r["epoch"], e["code"]))
+            self.assertTrue(m.verify_binding(e["code"], sid, bytes.fromhex(e["binding_hex"])))
+        for r in _load("pattern"):
+            m = tm.Mark(k, r["profile"], r["mode"], r["epoch"])
+            bits = m.pattern(r["code"], int(r["start"]), r["count"])
+            self.assertEqual("".join(map(str, bits)), r["expected"], r["name"])
+
+    def test_score_false_match_ff1(self):
+        k = bytes.fromhex(_load("context")[0]["expected"]["asset_key_hex"])
+        for r in _load("score"):
+            m = tm.Mark(k, r["profile"], r["mode"], r["epoch"])
+            obs = [(int(s), v) for s, v in r["observations"]]
+            got = m.score(obs, r["candidates"], int(r["n_total"]))
+            self.assertEqual([(s.code, s.agreements, s.l_cov, repr(s.bound), s.accusable) for s in got],
+                             [(e["code"], e["agreements"], e["l_cov"], e["bound"], e["accusable"])
+                              for e in r["expected"]], r["name"])
+        for r in _load("false_match"):
+            exact = tm.false_match_fraction(int(r["n_total"]), r["l_cov"], r["agreements"])
+            self.assertEqual(exact, Fraction(int(r["expected"]["bound_num"]), int(r["expected"]["bound_den"])))
+            self.assertEqual(repr(float(exact)), r["expected"]["bound"])
+        for r in _load("ff1"):
+            f = tm.Ff1(bytes.fromhex(r["key_hex"]), r["radix"])
+            out = f.encrypt(bytes.fromhex(r["tweak_hex"]), [int(c, 36) for c in r["plaintext"]])
+            self.assertEqual("".join("0123456789abcdefghijklmnopqrstuvwxyz"[d] for d in out), r["expected"])
+
+    def test_invalid_covers_every_error_code(self):
+        recs = _load("invalid")
+        self.assertEqual({r["error"] for r in recs}, set(tm.ERROR_CODES))
+        for r in recs:
+            code_of(self, r["error"], gen_vectors.apply_op, r)
+
+    def test_v0_files_are_kept_only_for_the_unported_ports(self):
+        # Rust and TypeScript still implement v0 and read *_v0.json; Python no longer generates them.
+        for name in ("context", "allocate", "invalid", "ff1", "false_match"):
+            self.assertTrue(os.path.exists(os.path.join(gen_vectors.VECTOR_DIR, f"{name}_v0.json")))
 
 
 if __name__ == "__main__":

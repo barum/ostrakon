@@ -115,7 +115,7 @@ class _Fixtures:
         self.seal_ad = b"registry-ad"
         self.seal_env = ostrakon_seal.encrypt(b"payload", self.seal_pub, associated_data=self.seal_ad)
         self.mark_raw = ostrakon_mark.encode_record(
-            b"asset", ostrakon_mark.PROFILES[0x02], 0x1234)
+            b"asset", ostrakon_mark.MS40, ostrakon_mark.MODE_KMAC, 1, 0x1234)
 
 
 def entry_points(fx):

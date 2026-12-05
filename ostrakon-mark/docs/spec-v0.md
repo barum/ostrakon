@@ -4,10 +4,13 @@
 > **Superseded by [../SPEC.md](../SPEC.md) v0.2 (TMARK-00004).** This is the v0 text, moved here
 > unchanged apart from this note and its relative links; it keeps the v0 implementation
 > clarifications made while v0.2 was drafted (the §7 decoding grammar and §11 `verify_binding`,
-> TMARK-00006; the §12 `false_match.json` vectors, TMARK-00005). It is kept because the shipped Python,
-> Rust and TypeScript code and the current `conformance/vectors/` still implement v0 until the
-> v0.2 implementation lands. Its two design flaws are reproduced by
-> [../python/test_v0_flaws.py](../python/test_v0_flaws.py). Do not build anything new on it.
+> TMARK-00006; the §12 `false_match.json` vectors, TMARK-00005). The Python reference moved to
+> v0.2 in TMARK-00009 and no longer implements v0. This text is kept because the Rust and
+> TypeScript ports still implement v0 and read the last v0 vectors, now named
+> `conformance/vectors/*_v0.json` (the §12 file names below map to those), until they are ported.
+> Its two design flaws were reproduced against v0 by
+> [../python/test_v0_flaws.py](../python/test_v0_flaws.py), which now runs the same properties
+> against v0.2. Do not build anything new on it.
 
 > [!CAUTION]
 > **v0, experimental. The accusation probability in §5.2 (and the §5.5 threshold computed from

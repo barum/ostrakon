@@ -1,83 +1,158 @@
 [
   {
-    "name": "false_match_n1_m10_j0",
+    "name": "false_match_n1_l0_j0",
     "op": "false_match_probability",
-    "candidates": 1,
-    "observations": 10,
+    "n_total": "1",
+    "l_cov": 0,
     "agreements": 0,
-    "expected": "1.0",
-    "rel_tol": 1e-09
+    "expected": {
+      "bound": "1.0",
+      "bound_num": "1",
+      "bound_den": "1",
+      "accusable": false
+    }
   },
   {
-    "name": "false_match_n1_m10_j10",
+    "name": "false_match_n1_l10_j0",
     "op": "false_match_probability",
-    "candidates": 1,
-    "observations": 10,
+    "n_total": "1",
+    "l_cov": 10,
+    "agreements": 0,
+    "expected": {
+      "bound": "1.0",
+      "bound_num": "1",
+      "bound_den": "1",
+      "accusable": false
+    }
+  },
+  {
+    "name": "false_match_n1_l10_j10",
+    "op": "false_match_probability",
+    "n_total": "1",
+    "l_cov": 10,
     "agreements": 10,
-    "expected": "0.0009765625",
-    "rel_tol": 1e-09
+    "expected": {
+      "bound": "0.0009765625",
+      "bound_num": "1",
+      "bound_den": "1024",
+      "accusable": false
+    }
   },
   {
-    "name": "false_match_n1_m48_j24",
+    "name": "false_match_n1_l48_j24",
     "op": "false_match_probability",
-    "candidates": 1,
-    "observations": 48,
+    "n_total": "1",
+    "l_cov": 48,
     "agreements": 24,
-    "expected": "0.5572832513567434",
-    "rel_tol": 1e-09
+    "expected": {
+      "bound": "0.5572832513567434",
+      "bound_num": "78430645098439",
+      "bound_den": "140737488355328",
+      "accusable": false
+    }
   },
   {
-    "name": "false_match_n1000000_m48_j30",
+    "name": "false_match_n20_l61_j58",
     "op": "false_match_probability",
-    "candidates": 1000000,
-    "observations": 48,
-    "agreements": 30,
-    "expected": "1.0",
-    "rel_tol": 1e-09
+    "n_total": "20",
+    "l_cov": 61,
+    "agreements": 58,
+    "expected": {
+      "bound": "3.2857397358476703e-13",
+      "bound_num": "94705",
+      "bound_den": "288230376151711744",
+      "accusable": true
+    }
   },
   {
-    "name": "false_match_n1000000_m48_j48",
+    "name": "false_match_n1000000_l49_j49",
     "op": "false_match_probability",
-    "candidates": 1000000,
-    "observations": 48,
-    "agreements": 48,
-    "expected": "3.552713678800501e-09",
-    "rel_tol": 1e-09
+    "n_total": "1000000",
+    "l_cov": 49,
+    "agreements": 49,
+    "expected": {
+      "bound": "1.7763568394002505e-09",
+      "bound_num": "15625",
+      "bound_den": "8796093022208",
+      "accusable": false
+    }
   },
   {
-    "name": "false_match_n1000000_m200_j190",
+    "name": "false_match_n1000000_l50_j50",
     "op": "false_match_probability",
-    "candidates": 1000000,
-    "observations": 200,
-    "agreements": 190,
-    "expected": "1.4738538021484268e-38",
-    "rel_tol": 1e-09
+    "n_total": "1000000",
+    "l_cov": 50,
+    "agreements": 50,
+    "expected": {
+      "bound": "8.881784197001252e-10",
+      "bound_num": "15625",
+      "bound_den": "17592186044416",
+      "accusable": true
+    }
   },
   {
-    "name": "false_match_n1000000_m200_j150",
+    "name": "false_match_n1000000_l93_j83",
     "op": "false_match_probability",
-    "candidates": 1000000,
-    "observations": 200,
-    "agreements": 150,
-    "expected": "4.1965104378023805e-07",
-    "rel_tol": 1e-09
+    "n_total": "1000000",
+    "l_cov": 93,
+    "agreements": 83,
+    "expected": {
+      "bound": "9.242561115423584e-10",
+      "bound_num": "35755426469765625",
+      "bound_den": "38685626227668133590597632",
+      "accusable": true
+    }
   },
   {
-    "name": "false_match_n4294967296_m64_j60",
+    "name": "false_match_n1000000_l130_j109",
     "op": "false_match_probability",
-    "candidates": 4294967296,
-    "observations": 64,
+    "n_total": "1000000",
+    "l_cov": 130,
+    "agreements": 109,
+    "expected": {
+      "bound": "7.93629130963882e-10",
+      "bound_num": "4219656236590581083269265625",
+      "bound_den": "5316911983139663491615228241121378304",
+      "accusable": true
+    }
+  },
+  {
+    "name": "false_match_n10000000_l54_j54",
+    "op": "false_match_probability",
+    "n_total": "10000000",
+    "l_cov": 54,
+    "agreements": 54,
+    "expected": {
+      "bound": "5.551115123125783e-10",
+      "bound_num": "78125",
+      "bound_den": "140737488355328",
+      "accusable": true
+    }
+  },
+  {
+    "name": "false_match_n1099511627776_l64_j60",
+    "op": "false_match_probability",
+    "n_total": "1099511627776",
+    "l_cov": 64,
     "agreements": 60,
-    "expected": "0.0001581201795488596",
-    "rel_tol": 1e-09
+    "expected": {
+      "bound": "0.04047876596450806",
+      "bound_num": "679121",
+      "bound_den": "16777216",
+      "accusable": false
+    }
   },
   {
-    "name": "false_match_n10_m1000_j700",
+    "name": "false_match_n10_l1000_j700",
     "op": "false_match_probability",
-    "candidates": 10,
-    "observations": 1000,
+    "n_total": "10",
+    "l_cov": 1000,
     "agreements": 700,
-    "expected": "8.832839003975068e-37",
-    "rel_tol": 1e-09
+    "expected": {
+      "bound": "8.832839003975068e-37",
+      "bound_num": "591528938665616402751583301511495789079733440896665489221047250906142553053267920599722319040847301166901079573528947533919268027611676716768060533847813217188691984052619109038586826546210314614611605009414896957804100999210564927435696495262018535415400443652595",
+      "bound_den": "669692879491417075592765655662501131600878007315958504652343992731469406953085076558248986759809911329746670573470716765741965803557696277249036098418660925245910485926514436588817162816398196367372136384565404686473871329212422972447846496629816432160699779855408885478776864478289024177325354254336",
+      "accusable": true
+    }
   }
 ]

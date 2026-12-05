@@ -145,18 +145,22 @@ def binom_tail(n: int, k: int, p: float = 0.5) -> float:
     return sum(math.comb(n, i) * p**i * (1 - p) ** (n - i) for i in range(k, n + 1))
 
 
-def main_v0() -> None:
-    from ostrakon_mark import PROFILES
+# v0 profiles (docs/spec-v0.md §2): name, code bits n, check bits c. Retired by spec v0.2; the
+# Python codec no longer implements them (TMARK-00009), so the table is kept here for the figures.
+V0_PROFILES = (("TM24", 24, 12), ("TM32", 32, 16), ("TM40", 40, 16), ("TM48", 48, 16),
+               ("TM64", 64, 16))
 
+
+def main_v0() -> None:
     print("v0 (docs/spec-v0.md). Its accusation bound counted repeated cycles of the same L-bit word")
     print("as independent observations (mark-design-0); TM32 misses < 1e-9 at N = 1e6.")
     print()
     print("| Profile | L | clean @2 s | P_fa N=1e6 | P_fa N=1e7 |")
     print("|---|---|---|---|---|")
-    for p in PROFILES.values():
-        L = p.channel_bits
-        fa = [min(1.0, 2.0 ** (-p.check_bits) * n / 2.0**p.code_bits) for n in (10**6, 10**7)]
-        print(f"| {p.name} | {L} | {fmt_time(2 * L)} | {fa[0]:.1e} | {fa[1]:.1e} |")
+    for name, code_bits, check_bits in V0_PROFILES:
+        L = code_bits + check_bits
+        fa = [min(1.0, 2.0 ** (-check_bits) * n / 2.0**code_bits) for n in (10**6, 10**7)]
+        print(f"| {name} | {L} | {fmt_time(2 * L)} | {fa[0]:.1e} | {fa[1]:.1e} |")
     print()
     print("Random-with-lookup birthday figures: expected colliding pairs N^2 / 2^(n+1), and the")
     print("probability of at least one collision 1 - exp(-N(N-1) / 2^(n+1)):")

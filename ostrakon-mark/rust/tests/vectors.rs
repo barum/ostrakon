@@ -3,9 +3,12 @@
 use ostrakon_mark::*;
 use serde_json::Value;
 
+// This port still implements v0 (docs/spec-v0.md). The Python reference moved to spec v0.2 in
+// TMARK-00009, which kept the last v0 vectors as `<name>_v0.json`; the v0.2 port reads the
+// v0.2 files and drops this suffix.
 fn load(name: &str) -> Value {
     let p = format!(
-        "{}/../conformance/vectors/{name}.json",
+        "{}/../conformance/vectors/{name}_v0.json",
         env!("CARGO_MANIFEST_DIR")
     );
     serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap()

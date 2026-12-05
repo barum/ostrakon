@@ -7,5 +7,4 @@
 
 ostrakon-id/python/fuzz/fuzz_decode.py         seeded input mutation for the decode fuzzer (reproducible corpus)
 ostrakon-id/cpython/fuzz/fuzz_decode.py        seeded input mutation for the CPython-ext decode fuzzer
-ostrakon-mark/python/test_ostrakon_mark.py     seeded collusion/channel simulation in tests, not key or mark material
-ostrakon-mark/python/test_v0_flaws.py          seeded simulation that demonstrates the v0 flaws, not key or mark material
+ostrakon-mark/python/test_ostrakon_mark.py     seeded test inputs (indices, codes, KMAC cross-check data), not key or mark material

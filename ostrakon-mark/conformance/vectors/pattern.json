@@ -1,0 +1,134 @@
+[
+  {
+    "name": "ms40_kmac_e0_pattern_0_16",
+    "op": "pattern",
+    "profile": 6,
+    "mode": 1,
+    "epoch": 0,
+    "code": 319247132162,
+    "start": "0",
+    "count": 16,
+    "expected": "1110100100111011"
+  },
+  {
+    "name": "ms40_kmac_e0_pattern_4088_16",
+    "op": "pattern",
+    "profile": 6,
+    "mode": 1,
+    "epoch": 0,
+    "code": 319247132162,
+    "start": "4088",
+    "count": 16,
+    "expected": "1110010011000100"
+  },
+  {
+    "name": "ms40_kmac_e0_pattern_8190_4",
+    "op": "pattern",
+    "profile": 6,
+    "mode": 1,
+    "epoch": 0,
+    "code": 319247132162,
+    "start": "8190",
+    "count": 4,
+    "expected": "1110"
+  },
+  {
+    "name": "ms40_kmac_e0_pattern_18446744073709551600_16",
+    "op": "pattern",
+    "profile": 6,
+    "mode": 1,
+    "epoch": 0,
+    "code": 319247132162,
+    "start": "18446744073709551600",
+    "count": 16,
+    "expected": "0110100110000000"
+  },
+  {
+    "name": "ms40_kmac_e1_pattern_0_16",
+    "op": "pattern",
+    "profile": 6,
+    "mode": 1,
+    "epoch": 1,
+    "code": 1064216891154,
+    "start": "0",
+    "count": 16,
+    "expected": "1110111100001010"
+  },
+  {
+    "name": "ms40_kmac_e1_pattern_4088_16",
+    "op": "pattern",
+    "profile": 6,
+    "mode": 1,
+    "epoch": 1,
+    "code": 1064216891154,
+    "start": "4088",
+    "count": 16,
+    "expected": "0101110000111001"
+  },
+  {
+    "name": "ms40_kmac_e1_pattern_8190_4",
+    "op": "pattern",
+    "profile": 6,
+    "mode": 1,
+    "epoch": 1,
+    "code": 1064216891154,
+    "start": "8190",
+    "count": 4,
+    "expected": "0101"
+  },
+  {
+    "name": "ms40_kmac_e1_pattern_18446744073709551600_16",
+    "op": "pattern",
+    "profile": 6,
+    "mode": 1,
+    "epoch": 1,
+    "code": 1064216891154,
+    "start": "18446744073709551600",
+    "count": 16,
+    "expected": "0001010010101001"
+  },
+  {
+    "name": "ms40_ff1_e1_pattern_0_16",
+    "op": "pattern",
+    "profile": 6,
+    "mode": 2,
+    "epoch": 1,
+    "code": 958708163936,
+    "start": "0",
+    "count": 16,
+    "expected": "0001000011101000"
+  },
+  {
+    "name": "ms40_ff1_e1_pattern_4088_16",
+    "op": "pattern",
+    "profile": 6,
+    "mode": 2,
+    "epoch": 1,
+    "code": 958708163936,
+    "start": "4088",
+    "count": 16,
+    "expected": "0001000011101111"
+  },
+  {
+    "name": "ms40_ff1_e1_pattern_8190_4",
+    "op": "pattern",
+    "profile": 6,
+    "mode": 2,
+    "epoch": 1,
+    "code": 958708163936,
+    "start": "8190",
+    "count": 4,
+    "expected": "0010"
+  },
+  {
+    "name": "ms40_ff1_e1_pattern_18446744073709551600_16",
+    "op": "pattern",
+    "profile": 6,
+    "mode": 2,
+    "epoch": 1,
+    "code": 958708163936,
+    "start": "18446744073709551600",
+    "count": 16,
+    "expected": "1101000000111111"
+  }
+]

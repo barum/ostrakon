@@ -1,8 +1,62 @@
-{
-  "master_key_hex": "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
-  "tenant": "tenant-demo",
-  "asset_id_hex": "019a1b2c3d4e01000a1111111111111111111111111111111111111111111111111111111111111111",
-  "asset_hash_hex": "019a1b2c3d4e03000122222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222",
-  "asset_key_hex": "6028e177eeced718087399ad5511d3e98692e84d72d2f280d96812693318e622",
-  "asset_tag_hex": "666bdd0dd47c"
-}
+[
+  {
+    "name": "asset_key",
+    "op": "derive_asset_key",
+    "master_key_hex": "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+    "tenant": "tenant-demo",
+    "asset_id_hex": "019a1b2c3d4e01000a1111111111111111111111111111111111111111111111111111111111111111",
+    "asset_hash_hex": "019a1b2c3d4e03000122222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222",
+    "expected": {
+      "asset_key_hex": "6028e177eeced718087399ad5511d3e98692e84d72d2f280d96812693318e622",
+      "asset_tag_hex": "666bdd0dd47c"
+    }
+  },
+  {
+    "name": "subkeys_ms40_kmac_e0",
+    "op": "subkeys",
+    "profile": 6,
+    "mode": 1,
+    "epoch": 0,
+    "expected": {
+      "ctx_hex": "06010000",
+      "subkeys_hex": {
+        "prp": "5c112441528aeaa733ec417d8d0c184a26f24327a22f6265ccfb7765d77f7986",
+        "ff1": "76a4bcffac24c844a72d6ebb1af33880b328103c97de744364a578481680e5e9",
+        "pattern": "8b5f21ff545bbc4bee9814fc200f5a6846901e6b9b1532d61ce7e394b2429bdb",
+        "bind": "2c11f0bd287da29e95b02b7436598609d9f2e8a540b88287f4190a7a6be12043"
+      }
+    }
+  },
+  {
+    "name": "subkeys_ms40_kmac_e1",
+    "op": "subkeys",
+    "profile": 6,
+    "mode": 1,
+    "epoch": 1,
+    "expected": {
+      "ctx_hex": "06010001",
+      "subkeys_hex": {
+        "prp": "7cb764d04449140c462d63b45dacdfe66998692ed217addf2b38f48e9c208348",
+        "ff1": "93ff7ee7d94a3a65ece0b2d7612356f23689eef5ec03a907a2938f0e892e3b3f",
+        "pattern": "cd8e62da0e614c142f0ef49e33c31a157212a78129cb34264f82bd4bd14bdf97",
+        "bind": "6b7c7a97283aecc913b00ec57cbc256016b1dd3957e2787054be2509bc1239c8"
+      }
+    }
+  },
+  {
+    "name": "subkeys_ms40_ff1_e1",
+    "op": "subkeys",
+    "profile": 6,
+    "mode": 2,
+    "epoch": 1,
+    "expected": {
+      "ctx_hex": "06020001",
+      "subkeys_hex": {
+        "prp": "8b06e72c154a13e8077a98cdca27ebcea12bb544085e968bb917d558adca3cca",
+        "ff1": "37c4a86801e8b174f20f55eb0ecb4dc4e5187656d9395d4b51561de7bb2fd950",
+        "pattern": "80fc6c84eda53842e6f6212df3d965cdbe164ee7900d4503ee0a5e6314a44a9c",
+        "bind": "5a6de4295a17c4075fb4324bf3304c41d296ca990a0d65d4fa40894d4cba0251"
+      }
+    }
+  }
+]
