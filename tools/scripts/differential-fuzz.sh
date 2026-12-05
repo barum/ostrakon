@@ -261,7 +261,7 @@ build_lang() {
         python)     return 0 ;;
         c)          ( cd "$CONF/c"   && make -s ) ;;
         cpp)        ( cd "$CONF/cpp" && make -s ) ;;
-        go)         ( cd "$CONF/go"  && go build -o conformance_runner . ) ;;
+        go)         ( cd "$CONF/go"  && go build -tags ostrakon_testhooks -o conformance_runner . ) ;;
         rust)       ( cd "$CONF/rust" && cargo build --release --bin conformance_runner --quiet ) ;;
         typescript) (
                         cd "$ROOT/ostrakon-id/typescript" && { [ -d node_modules ] || npm install --silent; } && npx tsc &&

@@ -89,13 +89,13 @@ cmd = "cd ostrakon-id/go && go test -count=1 -run '^TestTwoIDsHaveDifferentTails
 [killers.go-id-variant]
 cmd = "cd ostrakon-id/go && go test -count=1 -run '^TestDecodeUnknownVariant$' ."
 [killers.go-conf-id-invalid]
-cmd = "go -C tools/conformance/go run . \"$PWD/ostrakon-id/conformance/vectors/invalid.json\" | python3 -B tools/conformance/judge.py records \"$PWD/ostrakon-id/conformance/vectors/invalid.json\""
+cmd = "go -C tools/conformance/go run -tags ostrakon_testhooks . \"$PWD/ostrakon-id/conformance/vectors/invalid.json\" | python3 -B tools/conformance/judge.py records \"$PWD/ostrakon-id/conformance/vectors/invalid.json\""
 [killers.go-hash-unit]
 cmd = "cd ostrakon-hash/go && go test -count=1 -run '^TestOstrakonHash(Verify|DecodeUnknownVariant)$' ."
 [killers.go-conf-hash-invalid]
-cmd = "go -C tools/conformance/go run . \"$PWD/ostrakon-hash/conformance/vectors/tessera_hash_invalid.json\" | python3 -B tools/conformance/judge.py records \"$PWD/ostrakon-hash/conformance/vectors/tessera_hash_invalid.json\""
+cmd = "go -C tools/conformance/go run -tags ostrakon_testhooks . \"$PWD/ostrakon-hash/conformance/vectors/tessera_hash_invalid.json\" | python3 -B tools/conformance/judge.py records \"$PWD/ostrakon-hash/conformance/vectors/tessera_hash_invalid.json\""
 [killers.go-conf-hash-verify]
-cmd = "go -C tools/conformance/go run . \"$PWD/ostrakon-hash/conformance/vectors/tessera_hash_verify.json\" | python3 -B tools/conformance/judge.py records \"$PWD/ostrakon-hash/conformance/vectors/tessera_hash_verify.json\""
+cmd = "go -C tools/conformance/go run -tags ostrakon_testhooks . \"$PWD/ostrakon-hash/conformance/vectors/tessera_hash_verify.json\" | python3 -B tools/conformance/judge.py records \"$PWD/ostrakon-hash/conformance/vectors/tessera_hash_verify.json\""
 [killers.go-seal-variant]
 cmd = "cd ostrakon-seal/go && go test -count=1 -run '^TestUnknownVariantRejected$' ."
 [killers.go-seal-invariants]
