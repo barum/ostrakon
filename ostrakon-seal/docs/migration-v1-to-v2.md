@@ -51,7 +51,8 @@ stays v1.
 | `reseal_v1_to_v2` | **yes** (`ostrakon_seal_migrate`, this task) | not yet | not yet |
 
 The conformance-only ports (C, C++, TypeScript, Java, CPython ext) do not get v2 (owner decision D4,
-remediation V2.13 after the freeze) and keep rejecting variant `0x06`. Packages: none of the v2 code
+remediation V2.13 after the freeze; feasibility and order in [v2-tier2-plan.md](v2-tier2-plan.md))
+and keep rejecting variant `0x06`. Packages: none of the v2 code
 is packaged or published; `ostrakon_seal_v2.py` and `ostrakon_seal_migrate.py` are not in
 `pyproject.toml`.
 
