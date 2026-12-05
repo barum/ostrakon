@@ -88,7 +88,7 @@ enforced in code, what test exercises it, and any known gaps.
 | Python       | safe; CPython runtime    | `cryptography` ≥ 51 for ML-KEM-1024, X25519 and the AEADs (TSEAL-00055); `kyber-py` (educational, no citable audit) is generator-only | KEM inherits the `cryptography` backend (OpenSSL in the PyPI wheels); no claim for the surrounding Python code | Readable reference; unvalidated stack; private keys are 64/96-byte seeds |
 | C            | manual (boundscheck-by-eye) | OpenSSL 3.5 (FIPS path)  | yes                  | Highest-risk language. All buffers caller-sized via `out_cap`; size predicate exposed |
 | Go           | safe (GC, bounds-checked) | stdlib `crypto/mlkem` 1.26 | yes                  | Lowest-risk in the polyglot set |
-| Rust         | `#![forbid(unsafe_code)]`  | RustCrypto reviewed       | yes                  | Strongest constant-time story; verified zeroize |
+| Rust         | `#![forbid(unsafe_code)]`  | RustCrypto reviewed       | yes                  | Strongest constant-time story; key material wiped on drop since TSEAL-00085 (the "verified zeroize" this row claimed was wrong: `zeroize` was a dependency but only the encapsulation randomness was wiped; TSEAL-00080 review RS-2) |
 | C++ (v1.1)   | wraps C; RAII only        | inherits C lib audit      | inherits             | No raw new/delete in public API |
 | TypeScript (v1.1) | safe; Node runtime    | `@noble/post-quantum`     | yes                  | Browser path uses WebCrypto for AEAD |
 | Java (v1.1)  | safe; JVM                 | SunJCE JEP 452 ML-KEM     | yes                  | No BouncyCastle in v1.1 (was originally planned; SunJCE landed in JDK 24) |
@@ -105,6 +105,9 @@ enforced in code, what test exercises it, and any known gaps.
    or `python-afl` harness for the frame parser in v1.3.
 6. **Memory-zeroization audit.** Verified per-language in code review;
    no automated check. Consider `zeroize` audit pass for C reference.
+   *(2026-12-05: the Rust half of this claim was wrong. The TSEAL-00080 review
+   (RS-2) found key material unwiped; TSEAL-00085 added the wiping and a test
+   that the key types wipe on drop. A memory-zeroization audit is still open.)*
 7. **Decapsulation-rejection vector.** `kyberslash_regression.json` (file name
    historical) shipped with one append-only negative record
    (`mlkem_ct_corrupt_byte768`) that tests functional ML-KEM decapsulation

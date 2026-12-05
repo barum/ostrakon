@@ -40,10 +40,21 @@ Cargo workspace; the shared `[profile.release]` lives in the root `Cargo.toml`.
 - `sha2 = "0.11"` — SHA-384 for the key identifier helper only (TSEAL-00058).
 - `hmac = "0.13"`, `hkdf = "0.13"` — HMAC-SHA3-256 and HKDF over SHA3-256.
 - `x25519-dalek = "3"` — X25519 for hybrid suite `0x06`.
+- `zeroize = "1"`, `subtle = "2.6"` — secret wiping and constant-time comparison (TSEAL-00085).
 - `ml-dsa = "=0.1.2"` — ML-DSA-87 for the v2 draft signer trailer only (exact pin, no default features,
   TSEAL-00069). `sha2` also serves the v2 HKDF-SHA-384/512 and HMAC-SHA-512.
 - Dev only: `miniz_oxide = "=0.9.1"` inflates Wycheproof's zlib-compressed chunked-encryption ciphertexts
   in the v2 Wycheproof tests.
+
+**Secret hygiene (TSEAL-00085).** `PrivateKey` wipes its seed and X25519 scalar on drop; the ML-KEM-1024
+decapsulation key, the X25519 static and shared secrets and the AES-GCM / ChaCha20-Poly1305 key schedules
+wipe themselves (the `zeroize` features of `ml-kem`, `x25519-dalek`, `aes-gcm` and `chacha20poly1305`);
+the session secret, the HKDF PRK, the derived session keys and the hybrid combiner input are wiped when they
+go out of scope, and so is a plaintext the AEAD released but the verdict refused. Best effort: copies the
+compiler makes on the stack or in registers are not covered, and the plaintext `decrypt` returns is the
+caller's. The nonce, AD and commitment comparisons use `subtle::ConstantTimeEq`. There is no synthetic-key
+"timing pad" (non-normative since TSEAL-00064). `cargo clippy --all-targets --all-features -- -D warnings`
+runs in the merge gate (`unit:rust:clippy-ostrakon-seal` in `tools/check/all.sh`).
 
 `#![forbid(unsafe_code)]` at the crate root. OS CSPRNG via `getrandom::fill` (getentropy / getrandom(2) / BCryptGenRandom per platform, TSEAL-00041; no direct `/dev/urandom` read); no userspace PRNG fallback per the umbrella security invariants.
 

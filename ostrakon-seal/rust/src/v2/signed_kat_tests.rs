@@ -193,6 +193,7 @@ struct Builder<'k> {
 impl<'k> Builder<'k> {
     /// Common fields; an envelope already used by an earlier record is
     /// referenced through `envelope_segments` (TSEAL-00070 format).
+    #[allow(clippy::too_many_arguments)] // test-only KAT writer (TSEAL-00085 clippy gate)
     fn base(&mut self, name: &str, op: &str, desc: &str, env: &[u8], ids: &[&str], ad: &[u8], o: &Opts<'_>) -> Map<String, Value> {
         let mut r = Map::new();
         r.insert("name".into(), json!(name));

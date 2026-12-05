@@ -37,7 +37,7 @@ The decrypt path follows one rule (TSEAL-00064): \textbf{no secret-dependent tim
 \item \emph{Structural} errors (the list above) return early. They are decided by public bytes (lengths, variant, suite, the key's suite tag) before any secret is touched.
 \end{itemize}
 
-Earlier revisions required a \emph{synthetic-key timing pad} --- the HKDF schedule re-run with an all-zero IKM and the label \texttt{"pqcrypt v1 timing pad"} appended to the salt input on every authentication failure --- and, before that, a synthetic AEAD verify even on structural failures. No port implemented the second, and the pad made timing \emph{less} uniform (it adds work to failures only), so neither is required any more. Ports MAY keep the pad: it produces no output. The C reference dropped it in TSEAL-00064.
+Earlier revisions required a \emph{synthetic-key timing pad} --- the HKDF schedule re-run with an all-zero IKM and the label \texttt{"pqcrypt v1 timing pad"} appended to the salt input on every authentication failure --- and, before that, a synthetic AEAD verify even on structural failures. No port implemented the second, and the pad made timing \emph{less} uniform (it adds work to failures only), so neither is required any more. Ports MAY keep the pad: it produces no output. The C reference dropped it in TSEAL-00064 and the Rust port in TSEAL-00085.
 % frozen v1 wire tag — not a rebrandable name: "pqcrypt v1 timing pad"
 The literal label \texttt{"pqcrypt v1 timing pad"} remains a frozen v1 wire tag (\cref{sec:kdf-nonce}) for the ports that keep the pad, and is preserved verbatim across the rename to \pqcrypt{}.
 

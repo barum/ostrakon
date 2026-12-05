@@ -20,7 +20,7 @@ fn seal_with_zero_x25519(pub_key: &PublicKey, eph: [u8; 32], pt: &[u8]) -> Vec<u
     let m = Array::<u8, _>::try_from(&[7u8; 32][..]).expect("m");
     let (ct, ss) = pub_key.inner.encapsulate_deterministic(&m);
     let ml_kem_ct = ct.to_vec();
-    let ss_session = hybrid_combine(&ss.to_vec(), &[0u8; 32], &ml_kem_ct, &eph);
+    let ss_session = hybrid_combine(&ss, &[0u8; 32], &ml_kem_ct, &eph);
     let mut kem_ct = ml_kem_ct;
     kem_ct.extend_from_slice(&eph);
     let mut header = [0u8; HEADER_BYTES];
