@@ -2,12 +2,21 @@
 """
 Python conformance runner. Usage: python_runner.py <vectors.json>
 
-Emits one line per vector:
-    PASS <name>
-    FAIL <name> got=<x> want=<y>
-    SKIP <name> <reason>        (doc pseudo-records)
+OstrakonID / OstrakonHash vector files (TESS-00061, remediation T7.1): the
+runner only REPORTS what the Python reference returned, one line per record,
 
-Exits 0 if every vector passes, 1 otherwise.
+    <name> ok <value>...  |  <name> err <CLASS> [detail]  |  <name> unsupported <why>
+
+and always exits 0 (2 on a usage or JSON error). Pipe the output through
+tools/conformance/judge.py, which owns the expected values, the closed error
+enum and the verdict:
+
+    python_runner.py X.json | python3 tools/conformance/judge.py records X.json
+
+OstrakonSeal vector files keep the self-asserting format until their judge
+PR: PASS <name> / FAIL <name> <detail> / SKIP <name> <reason>, plus
+ENC <name> <env1> <env2> for `encrypt` records (seal_encrypt_judge.py);
+exit 1 if any record FAILed.
 """
 from __future__ import annotations
 
@@ -42,239 +51,160 @@ def _ensure_ostrakon_seal():
     return ostrakon_seal
 
 
-def run_decode(rec: dict) -> tuple[bool, str]:
-    raw = bytes.fromhex(rec["input_hex"])
+# ---------------------------------------------------------------------------
+# OstrakonID / OstrakonHash ops: report only (TESS-00061, T7.1)
+#
+# These handlers never compare against the vector. Each returns the report
+# for one record, "ok <value>..." or "err <CLASS> [detail]", and
+# tools/conformance/judge.py decides (expected values, error classes, SKIPs).
+# ---------------------------------------------------------------------------
+
+
+class HarnessError(Exception):
+    """The vector record itself is unusable (missing key, bad hex)."""
+
+
+def _in(rec: dict, key: str):
+    if key not in rec:
+        raise HarnessError(f"no {key}")
+    return rec[key]
+
+
+def _in_hex(rec: dict, key: str) -> bytes:
     try:
-        d = ostrakon_id.decode(raw)
-    except Exception as e:
-        return False, f"raised {type(e).__name__}: {e}"
-    exp = rec["expected"]
-    got = {
-        "variant": d.variant,
-        "timestamp_ms": d.timestamp_ms,
-        "counter": d.counter,
-        "random_hex": d.random.hex(),
-    }
-    if got != exp:
-        return False, f"got={got} want={exp}"
-    return True, ""
+        return bytes.fromhex(_in(rec, key))
+    except (TypeError, ValueError) as e:
+        raise HarnessError(f"bad {key}: {e}") from None
 
 
-def run_encode_b64(rec: dict) -> tuple[bool, str]:
-    raw = bytes.fromhex(rec["input_hex"])
-    s = ostrakon_id.encode_b64(raw)
-    if s != rec["expected_str"]:
-        return False, f"got={s!r} want={rec['expected_str']!r}"
-    return True, ""
+def _error_class(exc: Exception) -> str:
+    """Map a library exception to the closed ID/Hash error enum (judge.py)."""
+    if isinstance(exc, HarnessError):
+        return f"HARNESS {exc}"
+    if isinstance(exc, ostrakon_id.HLCDriftError):
+        return "HLC_DRIFT"
+    if isinstance(exc, (ostrakon_id.InvalidEncoding, ostrakon_hash.InvalidEncoding)):
+        return "INVALID_ENCODING"
+    if isinstance(exc, (ostrakon_id.UnknownVariant, ostrakon_hash.UnknownVariant)):
+        return "UNKNOWN_VARIANT"
+    return f"UNMAPPED {type(exc).__name__}: {exc}".replace("\n", " ")
 
 
-def run_decode_b64(rec: dict) -> tuple[bool, str]:
-    try:
-        raw = ostrakon_id.decode_b64(rec["input_str"])
-    except Exception as e:
-        return False, f"raised {type(e).__name__}: {e}"
-    if raw.hex() != rec["expected_hex"]:
-        return False, f"got={raw.hex()} want={rec['expected_hex']}"
-    return True, ""
+def _b(v: bool) -> str:
+    return "true" if v else "false"
 
 
-def run_encode_crockford(rec: dict) -> tuple[bool, str]:
-    raw = bytes.fromhex(rec["input_hex"])
-    s = ostrakon_id.encode_b32(raw)
-    if s != rec["expected_str"]:
-        return False, f"got={s!r} want={rec['expected_str']!r}"
-    return True, ""
+def report_decode(rec):
+    d = ostrakon_id.decode(_in_hex(rec, "input_hex"))
+    return f"ok {d.variant} {d.timestamp_ms} {d.counter} {d.random.hex()}"
 
 
-def run_decode_crockford(rec: dict) -> tuple[bool, str]:
-    try:
-        raw = ostrakon_id.decode_b32(rec["input_str"])
-    except Exception as e:
-        return False, f"raised {type(e).__name__}: {e}"
-    if raw.hex() != rec["expected_hex"]:
-        return False, f"got={raw.hex()} want={rec['expected_hex']}"
-    return True, ""
+def report_encode_b64(rec):
+    return f"ok {ostrakon_id.encode_b64(_in_hex(rec, 'input_hex'))}"
 
 
-def run_validate_invalid(rec: dict) -> tuple[bool, str]:
-    """Ensure the implementation raises *some* error of the right family.
-    We accept any exception under OstrakonIDError, since error-class names differ
-    across languages but the contract is "MUST reject"."""
-    kind = rec["input_kind"]
-    try:
-        if kind == "binary_hex":
-            ostrakon_id.decode(bytes.fromhex(rec["input_hex"]))
-        elif kind == "b64":
-            # The text decoder alone must reject (TID-00020 string-decode
-            # variant contract). No decode() after it: chaining would let a
-            # permissive text decoder pass on the binary check (TESS-00058,
-            # harness-core-7).
-            ostrakon_id.decode_b64(rec["input_str"])
-        elif kind == "crockford":
-            ostrakon_id.decode_b32(rec["input_str"])
-        else:
-            return False, f"unknown input_kind {kind!r}"
-    except ostrakon_id.OstrakonIDError:
-        return True, ""
-    except Exception as e:
-        return False, f"raised non-OstrakonIDError: {type(e).__name__}: {e}"
-    return False, "expected error, got success"
+def report_decode_b64(rec):
+    return f"ok {ostrakon_id.decode_b64(_in(rec, 'input_str')).hex()}"
 
 
-def run_hlc_overflow(rec: dict) -> tuple[bool, str]:
-    """Drive an HLC generator through a (state, observation) step.
+def report_encode_crockford(rec):
+    return f"ok {ostrakon_id.encode_b32(_in_hex(rec, 'input_hex'))}"
 
-    Two record shapes share this op (hlc_overflow.json and hlc_drift.json):
-      - "expected": {l_new, c_new} — generation must succeed with that state.
-      - "expects_error": "HLC_DRIFT" — generation MUST raise HLCDriftError
-        and produce no output (TESS-00009 / TP-043); success is a FAIL.
-    'doc' pseudo-records never reach this handler — main() emits SKIP for them.
-    """
-    expects_error = rec.get("expects_error")
+
+def report_decode_crockford(rec):
+    return f"ok {ostrakon_id.decode_b32(_in(rec, 'input_str')).hex()}"
+
+
+def _report_reject(rec, decode, decode_b64, decode_b32):
+    """Hand a reject record to the one entry point its input_kind names.
+    The text decoder alone must reject: no decode() chained after it
+    (TESS-00058, harness-core-7)."""
+    kind = _in(rec, "input_kind")
+    if kind == "binary_hex":
+        return f"ok {decode(_in_hex(rec, 'input_hex')).variant}"
+    if kind == "b64":
+        return f"ok {decode_b64(_in(rec, 'input_str')).hex()}"
+    if kind == "crockford":
+        return f"ok {decode_b32(_in(rec, 'input_str')).hex()}"
+    raise HarnessError(f"unknown input_kind {kind!r}")
+
+
+def report_validate_invalid(rec):
+    return _report_reject(rec, ostrakon_id.decode, ostrakon_id.decode_b64, ostrakon_id.decode_b32)
+
+
+def report_hlc_overflow(rec):
+    """Drive an HLC generator through one (state, clock, observation) step and
+    report the generated ID; the judge checks variant, l and c, or the
+    HLC_DRIFT refusal (hlc_drift.json / hlc_merge.json)."""
+    start = _in(rec, "start")
+    pt = _in(rec, "physical_time_ms")
+    observe = _in(rec, "observe")
     g = ostrakon_id.HLCGenerator()
-    g._state.l = rec["start"]["l_old"]
-    g._state.c = rec["start"]["c_old"]
-
-    # Pin physical time.
+    g._state.l = start["l_old"]
+    g._state.c = start["c_old"]
     orig = ostrakon_id._now_ms
-    ostrakon_id._now_ms = lambda: rec["physical_time_ms"]
+    ostrakon_id._now_ms = lambda: pt
     try:
-        if rec["observe"] is None:
+        if observe is None:
             raw = g.new()
         else:
             peer = (
-                rec["observe"]["l_msg"].to_bytes(6, "big")
+                observe["l_msg"].to_bytes(6, "big")
                 + bytes([0x02])
-                + rec["observe"]["c_msg"].to_bytes(2, "big")
+                + observe["c_msg"].to_bytes(2, "big")
                 + b"\x00" * 32
             )
             raw = g.new(observe=peer)
-    except ostrakon_id.HLCDriftError:
-        if expects_error == "HLC_DRIFT":
-            return True, ""
-        return False, "raised HLCDriftError unexpectedly"
     finally:
         ostrakon_id._now_ms = orig
-
-    if expects_error is not None:
-        return False, f"expected {expects_error} error, got success"
-
-    d = ostrakon_id.decode(raw)
-    # TID-00026: an HLC generator emits variant 0x02, never 0x01.
-    if d.variant != 0x02:
-        return False, f"HLC output variant 0x{d.variant:02x}, want 0x02"
-    exp = rec["expected"]
-    if d.timestamp_ms != exp["l_new"] or d.counter != exp["c_new"]:
-        return False, (
-            f"got=(l={d.timestamp_ms}, c={d.counter}) "
-            f"want=(l={exp['l_new']}, c={exp['c_new']})"
-        )
-    return True, ""
+    return f"ok {raw.hex()}"
 
 
-def run_validate_min_timestamp(rec):
-    raw = bytes.fromhex(rec["input_hex"])
-    got = ostrakon_id.validate_min_timestamp(raw)
-    want = rec["expected"]
-    if got != want:
-        return False, f"got={got} want={want}"
-    return True, ""
+def report_validate_min_timestamp(rec):
+    return f"ok {_b(ostrakon_id.validate_min_timestamp(_in_hex(rec, 'input_hex')))}"
 
 
-# ---------------------------------------------------------------------------
-# OstrakonHash ops
-# ---------------------------------------------------------------------------
-
-def run_ostrakon_hash_hash_only(rec):
-    content = bytes.fromhex(rec["input_hex"])
-    got = ostrakon_hash.hash_only(content)
-    if got.hex() != rec["expected_tail_hex"]:
-        return False, f"tail mismatch"
-    return True, ""
+def report_hash_hash_only(rec):
+    return f"ok {ostrakon_hash.hash_only(_in_hex(rec, 'input_hex')).hex()}"
 
 
-def run_ostrakon_hash_decode(rec):
-    raw = bytes.fromhex(rec["input_hex"])
+def report_hash_decode(rec):
+    d = ostrakon_hash.decode(_in_hex(rec, "input_hex"))
+    return f"ok {d.variant} {d.timestamp_ms} {d.counter} {d.tail.hex()}"
+
+
+def report_hash_encode_b64(rec):
+    return f"ok {ostrakon_hash.encode_b64(_in_hex(rec, 'input_hex'))}"
+
+
+def report_hash_decode_b64(rec):
+    return f"ok {ostrakon_hash.decode_b64(_in(rec, 'input_str')).hex()}"
+
+
+def report_hash_encode_crockford(rec):
+    return f"ok {ostrakon_hash.encode_b32(_in_hex(rec, 'input_hex'))}"
+
+
+def report_hash_decode_crockford(rec):
+    return f"ok {ostrakon_hash.decode_b32(_in(rec, 'input_str')).hex()}"
+
+
+def report_hash_validate_invalid(rec):
+    return _report_reject(rec, ostrakon_hash.decode, ostrakon_hash.decode_b64, ostrakon_hash.decode_b32)
+
+
+def report_hash_verify(rec):
+    raw = _in_hex(rec, "input_hex")
+    content = _in_hex(rec, "content_hex")
+    return f"ok {_b(ostrakon_hash.verify(raw, content))}"
+
+
+def report(handler, rec) -> str:
     try:
-        d = ostrakon_hash.decode(raw)
-    except Exception as e:
-        return False, f"raised {type(e).__name__}: {e}"
-    exp = rec["expected"]
-    got = {
-        "variant": d.variant,
-        "timestamp_ms": d.timestamp_ms,
-        "counter": d.counter,
-        "tail_hex": d.tail.hex(),
-    }
-    if got != exp:
-        return False, f"got={got} want={exp}"
-    return True, ""
-
-
-def run_ostrakon_hash_encode_b64(rec):
-    raw = bytes.fromhex(rec["input_hex"])
-    s = ostrakon_hash.encode_b64(raw)
-    if s != rec["expected_str"]:
-        return False, f"got={s!r} want={rec['expected_str']!r}"
-    return True, ""
-
-
-def run_ostrakon_hash_decode_b64(rec):
-    try:
-        raw = ostrakon_hash.decode_b64(rec["input_str"])
-    except Exception as e:
-        return False, f"raised {type(e).__name__}: {e}"
-    if raw.hex() != rec["expected_hex"]:
-        return False, f"got={raw.hex()} want={rec['expected_hex']}"
-    return True, ""
-
-
-def run_ostrakon_hash_encode_crockford(rec):
-    raw = bytes.fromhex(rec["input_hex"])
-    s = ostrakon_hash.encode_b32(raw)
-    if s != rec["expected_str"]:
-        return False, f"got={s!r} want={rec['expected_str']!r}"
-    return True, ""
-
-
-def run_ostrakon_hash_decode_crockford(rec):
-    try:
-        raw = ostrakon_hash.decode_b32(rec["input_str"])
-    except Exception as e:
-        return False, f"raised {type(e).__name__}: {e}"
-    if raw.hex() != rec["expected_hex"]:
-        return False, f"got={raw.hex()} want={rec['expected_hex']}"
-    return True, ""
-
-
-def run_ostrakon_hash_validate_invalid(rec):
-    kind = rec["input_kind"]
-    try:
-        if kind == "binary_hex":
-            ostrakon_hash.decode(bytes.fromhex(rec["input_hex"]))
-        elif kind == "b64":
-            # The text decoder alone must reject; no chained decode()
-            # (TESS-00058, harness-core-7).
-            ostrakon_hash.decode_b64(rec["input_str"])
-        elif kind == "crockford":
-            ostrakon_hash.decode_b32(rec["input_str"])
-        else:
-            return False, f"unknown input_kind {kind!r}"
-    except ostrakon_hash.OstrakonHashError:
-        return True, ""
-    except Exception as e:
-        return False, f"non-OstrakonHashError: {type(e).__name__}: {e}"
-    return False, "expected error, got success"
-
-
-def run_ostrakon_hash_verify(rec):
-    raw = bytes.fromhex(rec["input_hex"])
-    content = bytes.fromhex(rec["content_hex"])
-    got = ostrakon_hash.verify(raw, content)
-    if got != rec["expected"]:
-        return False, f"got={got} want={rec['expected']}"
-    return True, ""
-
+        return handler(rec)
+    except Exception as e:  # noqa: BLE001 - every exception is reported, the judge decides
+        return f"err {_error_class(e)}"
 
 # ---------------------------------------------------------------------------
 # OstrakonSeal ops
@@ -560,23 +490,30 @@ def run_ostrakon_seal_encrypt_should_fail(rec):
     return False, "expected failure, got an envelope"
 
 
+# OstrakonID / OstrakonHash ops: report-only handlers, judged by judge.py.
+REPORT = {
+    "decode": report_decode,
+    "encode_b64": report_encode_b64,
+    "decode_b64": report_decode_b64,
+    "encode_crockford": report_encode_crockford,
+    "decode_crockford": report_decode_crockford,
+    "validate_invalid": report_validate_invalid,
+    "hlc_overflow": report_hlc_overflow,
+    "validate_min_timestamp": report_validate_min_timestamp,
+    "tessera_hash_hash_only": report_hash_hash_only,
+    "tessera_hash_decode": report_hash_decode,
+    "tessera_hash_encode_b64": report_hash_encode_b64,
+    "tessera_hash_decode_b64": report_hash_decode_b64,
+    "tessera_hash_encode_crockford": report_hash_encode_crockford,
+    "tessera_hash_decode_crockford": report_hash_decode_crockford,
+    "tessera_hash_validate_invalid": report_hash_validate_invalid,
+    "tessera_hash_verify": report_hash_verify,
+}
+
+# OstrakonSeal ops: the seal runner still asserts each record itself
+# (error_kind included); `encrypt` records are reported (ENC) and judged by
+# seal_encrypt_judge.py.
 DISPATCH = {
-    "decode": run_decode,
-    "encode_b64": run_encode_b64,
-    "decode_b64": run_decode_b64,
-    "encode_crockford": run_encode_crockford,
-    "decode_crockford": run_decode_crockford,
-    "validate_invalid": run_validate_invalid,
-    "hlc_overflow": run_hlc_overflow,
-    "validate_min_timestamp": run_validate_min_timestamp,
-    "tessera_hash_hash_only": run_ostrakon_hash_hash_only,
-    "tessera_hash_decode": run_ostrakon_hash_decode,
-    "tessera_hash_encode_b64": run_ostrakon_hash_encode_b64,
-    "tessera_hash_decode_b64": run_ostrakon_hash_decode_b64,
-    "tessera_hash_encode_crockford": run_ostrakon_hash_encode_crockford,
-    "tessera_hash_decode_crockford": run_ostrakon_hash_decode_crockford,
-    "tessera_hash_validate_invalid": run_ostrakon_hash_validate_invalid,
-    "tessera_hash_verify": run_ostrakon_hash_verify,
     # OstrakonSeal ops (PQCK-00009)
     "decrypt": run_ostrakon_seal_decrypt,
     "decrypt_should_fail": run_ostrakon_seal_decrypt_should_fail,
@@ -596,27 +533,14 @@ DISPATCH = {
     # Wycheproof key-import cases in upstream_import.json (TESS-00053)
     "encrypt": run_ostrakon_seal_encrypt,
     "encrypt_should_fail": run_ostrakon_seal_encrypt_should_fail,
-    # NB: validate_min_timestamp is already mapped above for OstrakonID; OstrakonSeal
-    # vectors use the SAME op name and the same {envelope_hex, min_ms, expected}
-    # schema. The OstrakonID handler accidentally works only because of name overlap;
-    # we replace the binding here to use the OstrakonSeal handler when called from
-    # ostrakon-seal vector files.
+    # validate_min_timestamp: the OstrakonSeal records carry envelope_hex;
+    # the OstrakonID records of the same op name are report-only (REPORT).
+    "validate_min_timestamp": run_ostrakon_seal_validate_min_timestamp,
 }
 
-# The same op name "validate_min_timestamp" appears in OstrakonID and OstrakonSeal
-# vector files but with slightly different payload shapes. OstrakonID's expects an
-# "input_hex" field; OstrakonSeal uses "envelope_hex". We dispatch by which key
-# is present.
-_orig_min_ts = DISPATCH["validate_min_timestamp"]
 
-
-def _dispatch_validate_min_timestamp(rec):
-    if "envelope_hex" in rec:
-        return run_ostrakon_seal_validate_min_timestamp(rec)
-    return _orig_min_ts(rec)
-
-
-DISPATCH["validate_min_timestamp"] = _dispatch_validate_min_timestamp
+def _is_report_record(rec: dict) -> bool:
+    return rec.get("op") in REPORT and "envelope_hex" not in rec
 
 
 def main(argv: list[str]) -> int:
@@ -625,6 +549,20 @@ def main(argv: list[str]) -> int:
         return 2
     with open(argv[1], encoding="utf-8") as f:
         records = json.load(f)
+
+    # An OstrakonID / OstrakonHash file is REPORTED, one line per record, and
+    # judged by tools/conformance/judge.py (TESS-00061). An OstrakonSeal file
+    # keeps the self-asserting PASS/FAIL path.
+    if any(_is_report_record(r) for r in records if r.get("name") != "doc"):
+        for rec in records:
+            name = rec.get("name", "?")
+            if name == "doc":
+                print(f"{name} unsupported doc pseudo-record")
+            elif _is_report_record(rec):
+                print(f"{name} {report(REPORT[rec['op']], rec)}")
+            else:
+                print(f"{name} unsupported unknown op {rec.get('op')!r}")
+        return 0
 
     failures = 0
     for rec in records:

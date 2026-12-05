@@ -112,6 +112,7 @@ validators - validator:variant-registry python3 -B tools/registry/test_variant_r
 validators - validator:pq-invariant bash tools/scripts/check-pq-invariant.sh
 validators - validator:upstream-vectors python3 -I -B tools/upstream-vectors/extract.py --verify
 validators - validator:canary-manifest python3 -B tools/invariants/run_canaries.py --check
+validators - validator:conformance-judge python3 -B tools/conformance/test_judge.py
 validators - validator:csprng-apis python3 -B tools/invariants/check_csprng_apis.py --self-test && python3 -B tools/invariants/check_csprng_apis.py
 unit python unit:python:ostrakon-id cd ostrakon-id/python && python3 -m pytest -q -p no:cacheprovider test_ostrakon_id.py test_properties.py
 unit python unit:python:ostrakon-hash cd ostrakon-hash/python && python3 -m pytest -q -p no:cacheprovider test_ostrakon_hash.py test_properties.py

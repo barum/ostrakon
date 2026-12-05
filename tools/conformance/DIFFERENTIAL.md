@@ -91,10 +91,16 @@ and prints the path. To reproduce one language in isolation, feed that file to
 the language's runner the same way `run.sh` does, e.g.:
 
 ```bash
-python3 tools/conformance/python/python_runner.py /tmp/ostrakon-differential.XXXX/repro.json
+# Python, Go and Rust runners only report; judge.py decides (TESS-00061)
+python3 tools/conformance/python/python_runner.py /tmp/ostrakon-differential.XXXX/repro.json |
+    python3 tools/conformance/judge.py records /tmp/ostrakon-differential.XXXX/repro.json
+target/release/conformance_runner /tmp/.../repro.json | python3 tools/conformance/judge.py records /tmp/.../repro.json
 node    tools/conformance/typescript/dist/conformance_runner.js /tmp/.../repro.json
-target/release/conformance_runner /tmp/.../repro.json
 ```
+
+Invalid-input records carry the Python reference's error class in `expected_error`
+(`InvalidEncoding` / `UnknownVariant`), so a judged runner that rejects with the wrong class is a
+divergence too.
 
 Then resolve per the repo authority order (whitepaper → Python → C → rest):
 the implementation that disagrees with Python is the one to fix — **never**

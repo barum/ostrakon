@@ -14,7 +14,9 @@
 # Portable bash 3.2 compatible — no associative arrays.
 #
 # Each runner emits exactly one PASS/FAIL/SKIP line per JSON record ('doc'
-# pseudo-records and unexecutable records emit SKIP). The harness checks every
+# pseudo-records and unexecutable records emit SKIP) -- or, for the judged
+# languages (judged_lang below), one report line per record that judge.py
+# turns into PASS/FAIL/SKIP (TESS-00061). The harness checks every
 # runner invocation's exit code AND reconciles PASS+FAIL+SKIP against the
 # file's record count, so a crashed, missing, or silently-undercounting
 # runner turns the run red instead of contributing 0/0 (TESS-00007 / TP-020).
@@ -232,6 +234,20 @@ hybrid_supported() {
     esac
 }
 
+# Languages whose OstrakonID/OstrakonHash runner only REPORTS (TESS-00061,
+# remediation T7.1): one `<name> ok <value>... | err <CLASS> | unsupported
+# <why>` line per record, never a verdict. Their output is piped through
+# judge.py, which owns the expected values and the closed error enum and turns
+# each report into PASS/FAIL/SKIP. The other runners still judge themselves
+# until their port of the report protocol lands; seal runners keep their own
+# path (seal_encrypt_judge.py for `encrypt` records).
+judged_lang() {
+    case "$1" in
+        python|go|rust) return 0 ;;
+        *)              return 1 ;;
+    esac
+}
+
 for lang in $LANGS; do
     cmd=$(runner_cmd "$lang")
     seal_cmd=$(ostrakon_seal_runner_cmd "$lang" 2>/dev/null || echo "")
@@ -263,6 +279,11 @@ for lang in $LANGS; do
             esac
             out=$($this_cmd "$v" 2>&1)
             rc=$?
+            if [ "$vdir" != "$OSTRAKON_SEAL_VEC_DIR" ] && judged_lang "$lang"; then
+                out=$(printf '%s\n' "$out" | python3 "$HERE/judge.py" records "$v" 2>&1)
+                jrc=$?
+                [ "$rc" -eq 0 ] && rc=$jrc
+            fi
             # TSEAL-00063: for `encrypt` records a seal runner only reports
             # (ENC <name> <env1> <env2>); the judge decides with the Python
             # reference (header fields, length, fresh KEM randomness, decrypt)
@@ -314,7 +335,7 @@ for lang in $LANGS; do
                 fail=$((fail + 1))
                 f=$((f + 1))
             fi
-            # Per-file line for the pinned-totals check (expected.py).
+            # Per-file line for the pinned-totals check (judge.py totals).
             skip_ids=$(echo "$out" | awk '/^SKIP /{ printf "%s ", $2 }')
             printf "%s\t%s\t%d\t%d\t%d\t%s\n" "$lang" "${v#"$ROOT"/}" "$p" "$f" "$s" "$skip_ids" >>"$RESULTS"
         done
@@ -336,11 +357,11 @@ echo
 # shellcheck disable=SC2086
 if [ "${OSTRAKON_CONFORMANCE_UPDATE_EXPECTED:-0}" = "1" ]; then
     if [ "$overall_fail" = "0" ]; then
-        python3 "$HERE/expected.py" update "$EXPECTED_JSON" "$RESULTS" $LANGS || overall_fail=1
+        python3 "$HERE/judge.py" totals update "$EXPECTED_JSON" "$RESULTS" $LANGS || overall_fail=1
     else
         echo "not updating expected.json: the run has failures"
     fi
-elif python3 "$HERE/expected.py" verify "$EXPECTED_JSON" "$RESULTS" $LANGS; then
+elif python3 "$HERE/judge.py" totals verify "$EXPECTED_JSON" "$RESULTS" $LANGS; then
     echo "pinned totals: match tools/conformance/expected.json"
 else
     echo "pinned totals: MISMATCH against tools/conformance/expected.json (see above)"

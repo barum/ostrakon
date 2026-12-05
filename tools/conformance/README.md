@@ -20,7 +20,7 @@ vector file (repo-relative path):
 ```
 
 After the per-file record-count reconciliation, `run.sh` hands every (language, file) result to
-[`expected.py verify`](expected.py) and fails the run when:
+`judge.py totals verify` (which runs [`expected.py verify`](expected.py)) and fails the run when:
 
 - a PASS or SKIP count differs from the pin (an emptied file, a record renamed to `doc`, a runner that
   stopped executing an op);
@@ -108,8 +108,46 @@ a reject itself. Binary reject records go to the port's binary entry point with 
 go to the text decoder alone, never chained into `decode()`. A missing record key is a FAIL, never
 a skipped comparison. The CPython runner exits 2 unless the compiled `ostrakon_id_ext` is loaded.
 The C runner still pre-checks lengths because the C ABI takes fixed-size buffers with no length
-argument. Error classes (`expected_error`) are not compared yet; that moves into a single
-`judge.py` in a later T7.1 PR.
+argument. Error classes (`expected_error`) are compared for the judged runners (next section);
+the C, C++, TypeScript, Java and CPython runners still accept any rejection until they move to
+the report protocol.
+
+## Runners report, the judge decides (TESS-00061)
+
+For OstrakonID and OstrakonHash vector files the **Python, Go and Rust** runners no longer print
+PASS/FAIL. They print one report line per record and always exit 0 (2 on a usage or JSON error):
+
+```text
+<name> ok <value>...         the library returned (decoded fields, hex, string or true/false)
+<name> err <CLASS> [detail]  the library refused
+<name> unsupported <why>     the runner cannot execute the record (doc pseudo-records)
+```
+
+`run.sh` pipes that output through [`judge.py records <vectors.json>`](judge.py), which owns the
+expected values and the error classes and prints the PASS/FAIL/SKIP lines the harness counts. The
+closed error enum for OstrakonID and OstrakonHash follows the Python reference's exception classes:
+`INVALID_ENCODING` (length, alphabet, pad bits, non-ASCII; a port's separate "invalid length" error
+maps here), `UNKNOWN_VARIANT` and `HLC_DRIFT`. The vector's `expected_error` (`InvalidEncoding`,
+`UnknownVariant`) or `expects_error` (`HLC_DRIFT`) must equal the reported class. A runner reports
+any other library error as `err UNMAPPED ...` and a broken record (missing key, bad hex) as
+`err HARNESS ...`; neither is in the enum, so both FAIL. A runner that prints PASS/FAIL/SKIP for a
+record itself, a second line for a record, a line for a name that is not in the file, or no line
+for a record are FAILs too. For `hlc_overflow` the runner reports the generated 41-byte ID and the
+judge decodes it with the Python reference (variant `0x02`, `l`, `c`).
+
+Run one file by hand:
+
+```bash
+python3 tools/conformance/python/python_runner.py ostrakon-id/conformance/vectors/invalid.json |
+    python3 tools/conformance/judge.py records ostrakon-id/conformance/vectors/invalid.json
+```
+
+`judge.py totals verify|update` is the pinned-totals step `run.sh` calls (it runs `expected.py`'s
+verify/update; `expected.py grow` stays the pin-growth check). `test_judge.py`
+(`validator:conformance-judge` in `tools/check/all.sh`) plants wrong reports and checks each one
+FAILs. Still on the self-judging path: the C, C++, TypeScript, Java and CPython runners, and every
+OstrakonSeal runner (which already compares `error_kind`; `encrypt` records go through
+`seal_encrypt_judge.py`).
 
 ## Coverage added by TESS-00009 (2026-06-10)
 
