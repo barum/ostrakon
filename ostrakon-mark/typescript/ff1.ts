@@ -1,19 +1,38 @@
 /**
- * FF1 format-preserving encryption (NIST SP 800-38G §5.1) with AES-256, for OstrakonMark's
- * optional FIPS PRP mode. Numerals are bigint, so any radix/length is supported.
+ * FF1 format-preserving encryption (NIST SP 800-38G §5.1, Algorithms 7 and 8) with AES-256 from
+ * `node:crypto`, for OstrakonMark PRP MODE 0x02 (SPEC v0.2 §4.2). No FIPS claim (SPEC §2).
+ * Numerals are numbers, the intermediate integers bigint, so any radix/length is supported.
+ *
+ * Limits enforced (SPEC §4.2; SP 800-38G Rev. 1 2nd public draft): `2 <= radix <= 2^16`,
+ * `radix^minlen >= 1 000 000`, `minlen <= len < 2^32`, every numeral below `radix`, tweak length
+ * `<= Ff1.MAX_TWEAK_LEN`. A violation on `encrypt` input is `INDEX_RANGE`, on `decrypt` input
+ * `CODE_RANGE`; a bad radix is `INDEX_RANGE`. A key that is not 32 bytes is a `RangeError`.
  */
 
 import { createCipheriv } from "node:crypto";
+import { MarkError, type MarkErrorCode } from "./errors.js";
 
 export class Ff1 {
+  /** maxTlen stated by this implementation (bytes). */
+  static readonly MAX_TWEAK_LEN = 256;
+  static readonly MAX_LEN = 2 ** 32 - 1;
+  static readonly MIN_DOMAIN = 1_000_000n;
+
+  readonly radix: number;
+  readonly minlen: number;
   private readonly key: Uint8Array;
-  private readonly radix: number;
 
   constructor(key: Uint8Array, radix: number) {
-    if (key.length !== 32) throw new RangeError("FF1 key must be 32 bytes");
-    if (radix < 2 || radix > 65536) throw new RangeError("FF1 radix out of range");
-    this.key = key;
+    if (!(key instanceof Uint8Array)) throw new TypeError("FF1 key must be a Uint8Array");
+    if (key.length !== 32) throw new RangeError("FF1 key must be 32 bytes (AES-256)");
+    if (!Number.isSafeInteger(radix)) throw new TypeError("radix must be an integer");
+    if (radix < 2 || radix > 65536) throw new MarkError("INDEX_RANGE");
+    this.key = Uint8Array.from(key);
     this.radix = radix;
+    // minlen: the smallest len with radix^len >= 10^6 (and >= 2).
+    let n = 1;
+    while (BigInt(radix) ** BigInt(n) < Ff1.MIN_DOMAIN) n++;
+    this.minlen = Math.max(2, n);
   }
 
   private ciph(block: Uint8Array): Uint8Array {
@@ -32,7 +51,7 @@ export class Ff1 {
     return y;
   }
 
-  private num(d: number[]): bigint {
+  private num(d: readonly number[]): bigint {
     const r = BigInt(this.radix);
     return d.reduce((a, v) => a * r + BigInt(v), 0n);
   }
@@ -47,7 +66,17 @@ export class Ff1 {
     return out;
   }
 
-  private params(n: number, t: number) {
+  /** Validates the input (SPEC §4.2 limits) and computes the per-call constants. */
+  private setup(tweak: Uint8Array, x: readonly number[], err: MarkErrorCode) {
+    if (!(tweak instanceof Uint8Array)) throw new TypeError("tweak must be a Uint8Array");
+    if (!Array.isArray(x)) throw new TypeError("numerals must be an array");
+    const n = x.length;
+    if (n < this.minlen || n > Ff1.MAX_LEN) throw new MarkError(err);
+    if (tweak.length > Ff1.MAX_TWEAK_LEN) throw new MarkError(err);
+    for (const d of x) {
+      if (typeof d !== "number" || !Number.isSafeInteger(d)) throw new TypeError("numeral must be an integer");
+      if (d < 0 || d >= this.radix) throw new MarkError(err);
+    }
     const u = Math.floor(n / 2);
     const v = n - u;
     const max = BigInt(this.radix) ** BigInt(v) - 1n;
@@ -56,7 +85,7 @@ export class Ff1 {
     const p = new Uint8Array(16);
     p.set([1, 2, 1, (this.radix >> 16) & 0xff, (this.radix >> 8) & 0xff, this.radix & 0xff, 10, u % 256]);
     new DataView(p.buffer).setUint32(8, n);
-    new DataView(p.buffer).setUint32(12, t);
+    new DataView(p.buffer).setUint32(12, tweak.length);
     return { u, v, b, d, p };
   }
 
@@ -83,8 +112,8 @@ export class Ff1 {
     return s.slice(0, d).reduce((a, v) => (a << 8n) | BigInt(v), 0n);
   }
 
-  encrypt(tweak: Uint8Array, x: number[]): number[] {
-    const { u, v, b, d, p } = this.params(x.length, tweak.length);
+  encrypt(tweak: Uint8Array, x: readonly number[]): number[] {
+    const { u, v, b, d, p } = this.setup(tweak, x, "INDEX_RANGE");
     let a = x.slice(0, u);
     let bb = x.slice(u);
     for (let i = 0; i < 10; i++) {
@@ -97,8 +126,8 @@ export class Ff1 {
     return [...a, ...bb];
   }
 
-  decrypt(tweak: Uint8Array, y: number[]): number[] {
-    const { u, v, b, d, p } = this.params(y.length, tweak.length);
+  decrypt(tweak: Uint8Array, y: readonly number[]): number[] {
+    const { u, v, b, d, p } = this.setup(tweak, y, "CODE_RANGE");
     let a = y.slice(0, u);
     let bb = y.slice(u);
     for (let i = 9; i >= 0; i--) {

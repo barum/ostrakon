@@ -21,7 +21,7 @@
       "default": "./dist/ostrakon_mark.js"
     }
   },
-  "files": ["dist", "ostrakon_mark.ts", "keccak.ts", "ff1.ts"],
+  "files": ["dist", "ostrakon_mark.ts", "errors.ts", "keccak.ts", "ff1.ts"],
   "scripts": {
     "build": "tsc",
     "test": "tsc && node dist/test_ostrakon_mark.js",

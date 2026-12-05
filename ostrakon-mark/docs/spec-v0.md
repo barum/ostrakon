@@ -5,9 +5,9 @@
 > unchanged apart from this note and its relative links; it keeps the v0 implementation
 > clarifications made while v0.2 was drafted (the §7 decoding grammar and §11 `verify_binding`,
 > TMARK-00006; the §12 `false_match.json` vectors, TMARK-00005). The Python reference moved to
-> v0.2 in TMARK-00009 and no longer implements v0. This text is kept because the Rust and
-> TypeScript ports still implement v0 and read the last v0 vectors, now named
-> `conformance/vectors/*_v0.json` (the §12 file names below map to those), until they are ported.
+> v0.2 in TMARK-00009 and no longer implements v0. The TypeScript port moved to v0.2 in TMARK-00011. This text is kept
+> because the Rust port still implements v0 and reads the last v0 vectors, now named
+> `conformance/vectors/*_v0.json` (the §12 file names below map to those), until it is ported.
 > Its two design flaws were reproduced against v0 by
 > [../python/test_v0_flaws.py](../python/test_v0_flaws.py), which now runs the same properties
 > against v0.2. Do not build anything new on it.

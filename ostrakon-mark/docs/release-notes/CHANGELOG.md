@@ -5,6 +5,7 @@ pre-1.0 until the Phase 4 exit criteria in
 [docs/decisions/2026-12-04-tesseramark-admission.md](../../../docs/decisions/2026-12-04-tesseramark-admission.md)
 are met.
 
+- 2026-12-05 — [TMARK-00011 — TypeScript port implements spec v0.2 (MS40, per-session pattern, scoring only with the exact §5.3 bound, v0.2 record and text form, SPEC §4.2 FF1 limits); replays every v0.2 vector file and no longer reads `*_v0.json` (sec)](2026-12-05-tmark-00011-typescript-v0.2.md)
 - 2026-12-05 — [TMARK-00009 — Python reference implements spec v0.2 (MS40 `0x06`, per-session KMAC256 pattern, scoring only with the exact §5.3 bound, record with MODE and EPOCH); `test_v0_flaws.py` flipped and passing; v0.2 vectors, v0 files kept as `*_v0.json` for Rust/TypeScript (sec)](2026-12-05-tmark-00009-python-v0.2.md)
 - 2026-12-04 — [TMARK-00008 — Python reference (T4.5): constant-time check tag and `verify_binding` via `hmac.compare_digest`, range checks, wired `BAD_PROFILE`, spec-v0 §7 text grammar, §6 record strings (sec)](2026-12-04-tmark-00008-python-fixes.md)
 - 2026-12-04 — [TMARK-00006 — Rust port: constant-time check/binding tags and `verify_binding`, range checks, checked `sequence()`, `false_match_probability` argument check, SPEC §7 text grammar, zeroisation, `BAD_PROFILE` removed (sec)](2026-12-04-tmark-00006-rust-hardening.md)
