@@ -1783,15 +1783,31 @@ public final class OstrakonSealV2 {
         }
     }
 
+    /**
+     * A SeekableByteChannel source. A FileChannel is read positionally
+     * ({@code read(buffer, position)}, its shared position untouched); any
+     * other channel is positioned, then read. A channel that returns 0 bytes
+     * {@value #MAX_ZERO_READS} times in a row (no progress, no end of stream)
+     * is an IOException, never a busy loop.
+     */
     private static final class ChannelSource implements RaSource {
+        static final int MAX_ZERO_READS = 16;
         private final java.nio.channels.SeekableByteChannel ch;
         ChannelSource(java.nio.channels.SeekableByteChannel ch) { this.ch = ch; }
         @Override public long size() throws IOException { return ch.size(); }
         @Override public int readAt(long pos, byte[] b, int off, int len) throws IOException {
-            ch.position(pos);
+            java.nio.channels.FileChannel fc = ch instanceof java.nio.channels.FileChannel f ? f : null;
+            if (fc == null) ch.position(pos);
             ByteBuffer bb = ByteBuffer.wrap(b, off, len);
+            int zeros = 0;
             while (bb.hasRemaining()) {
-                if (ch.read(bb) < 0) break;
+                int n = fc != null ? fc.read(bb, pos + (len - bb.remaining())) : ch.read(bb);
+                if (n < 0) break;
+                if (n == 0) {
+                    if (++zeros >= MAX_ZERO_READS) throw new IOException("channel made no progress (read returned 0 repeatedly)");
+                } else {
+                    zeros = 0;
+                }
             }
             return len - bb.remaining();
         }
@@ -1812,6 +1828,80 @@ public final class OstrakonSealV2 {
             if (n <= 0) return -1;
             pos += n;
             return n;
+        }
+    }
+
+    /**
+     * The payload chunks of one envelope: verifies and decrypts chunk {@code i}
+     * (nonce {@code i}; the final chunk with the length fixed at open). Not
+     * thread-safe on its own: the reader calls it under its lock.
+     */
+    private static final class ChunkSource {
+        private final RaSource src;
+        private Gcm aead;
+        private final byte[] base;
+        private final long chunksStart, nChunks;
+        private final int finalLen;                 // sealed length of the final chunk
+
+        ChunkSource(RaSource src, Gcm aead, byte[] base, long chunksStart, long nChunks, int finalLen) {
+            this.src = src;
+            this.aead = aead;
+            this.base = base;
+            this.chunksStart = chunksStart;
+            this.nChunks = nChunks;
+            this.finalLen = finalLen;
+        }
+
+        /** Verify and decrypt chunk i; with {@code padStart} ≥ 0 the padding bytes in it must be zero. */
+        byte[] chunk(long i, long padStart) throws IOException {
+            int n = i == nChunks - 1 ? finalLen : SEALED_CHUNK;
+            byte[] buf = new byte[n];
+            if (src.readAt(chunksStart + i * SEALED_CHUNK, buf, 0, n) != n) {
+                throw new DecryptionError();            // the source shrank since it was opened
+            }
+            byte[] pt = aead.openOrNull(chunkNonce(base, i), buf, 0, n);
+            if (pt == null) throw new DecryptionError();
+            if (padStart >= 0 && !zeroFrom(pt, padStart - i * CHUNK_SIZE)) {
+                Arrays.fill(pt, (byte) 0);
+                throw new DecryptionError();
+            }
+            return pt;
+        }
+
+        /** Payload plaintext bytes [start, end), every touched chunk verified; nothing returned on failure. */
+        byte[] readP(long start, long end, long padStart) throws IOException {
+            if (start >= end) return new byte[0];
+            byte[] out = new byte[(int) (end - start)];
+            boolean ok = false;
+            try {
+                int o = 0;
+                for (long i = start / CHUNK_SIZE; i <= (end - 1) / CHUNK_SIZE; i++) {
+                    byte[] pt = chunk(i, padStart);
+                    long cb = i * CHUNK_SIZE;
+                    int lo = (int) Math.max(start - cb, 0), hi = (int) Math.min(end - cb, pt.length);
+                    System.arraycopy(pt, lo, out, o, hi - lo);
+                    o += hi - lo;
+                    Arrays.fill(pt, (byte) 0);
+                }
+                ok = true;
+                return out;
+            } finally {
+                if (!ok) Arrays.fill(out, (byte) 0);
+            }
+        }
+
+        /**
+         * Wipe the base nonce, re-key the cipher with a throwaway all-zero key
+         * and drop the reference to the real one. The JDK's own copies of the
+         * key (inside SecretKeySpec and the SunJCE cipher state) cannot be
+         * guaranteed wiped: SecretKeySpec.destroy() is not supported.
+         */
+        void wipe() {
+            Arrays.fill(base, (byte) 0);
+            if (aead != null) {
+                aead.forgetKey();
+                aead = null;
+            }
         }
     }
 
@@ -1847,21 +1937,24 @@ public final class OstrakonSealV2 {
      * stanza (for an epoch identity, its bundle's IDENTITY_KID). It is
      * reported only: no recipient binding happened on this path.
      *
-     * <p>Thread safety: {@link #readAt} is synchronized, so one reader may be
-     * used from several threads; the source must not be used by anyone else
-     * (and must not change) while the reader is in use. {@link #close} wipes
-     * the base nonce and destroys the payload key where the JDK allows; later
-     * reads are InvalidFormat. It does not close the source.
+     * <p>Thread safety: reads are serialised on a private lock, so one reader
+     * may be used from several threads; the source must not be used by anyone
+     * else (and must not change) while the reader is in use. Every layout field
+     * is final and fixed before the reader is constructed.
+     *
+     * <p>{@link #close} wipes the base nonce, re-keys the cipher with a
+     * throwaway key and drops the reader's reference to the payload key; later
+     * reads are InvalidFormat. It does NOT guarantee that the key bytes are
+     * gone from memory: the JDK keeps its own copies (SecretKeySpec cannot be
+     * destroyed, and the cipher's internal key schedule is outside this
+     * class's control). It does not close the source.
      */
     public static final class RandomAccessReader implements AutoCloseable {
-        private final RaSource src;
-        private final Gcm aead;
-        private final byte[] base;
-        private final long chunksStart, nChunks;
-        private final int finalLen;                 // sealed length of the final chunk
-        private long padStart = -1;                 // -1: not padded
-        private long msgStart, msgLen;
-        private boolean failed, closed;
+        private final Object lock = new Object();
+        private final ChunkSource chunks;
+        private final long padStart;                // -1: not padded
+        private final long msgStart, msgLen;
+        private boolean failed, closed;             // guarded by lock
 
         public final int profile, flags, nrecip;
         public final long tsMs;
@@ -1869,14 +1962,12 @@ public final class OstrakonSealV2 {
         public final boolean signed;
         private final byte[] ad, recipientKid;
 
-        private RandomAccessReader(RaSource src, Header h, byte[] recipientKid, Gcm aead, byte[] base,
-                                   long chunksStart, long nChunks, int finalLen) {
-            this.src = src;
-            this.aead = aead;
-            this.base = base;
-            this.chunksStart = chunksStart;
-            this.nChunks = nChunks;
-            this.finalLen = finalLen;
+        private RandomAccessReader(ChunkSource chunks, Header h, byte[] recipientKid, long padStart,
+                                   long msgStart, long msgLen) {
+            this.chunks = chunks;
+            this.padStart = padStart;
+            this.msgStart = msgStart;
+            this.msgLen = msgLen;
             this.profile = h.profile;
             this.flags = h.flags;
             this.nrecip = h.nrecip;
@@ -1891,38 +1982,6 @@ public final class OstrakonSealV2 {
         public byte[] ad() { return ad.clone(); }
         public byte[] recipientKid() { return recipientKid.clone(); }
 
-        /** Verify and decrypt chunk i; padding bytes in it must be zero. */
-        private byte[] chunk(long i) throws IOException {
-            int n = i == nChunks - 1 ? finalLen : SEALED_CHUNK;
-            byte[] buf = new byte[n];
-            if (src.readAt(chunksStart + i * SEALED_CHUNK, buf, 0, n) != n) {
-                throw new DecryptionError();            // the source shrank since it was opened
-            }
-            byte[] pt = aead.openOrNull(chunkNonce(base, i), buf, 0, n);
-            if (pt == null) throw new DecryptionError();
-            if (padStart >= 0 && !zeroFrom(pt, padStart - i * CHUNK_SIZE)) {
-                Arrays.fill(pt, (byte) 0);
-                throw new DecryptionError();
-            }
-            return pt;
-        }
-
-        /** Payload plaintext bytes [start, end), every touched chunk verified. */
-        private byte[] readP(long start, long end) throws IOException {
-            if (start >= end) return new byte[0];
-            byte[] out = new byte[(int) (end - start)];
-            int o = 0;
-            for (long i = start / CHUNK_SIZE; i <= (end - 1) / CHUNK_SIZE; i++) {
-                byte[] pt = chunk(i);
-                long cb = i * CHUNK_SIZE;
-                int lo = (int) Math.max(start - cb, 0), hi = (int) Math.min(end - cb, pt.length);
-                System.arraycopy(pt, lo, out, o, hi - lo);
-                o += hi - lo;
-                Arrays.fill(pt, (byte) 0);
-            }
-            return out;
-        }
-
         /**
          * Message bytes [offset, offset + length), clamped to the message end
          * (an offset at or past the end returns an empty array).
@@ -1933,30 +1992,34 @@ public final class OstrakonSealV2 {
          * @throws DecryptionError a touched chunk failed (the reader is spent)
          * @throws UncheckedIOException the source failed to read
          */
-        public synchronized byte[] readAt(long offset, int length) {
+        public byte[] readAt(long offset, int length) {
             if (offset < 0 || length < 0) throw new InvalidFormat("offset and length must be non-negative");
-            if (closed) throw new InvalidFormat("reader is closed");
-            if (failed) throw new DecryptionError();
-            if (length > MAX_RANDOM_ACCESS_READ) {
-                throw new InvalidFormat("readAt length above the " + MAX_RANDOM_ACCESS_READ + "-byte cap");
-            }
-            long start = Math.min(offset, msgLen);
-            long end = offset > Long.MAX_VALUE - length ? msgLen : Math.min(offset + length, msgLen);
-            try {
-                return readP(msgStart + start, msgStart + end);
-            } catch (DecryptionError e) {
-                failed = true;
-                throw e;
-            } catch (IOException e) {
-                throw new UncheckedIOException(e);
+            synchronized (lock) {
+                if (closed) throw new InvalidFormat("reader is closed");
+                if (failed) throw new DecryptionError();
+                if (length > MAX_RANDOM_ACCESS_READ) {
+                    throw new InvalidFormat("readAt length above the " + MAX_RANDOM_ACCESS_READ + "-byte cap");
+                }
+                long start = Math.min(offset, msgLen);
+                long end = offset > Long.MAX_VALUE - length ? msgLen : Math.min(offset + length, msgLen);
+                try {
+                    return chunks.readP(msgStart + start, msgStart + end, padStart);
+                } catch (DecryptionError e) {
+                    failed = true;
+                    throw e;
+                } catch (IOException e) {
+                    throw new UncheckedIOException(e);
+                }
             }
         }
 
-        @Override public synchronized void close() {
-            if (closed) return;
-            closed = true;
-            Arrays.fill(base, (byte) 0);
-            aead.destroy();
+        /** See the class comment: best-effort key hygiene; idempotent; does not close the source. */
+        @Override public void close() {
+            synchronized (lock) {
+                if (closed) return;
+                closed = true;
+                chunks.wipe();
+            }
         }
     }
 
@@ -1987,17 +2050,19 @@ public final class OstrakonSealV2 {
      *
      * <p>{@code src} holds the whole envelope from position 0; its size is
      * {@code src.size()}, and it must stay open and unchanged while the reader
-     * is used (the reader does not close it). Before returning, this runs
-     * opening steps 1-7 (structure, stanza, header MAC compared in constant
-     * time before any payload byte, AD, payload commitment), verifies the
-     * final chunk at the position the envelope length gives (which fixes the
-     * payload length and rejects truncation and extension) and locates the
-     * message: with FLAGS.PADDED the length prefix in chunk 0 and the Padmé
-     * length rule are verified (and the padding bytes of every chunk read must
-     * be zero); with FLAGS.SIGNED the trailer's recipient count is read from
-     * the end of the body so the message length excludes the trailer (a
-     * malformed count is SignerError). The signature itself is NOT verified and
-     * no signer is reported; see {@link RandomAccessReader}.
+     * is used (the reader does not close it). A FileChannel is read with
+     * positional reads; any other channel's position is moved. Before
+     * returning, this runs opening steps 1-7 (structure, stanza, header MAC
+     * compared in constant time before any payload byte, AD, payload
+     * commitment), verifies the final chunk at the position the envelope
+     * length gives (which fixes the payload length and rejects truncation and
+     * extension) and locates the message: with FLAGS.PADDED the length prefix
+     * in chunk 0 and the Padmé length rule are verified (and the padding bytes
+     * of every chunk read must be zero); with FLAGS.SIGNED the trailer's
+     * recipient count is read from the end of the body so the message length
+     * excludes the trailer (a malformed count is SignerError). The signature
+     * itself is NOT verified and no signer is reported; see
+     * {@link RandomAccessReader}.
      *
      * <p>In a tagged envelope each identity attempts at most
      * {@link #MAX_TAGGED_CANDIDATES} tag-matching stanzas; an anonymous
@@ -2038,44 +2103,43 @@ public final class OstrakonSealV2 {
             // No valid final chunk: empty payload, a cut at a chunk boundary, or a cut inside the final tag.
             if (finalLen < AEAD_TAG_LEN || full >= MAX_CHUNKS) throw new DecryptionError();
             long pLen = full * CHUNK_SIZE + finalLen - AEAD_TAG_LEN;
-            RandomAccessReader r = new RandomAccessReader(src, h, op.identity.recipientKid(), new Gcm(k[0]),
-                k[1].clone(), chunksStart, full + 1, finalLen);
+            ChunkSource cs = new ChunkSource(src, new Gcm(k[0]), k[1].clone(), chunksStart, full + 1, finalLen);
             boolean ok = false;
+            byte[] fin = null, first = null;
             try {
-                byte[] fin = r.chunk(full);                                 // the final chunk, before any plaintext
-                long bodyStart = 0, bodyLen = pLen;
+                fin = cs.chunk(full, -1);                                   // the final chunk, before any plaintext
+                long bodyStart = 0, bodyLen = pLen, padStart = -1;
                 if ((h.flags & FLAG_PADDED) != 0) {                         // step 3, PADDED
                     if (pLen < 8) throw new DecryptionError();
-                    byte[] first = full == 0 ? fin : r.chunk(0);
+                    first = full == 0 ? fin : cs.chunk(0, -1);
                     long blen = readBe(first, 0, 8);
                     // blen is unsigned on the wire: a negative long is >= 2^63, larger than any payload.
                     if (blen < 0 || blen > pLen - 8 || pLen != padme(8 + blen)) throw new DecryptionError();
                     bodyStart = 8;
                     bodyLen = blen;
-                    r.padStart = 8 + blen;
+                    padStart = 8 + blen;
                     // Padding in the chunks already read must be zero.
-                    if (!zeroFrom(first, r.padStart) || !zeroFrom(fin, r.padStart - full * CHUNK_SIZE)) {
+                    if (!zeroFrom(first, padStart) || !zeroFrom(fin, padStart - full * CHUNK_SIZE)) {
                         throw new DecryptionError();
                     }
-                    if (first != fin) Arrays.fill(first, (byte) 0);
                 }
-                Arrays.fill(fin, (byte) 0);
                 long msgLen = bodyLen;
-                if (r.signed) {                                             // step 3, SIGNED (structure only)
+                if ((h.flags & FLAG_SIGNED) != 0) {                         // step 3, SIGNED (structure only)
                     if (bodyLen < TRAILER_MIN_LEN) throw new SignerError("signer trailer too short");
                     long nAt = bodyStart + bodyLen - MLDSA87_SIG_LEN - 2;
-                    int n = (int) readBe(r.readP(nAt, nAt + 2), 0, 2);
+                    int n = (int) readBe(cs.readP(nAt, nAt + 2, padStart), 0, 2);
                     if (n < 1 || n > MAX_RECIPIENTS) throw new SignerError("signer trailer recipient count outside 1..1 024");
                     long tlen = TRAILER_FIXED_LEN + (long) KEY_ID_LEN * n;
                     if (bodyLen < tlen) throw new SignerError("signer trailer too short");
                     msgLen = bodyLen - tlen;
                 }
-                r.msgStart = bodyStart;
-                r.msgLen = msgLen;
+                RandomAccessReader r = new RandomAccessReader(cs, h, op.identity.recipientKid(), padStart, bodyStart, msgLen);
                 ok = true;
                 return r;
             } finally {
-                if (!ok) r.close();
+                if (fin != null) Arrays.fill(fin, (byte) 0);
+                if (first != null) Arrays.fill(first, (byte) 0);
+                if (!ok) cs.wipe();
             }
         } finally {
             Arrays.fill(op.fileKey, (byte) 0);

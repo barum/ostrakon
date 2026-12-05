@@ -6,7 +6,8 @@
 ## Summary
 
 Random-access opening (SPEC-v2.md §11, "Random access") landed in Python, Go and Rust in
-TSEAL-00099, with the read bound of TSEAL-00102. The Java v2 draft port (TSEAL-00096, profile `0x01`,
+TSEAL-00099, with the read bound of TSEAL-00102, then in TypeScript (TSEAL-00105) and C
+(TSEAL-00104). The Java v2 draft port (TSEAL-00096, profile `0x01`,
 JDK 25+) opened the payload only front to back, and its in-suite test SKIPped every `range.json`
 record by op. This change adds the same API shape to Java and removes those SKIPs.
 
@@ -33,12 +34,19 @@ zero; with `SIGNED`, the trailer's recipient count read from authenticated chunk
 out of range or too long for the body). Each `readAt` verifies and decrypts only the chunks it
 touches (checking the padding bytes in them), clamps a range past the end (including an offset near
 `Long.MAX_VALUE`), and returns only verified bytes. A `DecryptionError` (a source that became shorter
-included) spends the reader. `readAt` is `synchronized`; `close()` wipes the base nonce and destroys
-the AES key object where the JDK allows, after which reads are `InvalidFormat`; it does not close the
-channel.
+included) spends the reader. Reads are serialised on a private lock, and every layout field
+(padding start, message start and length) is final and computed before the reader is built.
+`close()` wipes the base nonce, re-initialises the cipher with a throwaway all-zero key and drops the
+reader's reference to the payload key, after which reads are `InvalidFormat`; it does not close the
+channel. It does **not** guarantee that the key bytes are gone from memory: `SecretKeySpec.destroy()`
+throws `DestroyFailedException` on current JDKs, and the JDK's copies (in the key object and the
+cipher state) are outside the library's control. Only the base nonce and the library's own buffers
+are wiped. A `FileChannel` is read with positional reads (its position is not moved); a channel whose
+`read` returns 0 sixteen times in a row is an `IOException`, not a busy loop. On failure paths the
+decrypted final and first chunks and any partly filled read buffer are zeroed.
 
 Primitives are unchanged: AES-256-GCM from the class-checked SunJCE provider through the existing
-`SealV2Primitives.Gcm` (which gains a best-effort `destroy()`), HKDF and HMAC over SUN's SHA-384/512.
+`SealV2Primitives.Gcm` (which gains `forgetKey()` for `close()`), HKDF and HMAC over SUN's SHA-384/512.
 No new dependency.
 
 ## Wire/API changes
@@ -64,7 +72,7 @@ the reader is used, and the caller closes it.
 ## Test plan
 
 - `OSTRAKON_SEAL_V2_INTEROP=require make -C ostrakon-seal/java test-v2` (JDK 27, Python with
-  `cryptography` >= 51 on `PATH`, so the Python interop test ran): 386 passed, 0 failed, 15 skipped
+  `cryptography` >= 51 on `PATH`, so the Python interop test ran): 387 passed, 0 failed, 15 skipped
   (allow-listed). A mutant that drops the per-read padding check in `RandomAccessReader.chunk` is
   killed by `tseal00106_random_access_padding`. The
   15 SKIPs are the profile-`0x02` sealing and identity records and the 4 GiB `seal_kat` record, as
@@ -93,9 +101,13 @@ the reader is used, and the caller closes it.
   - `tseal00106_random_access_arguments_read_bound_close`: negative arguments, the 16 MiB cap
     (refused without spending the reader), null envelope and identities, `close()` idempotent and
     refusing later reads, null expected AD as empty AD;
-  - `tseal00106_random_access_concurrent_reads`: six threads reading one reader over a channel.
+  - `tseal00106_random_access_concurrent_reads`: six threads reading one reader over a channel;
+    any exception in a worker is collected and fails the test;
+  - `tseal00106_random_access_channel_no_progress_and_positional_file_reads`: a channel whose `read`
+    always returns 0 is an `IOException`; a `FileChannel`'s position is untouched by the reader.
 - `bash tools/check/all.sh --langs java unit`: GREEN (`unit:java:common`, `unit:java:ostrakon-id`,
   `unit:java:ostrakon-hash`, `unit:java:ostrakon-seal`).
+- `bash tools/check/all.sh packaging`: GREEN.
 - `bash tools/check/all.sh lint validators`: green except `lint:actionlint`, which needs `actionlint`,
   not installed on the machine used (no workflow file changed).
 - The `verdict` gate is dispatched by the owner before merging (manual-only workflows, TESS-00081).
@@ -103,7 +115,7 @@ the reader is used, and the caller closes it.
 ## Rollback
 
 Revert the PR. It removes the Java random-access API and its tests and restores the `range.json`
-SKIPs by op; the docs return to "Python, Go and Rust". No envelope, key or vector changes.
+SKIPs by op; the docs return to "Python, Go, Rust, TypeScript and C". No envelope, key or vector changes.
 
 ## Security considerations
 
@@ -124,8 +136,11 @@ SKIPs by op; the docs return to "Python, Go and Rust". No envelope, key or vecto
   and the caller must treat the envelope as invalid.
 - **Resource bound.** One `readAt` allocates at most 16 MiB plus one chunk; a larger request is
   refused before any read.
-- **Key hygiene.** `close()` wipes the base nonce and calls `SecretKeySpec.destroy()` where supported
-  (best effort; the JDK may keep its own copy inside the `Cipher`). The file key and the local copies
-  of the payload key are wiped when the open returns or fails.
+- **Key hygiene.** `close()` wipes the base nonce, re-keys the cipher with a throwaway key and drops
+  the reference to the payload key. It cannot guarantee that the JDK's copies of the key are wiped
+  (`SecretKeySpec.destroy()` is unsupported on current JDKs; the cipher state and the garbage
+  collector are outside the library's control); only the nonce and the library's own buffers are.
+  The file key and the local copies of the payload key are wiped when the open returns or fails, and
+  decrypted chunk buffers are zeroed on failure paths.
 - Java is **not verified constant-time** ([../side-channel-disclaimer.md](../side-channel-disclaimer.md));
   no new dependency; every JCA object still comes from the class-checked SunJCE / SUN provider.

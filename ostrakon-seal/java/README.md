@@ -176,7 +176,7 @@ review; SPEC-v2.md §24):
   trailing data releases nothing from it.
 
 **Random-access opening** (TSEAL-00106, SPEC-v2.md 11 "Random access"; as Python, Go and Rust since
-TSEAL-00099):
+TSEAL-00099, TypeScript since TSEAL-00105 and C since TSEAL-00104):
 
 - `openRandomAccess(byte[] envelope, identities, expectedAd, RandomAccessOptions)` and
   `openRandomAccess(SeekableByteChannel src, ...)` return a `RandomAccessReader`. Before returning
@@ -190,8 +190,12 @@ TSEAL-00099):
   at `MAX_RANDOM_ACCESS_READ` = 16 MiB (as Rust): a larger `length` is `InvalidFormat` before any
   chunk is read and does not spend the reader. Any authentication failure (a source that shrank
   included) is `DecryptionError` and **spends** the reader: every later read fails too, and the
-  envelope must be treated as invalid. `readAt` is `synchronized`; `close()` wipes the base nonce and
-  destroys the key object where the JDK allows (it does not close the channel). Accessors:
+  envelope must be treated as invalid. Reads are serialised on a private lock. `close()` wipes the
+  base nonce, re-keys the cipher with a throwaway key and drops the reader's reference to the payload
+  key (it does not close the channel); it **cannot guarantee** that the JDK's copies of the key are
+  wiped (`SecretKeySpec.destroy()` is unsupported on current JDKs), only the nonce and the library's
+  own buffers. A `FileChannel` is read positionally (its position is not moved); a channel that keeps
+  returning 0 bytes is an `IOException`. Accessors:
   `messageLength()`, `signed`, `profile`, `flags`, `tsMs`, `nrecip`, `ad()`, `recipientKid()`.
 - **No signer.** A random-access reader never verifies the signature, the recipient binding or the
   kid order and reports no signer; `RandomAccessOptions` has only `maxAnonymousStanzas` (same meaning
@@ -254,7 +258,8 @@ Tests (`make test-v2`, [src/test-v2/](src/test-v2/java/com/ostrakon/seal/)):
   sources, every open failure class, header MAC checked before any payload byte (reads counted),
   the anonymous and tagged bounds, a failed read spends the reader, a shrinking source (in memory and
   a real file), padding (non-zero padding in the final chunk, in a read chunk, and unread), signed
-  structure only, the 16 MiB read cap, `close()`, concurrent reads.
+  structure only, the 16 MiB read cap, `close()`, concurrent reads (worker exceptions fail the
+  test), a channel that makes no progress, positional `FileChannel` reads.
 
 `JAVA_TOOL_OPTIONS=-Djdk.mlkem.pkcs8.encoding=...` is not needed for v1 or v2 on JDK 27 (checked
 2026-12-05 on 27.0.1, TSEAL-00102).

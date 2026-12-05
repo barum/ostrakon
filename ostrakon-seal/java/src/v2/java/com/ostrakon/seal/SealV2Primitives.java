@@ -40,7 +40,6 @@ import java.security.spec.*;
 import java.util.Arrays;
 import javax.crypto.*;
 import javax.crypto.spec.*;
-import javax.security.auth.DestroyFailedException;
 
 final class SealV2Primitives {
     private SealV2Primitives() {}
@@ -290,7 +289,7 @@ final class SealV2Primitives {
 
     static final class Gcm {
         private final Cipher c;
-        private final SecretKeySpec key;
+        private SecretKeySpec key;   // null after forgetKey()
         private final SecureRandom rnd;
 
         Gcm(byte[] key) {
@@ -312,16 +311,26 @@ final class SealV2Primitives {
             }
         }
 
-        /** Null when the tag does not verify. */
-        /** Best effort: destroys the key object where the JDK supports it (random-access reader close). */
-        void destroy() {
+        /**
+         * Random-access reader close (TSEAL-00106): re-initialise the cipher
+         * with a throwaway all-zero key, so its state no longer holds the real
+         * key schedule, and drop this object's reference to the real key. The
+         * JDK's own copies cannot be guaranteed wiped: SecretKeySpec.destroy()
+         * throws DestroyFailedException on current JDKs, and the garbage
+         * collector may have copied the key bytes. The object is unusable
+         * afterwards.
+         */
+        void forgetKey() {
             try {
-                key.destroy();
-            } catch (DestroyFailedException e) {
-                // SecretKeySpec may not support destroy(); the reader drops its reference.
+                c.init(Cipher.DECRYPT_MODE, new SecretKeySpec(new byte[32], "AES"),
+                    new GCMParameterSpec(128, new byte[12]), rnd);
+            } catch (GeneralSecurityException e) {
+                // Nothing more can be done; the reference is still dropped.
             }
+            key = null;
         }
 
+        /** Null when the tag does not verify. */
         byte[] openOrNull(byte[] nonce, byte[] ct, int off, int len) {
             return openOrNull(nonce, new byte[0], ct, off, len);
         }

@@ -124,6 +124,7 @@ public class OstrakonSealV2Test {
         testRandomAccessSigned();
         testRandomAccessArguments();
         testRandomAccessConcurrent();
+        testRandomAccessChannelSources();
         testInteropPython();
         System.out.println();
         System.out.println(gPass + " passed, " + gFail + " failed, " + gSkip + " skipped (allow-listed)");
@@ -2120,22 +2121,67 @@ public class OstrakonSealV2Test {
         byte[] m = rnd(5 * RA_CHUNK + 123);
         RandomAccessReader r = OstrakonSealV2.openRandomAccess(new MemChannel(OstrakonSealV2.seal(m, List.of(a.publicKey()), AD, 1, null)),
             List.of(a), AD, null);
-        int[] errors = new int[1];
+        // Every worker failure (a wrong byte or any Throwable) is collected; a
+        // worker that dies is a failure, never a silent pass.
+        List<String> errors = Collections.synchronizedList(new ArrayList<>());
+        int[] done = new int[1];
         List<Thread> ts = new ArrayList<>();
         for (int t = 0; t < 6; t++) {
             final int seed = t;
             ts.add(new Thread(() -> {
-                byte[] rs = rnd(8 * 60 + seed);      // test data stream, not a PRNG
-                for (int k = 0; k < 60; k++) {
-                    long v = SealV2Primitives.readBe(rs, seed + 8 * k, 8) & Long.MAX_VALUE;
-                    int off = (int) (v % m.length), n = 1 + (int) ((v >>> 32) % (3 * RA_CHUNK));
-                    if (!Arrays.equals(r.readAt(off, n), clampSlice(m, off, n))) synchronized (errors) { errors[0]++; }
+                try {
+                    byte[] rs = rnd(8 * 60 + seed);      // test data stream, not a PRNG
+                    for (int k = 0; k < 60; k++) {
+                        long v = SealV2Primitives.readBe(rs, seed + 8 * k, 8) & Long.MAX_VALUE;
+                        int off = (int) (v % m.length), n = 1 + (int) ((v >>> 32) % (3 * RA_CHUNK));
+                        if (!Arrays.equals(r.readAt(off, n), clampSlice(m, off, n))) errors.add("thread " + seed + ": read " + off + "+" + n);
+                    }
+                    synchronized (done) { done[0]++; }
+                } catch (Throwable e) {
+                    errors.add("thread " + seed + ": " + e);
                 }
             }));
         }
         for (Thread t : ts) t.start();
         for (Thread t : ts) t.join();
-        expect(errors[0] == 0, "tseal00106_random_access_concurrent_reads");
+        for (String e : errors) System.out.println("  " + e);
+        expect(errors.isEmpty() && done[0] == ts.size(), "tseal00106_random_access_concurrent_reads");
+    }
+
+    /** A channel whose read() makes no progress: never data, never end of stream. */
+    static final class StuckChannel extends MemChannel {
+        StuckChannel(byte[] d) { super(d); }
+        @Override public int read(java.nio.ByteBuffer dst) { return 0; }
+    }
+
+    static void testRandomAccessChannelSources() throws Exception {
+        Identity a = Identity.generate(1);
+        byte[] m = rnd(2 * RA_CHUNK + 9);
+        byte[] env = OstrakonSealV2.seal(m, List.of(a.publicKey()), AD, 1, null);
+        boolean ok = true;
+        // A channel returning 0 forever: an I/O error after a bounded number of tries, no busy loop.
+        try {
+            OstrakonSealV2.openRandomAccess(new StuckChannel(env), List.of(a), AD, null);
+            ok = false;
+        } catch (IOException e) {
+            ok &= e.getMessage().contains("no progress");
+        }
+        // A FileChannel is read positionally: its own position is never moved.
+        Path dir = Files.createTempDirectory("ostrakon-ra-pos");
+        Path f = dir.resolve("env");
+        Files.write(f, env);
+        try (java.nio.channels.FileChannel fc = java.nio.channels.FileChannel.open(f, StandardOpenOption.READ)) {
+            fc.position(7);
+            RandomAccessReader r = OstrakonSealV2.openRandomAccess(fc, List.of(a), AD, null);
+            ok &= Arrays.equals(r.readAt(RA_CHUNK - 4, 20), Arrays.copyOfRange(m, RA_CHUNK - 4, RA_CHUNK + 16));
+            ok &= fc.position() == 7;
+            r.close();
+            ok &= throwsKind(InvalidFormat.class, () -> r.readAt(0, 1));
+        } finally {
+            Files.deleteIfExists(f);
+            Files.deleteIfExists(dir);
+        }
+        expect(ok, "tseal00106_random_access_channel_no_progress_and_positional_file_reads");
     }
 
     static void testSealerFreshness() {
