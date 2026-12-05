@@ -11,9 +11,9 @@
  *   - hkdf_sha3.c  ostrakon_hmac_sha3_256 Wycheproof hmac_sha3_256
  *     (valid and invalid tags; a short tag is a truncated MAC)
  *
- * hkdf_sha3.c carries its own Keccak permutation (audit seed_hash-3), so the
- * SHA3-256 cases exercise that copy and the SHAKE-256 cases exercise
- * keccak.c. No upstream HKDF-SHA3-256 vectors exist (RFC 5869 uses SHA-256);
+ * Since THASH-00017 hkdf_sha3.c and keccak.c share one permutation
+ * (keccak_f1600.h), so the SHA3-256 cases exercise it through the SHA3 sponge
+ * and the SHAKE-256 cases through keccak.c's sponge. No upstream HKDF-SHA3-256 vectors exist (RFC 5869 uses SHA-256);
  * HKDF is HMAC composed twice, so the HMAC cases cover its PRF.
  *
  * The ACVP SHAKE-256 subset has no message (and no output) whose length is a

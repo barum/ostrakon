@@ -46,7 +46,7 @@ CPython ext & compiles \texttt{common/c/keccak.c} into \texttt{ostrakon\_id\_ext
 \end{tabular}
 \end{center}
 
-Only the Java Keccak under \texttt{common/} is shared by two formats. The C Keccak (\texttt{common/c/keccak.c}) is used by \ostrakonhash{} alone: \ostrakonseal{}'s C port takes SHAKE-256 from OpenSSL, and its HMAC-SHA3-256 / HKDF-SHA3-256 code (\texttt{common/c/hkdf\_sha3.c}) carries a second, independent Keccak-f[1600] permutation. A reviewer of the C code therefore has two permutations to check, not one; folding them into one is tracked as remediation task T8.13.
+Only the Java Keccak under \texttt{common/} is shared by two formats. The C Keccak (\texttt{common/c/keccak.c}) is used by \ostrakonhash{} alone: \ostrakonseal{}'s C port takes SHAKE-256 from OpenSSL, and its HMAC-SHA3-256 / HKDF-SHA3-256 code (\texttt{common/c/hkdf\_sha3.c}) does not call \texttt{common/c/keccak.c} either, but since THASH-00017 both files include the one Keccak-f[1600] permutation in \texttt{common/c/keccak\_f1600.h}, so a reviewer of the C code has one permutation to check.
 
 \subsection{What about salts?}
 

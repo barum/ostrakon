@@ -1,48 +1,19 @@
-/* SPDX-License-Identifier: Apache-2.0 AND MIT */
+/* SPDX-License-Identifier: Apache-2.0 */
 
 /*
  * hkdf_sha3.c — Implementation of SHA3-256, HMAC-SHA3-256, and HKDF-SHA3-256.
  *
- * Third-party notice (see NOTICE, "Keccak-f[1600] provenance", item 3): the
- * Keccak-f[1600] permutation below (keccakf_rndc / keccakf_rotc / keccakf_piln
- * and keccakf()) matches tiny_sha3 by Markku-Juhani O. Saarinen
- * (https://github.com/mjosaarinen/tiny_sha3) and is treated as derived from it.
- * That part is under the MIT licence:
- *
- *   Copyright (c) 2015 Markku-Juhani O. Saarinen
- *
- *   Permission is hereby granted, free of charge, to any person obtaining a
- *   copy of this software and associated documentation files (the
- *   "Software"), to deal in the Software without restriction, including
- *   without limitation the rights to use, copy, modify, merge, publish,
- *   distribute, sublicense, and/or sell copies of the Software, and to permit
- *   persons to whom the Software is furnished to do so, subject to the
- *   following conditions:
- *
- *   The above copyright notice and this permission notice shall be included
- *   in all copies or substantial portions of the Software.
- *
- *   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
- *   OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
- *   MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN
- *   NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
- *   DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
- *   OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE
- *   USE OR OTHER DEALINGS IN THE SOFTWARE.
- *
- * The rest of this file is under Apache-2.0. Remediation task T8.13 replaces
- * this permutation with a call into keccak.c, which removes the MIT part.
- *
- * SHA-3 sponge, HMAC and HKDF follow FIPS 202 and RFC 5869. This file
- * intentionally keeps a self-contained copy of the Keccak-f permutation
- * (re-defined inline below) to isolate the SHA3 0x06 suffix without exposing
- * keccak.c's internals; SHA3-256 differs from SHAKE-256 only in the suffix
- * byte (0x06 vs 0x1F) and a fixed 32-byte output length.
+ * Derived from FIPS 202 (SHA-3 standard) and RFC 5869 (HKDF). The
+ * Keccak-f[1600] permutation comes from keccak_f1600.h, the one copy in
+ * common/c, shared with keccak.c (THASH-00017); this file adds its own sponge
+ * only to apply the SHA3 0x06 suffix (SHAKE-256 uses 0x1F) with a fixed
+ * 32-byte output, and to wipe key-derived state.
  *
  * No dynamic allocation. Constant-time HMAC inner/outer key derivation
  * (no secret-dependent branches; loops are length-only).
  */
 #include "hkdf_sha3.h"
+#include "keccak_f1600.h"
 
 #include <string.h>
 
@@ -65,67 +36,11 @@ static void secure_wipe(void *p, size_t n) {
 #endif
 }
 
-/* Forward-declared SHA3-256 — defined below. The implementation duplicates
- * the keccak sponge mechanics so the SHA3 suffix can be applied without
- * exposing keccak.c's internals. ~80 lines of code; small enough to audit. */
+/* ------------------------- Keccak-f[1600] -------------------------------- */
 
-/* ------------------------- Keccak-f[1600] internals ----------------------- */
-
-#define KECCAK_ROUNDS 24
-
-static const uint64_t keccakf_rndc[KECCAK_ROUNDS] = {
-    0x0000000000000001ULL, 0x0000000000008082ULL, 0x800000000000808aULL,
-    0x8000000080008000ULL, 0x000000000000808bULL, 0x0000000080000001ULL,
-    0x8000000080008081ULL, 0x8000000000008009ULL, 0x000000000000008aULL,
-    0x0000000000000088ULL, 0x0000000080008009ULL, 0x000000008000000aULL,
-    0x000000008000808bULL, 0x800000000000008bULL, 0x8000000000008089ULL,
-    0x8000000000008003ULL, 0x8000000000008002ULL, 0x8000000000000080ULL,
-    0x000000000000800aULL, 0x800000008000000aULL, 0x8000000080008081ULL,
-    0x8000000000008080ULL, 0x0000000080000001ULL, 0x8000000080008008ULL,
-};
-static const unsigned keccakf_rotc[24] = {
-    1,  3,  6, 10, 15, 21, 28, 36, 45, 55, 2, 14,
-    27, 41, 56,  8, 25, 43, 62, 18, 39, 61, 20, 44,
-};
-static const unsigned keccakf_piln[24] = {
-    10,  7, 11, 17, 18, 3,  5, 16,  8, 21, 24, 4,
-    15, 23, 19, 13, 12, 2, 20, 14, 22,  9, 6,  1,
-};
-
-static inline uint64_t rotl64(uint64_t x, unsigned r) {
-    return (x << r) | (x >> ((64 - r) & 63));
-}
-
-static void keccakf(uint64_t st[25]) {
-    uint64_t bc[5], t;
-    for (int r = 0; r < KECCAK_ROUNDS; r++) {
-        /* Theta */
-        for (int i = 0; i < 5; i++) {
-            bc[i] = st[i] ^ st[i + 5] ^ st[i + 10] ^ st[i + 15] ^ st[i + 20];
-        }
-        for (int i = 0; i < 5; i++) {
-            t = bc[(i + 4) % 5] ^ rotl64(bc[(i + 1) % 5], 1);
-            for (int j = 0; j < 25; j += 5) st[j + i] ^= t;
-        }
-        /* Rho + Pi */
-        t = st[1];
-        for (int i = 0; i < 24; i++) {
-            int j = keccakf_piln[i];
-            bc[0] = st[j];
-            st[j] = rotl64(t, keccakf_rotc[i]);
-            t = bc[0];
-        }
-        /* Chi */
-        for (int j = 0; j < 25; j += 5) {
-            for (int i = 0; i < 5; i++) bc[i] = st[j + i];
-            for (int i = 0; i < 5; i++) {
-                st[j + i] ^= (~bc[(i + 1) % 5]) & bc[(i + 2) % 5];
-            }
-        }
-        /* Iota */
-        st[0] ^= keccakf_rndc[r];
-    }
-}
+/* The permutation is the one common/c carries, shared with keccak.c
+ * (THASH-00017, audit seed_hash-3); this file adds only the SHA3-256 suffix
+ * (0x06 vs SHAKE's 0x1F), the fixed 32-byte output, HMAC and HKDF. */
 
 /* Generic sponge: absorb `in` at `rate` byte-rate with `suffix` domain
  * separation, then squeeze `out_len` bytes into `out`. */
@@ -145,7 +60,7 @@ static void keccak_sponge(const uint8_t *in, size_t in_len,
             for (int b = 0; b < 8; b++) lane |= (uint64_t)block[i * 8 + b] << (8 * b);
             st[i] ^= lane;
         }
-        keccakf(st);
+        ostrakon_keccak_f1600(st);
         in     += rate;
         in_len -= rate;
     }
@@ -161,7 +76,7 @@ static void keccak_sponge(const uint8_t *in, size_t in_len,
         for (int b = 0; b < 8; b++) lane |= (uint64_t)block[i * 8 + b] << (8 * b);
         st[i] ^= lane;
     }
-    keccakf(st);
+    ostrakon_keccak_f1600(st);
 
     /* Squeeze. */
     while (out_len > 0) {
@@ -171,7 +86,7 @@ static void keccak_sponge(const uint8_t *in, size_t in_len,
         }
         off     += chunk;
         out_len -= chunk;
-        if (out_len > 0) keccakf(st);
+        if (out_len > 0) ostrakon_keccak_f1600(st);
     }
 
     /* The sponge state and block hold key-derived bytes when called from
@@ -199,7 +114,7 @@ static void absorb_block(uint64_t st[25], const uint8_t block[SHA3_256_RATE]) {
         for (int b = 0; b < 8; b++) lane |= (uint64_t)block[i * 8 + b] << (8 * b);
         st[i] ^= lane;
     }
-    keccakf(st);
+    ostrakon_keccak_f1600(st);
 }
 
 OSTRAKON_HKDF_SHA3_LINKAGE

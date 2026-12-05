@@ -22,7 +22,7 @@ PCDIR       = $(LIBDIR)/pkgconfig
 
 all: test_ostrakon_hash
 
-keccak.o: $(COMMON)/keccak.c $(COMMON)/keccak.h
+keccak.o: $(COMMON)/keccak.c $(COMMON)/keccak.h $(COMMON)/keccak_f1600.h
 	$(CC) $(CFLAGS) -c $(COMMON)/keccak.c -o keccak.o
 
 ostrakon_hash.o: ostrakon_hash.c ostrakon_hash.h $(COMMON)/keccak.h
@@ -36,8 +36,23 @@ ostrakon_hash_testhooks.o: ostrakon_hash.c ostrakon_hash.h $(COMMON)/keccak.h
 test_ostrakon_hash: test_ostrakon_hash.c ostrakon_hash_testhooks.o keccak.o
 	$(CC) $(CFLAGS) -DOSTRAKON_HASH_TEST_HOOKS test_ostrakon_hash.c ostrakon_hash_testhooks.o keccak.o -o test_ostrakon_hash $(LDFLAGS)
 
-test: test_ostrakon_hash
+# `make test` runs the suite twice: the optimised build, then an
+# AddressSanitizer + UBSan build of the same sources (THASH-00017,
+# c-family-id-hash-12) that traps any out-of-bounds read or undefined
+# behaviour in the decoders, the encoders or the shared Keccak. `make
+# test-plain` runs only the first, for toolchains without sanitizer runtimes.
+test: test-plain asan-test
+
+test-plain: test_ostrakon_hash
 	./test_ostrakon_hash
+
+SAN_FLAGS ?= -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer
+
+asan-test:
+	$(CC) -O1 -g $(SAN_FLAGS) -Wall -Wextra -std=c11 -DOSTRAKON_HASH_TEST_HOOKS -I$(COMMON) \
+	    test_ostrakon_hash.c ostrakon_hash.c $(COMMON)/keccak.c -o test_ostrakon_hash_asan
+	./test_ostrakon_hash_asan > /dev/null; rc=$$?; rm -f test_ostrakon_hash_asan; \
+	    if [ $$rc -eq 0 ]; then echo "PASS ostrakon-hash C unit suite under ASan+UBSan"; fi; exit $$rc
 
 libostrakon_hash.a: ostrakon_hash.o keccak.o
 	$(AR) rcs libostrakon_hash.a ostrakon_hash.o keccak.o
@@ -54,6 +69,6 @@ install: libostrakon_hash.a ostrakon-hash.pc
 	install -m 644 ostrakon-hash.pc $(DESTDIR)$(PCDIR)/
 
 clean:
-	rm -f *.o *.a ostrakon-hash.pc test_ostrakon_hash
+	rm -f *.o *.a ostrakon-hash.pc test_ostrakon_hash test_ostrakon_hash_asan
 
-.PHONY: all test clean install
+.PHONY: all test test-plain asan-test clean install

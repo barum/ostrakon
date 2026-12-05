@@ -14,8 +14,8 @@
  * Consumers: OstrakonHash only (its C library, the C++ header port, the
  * OstrakonID CPython extension's OstrakonHash bindings and the C/C++
  * conformance runners). OstrakonSeal does not use this file: its C port takes
- * SHAKE-256 from OpenSSL, and common/c/hkdf_sha3.c carries its own Keccak-f
- * permutation (consolidation is remediation task T8.13).
+ * SHAKE-256 from OpenSSL, and common/c/hkdf_sha3.c shares only the
+ * permutation (the internal keccak_f1600.h, THASH-00017), not this file.
  *
  * For larger workloads or formal verification, swap in OpenSSL or libsodium.
  */

@@ -36,6 +36,10 @@ ostrakon-seal/c/bench_ostrakon_seal
 common/c/test_common
 common/c/test_common_san
 common/c/test_upstream_kat
+common/c/test_upstream_kat_san
+ostrakon-hash/c/test_ostrakon_hash_asan
+ostrakon-hash/cpp/test_ostrakon_hash_asan
+ostrakon-id/cpp/test_ostrakon_id_asan
 tools/conformance/c/conformance_runner
 tools/conformance/c/ostrakon_seal_runner
 tools/conformance/go/conformance_runner

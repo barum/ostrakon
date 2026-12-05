@@ -7,6 +7,8 @@ reference implementations: size, variant, uniqueness, monotonic, encoding
 round-trips, HLC observation, HLC drift, unknown-variant rejection.
 """
 import hashlib
+import json
+import os
 import struct
 import time
 
@@ -289,6 +291,126 @@ def main():
           "ostrakon_hash_decode_b32 bad character -> InvalidEncodingError")
     check(raises_exactly(ie, ostrakon_id_ext.ostrakon_hash_encode_b64, good[:72]),
           "ostrakon_hash_encode_b64 72 bytes -> InvalidEncodingError")
+
+    # THASH-00017 (c-family-id-hash-12): every OstrakonHash binding of this
+    # extension (hash_only, hash_at, new, encode_b64, decode_b64, encode_b32,
+    # decode_b32, verify, validate) replays the frozen OstrakonHash vectors,
+    # so a binding bug fails here and not only in the conformance harness.
+    ext = ostrakon_id_ext
+    vec_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                           "..", "..", "ostrakon-hash", "conformance", "vectors")
+
+    def records(stem):
+        with open(os.path.join(vec_dir, f"tessera_hash_{stem}.json"), encoding="utf-8") as f:
+            return [r for r in json.load(f) if r.get("name") != "doc"]
+
+    err_class = {"InvalidEncoding": ext.InvalidEncodingError,
+                 "UnknownVariant": ext.UnknownVariantError}
+
+    def all_ok(results):
+        results = list(results)
+        return len(results) > 0 and all(results)
+
+    hash_only_recs = records("hash_only")
+    check(all_ok(ext.ostrakon_hash_hash_only(bytes.fromhex(r["input_hex"]))
+                 == bytes.fromhex(r["expected_tail_hex"]) for r in hash_only_recs),
+          f"ostrakon_hash_hash_only matches all {len(hash_only_recs)} frozen hash_only records")
+    check(all_ok(ext.ostrakon_hash_hash_at(bytes.fromhex(r["input_hex"]), 1700000000000, 9)[9:]
+                 == bytes.fromhex(r["expected_tail_hex"]) for r in hash_only_recs),
+          "ostrakon_hash_hash_at tail matches every frozen hash_only record")
+
+    # Keccak rate boundaries (rate 136): every length 0..3*136+2 and
+    # k*136 - 1 .. k*136 + 1 for k = 10, against hashlib, through hash_only,
+    # hash_at and verify.
+    lengths = list(range(0, 3 * 136 + 3)) + [1359, 1360, 1361]
+    rb_only = rb_at = rb_verify = rb_short = True
+    for n in lengths:
+        msg = bytes((i + n) & 0xFF for i in range(n))
+        want = hashlib.shake_256(msg).digest(64)
+        rb_only &= ext.ostrakon_hash_hash_only(msg) == want
+        full = ext.ostrakon_hash_hash_at(msg, 1700000000000, n & 0xFFFF)
+        rb_at &= full[9:] == want
+        rb_verify &= ext.ostrakon_hash_verify(full, msg) is True
+        if n:
+            rb_short &= ext.ostrakon_hash_verify(full, msg[:-1]) is False
+    check(rb_only, f"ostrakon_hash_hash_only matches hashlib at all {len(lengths)} rate-boundary lengths")
+    check(rb_at, "ostrakon_hash_hash_at tail matches hashlib at every rate-boundary length")
+    check(rb_verify, "ostrakon_hash_verify accepts the content at every rate-boundary length")
+    check(rb_short, "ostrakon_hash_verify rejects the content one byte short at every length")
+    check(ext.ostrakon_hash_hash_only(bytearray(b"hello")) == ext.ostrakon_hash_hash_only(memoryview(b"hello"))
+          == hashlib.shake_256(b"hello").digest(64),
+          "ostrakon_hash_hash_only accepts bytearray and memoryview")
+
+    for stem, fn in (("encode_b64", ext.ostrakon_hash_encode_b64),
+                     ("encode_crockford", ext.ostrakon_hash_encode_b32)):
+        recs = records(stem)
+        check(all_ok(fn(bytes.fromhex(r["input_hex"])) == r["expected_str"] for r in recs),
+              f"{fn.__name__} matches all {len(recs)} frozen {stem} records")
+    for stem, fn in (("decode_b64", ext.ostrakon_hash_decode_b64),
+                     ("decode_crockford", ext.ostrakon_hash_decode_b32)):
+        recs = records(stem)
+        check(all_ok(fn(r["input_str"]) == bytes.fromhex(r["expected_hex"]) for r in recs),
+              f"{fn.__name__} matches all {len(recs)} frozen {stem} records")
+
+    decode_recs = records("decode")
+    validate_ok = True
+    for r in decode_recs:
+        raw = bytes.fromhex(r["input_hex"])
+        try:
+            validate_ok &= ext.ostrakon_hash_validate(raw) is None
+        except Exception:  # noqa: BLE001
+            validate_ok = False
+        validate_ok &= (raw[6] == r["expected"]["variant"]
+                        and int.from_bytes(raw[:6], "big") == r["expected"]["timestamp_ms"]
+                        and int.from_bytes(raw[7:9], "big") == r["expected"]["counter"])
+    check(validate_ok and decode_recs, f"ostrakon_hash_validate accepts all {len(decode_recs)} frozen decode records")
+
+    invalid_fn = {"binary_hex": ext.ostrakon_hash_validate,
+                  "b64": ext.ostrakon_hash_decode_b64,
+                  "crockford": ext.ostrakon_hash_decode_b32}
+    invalid_recs = records("invalid")
+    bad = []
+    for r in invalid_recs:
+        arg = r.get("input_str")
+        if r["input_kind"] == "binary_hex":
+            arg = bytes.fromhex(r.get("input_hex", arg))
+        if not raises_exactly(err_class[r["expected_error"]], invalid_fn[r["input_kind"]], arg):
+            bad.append(r["name"])
+    check(not bad and invalid_recs,
+          f"validate/decode_b64/decode_b32 raise the expected class for all "
+          f"{len(invalid_recs)} frozen invalid records {bad or ''}")
+
+    verify_recs = records("verify")
+    check(all_ok(ext.ostrakon_hash_verify(bytes.fromhex(r["input_hex"]), bytes.fromhex(r["content_hex"]))
+                 is r["expected"] for r in verify_recs),
+          f"ostrakon_hash_verify matches all {len(verify_recs)} frozen verify records")
+    good73 = ext.ostrakon_hash_hash_at(b"len", 1, 0)
+    check(ext.ostrakon_hash_verify(good73[:72], b"len") is False
+          and ext.ostrakon_hash_verify(good73 + b"\x00", b"len") is False,
+          "ostrakon_hash_verify returns False for a 72- or 74-byte raw value")
+
+    # ostrakon_hash_new: the module-level generator.
+    before = int(time.time() * 1000)
+    n1 = ext.ostrakon_hash_new(b"generated")
+    n2 = ext.ostrakon_hash_new(bytearray(b"generated"))
+    after = int(time.time() * 1000)
+    check(isinstance(n1, bytes) and len(n1) == 73 and n1[6] == 0x03,
+          "ostrakon_hash_new returns 73 bytes with variant 0x03")
+    check(n1[9:] == n2[9:] == hashlib.shake_256(b"generated").digest(64),
+          "ostrakon_hash_new tail = SHAKE-256(content)")
+    check(before - 1000 <= int.from_bytes(n1[:6], "big") <= after + 1000,
+          "ostrakon_hash_new timestamp is the current time")
+    check(n1[:9] < n2[:9], "consecutive ostrakon_hash_new headers strictly increase")
+    check(ext.ostrakon_hash_verify(n1, b"generated") is True
+          and ext.ostrakon_hash_validate(n1) is None
+          and ext.ostrakon_hash_decode_b64(ext.ostrakon_hash_encode_b64(n1)) == n1
+          and ext.ostrakon_hash_decode_b32(ext.ostrakon_hash_encode_b32(n1)) == n1,
+          "ostrakon_hash_new output verifies, validates and round-trips both encodings")
+    check(raises_exactly(ext.InvalidEncodingError, ext.ostrakon_hash_encode_b32, n1[:72]),
+          "ostrakon_hash_encode_b32 72 bytes -> InvalidEncodingError")
+    check(raises_exactly(TypeError, ext.ostrakon_hash_decode_b64, n1)
+          and raises_exactly(TypeError, ext.ostrakon_hash_decode_b32, n1),
+          "ostrakon_hash_decode_b64/b32 reject bytes with TypeError")
 
     # TESS-00062: the .so exports only PyInit_* (-fvisibility=hidden). The C
     # library symbols, including the test clock hooks and the CSPRNG, must
