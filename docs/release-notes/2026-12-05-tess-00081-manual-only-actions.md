@@ -33,8 +33,11 @@ None.
 
 ## Migration guidance
 
-Contributors and agents: dispatch `conformance.yml` on your branch before asking for a merge; a PR
-without a `verdict` result on its head commit cannot merge.
+Contributors and agents: dispatch `conformance.yml` on your branch before asking for a merge. Branch
+protection on `main` requires `verdict` (since TESS-00049), so a PR without a green `verdict` on its
+head commit cannot merge. A squash merge creates a new commit on `main` that has no `verdict`; before
+dispatching `release.yml`, dispatch `conformance.yml` on `main`, because the release gate requires a
+green `verdict` on the exact commit it releases.
 
 ## Test plan
 

@@ -171,8 +171,8 @@ jobs:
         run: bash tools/check/all.sh harness
 
   # T1.5: plant faults in a scratch copy and require all.sh to turn red for each.
-  # Runs on PRs that touch tools/** or .github/** and on manual dispatch; on
-  # other events the job passes without running (the scope step says why).
+  # Runs in full on every dispatch (the scope step's path filter applied only to
+  # the retired pull_request trigger, TESS-00081).
   selftest:
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -228,8 +228,8 @@ jobs:
   # T7.6 / TESS-00052: canary mutants for the Tier 1 ports (Python, Go, Rust,
   # C). Each anchored mutant in tools/invariants/canaries.toml breaks one
   # security invariant and must be killed by a listed test or vector. Runs on
-  # PRs that touch a port, common/, tools/, the Cargo workspace or .github/,
-  # and on manual dispatch; on other events it passes without running.
+  # every dispatch (its path filter applied only to the retired pull_request
+  # trigger, TESS-00081).
   canaries:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -409,9 +409,9 @@ jobs:
   # TSEAL-00073 / V2.6: OstrakonSeal v2 draft cross-port matrix. Python, Go and
   # Rust each seal through their public API and all three open (profile 0x01;
   # Rust defers 0x02), plus the Go <-> Python interop test with
-  # OSTRAKON_SEAL_V2_INTEROP=require, so it can no longer skip. Runs on PRs that
-  # touch ostrakon-seal/, the runners under tools/conformance/, the Cargo
-  # workspace or .github/, and on manual dispatch; on other events it passes
+  # OSTRAKON_SEAL_V2_INTEROP=require, so it can no longer skip. Runs on every
+  # dispatch (its path filter applied only to the retired pull_request trigger,
+  # TESS-00081); it never passes
   # without running.
   seal-v2-matrix:
     runs-on: ubuntu-latest
@@ -464,9 +464,8 @@ jobs:
 
   # TMARK-00015 / T4.8: the statistical OstrakonMark Python tests (about 80 of
   # the suite's ~100 CPU-seconds, marked `slow` in ostrakon-mark/python/conftest.py)
-  # that `unit (python)` deselects. Runs on every push to main, on manual dispatch
-  # and on PRs that touch ostrakon-mark/, tools/check/ or .github/; on other PRs it
-  # passes without running.
+  # that `unit (python)` deselects. Runs on every dispatch (its path
+  # filter applied only to the retired pull_request trigger, TESS-00081).
   mark-slow:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -509,9 +508,9 @@ jobs:
   # (verified crates, npm tarballs, jars with their tests, sdists and wheels, the
   # vector kit), lint them (LICENSE/NOTICE inside, no bench/fuzz/test programs,
   # versions from tools/release/versions.toml) and smoke-test them in clean
-  # environments (console scripts from the installed wheels). Runs on PRs that
-  # touch a released package, LICENSE/NOTICE, tools/release/, the Cargo workspace
-  # or .github/, and on manual dispatch; on other events it passes without running.
+  # environments (console scripts from the installed wheels). Runs on every
+  # dispatch (its path filter applied only to the retired pull_request trigger,
+  # TESS-00081).
   packaging:
     runs-on: ubuntu-latest
     timeout-minutes: 30
