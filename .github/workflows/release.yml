@@ -13,8 +13,10 @@ name: release
 #                 sdists and wheels (built from the sdist), the conformance-vector kit; LICENSE and
 #                 NOTICE inside each; no bench/fuzz/test programs; console-script smoke test in a
 #                 clean venv
-#   draft-release SHA256SUMS, GitHub artifact attestations (build provenance) for the Tier 1
-#                 artefacts, and a draft release
+#   draft-release SHA256SUMS, an ML-DSA-87 signature over it (post-quantum, TESS-00072 / TPQ.4;
+#                 skipped with a warning while the signing-key secret is absent), GitHub artifact
+#                 attestations (build provenance, classical) for the Tier 1 artefacts, and a draft
+#                 release
 #
 # Nothing here tags the repository or publishes to a registry. A draft release creates no git tag;
 # the per-unit tags (docs/versioning.md) are cut by the maintainer when the publication gate of
@@ -187,6 +189,49 @@ jobs:
           sha256sum -- * > SHA256SUMS
           cat SHA256SUMS
 
+      # Post-quantum release signature (TESS-00072, remediation TPQ.4). The GitHub attestations below
+      # are Sigstore ECDSA, which a quantum forger could forge; this adds a pure ML-DSA-87 (FIPS 204)
+      # signature over SHA256SUMS, made by tools/release/pqsign (Go stdlib crypto/mldsa, no
+      # third-party code) with the 32-byte seed held in the repository secret
+      # OSTRAKON_RELEASE_MLDSA87_SEED. The secret is the owner's to create (docs/release-signing.md);
+      # while it is absent the step warns and the draft carries the classical attestations only.
+      # With the secret set, the committed public key must exist and match it, and the signature is
+      # verified twice (pqsign and OpenSSL >= 3.5) before the draft is created.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27"
+          cache: false
+      - uses: ./.github/actions/setup-openssl
+      - name: Build tools/release/pqsign (before the secret is in scope)
+        run: go build -trimpath -o "$RUNNER_TEMP/pqsign" ./tools/release/pqsign
+      - name: ML-DSA-87 signature over SHA256SUMS (post-quantum)
+        id: pqsign
+        env:
+          OSTRAKON_RELEASE_MLDSA87_SEED: ${{ secrets.OSTRAKON_RELEASE_MLDSA87_SEED }}
+        run: |
+          set -euo pipefail
+          pub=tools/release/keys/release-mldsa87.pub.pem
+          if [ -z "${OSTRAKON_RELEASE_MLDSA87_SEED:-}" ]; then
+            echo "::warning title=No post-quantum release signature::Repository secret OSTRAKON_RELEASE_MLDSA87_SEED is not set, so this draft carries only the classical GitHub attestations. Generate the key per docs/release-signing.md."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          [ -f "$pub" ] || {
+            echo "::error::OSTRAKON_RELEASE_MLDSA87_SEED is set but $pub is not committed; publish the public key first (docs/release-signing.md)"
+            exit 1; }
+          "$RUNNER_TEMP/pqsign" sign -seed-env OSTRAKON_RELEASE_MLDSA87_SEED -pub "$pub" \
+            -in release-assets/SHA256SUMS -out release-assets/SHA256SUMS.mldsa87.sig
+          unset OSTRAKON_RELEASE_MLDSA87_SEED
+          "$RUNNER_TEMP/pqsign" verify -pub "$pub" \
+            -in release-assets/SHA256SUMS -sig release-assets/SHA256SUMS.mldsa87.sig
+          "$OPENSSL_PREFIX/bin/openssl" pkeyutl -verify -pubin -inkey "$pub" -rawin \
+            -in release-assets/SHA256SUMS -sigfile release-assets/SHA256SUMS.mldsa87.sig \
+            -pkeyopt "context-string:ostrakon release SHA256SUMS v1"
+          {
+            echo "signed=true"
+            echo "keyid=$("$RUNNER_TEMP/pqsign" fingerprint -pub "$pub")"
+          } >> "$GITHUB_OUTPUT"
+
       # GitHub artifact attestations (SLSA build provenance, signed through Sigstore with this
       # workflow's OIDC identity) for the Tier 1 registry artefacts — the Rust crates and the Python
       # sdists and wheels — and the conformance-vector kit. Verify with
@@ -205,6 +250,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
+          PQ_SIGNED: ${{ steps.pqsign.outputs.signed }}
+          PQ_KEYID: ${{ steps.pqsign.outputs.keyid }}
         run: |
           set -euo pipefail
           tag="release/v${VERSION}"
@@ -215,6 +262,15 @@ jobs:
             echo "the conformance-vector kit, the three project whitepapers, and SHA256SUMS over"
             echo "every asset. The crates, sdists, wheels and vector kit carry GitHub build-provenance"
             echo "attestations (gh attestation verify <file> --repo ${GITHUB_REPOSITORY})."
+            echo
+            if [ "$PQ_SIGNED" = "true" ]; then
+              echo "Post-quantum signature: SHA256SUMS.mldsa87.sig is an ML-DSA-87 signature over"
+              echo "SHA256SUMS by the release key ${PQ_KEYID} (tools/release/keys/release-mldsa87.pub.pem)."
+              echo "Verify it, then the checksums, as described in docs/release-signing.md."
+            else
+              echo "Post-quantum signature: NONE. The release signing key is not provisioned yet, so"
+              echo "this draft carries only the classical GitHub attestations (docs/release-signing.md)."
+            fi
             echo
             echo "Per-unit tags to cut when this draft is published (not created by this workflow):"
             echo
