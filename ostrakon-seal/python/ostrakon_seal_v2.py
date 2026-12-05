@@ -28,7 +28,15 @@ What this module implements (SPEC-v2.md section in brackets):
   lifetime, optional SEQ floor) before anyone can seal to it;
   `Identity.from_epoch_seed` binds an epoch seed to its verified bundle so the
   opener's recipient kid is the bundle's IDENTITY_KID (issue I7);
-* key identifiers [5]; the error classes and their precedence [15].
+* key identifiers [5]; the error classes and their precedence [15];
+* decapsulator identities [14] (TSEAL-00081, V2.9): `Identity.from_decapsulator`
+  takes a recipient public key and a custodian callable (`enc -> shared
+  secret`; profile 0x02 also a P-384 key-exchange callable). `cryptography`'s
+  single-shot HPKE takes only a private-key object, so for these identities
+  the module runs the RFC 9180 base-mode key schedule itself over the
+  library's HKDF and AES-256-GCM (as the Rust port does), calling the
+  custodian once per candidate stanza. Every custodian exception and every
+  reply of the wrong type or length is `CustodyError`.
 
 What it does NOT implement yet (each is a later remediation task):
 
@@ -38,9 +46,6 @@ What it does NOT implement yet (each is a later remediation task):
   can generate profile 0x02 identities in memory but cannot import or export
   the interchange seed (SPEC-v2.md 3.2). `Identity.from_seed(0x02, ...)` and
   `Identity.seed()` on a 0x02 identity raise NotImplementedError.
-* decapsulator identities [14] (V2.9): `cryptography`'s single-shot HPKE
-  takes a private key object, not a decapsulation callback. `CustodyError` is
-  defined for the API shape only.
 * random-access opening [11, "Random access"].
 
 All primitives come from `cryptography` >= 51 (HPKE, ML-KEM-1024, P-384,
@@ -203,8 +208,11 @@ class NoMatchingRecipient(SealV2Error):
 
 
 class CustodyError(SealV2Error):
-    """A decapsulator failed (section 14). Defined for the API shape; this
-    module has no decapsulator identities yet (remediation V2.9)."""
+    """A decapsulator identity's custodian failed, raised, or returned a
+    reply that is not a shared secret of the right length (section 14).
+    Retryable, unlike DecryptionError. Remote back ends raise it themselves
+    when the channel to the custodian is not post-quantum
+    (../docs/kms-decapsulator.md)."""
 
 
 class DecryptionError(SealV2Error):
@@ -300,7 +308,7 @@ class Identity:
     the module docstring).
     """
 
-    __slots__ = ("profile", "public_key", "_sk", "_seed", "_epoch_kid")
+    __slots__ = ("profile", "public_key", "_sk", "_seed", "_epoch_kid", "_decap", "_exchange")
 
     def __init__(self, profile: int, sk, public_key: RecipientPublicKey,
                  seed: Optional[bytes]) -> None:
@@ -309,6 +317,55 @@ class Identity:
         self.public_key = public_key
         self._seed = seed
         self._epoch_kid: Optional[bytes] = None
+        # Decapsulator identities (section 14): the custodian halves.
+        self._decap = None
+        self._exchange = None
+
+    @classmethod
+    def from_decapsulator(cls, public_key: RecipientPublicKey, decapsulate,
+                          exchange=None) -> "Identity":
+        """An identity whose private key stays with a custodian (KMS, HSM;
+        SPEC-v2.md 14).
+
+        Profile 0x01: `decapsulate(ct) -> bytes` is ML-KEM-1024 Decaps with
+        implicit rejection: 1 568-byte ciphertext in, 32-byte shared secret
+        out. A v1 custodian (TSEAL-00059) serves it unchanged. `exchange`
+        must be None.
+
+        Profile 0x02 (MLKEM1024-P384, KEM 0x0051): `decapsulate` is the
+        ML-KEM-1024 half as above, and `exchange(point) -> bytes` is P-384
+        key agreement with the recipient's P-384 private key: the peer's 97-byte SEC 1
+        uncompressed point in, the 48-byte x-coordinate out. The module
+        checks the point before any custodian call (issue I2) and computes
+        the draft-ietf-hpke-pq combiner locally.
+
+        At most one `decapsulate` call (and, for 0x02, one `exchange` call)
+        is made per candidate stanza. Any exception from a custodian, or a
+        reply that is not bytes of the right length, makes opening stop with
+        CustodyError. The custodian sees the shared secret, so it is inside
+        the recipient's trust boundary. The identity has no seed.
+        """
+        if not isinstance(public_key, RecipientPublicKey):
+            raise TypeError("public_key must be a RecipientPublicKey")
+        if not callable(decapsulate):
+            raise BadKey("decapsulate must be callable")
+        if public_key.profile == PROFILE_MLKEM1024:
+            if exchange is not None:
+                raise BadKey("profile 0x01 decapsulator identities take no exchange callable")
+        elif public_key.profile == PROFILE_MLKEM1024_P384:
+            if not callable(exchange):
+                raise BadKey("profile 0x02 decapsulator identities need a P-384 exchange callable")
+        else:  # pragma: no cover - RecipientPublicKey rejects unknown profiles
+            raise InvalidFormat(f"unknown profile 0x{public_key.profile:02x}")
+        ident = cls(public_key.profile, None, public_key, None)
+        ident._decap = decapsulate
+        ident._exchange = exchange
+        return ident
+
+    @property
+    def is_decapsulator(self) -> bool:
+        """Whether a custodian holds this identity's private key."""
+        return self._decap is not None
 
     @classmethod
     def generate(cls, profile: int = PROFILE_MLKEM1024) -> "Identity":
@@ -361,6 +418,8 @@ class Identity:
         return ident
 
     def seed(self) -> bytes:
+        if self._decap is not None:
+            raise BadKey("a decapsulator identity has no exportable seed (the custodian holds it)")
         if self._seed is None:
             raise NotImplementedError("profile 0x02 identities cannot be exported as a seed yet")
         return self._seed
@@ -907,6 +966,78 @@ def _valid_p384_enc(enc: bytes) -> bool:
     return True
 
 
+# ---------------------------------------------------------------------------
+# Decapsulator identities (SPEC-v2.md 14, TSEAL-00081)
+#
+# RFC 9180 base mode (SetupBaseR + Open at sequence 0) over a shared secret
+# the custodian returns. HKDF-SHA384 (KDF 0x0002), AES-256-GCM (AEAD 0x0002).
+# Checked against the library's own HPKE and the Wycheproof
+# hpke_mlkem1024 decrypt records in test_ostrakon_seal_v2_decapsulator.py.
+# ---------------------------------------------------------------------------
+
+_MLKEM_SS_LEN = 32
+_P384_SS_LEN = 48
+_HYBRID_KEM_LABEL = b"MLKEM1024-P384"   # draft-ietf-hpke-pq combiner label (KEM 0x0051)
+
+
+def _hpke_suite_id(profile: int) -> bytes:
+    kem_id = 0x0042 if profile == PROFILE_MLKEM1024 else 0x0051
+    return b"HPKE" + kem_id.to_bytes(2, "big") + (0x0002).to_bytes(2, "big") + (0x0002).to_bytes(2, "big")
+
+
+def _hpke_labeled_extract(suite_id: bytes, salt: bytes, label: bytes, ikm: bytes) -> bytes:
+    return hmac.new(salt or bytes(48), b"HPKE-v1" + suite_id + label + ikm, hashlib.sha384).digest()
+
+
+def _hpke_labeled_expand(suite_id: bytes, prk: bytes, label: bytes, info: bytes, n: int) -> bytes:
+    return HKDFExpand(hashes.SHA384(), n,
+                      n.to_bytes(2, "big") + b"HPKE-v1" + suite_id + label + info).derive(prk)
+
+
+def _hpke_open_with_secret(profile: int, shared_secret: bytes, info: bytes, ct: bytes) -> Optional[bytes]:
+    """RFC 9180 KeyScheduleR (mode_base, empty PSK) and Open at sequence 0
+    with aad = "". Returns None when the AEAD tag does not verify."""
+    sid = _hpke_suite_id(profile)
+    ctx = (b"\x00" + _hpke_labeled_extract(sid, b"", b"psk_id_hash", b"")
+           + _hpke_labeled_extract(sid, b"", b"info_hash", info))
+    secret = _hpke_labeled_extract(sid, shared_secret, b"secret", b"")
+    key = _hpke_labeled_expand(sid, secret, b"key", ctx, 32)
+    nonce = _hpke_labeled_expand(sid, secret, b"base_nonce", ctx, 12)
+    try:
+        return AESGCM(key).decrypt(nonce, ct, b"")
+    except InvalidTag:
+        return None
+
+
+def _call_custodian(fn, arg: bytes, n: int, what: str) -> bytes:
+    try:
+        out = fn(arg)
+    except Exception as e:  # noqa: BLE001 - every custodian failure is custody-class
+        raise CustodyError(f"{what} custodian failed: {type(e).__name__}: {e}") from e
+    if not isinstance(out, (bytes, bytearray, memoryview)) or len(out) != n:
+        raise CustodyError(f"{what} custodian did not return a {n}-byte shared secret")
+    return bytes(out)
+
+
+def _open_stanza_with_custodian(p: _Profile, ident: Identity, hpke_blob: bytes,
+                                info: bytes) -> Optional[bytes]:
+    """HPKE OpenBase for one candidate stanza through the identity's
+    custodian. Returns the plaintext (file key) or None if the stanza does
+    not open; raises CustodyError if a custodian fails."""
+    enc, ct = hpke_blob[: p.nenc], hpke_blob[p.nenc:]
+    if p.value == PROFILE_MLKEM1024:
+        ss = _call_custodian(ident._decap, enc, _MLKEM_SS_LEN, "ML-KEM-1024")
+    else:
+        # The point was validated by the caller (issue I2) before this call.
+        ct_pq, ct_t = enc[:MLKEM1024_CT_LEN], enc[MLKEM1024_CT_LEN:]
+        ss_pq = _call_custodian(ident._decap, ct_pq, _MLKEM_SS_LEN, "ML-KEM-1024")
+        ss_t = _call_custodian(ident._exchange, ct_t, _P384_SS_LEN, "P-384")
+        ek_t = ident.public_key.to_bytes()[MLKEM1024_PK_LEN:]
+        # draft-ietf-hpke-pq / draft-irtf-cfrg-hybrid-kems QSF combiner.
+        ss = hashlib.sha3_256(ss_pq + ss_t + ct_t + ek_t + _HYBRID_KEM_LABEL).digest()
+    return _hpke_open_with_secret(p.value, ss, info, ct)
+
+
 def _open_header(src: BinaryIO, identities, max_anonymous_stanzas: int):
     """Opening steps 1-5. Returns (header, file_key, identity)."""
     h = _read_header(src, max_anonymous_stanzas)                     # step 1
@@ -932,10 +1063,18 @@ def _open_header(src: BinaryIO, identities, max_anonymous_stanzas: int):
             # a failed candidate, decided from public bytes before the KEM
             # step, so it can never surface as CustodyError.
             continue
-        try:
-            file_key = p.suite.decrypt(s[TAG_LEN:], ident._sk, info=info)
-        except (InvalidTag, ValueError):
-            continue
+        if ident._decap is not None:
+            # Section 14: the custodian does the KEM step (CustodyError on
+            # failure, which stops opening); the key schedule and AEAD open
+            # run here.
+            file_key = _open_stanza_with_custodian(p, ident, s[TAG_LEN:], info)
+            if file_key is None:
+                continue
+        else:
+            try:
+                file_key = p.suite.decrypt(s[TAG_LEN:], ident._sk, info=info)
+            except (InvalidTag, ValueError):
+                continue
         if len(file_key) != FILE_KEY_LEN:
             raise DecryptionError()
         # step 5: only the first stanza that opens is checked (no retry after

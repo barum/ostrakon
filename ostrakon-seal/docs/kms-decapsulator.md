@@ -1,4 +1,4 @@
-# KMS decapsulator example (TSEAL-00059)
+# KMS and HSM decapsulators (TSEAL-00059, TSEAL-00081)
 
 OstrakonSeal's key custody contract is one function: **KEM ciphertext in,
 32-byte shared secret out** (whitepaper §11). The Tier 1 ports open suite
@@ -9,6 +9,9 @@ OstrakonSeal's key custody contract is one function: **KEM ciphertext in,
 | Python | `decrypt_with_decapsulator(envelope, decapsulate, suite, *, expected_ad)`; `decapsulate` is any callable `kem_ct -> bytes` | `CustodyError` |
 | Go | `DecryptWith(env, crypto.Decapsulator, suite, expectedAD)` | `ErrCustody` (wraps the custodian's error) |
 | Rust | `decrypt_with(env, &impl Decapsulator, suite, ad)`; closures qualify | `Error::CustodyFailed` |
+
+v2 (draft, SPEC-v2 §14, TSEAL-00081) uses the same contract through
+decapsulator *identities*; see [v2 decapsulator identities](#v2-decapsulator-identities-tseal-00081).
 
 KMS and HSM back ends are not part of the library. This page shows one in
 about 30 lines of Go, for a custodian that answers `POST <url>` (body: the
@@ -121,9 +124,129 @@ post-quantum group and the round trip succeeds.
 - **Rate.** The library performs every structural check before it calls the
   custodian, so it makes at most one custodian call per well-formed envelope.
   Rate-limit at the custodian.
+- **Rate.** See also [rate limits](#rate-limits) for v2, where one envelope
+  can cost more than one call.
 - **Hybrid `0x06`** has no decapsulator form in v1. Its X25519 half would
   need custody too.
 - **Storage guidance.** Keep the seed (64 bytes) in a KMS, an HSM or a secret
   manager, and give applications only a decapsulator. OstrakonSeal defines no
   key-on-disk format: the plugin, the `.tseal-key-v1.1` keyfile and the CLI
   were deleted by TSEAL-00062 (owner decision D5).
+
+## v2 decapsulator identities (TSEAL-00081)
+
+SPEC-v2 §14 lets a v2 opener use an identity whose private key stays with a
+custodian. HPKE `OpenBase` calls the custodian once per candidate stanza for
+the KEM step and runs the key schedule and the AEAD open locally.
+
+| Port | Profile `0x01` (ML-KEM-1024) | Profile `0x02` (MLKEM1024-P384) |
+|------|------------------------------|---------------------------------|
+| Python (`ostrakon_seal_v2`) | `Identity.from_decapsulator(public_key, decapsulate)` | `Identity.from_decapsulator(public_key, decapsulate, exchange)` |
+| Go (`sealv2`) | `NewDecapsulatorIdentity(crypto.Decapsulator)` | `NewHybridDecapsulatorIdentity(crypto.Decapsulator, ecdh.KeyExchanger)` |
+| Rust (`ostrakon_seal::v2`) | not yet | not yet (profile `0x02` is deferred in Rust) |
+
+- **Profile `0x01`: a v1 custodian serves it unchanged.** draft-ietf-hpke-pq
+  uses the ML-KEM-1024 shared secret as the HPKE KEM shared secret, so the
+  same `kem_ct -> 32 bytes` callable (or the Go `KMS` type above) opens v1
+  suite `0x01`/`0x02` envelopes and v2 profile `0x01` envelopes.
+- **Profile `0x02` splits custody in two:** an ML-KEM-1024 decapsulator and a
+  P-384 key agreement (`exchange(point) -> 48-byte x-coordinate` in Python,
+  `ecdh.KeyExchanger` in Go). The opener checks the P-384 point from public
+  bytes before calling either custodian (issue I2), so an attacker-chosen
+  invalid point is an ordinary failed candidate and never a retryable
+  `CustodyError`. The library computes the draft-ietf-hpke-pq combiner
+  (SHA3-256 over both secrets, the P-384 ciphertext and key, and the label
+  `MLKEM1024-P384`) itself.
+- **Errors.** Any custodian exception or error, or a reply that is not bytes of
+  the right length (32 for ML-KEM, 48 for P-384), is `CustodyError` /
+  `ErrCustody`: opening stops there (precedence: `InvalidFormat` → `BadKey` →
+  `NoMatchingRecipient` → `CustodyError` → `DecryptionError`). It is
+  retryable; `DecryptionError` is not.
+- **How Python does it.** `cryptography`'s single-shot HPKE takes only a
+  private-key object, so for decapsulator identities the Python reference runs
+  the RFC 9180 base-mode key schedule itself (HKDF-SHA384, AES-256-GCM, from
+  `cryptography`), checked against the library's own HPKE and the Wycheproof
+  `hpke_mlkem1024` decrypt records
+  (`python/test_ostrakon_seal_v2_decapsulator.py`). Local identities still
+  use the library's HPKE.
+
+### Rate limits
+
+- **Tagged envelopes (the default):** the opener matches the 4-byte stanza tag
+  from public data first, so it calls the custodian at most once per stanza
+  whose tag matches one of its identities: in practice one call per envelope.
+  An envelope with no matching tag makes no call (`NoMatchingRecipient`).
+- **Anonymous envelopes:** every stanza is a candidate, so one envelope can
+  cost up to `NRECIP` calls per identity (at most 1 024). Openers that use a
+  remote custodian should lower `max_anonymous_stanzas` (Python
+  `open_stream`/`open_envelope`) or `OpenOptions.MaxAnonymousStanzas` (Go), or
+  refuse anonymous envelopes from untrusted sources.
+- **Rewrap** costs the same as opening.
+- **At the custodian:** rate-limit per caller, alert on bursts, and remember
+  that a flood of well-formed ciphertexts is cheap for an attacker to make
+  (anyone with the public key can seal). The custodian must still answer each
+  well-formed ciphertext with implicit rejection, never an error.
+
+## Example back ends (Python, TSEAL-00081)
+
+[../examples/kms/](../examples/kms/) holds short Python back ends. They are
+**examples, not part of the library**, and they are tested only against a
+local fake (`test_kms_examples.py`: a TLS server on 127.0.0.1 with a
+throwaway ML-DSA-65 certificate); nothing in CI talks to a cloud service.
+
+| File | Custodian | What it provides |
+|------|-----------|------------------|
+| `pq_channel.py` | — | `pq_client_context()` (TLS 1.3, offers only ML-KEM groups) and `post()`: after the handshake, before any request byte, it reads the negotiated group and raises `CustodyError` unless it is in `PQ_GROUPS`; every transport failure is `CustodyError` |
+| `gcp_kms.py` | Google Cloud KMS `cryptoKeyVersions.decapsulate` on an ML-KEM-1024 key | `kem_ct -> 32 bytes` for v1 and v2 profile `0x01`, and the ML-KEM half of profile `0x02` |
+| `aws_kms.py` | AWS KMS `DeriveSharedSecret` on an `ECC_NIST_P384` key | the P-384 half of a v2 profile `0x02` identity; the ML-KEM half comes from an ML-KEM custodian |
+| `pkcs11_hsm.py` | a PKCS#11 3.2 HSM (`CKM_ML_KEM`, `C_DecapsulateKey`) through your binding | wraps your binding's call; fails closed unless the vendor channel reports a post-quantum group, or the HSM is attached locally (`LOCAL`) |
+| `probe_endpoint.py` | — | opt-in: handshakes with the hosts you name and prints the negotiated group; sends nothing else |
+
+The cloud API names and fields in the examples are taken from the providers'
+public API shapes and checked only against the fake: verify them against the
+current API reference before use. Credentials (OAuth token, SigV4 signing)
+come from your own code as callables.
+
+```python
+import ostrakon_seal_v2 as v2
+from gcp_kms import GoogleCloudKMSDecapsulator
+
+dec = GoogleCloudKMSDecapsulator(
+    "projects/p/locations/l/keyRings/r/cryptoKeys/k/cryptoKeyVersions/1", get_token)
+ident = v2.Identity.from_decapsulator(recipient_public_key, dec)
+try:
+    message, info = v2.open_envelope(envelope, [ident], expected_ad)
+except v2.CustodyError:
+    ...   # KMS down, access denied, or no post-quantum TLS: retry later
+```
+
+## Post-quantum channel: minimum client stacks (TPQ.3)
+
+The check that matters is the one after the handshake: the group the session
+actually negotiated. Offering only post-quantum groups is the first line, but
+a library default, a proxy or an old peer can still land on a classical group,
+and the examples then refuse before sending anything. Accepted groups:
+`SecP384r1MLKEM1024`, `X25519MLKEM768`, `SecP256r1MLKEM768`, `MLKEM1024`,
+`MLKEM768` (not `MLKEM512`).
+
+| Client stack | Post-quantum groups | Can the back end read the negotiated group? |
+|--------------|--------------------|-----------------------------------------------|
+| Go | `X25519MLKEM768` on by default since Go 1.24 (`GODEBUG=tlsmlkem=0` turns it off); the Go example above also names `SecP384r1MLKEM1024`, so it needs the repo's Go 1.27 | yes: `tls.ConnectionState.CurveID` in `VerifyConnection` |
+| OpenSSL | 3.5 or later (ML-KEM groups in the default list) | yes: `SSL_get_negotiated_group` |
+| Python `ssl` | needs OpenSSL 3.5 or later underneath | only from Python 3.15 (`SSLSocket.group()`, `SSLContext.set_groups()`); on older Pythons `pq_channel.py` fails closed |
+| Cloud SDKs (boto3, google-cloud-kms, gRPC) | depends on the TLS library they bundle | usually not exposed: that is why the examples use their own HTTPS transport |
+
+The server side matters too: the session is post-quantum only if the KMS
+endpoint (or the proxy in front of it) also supports one of these groups.
+Run `python3 examples/kms/probe_endpoint.py <host>` from the machine that will
+call the custodian, and again after any client or proxy change.
+
+Certificates on today's KMS endpoints are classical. That leaves an active
+attacker with a future quantum computer able to impersonate the endpoint
+*then*, but it does not expose sessions recorded *now*: harvest resistance
+depends on the key exchange, which is what the check enforces.
+
+**Not done here (owner follow-up):** TPQ.3 also asks for an opt-in job that
+runs the probe against each documented endpoint. That job needs network
+access from CI and, to go beyond the handshake, cloud credentials, so it is
+left for the owner to set up; the probe script is ready for it.

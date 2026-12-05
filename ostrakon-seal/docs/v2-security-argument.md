@@ -600,9 +600,9 @@ on attacker-chosen ciphertext content **[SKETCH]**:
   as `DecryptionError` when it came from a local key (issue I2). Since TSEAL-00072, SPEC-v2 §11 step 4
   requires the opener to check the point from public bytes before the KEM step, so an invalid point is
   a failed candidate in both custody modes and a custodian is called only for an `enc` whose `Decap`
-  cannot fail on attacker-chosen content. Safe, by the same argument as profile `0x01`. (Go checks
-  the point before calling a custodian; the Python reference checks it before the KEM step; Rust has
-  no profile-`0x02` identities.)
+  cannot fail on attacker-chosen content. Safe, by the same argument as profile `0x01`. (Go and,
+  since TSEAL-00081, the Python reference check the point before calling a custodian, and before the
+  KEM step for local keys; Rust has no profile-`0x02` identities.)
 
 The custodian learns the shared secret and so `fk`; it is inside the recipient's trust boundary. The
 channel to a remote custodian must use a post-quantum key exchange, otherwise the envelope's harvest

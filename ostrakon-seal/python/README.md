@@ -103,8 +103,12 @@ epoch seed after `NOT_AFTER` plus a grace period ([../docs/forward-secrecy.md](.
   data-dependent (SPEC-v2 §16, about 2^-33 at 4 PiB); apply your own lower limit if you need less.
 - Not implemented: importing or exporting a profile `0x02` private key as its 32-byte seed
   (`cryptography` 51 exposes no MLKEM1024-P384 DeriveKeyPair, so profile `0x02` identities exist only in
-  memory), decapsulator identities (V2.9: the library's HPKE takes no
-  decapsulation hook; `CustodyError` exists for the API shape), random-access opening.
+  memory), random-access opening.
+- Decapsulator identities (TSEAL-00081, V2.9): `Identity.from_decapsulator(public_key, decapsulate,
+  exchange=None)` opens and rewraps with a custodian (KMS, HSM) holding the key; profile `0x02` takes
+  an ML-KEM-1024 `decapsulate` and a P-384 `exchange`. Any custodian failure is `CustodyError`
+  (retryable). Example back ends that refuse a non-post-quantum TLS channel:
+  [../examples/kms/](../examples/kms/), [../docs/kms-decapsulator.md](../docs/kms-decapsulator.md).
 - Not verified constant-time (Python); secret comparisons use `hmac.compare_digest`.
 
 ## Authority
