@@ -9,13 +9,17 @@ profile 0x01, built by tools/conformance/c/Makefile against OpenSSL >= 3.5).
 
 1. The cases are the `v2_seal_open` records of
    ostrakon-seal/conformance/vectors-v2-draft/seal.json that name at least one
-   opening identity and use profile 0x01. Profile 0x02 is left out: the
-   Python reference cannot import a 0x02 seed, so it can neither derive the
-   expectations nor open. Go and Rust cover 0x02 between themselves
-   (ostrakon-seal/rust/tests/v2_go_interop.sh, TSEAL-00097), and Go and
-   Python through ostrakon-seal/go/v2/interop_test.go.
-2. Each port's seal runner seals every case once through its public API
-   (`<runner> --v2-seal <cases.json>`, printing `SEALED <name> <hex>`).
+   opening identity. Profile 0x01 cases run in every port; profile 0x02
+   (the hybrid ML-KEM-1024 profile) cases run in the ports that have it, Python, Go and Rust
+   (TSEAL-00103; the Python reference imports a 0x02 seed since TSEAL-00098),
+   and C neither seals nor opens them.
+2. Each port's seal runner seals every case it supports through its public
+   API (`<runner> --v2-seal <cases.json>`, printing `SEALED <name> <hex>`),
+   twice (TSEAL-00103, sealer freshness): for every case the two envelopes
+   must differ in the file key, in the payload salt and in every HPKE_ENC
+   (no stanza's encapsulation repeats). The file keys are recovered by the
+   Python reference opening both envelopes; a sealer that fixed any of them
+   would fail here even though every open passes.
 3. For every (sealer, opener) pair, including a port opening its own
    envelopes, the driver writes one `v2_open` record per (case, identity) with
    the expected open result computed from the case by the Python reference
@@ -45,6 +49,8 @@ HERE = Path(__file__).resolve().parent  # tools/conformance/
 ROOT = HERE.parent.parent
 SEAL_JSON = ROOT / "ostrakon-seal" / "conformance" / "vectors-v2-draft" / "seal.json"
 ALL_PORTS = ("python", "go", "rust", "c")
+# Profiles each port seals and opens (C: profile 0x01 only, TSEAL-00094).
+PORT_PROFILES = {"python": {1, 2}, "go": {1, 2}, "rust": {1, 2}, "c": {1}}
 
 sys.path.insert(0, str(ROOT / "ostrakon-seal" / "python"))
 
@@ -83,7 +89,7 @@ def select_cases() -> tuple[list[dict], list[str]]:
     for r in records:
         if r.get("op") != "v2_seal_open":
             continue
-        if r["profile"] == 0x01 and r.get("identities"):
+        if r["profile"] in (0x01, 0x02) and r.get("identities"):
             cases.append(r)
         else:
             left_out.append(r["name"])
@@ -121,6 +127,45 @@ def open_records(cases: list[dict], envelopes: dict[str, str], sealer: str) -> l
     return out
 
 
+def freshness(cases: list[dict], first: dict[str, str], second: dict[str, str]) -> list[str]:
+    """Problems with two seals of the same cases (empty list: all fresh)."""
+    import io
+
+    import ostrakon_seal_v2 as v
+
+    problems = []
+    for c in cases:
+        ident = c["identities"][0]
+        I = v.Identity.from_seed(ident["profile"], bytes.fromhex(ident["seed_hex"]))
+        nenc = v._PROFILES[c["profile"]].nenc
+        parts = []
+        for env in (bytes.fromhex(first[c["name"]]), bytes.fromhex(second[c["name"]])):
+            # Module-private reference steps 1-5: header, the file key from
+            # the identity's stanza, header MAC checked.
+            h, file_key, _ = v._open_header(io.BytesIO(env), [I], v.MAX_RECIPIENTS)
+            hl = v.inspect(env).header_length
+            parts.append((file_key, env[hl: hl + v.SALT_LEN],
+                          {st[v.TAG_LEN: v.TAG_LEN + nenc] for st in h.stanzas}))
+        (k1, s1, e1), (k2, s2, e2) = parts
+        if k1 == k2:
+            problems.append(f"{c['name']}: same file key in two seals")
+        if s1 == s2:
+            problems.append(f"{c['name']}: same payload salt in two seals")
+        if e1 & e2:
+            problems.append(f"{c['name']}: an HPKE_ENC repeats across two seals")
+    return problems
+
+
+def seal_cases(cmd: list[str], cases_file: Path) -> tuple[subprocess.CompletedProcess, dict[str, str]]:
+    proc = subprocess.run(cmd + ["--v2-seal", str(cases_file)], capture_output=True, text=True)
+    envelopes = {}
+    for line in proc.stdout.splitlines():
+        parts = line.split(" ")
+        if parts[0] == "SEALED" and len(parts) == 3:
+            envelopes[parts[1]] = parts[2]
+    return proc, envelopes
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--ports", default=" ".join(ALL_PORTS),
@@ -135,7 +180,7 @@ def main(argv: list[str]) -> int:
         print("FATAL: no v2_seal_open case with an identity in seal.json", file=sys.stderr)
         return 2
     print(f"cases: {len(cases)} ({', '.join(c['name'] for c in cases)})")
-    print(f"left out (profile 0x02 or no identity): {', '.join(left_out) or 'none'}")
+    print(f"left out (no identity): {', '.join(left_out) or 'none'}")
 
     with tempfile.TemporaryDirectory(prefix="ostrakon_seal_v2_matrix.") as tmp:
         work = Path(tmp)
@@ -146,30 +191,40 @@ def main(argv: list[str]) -> int:
             except (subprocess.CalledProcessError, OSError) as e:
                 print(f"FATAL: building the {p} seal runner failed: {e}", file=sys.stderr)
                 return 2
-        cases_file = work / "cases.json"
-        cases_file.write_text(json.dumps(cases), encoding="utf-8")
-
         red = False
         rows = []
+        fresh_rows = []
         for sealer in ports:
-            proc = subprocess.run(cmds[sealer] + ["--v2-seal", str(cases_file)], capture_output=True, text=True)
-            envelopes = {}
-            for line in proc.stdout.splitlines():
-                parts = line.split(" ")
-                if parts[0] == "SEALED" and len(parts) == 3:
-                    envelopes[parts[1]] = parts[2]
-            if proc.returncode != 0 or len(envelopes) != len(cases):
-                print(f"[{sealer} seals] FAILED (rc={proc.returncode}, {len(envelopes)}/{len(cases)} sealed)")
-                for line in (proc.stdout + proc.stderr).splitlines():
+            mine = [c for c in cases if c["profile"] in PORT_PROFILES[sealer]]
+            cases_file = work / f"cases_{sealer}.json"
+            cases_file.write_text(json.dumps(mine), encoding="utf-8")
+            proc, envelopes = seal_cases(cmds[sealer], cases_file)
+            proc2, envelopes2 = seal_cases(cmds[sealer], cases_file)
+            if proc.returncode or proc2.returncode or len(envelopes) != len(mine) or len(envelopes2) != len(mine):
+                print(f"[{sealer} seals] FAILED (rc={proc.returncode}/{proc2.returncode}, "
+                      f"{len(envelopes)}+{len(envelopes2)}/{2 * len(mine)} sealed)")
+                for line in (proc.stdout + proc.stderr + proc2.stdout + proc2.stderr).splitlines():
                     if not line.startswith("SEALED "):
                         print(f"  {line}")
                 red = True
                 rows.extend((sealer, o, "seal failed") for o in ports)
                 continue
-            opens = open_records(cases, envelopes, sealer)
-            opens_file = work / f"opens_{sealer}.json"
-            opens_file.write_text(json.dumps(opens), encoding="utf-8")
+            try:
+                problems = freshness(mine, envelopes, envelopes2)
+            except Exception as e:  # noqa: BLE001 - an envelope the reference cannot open is red
+                problems = [f"all: the reference could not open a sealed envelope: {type(e).__name__}: {e}"]
+            stale = {p_.split(":")[0] for p_ in problems}
+            fresh_rows.append((sealer, f"{len(mine) - len(stale)}/{len(mine)}" + (" RED" if problems else "")))
+            if problems:
+                red = True
+                print(f"[{sealer} seals twice] not fresh:")
+                for p_ in problems:
+                    print(f"  {p_}")
             for opener in ports:
+                both = [c for c in mine if c["profile"] in PORT_PROFILES[opener]]
+                opens = open_records(both, envelopes, sealer)
+                opens_file = work / f"opens_{sealer}_{opener}.json"
+                opens_file.write_text(json.dumps(opens), encoding="utf-8")
                 res = subprocess.run(cmds[opener] + [str(opens_file)], capture_output=True, text=True)
                 lines = res.stdout.splitlines()
                 passed = sum(1 for x in lines if x.startswith("PASS "))
@@ -182,6 +237,10 @@ def main(argv: list[str]) -> int:
                         if not line.startswith("PASS "):
                             print(f"  {line[:300]}")
 
+    print()
+    print(f"{'sealer':<8} fresh (file key, salt and HPKE_ENC differ across two seals)")
+    for sealer, status in fresh_rows:
+        print(f"{sealer:<8} {status}")
     print()
     print(f"{'sealer':<8} {'opener':<8} opened")
     for sealer, opener, status in rows:

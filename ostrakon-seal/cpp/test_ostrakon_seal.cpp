@@ -373,6 +373,47 @@ int main() {
         }
     }
 
+    // v1 rejects OstrakonSeal v2 (TSEAL-00103): the invalid.json records for
+    // variant 0x06 — a synthetic header and a real v2 profile-0x01 envelope,
+    // the latter also through decrypt() with a valid suite-0x01 key — must
+    // raise exactly UnknownVariant. Records are located by name.
+    {
+        std::string json = slurp("../conformance/vectors/invalid.json");
+        struct Case { const char* name; bool with_key; };
+        const Case cases[] = {
+            {"variant_0x06_rejected", false},
+            {"v2_profile1_envelope_rejected", false},
+            {"v2_profile1_envelope_decrypt_rejected", true},
+        };
+        for (const auto& c : cases) {
+            std::string label = std::string("kat_invalid_") + c.name;
+            std::size_t pos = json.find(std::string("\"name\": \"") + c.name + "\"");
+            std::string seed_hex, env_hex;
+            bool found = pos != std::string::npos
+                && (!c.with_key || next_str_field(json, "private_key_seed_hex", pos, seed_hex))
+                && next_str_field(json, "envelope_hex", pos, env_hex);
+            if (!found || env_hex.empty()) {
+                std::printf("FAIL %s: record not found in invalid.json\n", label.c_str());
+                ++g_fail;
+                continue;
+            }
+            auto env = unhex(env_hex);
+            bool unknown_variant = false;
+            try {
+                if (c.with_key) {
+                    auto priv = PrivateKey::from_seed(unhex(seed_hex), kSuiteMLKEM1024AESGCM);
+                    (void)decrypt(env, priv, {});
+                } else {
+                    (void)peek_header(env);
+                }
+            } catch (const UnknownVariant&) {
+                unknown_variant = true;
+            } catch (...) {
+            }
+            EXPECT(unknown_variant, label.c_str());
+        }
+    }
+
     // SenderContext (TSEAL-00047 / TP-080) — monotonic (ts, ctr) issuance.
     // CTR is informational (K_session is fresh per envelope) but
     // monotonicity is the documented sender discipline; the C++ wrapper

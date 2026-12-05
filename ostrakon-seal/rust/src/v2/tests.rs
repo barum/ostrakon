@@ -1242,3 +1242,134 @@ fn random_access_reads_above_the_cap_are_refused() {
     assert_eq!(rest, m[MAX_RANDOM_ACCESS_READ..]);
     assert!(r.read_at(u64::MAX, MAX_RANDOM_ACCESS_READ).unwrap().is_empty());
 }
+
+// ---------------------------------------------------------------------------
+// TSEAL-00103: coverage gaps left by the internal AI review (section C),
+// counted in custodian calls.
+// ---------------------------------------------------------------------------
+
+/// `n` stanzas all wrapping one file key to `pk` with all-zero tags
+/// (ANONYMOUS); the header MAC is valid.
+fn anonymous_flood(pk: &RecipientPublicKey, n: usize, m: &[u8]) -> Vec<u8> {
+    let fixed = fixed(0, pk.profile(), FLAG_ANONYMOUS, AD.len(), n);
+    let fk: [u8; 32] = rand(32).try_into().unwrap();
+    let stanzas: Vec<Vec<u8>> = (0..n).map(|_| make_stanza(&fk, pk, &fixed, true).unwrap()).collect();
+    let mut out = fixed.to_vec();
+    for s in &stanzas {
+        out.extend_from_slice(s);
+    }
+    out.extend_from_slice(&header_mac(&fk, &fixed, &stanzas, AD));
+    out.extend_from_slice(AD);
+    let salt = rand(SALT_LEN);
+    let k = cobblestone_keys(&fk, &salt, &payload_context(&fixed[..PREFIX_LEN], AD));
+    out.extend_from_slice(&salt);
+    out.extend_from_slice(&k.commitment);
+    let mut payload = Vec::new();
+    let mut w = ChunkWriter { aead: aes(&k.key), base: k.base_nonce, dst: &mut payload, i: 0, buf: Vec::new() };
+    w.write(m).unwrap();
+    w.finish().unwrap();
+    out.extend_from_slice(&payload);
+    out
+}
+
+/// SPEC-v2.md 6.5 for profile 0x02 (MLKEM1024-P384): each attempted candidate
+/// costs one call to each custodian half; the fifth tag-matching stanza is
+/// never attempted, on the open, re-wrap and random-access paths.
+#[test]
+fn tagged_bound_profile2_counts_both_custodian_halves() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let h = p2(21);
+    let target = p2(22);
+    for (n, bad, want) in [(4, 3, "OK"), (5, 4, "DecryptionError"), (24, 23, "DecryptionError")] {
+        let env = tagged_flood(h.public_key(), n, bad, b"flood");
+        assert_eq!(inspect(&env, &[h.public_key()]).unwrap().matching_stanzas[0].len(), n);
+        assert_eq!(try_open(&env, &h, AD, &def()).0, want, "seed identity n={n}");
+        let c = calls();
+        let (pq, t) = custodian_for(&h, c.clone(), false);
+        let cust = Identity::from_decapsulator(h.public_key(), pq, t).unwrap();
+        let reset = || {
+            c.pq.store(0, SeqCst);
+            c.t.store(0, SeqCst);
+        };
+        let counted = || (c.pq.load(SeqCst), c.t.load(SeqCst));
+        assert_eq!(try_open(&env, &cust, AD, &def()).0, want, "custodian n={n}");
+        assert_eq!(counted(), (4, 4), "open n={n}");
+        reset();
+        assert_eq!(class(&rewrap(&env, &[&cust], &[target.public_key()])), want, "rewrap n={n}");
+        assert_eq!(counted(), (4, 4), "rewrap n={n}");
+        reset();
+        let ra = open_random_access(io::Cursor::new(env.clone()), &[&cust], AD, &RandomAccessOptions::default());
+        assert_eq!(class(&ra), want, "random access n={n}");
+        assert_eq!(counted(), (4, 4), "random access n={n}");
+    }
+}
+
+/// SPEC-v2.md 11 step 5: the first stanza opens, the header MAC fails, and
+/// the second stanza (which would open too) is never tried: one custodian
+/// call, DecryptionError, nothing read past the header.
+#[test]
+fn mac_failure_stops_the_candidate_search() {
+    use std::sync::atomic::Ordering::SeqCst;
+    struct Counting<'a>(&'a [u8], usize);
+    impl Read for Counting<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let n = self.0.read(buf)?;
+            self.1 += n;
+            Ok(n)
+        }
+    }
+    for id in [ids().a, p2(23)] {
+        let hybrid = id.profile() == PROFILE_MLKEM1024_P384;
+        let env = tagged_flood(id.public_key(), 2, 0, b"m");
+        let hdr = inspect(&env, &[]).unwrap().header_length;
+        let mac = hdr - AD.len() - HEADER_MAC_LEN;
+        let c = calls();
+        let (pq, t) = custodian_for(&id, c.clone(), false);
+        let cust = Identity::from_decapsulator(id.public_key(), pq, t).unwrap();
+        assert_eq!(try_open(&env, &cust, AD, &def()), ("OK".to_string(), b"m".to_vec()));
+        assert_eq!((c.pq.load(SeqCst), c.t.load(SeqCst)), (1, usize::from(hybrid)));
+        c.pq.store(0, SeqCst);
+        c.t.store(0, SeqCst);
+        let bad = flip(&env, mac + 5);
+        let mut src = Counting(&bad, 0);
+        let mut out = Vec::new();
+        let r = open_stream(&mut src, &mut out, &[&cust], AD, &def());
+        assert_eq!(class(&r), "DecryptionError");
+        assert_eq!((c.pq.load(SeqCst), c.t.load(SeqCst)), (1, usize::from(hybrid)), "hybrid: {hybrid}");
+        assert!(out.is_empty());
+        assert_eq!(src.1, hdr);
+    }
+}
+
+/// SPEC-v2.md 6.3: the default bound is 1 024, so the largest anonymous
+/// envelope opens with it; 1 023 and 0 refuse it before any custodian call.
+#[test]
+fn anonymous_bound_default_is_1024() {
+    use std::sync::atomic::Ordering::SeqCst;
+    assert_eq!(def().max_anonymous_stanzas, 1_024);
+    assert_eq!(RandomAccessOptions::default().max_anonymous_stanzas, 1_024);
+    let i = ids();
+    let env = anonymous_flood(i.a.public_key(), MAX_RECIPIENTS, b"anon");
+    assert_eq!(inspect(&env, &[]).unwrap().nrecip, 1_024);
+    let c = calls();
+    let (pq, t) = custodian_for(&i.a, c.clone(), false);
+    let cust = Identity::from_decapsulator(i.a.public_key(), pq, t).unwrap();
+    assert_eq!(try_open(&env, &cust, AD, &def()), ("OK".to_string(), b"anon".to_vec()));
+    assert_eq!(c.pq.load(SeqCst), 1);
+    let ra = open_random_access(io::Cursor::new(env.clone()), &[&cust], AD, &RandomAccessOptions::default());
+    assert!(ra.is_ok());
+    assert!(rewrap(&env, &[&cust], &[i.b.public_key()]).is_ok());
+    c.pq.store(0, SeqCst);
+    for bound in [1_023, 0] {
+        let lower = OpenOptions { max_anonymous_stanzas: bound, ..def() };
+        assert_eq!(try_open(&env, &cust, AD, &lower), ("InvalidFormat".to_string(), Vec::new()), "{bound}");
+        let ra = open_random_access(io::Cursor::new(env.clone()), &[&cust], AD,
+                                    &RandomAccessOptions { max_anonymous_stanzas: bound });
+        assert_eq!(class(&ra), "InvalidFormat", "{bound}");
+        let mut out = Vec::new();
+        let rw = rewrap_stream(&mut env.as_slice(), &mut out, &[&cust], &[i.b.public_key()], bound);
+        assert_eq!(class(&rw), "InvalidFormat", "{bound}");
+        assert!(out.is_empty());
+    }
+    assert_eq!(c.pq.load(SeqCst), 0, "no custodian call before the bound check");
+}

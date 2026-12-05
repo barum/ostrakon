@@ -13,7 +13,8 @@ task T7.6). Not part of any project's normative surface.
 ## Invariants covered
 
 Tier 1 sets follow owner decision D4: OstrakonID and OstrakonHash — Python, Go, Rust, C; OstrakonSeal —
-Python, Go, Rust. The runner refuses a manifest that drops a required cell.
+Python, Go, Rust (v1); OstrakonSeal v2 draft — Python, Go, Rust, C (below). The runner refuses a
+manifest that drops a required cell.
 
 | Invariant | Cells | Typical killer |
 |-----------|-------|----------------|
@@ -23,6 +24,34 @@ Python, Go, Rust. The runner refuses a manifest that drops a required cell.
 | `commitment-check` | Seal × 4 (Python, Go, Rust, C; one shared pure/hybrid path each) | commit-tag flip tests on every suite; `invalid.json` `flip_commit_last` |
 | `encrypt-suite-key` | Seal × 3 | encrypt with a key tagged for another suite → `BadKey` |
 | `single-error-class` | Seal × 3 | the commit-flip tests assert exactly `DecryptionError` / `ErrDecrypt` / `DecryptFailed`; the seal runners compare `error_kind` |
+
+### OstrakonSeal v2 draft (TSEAL-00103)
+
+Gap 3 of the [v2 internal AI review](../../docs/reviews/2026-12-05-v2-internal-ai-review.md): one canary
+per v2 invariant in each port the canaries job runs — Python, Go, Rust and C (profile `0x01`; C has no
+profile `0x02`, so no `v2-p384-point` cell). 47 cells, which is why `MAX_ENTRIES` is 80 (the v1 plan
+capped the file at about 40). Anchors sit on the full-open path; random-access opening and rewrap
+repeat some checks in their own code and are not canaried. The vectors are unfrozen until V2.12:
+after regenerating `vectors-v2-draft/`, re-run these canaries with `--all-killers`.
+
+| Invariant | SPEC-v2 | Typical killer |
+|-----------|---------|----------------|
+| `v2-header-mac` | §7, §11 step 5 | `open_should_fail.json` `tamper_header_mac_*` through the port's seal runner |
+| `v2-commitment` | §11 step 7 | `tamper_payload_commitment` |
+| `v2-final-chunk` | §11 step 8 | `tamper_truncate_drop_final_chunk` (end of input after a full chunk) |
+| `v2-trailing-data` | §11 step 8 | the canary-killer unit tests (C: `test_trailing_byte_after_eof`): a source that reports end of input once, then yields a byte (an in-memory envelope never reaches this check: trailing bytes fail the final chunk's tag first) |
+| `v2-p384-point` vectors | §11 step 4 | in Rust also `p2_invalid_point_*` through the runner (the mutant surfaces a non-`DecryptionError`); in Python and Go a skipped point check still ends in a failed HPKE open, so only the call-counting unit tests kill it there |
+| `v2-expected-ad` | §11 step 6 | `tamper_wrong_expected_ad`, `tamper_expected_ad_shorter` |
+| `v2-padding-zero` | §9.2 | `padding_nonzero_pad` |
+| `v2-signer-binding` | §9.3 step 3 | `signer_forwarded_unlisted_trusted` |
+| `v2-epoch-pinned` | §13 | `epoch.json` `signature_flipped`, `not_after_extended`, `epoch_key_swapped` |
+| `v2-p384-point` | §11 step 4 (I2) | the ports' invalid-point unit tests (no custodian or KEM call); Python, Go, Rust |
+| `v2-mac-failure-stop` | §11 step 5 | `open_should_fail.json` `mac_failure_stop_*` (stanzas `[A(fk2), B(fk1)]`, opened with `[A, B]`) |
+| `v2-tagged-bound` | §6.5 | `tagged_bound_fifth_not_attempted` |
+| `v2-seal-epoch-window` | §10 step 1 | the ports' seal-time window unit tests (the sealing clock is not expressible as a vector) |
+
+Killer test files written for these canaries: `ostrakon-seal/python/test_ostrakon_seal_v2_canary_killers.py`,
+`ostrakon-seal/go/v2/canary_killers_test.go`, `ostrakon-seal/rust/tests/v2_canary_killers.rs`.
 
 Appendix B of the plan also lists conformance-only ports (C++, TypeScript, Java) where some of these
 mutants survived. They are not canaried here: new tests land in Tier 1 ports first (D4).

@@ -429,6 +429,9 @@ func TestKATInvalid(t *testing.T) {
 				_, err := PeekHeader(env)
 				if err == nil {
 					t.Errorf("expected failure, got nil")
+				} else if r.ErrorKind == "UNKNOWN_VARIANT" && !errors.Is(err, ErrUnknownVariant) {
+					// TSEAL-00103: includes a real v2 (variant 0x06) envelope.
+					t.Errorf("want ErrUnknownVariant, got %v", err)
 				}
 			case "decrypt_should_fail":
 				if r.PrivateKeySeed != "" {
@@ -451,6 +454,8 @@ func TestKATInvalid(t *testing.T) {
 						// TSEAL-00067: tamper and tampered-key records are
 						// authentication-class, never a structural class.
 						t.Errorf("want ErrDecrypt, got %v", err)
+					} else if r.ErrorKind == "UNKNOWN_VARIANT" && !errors.Is(err, ErrUnknownVariant) {
+						t.Errorf("want ErrUnknownVariant, got %v", err)
 					}
 				} else {
 					// Truncation tests: no key required.

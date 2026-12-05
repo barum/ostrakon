@@ -8,7 +8,7 @@ Cross-language Known-Answer-Test (KAT) vectors for OstrakonSeal v1. Generated ag
 |------|--------:|---------|
 | `decrypt.json` | 9 | Known envelopes → known plaintexts (suites 0x01/0x02; incl. TESS-00009 boundary KATs: 64 KiB plaintext, `MAX_AD_LEN` = 65536 AD) |
 | `peek_header.json` | 5 | Header parsing without authentication (incl. `ctr=0xFFFF`) |
-| `invalid.json` | 45 | Bad variant bytes (0x00–0x03, 0x05, 0x10, 0x7F, 0xFE, 0xFF), bad suites, bit-flip auth failures, suite/key mismatch (`BAD_KEY`), TESS-00009 truncation classes (mid-KEM_CT, mid-AEAD_CT, one byte short of the commit tag) and wrong-`KEM_CT_LEN` records — all `INVALID_LEN`; TSEAL-00067 appended suite 0x02 one-bit flips in every region (header CTR, KEM_CT, AD, nonce, AEAD_CT, tag, first and last commit byte), the header-CTR and first-commit-byte flips for 0x01, and tampered private keys (seed `d` bit flipped; 0x01 and 0x02) — all `DECRYPT_FAILED`, each record carrying its key `suite`; TSEAL-00092 appended a double fault, a truncated 0x02 envelope opened with a 0x01 key (`BAD_KEY`: the key-suite check precedes the length check, whitepaper §9) |
+| `invalid.json` | 48 | Bad variant bytes (0x00–0x03, 0x05, 0x10, 0x7F, 0xFE, 0xFF), bad suites, bit-flip auth failures, suite/key mismatch (`BAD_KEY`), TESS-00009 truncation classes (mid-KEM_CT, mid-AEAD_CT, one byte short of the commit tag) and wrong-`KEM_CT_LEN` records — all `INVALID_LEN`; TSEAL-00067 appended suite 0x02 one-bit flips in every region (header CTR, KEM_CT, AD, nonce, AEAD_CT, tag, first and last commit byte), the header-CTR and first-commit-byte flips for 0x01, and tampered private keys (seed `d` bit flipped; 0x01 and 0x02) — all `DECRYPT_FAILED`, each record carrying its key `suite`; TSEAL-00092 appended a double fault, a truncated 0x02 envelope opened with a 0x01 key (`BAD_KEY`: the key-suite check precedes the length check, whitepaper §9); TSEAL-00103 appended v1 rejection of OstrakonSeal v2 (variant `0x06`): `variant_0x06_rejected`, and a real v2 profile-`0x01` envelope sealed by `python/ostrakon_seal_v2.py` (its HPKE stanza pinned in `generate.py` as `_PINNED_V2_STANZA`, every other byte re-derived, and `--check` opens it with the fixed-seed v2 identity) through `peek_header` (`v2_profile1_envelope_rejected`) and through `decrypt` with a suite-`0x01` key from the same ML-KEM-1024 seed (`v2_profile1_envelope_decrypt_rejected`) — all `UNKNOWN_VARIANT` |
 | `ad_binding.json` | 6 | Generic AD binding positive + negative cases, using 41-byte placeholder ADs (not valid OstrakonIDs) |
 | `commitment.json` | 6 | UtC commit tag KATs independent of the AEAD path; TSEAL-00067 appended three records with a real 16-byte header (a hybrid-shaped one, and two whose total is 16 384 and 16 385 bytes, straddling the C port's stack buffer). Also fed to each port's own commitment function by its unit suite (see below) |
 | `min_timestamp.json` | 4 | `MIN_TIMESTAMP_MS` helper parity with OstrakonID and OstrakonHash |
@@ -134,13 +134,15 @@ both `private_key_import_should_fail` records (`BadKey`) like every other seal r
 (`check_vector_freeze.py` matches `conformance/vectors/` exactly; self-test cases pin that an edit or a
 deletion there passes and that moving a frozen file into it fails). Its pins are in the `"_draft"`
 section of [`tools/conformance/expected.json`](../../tools/conformance/expected.json), which
-`check-expected-growth.sh` ignores. Records may be rewritten or removed until V2.12 freezes v2; the
-files then move under `vectors/` and become append-only.
+`check-expected-growth.sh` holds to the same no-shrink rule as every other pin since TSEAL-00103, except
+for a (language, file) listed under `[[draft_shrink]]` in `tools/conformance/freeze-exceptions.toml`.
+Records may be rewritten or removed until V2.12 freezes v2, but never silently; the files then move
+under `vectors/` and become append-only.
 
 **Regeneration re-seals.** HPKE encapsulation randomness comes from `cryptography`, which has no
 derandomised entry, and ML-DSA-87 signing is hedged, so `--write` produces new envelope bytes every
-time; key material is deterministic (seeds derived from fixed labels) except the profile `0x02`
-identity, which `cryptography` 51 cannot import or export as a seed. `--check` (run by
+time; key material is deterministic (seeds derived from fixed labels), the profile `0x02` identity H
+included (fixed 32-byte seed since TSEAL-00103; C, TypeScript and Java SKIP its records by name). `--check` (run by
 `validator:seal-v2-draft-vectors` in `tools/check/all.sh`) therefore does not compare bytes: it
 requires exactly the generator's file set and record names, and the Python runner to PASS every harness
 record. The byte-exact *open* direction is what every record pins.

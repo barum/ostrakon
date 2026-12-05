@@ -848,7 +848,8 @@ print(n)
         # + 2 hybrid_ad_binding.json envelopes built over the all-zero X25519
         # secret (TSEAL-00087).
         # + 1 invalid.json double-fault record (TSEAL-00092).
-        assert int(out.stdout.strip()) == 77
+        # + 1 invalid.json v2 envelope decrypted with a v1 key (TSEAL-00103).
+        assert int(out.stdout.strip()) == 78
 
 
 # ---------------------------------------------------------------------------

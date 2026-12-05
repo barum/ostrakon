@@ -412,8 +412,15 @@ function resolveSegments(records: Rec[]): void {
     }
 }
 
-// The only records this port may SKIP: profile 0x02 sealing (Unsupported).
-const ALLOWED_SKIPS = new Set(["p2_seal_only"]);
+// The only records this port may SKIP: profile 0x02 sealing (Unsupported),
+// and the shared open records that need a profile 0x02 identity (TSEAL-00103).
+const ALLOWED_SKIPS = new Set([
+    "p2_seal_only", "p2_single_open", "p2_all_flags",
+    "p2_single_open_H", "p2_identity_list_A_H", "p2_invalid_point_first_then_valid",
+    "p2_anonymous_invalid_point_first_then_valid", "p1_identity_list_H_A", "p2_invalid_point_tagged",
+    "p2_invalid_point_anonymous", "p2_enc_mlkem_half_flip", "p2_enc_p384_half_flip",
+    "p2_enc_p384_half_other_point", "p2_identity_p1_envelope",
+]);
 // Ops this port does not implement: random-access opening (TSEAL-00099).
 const ALLOWED_SKIP_OPS = new Set(["v2_open_range", "v2_open_range_should_fail"]);
 
@@ -957,6 +964,88 @@ test("TSEAL-00102 streaming: nothing of the final chunk is released before end o
         const n = cat(...released).length;
         assert.ok(n <= CHUNK_SIZE, `released ${n} bytes, including the final chunk`);
     }
+});
+
+// ---------------------------------------------------------------------------
+// 4c. TSEAL-00103: v2 test-coverage gaps from the internal AI review
+// ---------------------------------------------------------------------------
+
+/** A source that yields `env` one byte at a time and counts what it handed out. */
+function* countingSource(env: Uint8Array, counter: { n: number }): Generator<Uint8Array> {
+    for (let i = 0; i < env.length; i++) {
+        counter.n++;
+        yield env.subarray(i, i + 1);
+    }
+}
+
+test("TSEAL-00103 header MAC verified before any payload byte is read (counting source)", async () => {
+    const a = Identity.generate(), b = Identity.generate();
+    const ad = new TextEncoder().encode("record-0001 with some associated data");
+    const m = randomBytes(2 * CHUNK_SIZE + 7);
+    for (const anonymous of [false, true]) {
+        const env = seal(m, [b.publicKey, a.publicKey], ad, PROFILE_MLKEM1024, { anonymous });
+        const hdr = inspect(env).headerLength;
+        assert.equal(hdr, 16 + 2 * 1620 + 64 + ad.length);
+        const macAt = 16 + 2 * 1620;
+        for (const p of [macAt, macAt + 31, macAt + 63]) {
+            const bad = env.slice();
+            bad[p]! ^= 0x04;
+            const counter = { n: 0 };
+            const released: Uint8Array[] = [];
+            await assert.rejects(openStream(countingSource(bad, counter), (x) => { released.push(x); }, a, ad), DecryptionError);
+            // FIXED || stanzas || HEADER_MAC || AD only: no salt, commitment or chunk byte.
+            assert.equal(counter.n, hdr, `MAC flip at ${p} (anonymous=${anonymous}): read ${counter.n} bytes, header ${hdr}`);
+            assert.equal(cat(...released).length, 0);
+        }
+        // Control: the untampered envelope opens through the same source.
+        const out: Uint8Array[] = [];
+        const res = await openStream(countingSource(env, { n: 0 }), (x) => { out.push(x); }, a, ad);
+        assert.equal(res.messageLength, m.length);
+        assert.equal(hx(cat(...out)), hx(m));
+    }
+});
+
+test("TSEAL-00103 streaming: an empty piece is not end of input; a byte after it fails the open", async () => {
+    // A ByteSource ends only when its iterator is done, so "end of input,
+    // then one more byte" (the C read-callback case) cannot be expressed here;
+    // the nearest case is an empty piece followed by one byte.
+    const a = Identity.generate();
+    for (const n of [0, 5, CHUNK_SIZE + 5]) {
+        const m = randomBytes(n);
+        const env = seal(m, a.publicKey, AD);
+        const released: Uint8Array[] = [];
+        await assert.rejects(openStream([env, new Uint8Array(0), Uint8Array.of(0)], (b) => { released.push(b); }, a, AD),
+            DecryptionError, `n=${n}`);
+        assert.equal(cat(...released).length, Math.floor(n / CHUNK_SIZE) * CHUNK_SIZE, `n=${n}: final chunk released`);
+        const ok: Uint8Array[] = [];
+        await openStream([env, new Uint8Array(0)], (b) => { ok.push(b); }, a, AD);
+        assert.equal(hx(cat(...ok)), hx(m), `n=${n}: control`);
+    }
+});
+
+test("TSEAL-00103 sealer freshness: HPKE enc, payload salt and file key differ between two seals", () => {
+    const seed = new Uint8Array(randomBytes(64));
+    const a = Identity.fromSeed(PROFILE_MLKEM1024, seed);
+    const sk = ml_kem1024.keygen(seed).secretKey;
+    const m = new TextEncoder().encode("same input twice");
+    const opts: SealOptions = { tsMs: 1_764_892_800_000 };
+    const envs = [0, 1].map(() => seal(m, a.publicKey, AD, PROFILE_MLKEM1024, opts));
+    const parts = envs.map((env) => {
+        const hdr = inspect(env).headerLength;
+        const fixed = env.subarray(0, 16);
+        const stanza = env.subarray(16, 16 + 1620);
+        const enc = stanza.subarray(4, 4 + 1568);
+        const fileKey = hpkeOpenBase(sk, enc, core.concat(core.WRAP_INFO, fixed), new Uint8Array(0), stanza.subarray(4 + 1568));
+        assert.ok(fileKey !== null && fileKey.length === 32, "stanza opens with the recipient key");
+        // The recovered file key is the one the header MAC was made with.
+        assert.equal(hx(core.headerMac(fileKey!, fixed, [stanza], AD)), hx(env.subarray(16 + 1620, 16 + 1620 + 64)));
+        return { fixed: hx(fixed), enc: hx(enc), salt: hx(env.subarray(hdr, hdr + 24)), fileKey: hx(fileKey), mac: hx(env.subarray(16 + 1620, 16 + 1620 + 64)) };
+    });
+    assert.equal(parts[0]!.fixed, parts[1]!.fixed, "same FIXED (same TS, profile, flags, AD, NRECIP)");
+    assert.notEqual(parts[0]!.enc, parts[1]!.enc, "HPKE enc repeated");
+    assert.notEqual(parts[0]!.salt, parts[1]!.salt, "payload salt repeated");
+    assert.notEqual(parts[0]!.fileKey, parts[1]!.fileKey, "file key repeated");
+    assert.notEqual(parts[0]!.mac, parts[1]!.mac, "header MAC repeated");
 });
 
 test("TSEAL-00102 ChunkOpener and cobblestoneKeys wipe key material on every path", () => {

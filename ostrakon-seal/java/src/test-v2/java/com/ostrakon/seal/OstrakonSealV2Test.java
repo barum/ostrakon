@@ -50,6 +50,8 @@ public class OstrakonSealV2Test {
     /** Records this port does not run, by "file:name". Any other SKIP is a failure. */
     static final Map<String, String> ALLOWED_SKIPS = Map.of(
         "seal.json:p2_seal_only", "profile 0x02 sealing is deferred in the Java v2 port",
+        "seal.json:p2_single_open", "profile 0x02 sealing is deferred in the Java v2 port",
+        "seal.json:p2_all_flags", "profile 0x02 sealing is deferred in the Java v2 port",
         "unit/seal_kat.json:synthetic_4gib_plus_17", "4 GiB stream; set OSTRAKON_SEAL_V2_LARGE=1 to run it");
 
     /** Ops this port does not implement, SKIPped for every record that uses them. */
@@ -62,8 +64,22 @@ public class OstrakonSealV2Test {
         else    { System.out.println("FAIL " + name); gFail++; }
     }
 
+    /**
+     * Shared open records that need a profile 0x02 identity (TSEAL-00103), by
+     * name, in open.json or open_should_fail.json: SKIPped like the above.
+     */
+    static final Set<String> ALLOWED_P2_OPEN_SKIPS = Set.of(
+        "p2_single_open_H", "p2_identity_list_A_H", "p2_invalid_point_first_then_valid",
+        "p2_anonymous_invalid_point_first_then_valid", "p1_identity_list_H_A", "p2_invalid_point_tagged",
+        "p2_invalid_point_anonymous", "p2_enc_mlkem_half_flip", "p2_enc_p384_half_flip",
+        "p2_enc_p384_half_other_point", "p2_identity_p1_envelope");
+
     private static void skip(String key, String why) {
         String allowed = ALLOWED_SKIPS.get(key);
+        if (allowed == null && (key.startsWith("open.json:") || key.startsWith("open_should_fail.json:"))
+            && ALLOWED_P2_OPEN_SKIPS.contains(key.substring(key.indexOf(':') + 1))) {
+            allowed = "needs a profile 0x02 identity, deferred in the Java v2 port";
+        }
         if (allowed == null) {
             System.out.println("FAIL " + key + " (unexpected skip: " + why + ")");
             gFail++;
@@ -98,6 +114,9 @@ public class OstrakonSealV2Test {
         testDeclaredLength();
         testFinalChunkHeldUntilEof();
         testOpenFileTempFile();
+        testMacBeforePayloadCountingSource();
+        testByteAfterEndOfInput();
+        testSealerFreshness();
         testInteropPython();
         System.out.println();
         System.out.println(gPass + " passed, " + gFail + " failed, " + gSkip + " skipped (allow-listed)");
@@ -141,7 +160,13 @@ public class OstrakonSealV2Test {
 
     static List<Identity> ids(Object specs) {
         List<Identity> out = new ArrayList<>();
-        for (Object o : l(specs)) out.add(Identity.fromSeed(i(m(o).get("profile")), hex(m(o).get("seed_hex"))));
+        for (Object o : l(specs)) {
+            try {
+                out.add(Identity.fromSeed(i(m(o).get("profile")), hex(m(o).get("seed_hex"))));
+            } catch (Unsupported e) {
+                throw new Skip(e.getMessage());   // a profile 0x02 identity: allow-listed SKIP by name
+            }
+        }
         return out;
     }
 
@@ -1562,6 +1587,142 @@ public class OstrakonSealV2Test {
             ok &= out.size() == (len / 16_384) * 16_384;   // only full chunks, never the final one
         }
         expect(ok, "tseal00102_final_chunk_not_released_before_end_of_input");
+    }
+
+    // ---- TSEAL-00103 (v2 test-coverage gaps from the internal AI review) -------------
+
+    /** An InputStream over {@code b} that counts every byte it hands out. */
+    static final class CountingInput extends InputStream {
+        final byte[] b;
+        int off;
+        CountingInput(byte[] b) { this.b = b; }
+        @Override public int read() { return off < b.length ? b[off++] & 0xff : -1; }
+        @Override public int read(byte[] dst, int o, int len) {
+            if (len == 0) return 0;
+            if (off >= b.length) return -1;
+            int k = Math.min(len, b.length - off);
+            System.arraycopy(b, off, dst, o, k);
+            off += k;
+            return k;
+        }
+    }
+
+    static void testMacBeforePayloadCountingSource() throws Exception {
+        Identity a = Identity.generate(1), b = Identity.generate(1);
+        byte[] ad = "record-0001 with some associated data".getBytes(StandardCharsets.US_ASCII);
+        byte[] msg = rnd(2 * 16_384 + 7);
+        boolean ok = true;
+        for (boolean anon : new boolean[] { false, true }) {
+            byte[] env = OstrakonSealV2.seal(msg, List.of(b.publicKey(), a.publicKey()), ad, 1, new SealOptions().anonymous(anon));
+            int hdr = OstrakonSealV2.inspect(env, List.of()).headerLength;
+            ok &= hdr == 16 + 2 * 1620 + 64 + ad.length;
+            int macAt = 16 + 2 * 1620;
+            for (int p : new int[] { macAt, macAt + 31, macAt + 63 }) {
+                byte[] bad = env.clone();
+                bad[p] ^= 0x04;
+                CountingInput src = new CountingInput(bad);
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                boolean failed = throwsKind(DecryptionError.class, () -> {
+                    try {
+                        OstrakonSealV2.openStream(src, out, List.of(a), ad, null);
+                    } catch (IOException e) { throw new UncheckedIOException(e); }
+                });
+                // FIXED || stanzas || HEADER_MAC || AD only: no salt, commitment or chunk byte.
+                if (!failed || src.off != hdr || out.size() != 0) {
+                    System.out.println("  MAC flip at " + p + " anonymous=" + anon + ": read " + src.off + " (header " + hdr
+                        + "), released " + out.size() + ", DecryptionError " + failed);
+                    ok = false;
+                }
+            }
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            CountingInput src = new CountingInput(env);
+            ok &= OstrakonSealV2.openStream(src, out, List.of(a), ad, null).messageLength == msg.length
+                && Arrays.equals(out.toByteArray(), msg) && src.off == env.length;
+        }
+        expect(ok, "tseal00103_header_mac_verified_before_any_payload_byte_read");
+    }
+
+    /** Serves {@code env}, reports end of input (-1) once, then one byte 0x00 if {@code extra}, then -1. */
+    static final class EofThenByte extends InputStream {
+        final byte[] env;
+        final boolean extra;
+        int off;
+        boolean eofGiven, extraGiven;
+        EofThenByte(byte[] env, boolean extra) { this.env = env; this.extra = extra; }
+        @Override public int read() {
+            if (off < env.length) return env[off++] & 0xff;
+            if (!eofGiven) { eofGiven = true; return -1; }
+            if (extra && !extraGiven) { extraGiven = true; return 0; }
+            return -1;
+        }
+        @Override public int read(byte[] dst, int o, int len) {
+            if (len == 0) return 0;
+            if (off < env.length) {
+                int k = Math.min(len, env.length - off);
+                System.arraycopy(env, off, dst, o, k);
+                off += k;
+                return k;
+            }
+            int c = read();
+            if (c < 0) return -1;
+            dst[o] = (byte) c;
+            return 1;
+        }
+    }
+
+    static void testByteAfterEndOfInput() throws Exception {
+        Identity a = Identity.generate(1);
+        boolean ok = true;
+        for (int len : new int[] { 0, 5, 16_384 + 5 }) {
+            byte[] msg = rnd(len);
+            byte[] env = OstrakonSealV2.seal(msg, List.of(a.publicKey()), AD, 1, null);
+            EofThenByte src = new EofThenByte(env, true);
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            boolean failed = throwsKind(DecryptionError.class, () -> {
+                try {
+                    OstrakonSealV2.openStream(src, out, List.of(a), AD, null);
+                } catch (IOException e) { throw new UncheckedIOException(e); }
+            });
+            if (!failed || out.size() != (len / 16_384) * 16_384 || !src.extraGiven) {
+                System.out.println("  byte after end of input, len " + len + ": DecryptionError " + failed + ", released "
+                    + out.size() + ", extra byte read " + src.extraGiven);
+                ok = false;
+            }
+            // Control: the same source without the extra byte opens.
+            ByteArrayOutputStream good = new ByteArrayOutputStream();
+            OstrakonSealV2.openStream(new EofThenByte(env, false), good, List.of(a), AD, null);
+            ok &= Arrays.equals(good.toByteArray(), msg);
+        }
+        expect(ok, "tseal00103_one_read_after_final_chunk_byte_after_eof_fails");
+    }
+
+    static void testSealerFreshness() {
+        Identity a = Identity.generate(1);
+        byte[] msg = "same input twice".getBytes(StandardCharsets.US_ASCII);
+        SealOptions so = new SealOptions().tsMs(1_764_892_800_000L);
+        byte[][] envs = { OstrakonSealV2.seal(msg, List.of(a.publicKey()), AD, 1, so),
+                          OstrakonSealV2.seal(msg, List.of(a.publicKey()), AD, 1, so) };
+        byte[][] enc = new byte[2][], salt = new byte[2][], fk = new byte[2][], mac = new byte[2][], fixed = new byte[2][];
+        boolean ok = true;
+        for (int k = 0; k < 2; k++) {
+            byte[] env = envs[k];
+            int hdr = OstrakonSealV2.inspect(env, List.of()).headerLength;
+            fixed[k] = Arrays.copyOf(env, 16);
+            byte[] stanza = Arrays.copyOfRange(env, 16, 16 + 1620);
+            enc[k] = Arrays.copyOfRange(stanza, 4, 4 + 1568);
+            mac[k] = Arrays.copyOfRange(env, 16 + 1620, 16 + 1620 + 64);
+            salt[k] = Arrays.copyOfRange(env, hdr, hdr + 24);
+            // Recover the file key through package-private access: the identity's KEM step and the HPKE open.
+            byte[] ss = a.decapsulate(enc[k]);
+            fk[k] = SealV2Primitives.hpkeOpenWithSecret(0x0042, ss, SealV2Primitives.concat(OstrakonSealV2.WRAP_INFO, fixed[k]),
+                new byte[0], Arrays.copyOfRange(stanza, 4 + 1568, stanza.length));
+            ok &= fk[k] != null && fk[k].length == 32
+                && Arrays.equals(OstrakonSealV2.headerMac(fk[k], fixed[k], List.of(stanza), AD), mac[k]);
+        }
+        ok &= Arrays.equals(fixed[0], fixed[1]);
+        ok &= !Arrays.equals(enc[0], enc[1]) && !Arrays.equals(salt[0], salt[1]) && !Arrays.equals(fk[0], fk[1])
+            && !Arrays.equals(mac[0], mac[1]);
+        expect(ok, "tseal00103_sealer_freshness_enc_salt_file_key");
     }
 
     static boolean refusesExisting(Path p) {

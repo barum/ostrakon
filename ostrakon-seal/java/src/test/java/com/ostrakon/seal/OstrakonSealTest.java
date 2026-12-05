@@ -489,9 +489,13 @@ public class OstrakonSealTest {
             String op = str(r, "op");
             boolean ok;
             if ("peek_header_should_fail".equals(op)) {
+                // TSEAL-00103: UNKNOWN_VARIANT records (a real v2 envelope
+                // among them) must raise exactly UnknownVariant.
+                boolean variantClass = "UNKNOWN_VARIANT".equals(str(r, "error_kind"));
                 ok = false;
                 try { OstrakonSeal.peekHeader(env); }
-                catch (OstrakonSealError e) { ok = true; }
+                catch (UnknownVariant e) { ok = true; }
+                catch (OstrakonSealError e) { ok = !variantClass; }
             } else if ("decrypt_should_fail".equals(op)) {
                 String skHex = str(r, "private_key_hex");
                 if (skHex != null && !skHex.isEmpty()) {
@@ -502,10 +506,12 @@ public class OstrakonSealTest {
                     KeyPair kp = keyFor(r, suite);
                     byte[] ad = hex(str(r, "expected_ad_hex"));
                     boolean authClass = "DECRYPT_FAILED".equals(str(r, "error_kind"));
+                    boolean variantClass = "UNKNOWN_VARIANT".equals(str(r, "error_kind"));
                     ok = false;
                     try { OstrakonSeal.decrypt(env, kp.priv, ad); }
-                    catch (DecryptionError e) { ok = true; }
-                    catch (OstrakonSealError e) { ok = !authClass; }
+                    catch (DecryptionError e) { ok = !variantClass; }
+                    catch (UnknownVariant e) { ok = !authClass; }
+                    catch (OstrakonSealError e) { ok = !authClass && !variantClass; }
                 } else {
                     // Truncation case
                     ok = true;

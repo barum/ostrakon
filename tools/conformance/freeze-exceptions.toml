@@ -8,6 +8,11 @@
 #                   compared with the same records under `new`. Contents must still be identical.
 # [[unfrozen]]      A project whose vectors are not frozen yet. Differences are printed but never fail.
 #                   Remove the entry when the project freezes its vectors.
+# [[draft_shrink]]  (TSEAL-00103) Read by tools/conformance/expected.py `grow`, not by the freeze check:
+#                   a `_draft` pin in expected.json (OstrakonSeal v2 draft vectors) that may shrink against
+#                   the base ref. `lang` is the runner language, `file` the repo-relative vector path.
+#                   Draft records may still be rewritten or removed until V2.12, but never silently: a
+#                   draft pin that shrinks without an entry here fails. Delete the entry once merged.
 # [[exception]]     A frozen record (or a whole file, with record = "*") that may be absent at the target.
 #                   `file` is the vector file stem (no directory, no .json). Mutations are never exempt:
 #                   correct an erratum by removing the old record here and appending a corrected record
