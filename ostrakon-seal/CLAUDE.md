@@ -142,7 +142,7 @@ If you add a new test, mirror it to the other v1 alpha languages (and to the hyb
 
 ## Whitepaper
 
-LaTeX source under [latex/](latex/) with per-section `secNN_*.tex`. Build via `cd ostrakon-seal/latex && make`. Output: `OstrakonSeal_Whitepaper.pdf`. References use `abbrvnat` with `(round,authoryear)` natbib citations, matching `ostrakon-id/latex/` conventions.
+LaTeX source under [latex/](latex/) with per-section `secNN_*.tex`. Build via `cd ostrakon-seal/latex && make`. Output: `OstrakonSeal_Whitepaper.pdf`. References use `abbrvnat` with `(round,authoryear)` natbib citations, matching `ostrakon-id/latex/` conventions. Every `references.bib` entry is cited and every `\cite` key resolves (`tools/scripts/check-latex-refs.py`, check `validator:latex-refs`, TMARK-00016); entries name primary sources (RFC, DOI, IACR ePrint, NIST) checked against their records — the T3.15 sweep (TMARK-00016) replaced a wrong AEGIS RFC number, two wrong CVE numbers, a misattributed ePrint, a dead PQShield URL and a wrong ePrint for Bose–Hoang–Tessaro, and added HKDF (RFC 5869), HMAC (RFC 2104, FIPS 198-1), GCM (SP 800-38D), ChaCha20-Poly1305 (RFC 8439) and HPKE (RFC 9180).
 
 ## Scope discipline
 

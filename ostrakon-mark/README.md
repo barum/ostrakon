@@ -65,8 +65,8 @@ The Rust port implements v0.2 (TMARK-00010): the binding tag, its only keyed tag
 constant time through `Mark::verify_binding`, and key material is wiped on drop with the
 TMARK-00006 scope (stack copies left by moves are not). The TypeScript port compares
 the binding tag (`Mark.verifyBinding`) in constant time with `node:crypto` `timingSafeEqual`
-(TMARK-00007; under v0.2, TMARK-00011, it is the only keyed tag). The Python reference compares both tags with
-`hmac.compare_digest` (TMARK-00008); under v0.2 the only keyed tag left is the binding tag
-(`Mark.verify_binding`), since v0.2 has no check tag (TMARK-00009). The
+(TMARK-00007; under v0.2, TMARK-00011, it is the only keyed tag). The Python reference compares the
+binding tag (`Mark.verify_binding`) with `hmac.compare_digest`; v0.2 has no check tag
+(TMARK-00009), so that is its only keyed tag (under v0 it compared both, TMARK-00008). The
 TypeScript and Python ports make no zeroisation claim: neither language can reliably wipe key
 material, which stays in garbage-collected memory.

@@ -138,6 +138,7 @@ PY
     spdx-missing)    sed -i.bak '/^# SPDX-License-Identifier: Apache-2.0$/d' "$S/ostrakon-id/python/ostrakon_id.py" \
                        && rm -f "$S/ostrakon-id/python/ostrakon_id.py.bak"
                      ! grep -q 'SPDX-License-Identifier' "$S/ostrakon-id/python/ostrakon_id.py" ;;
+    dangling-cite)   printf '\nSee \\citep{selftest_planted_no_such_entry}.\n' >>"$S/ostrakon-mark/latex/sec09_open_items.tex" ;;
     *) echo "unknown fault $1" >&2; return 1 ;;
   esac
 }
@@ -145,7 +146,7 @@ PY
 stages_for() {
   case "$1" in
     doc-rename|empty-vectors|flipped-byte|mark-flipped-bit) echo "--langs python harness" ;;
-    freeze-edit|known-red-bad|known-red-stale|pq-classical|csprng-ban|canary-anchor|unpinned-action|spdx-missing) echo "validators" ;;
+    freeze-edit|known-red-bad|known-red-stale|pq-classical|csprng-ban|canary-anchor|unpinned-action|spdx-missing|dangling-cite) echo "validators" ;;
     go-syntax|run-sh-and) echo "--langs go harness" ;;
     cpp-accept-all) echo "--langs cpp harness" ;;
     red-unit-suite) echo "--langs go unit" ;;
@@ -155,7 +156,7 @@ stages_for() {
 
 FAULTS="doc-rename empty-vectors flipped-byte freeze-edit mark-flipped-bit go-syntax cpp-accept-all run-sh-and
         red-unit-suite workflow-lint shell-lint known-red-bad known-red-stale pq-classical
-        csprng-ban canary-anchor unpinned-action spdx-missing"
+        csprng-ban canary-anchor unpinned-action spdx-missing dangling-cite"
 
 echo
 echo "=== planted faults: all.sh must exit 1 for each ==="

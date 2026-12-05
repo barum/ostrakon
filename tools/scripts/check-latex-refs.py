@@ -5,7 +5,9 @@
 
 Reads <dir>/main.tex, follows its \\input{...} files, and reports any reference
 whose label is not defined in that set and any \\input that names a missing
-file. Exit status 1 on any problem.
+file. Since TMARK-00016 (remediation T3.15) it also reads the \\bibliography
+files: every \\cite key must name an entry, and every entry must be cited
+(unless the paper uses \\nocite{*}). Exit status 1 on any problem.
 
     python3 tools/scripts/check-latex-refs.py                 # the four project papers
     python3 tools/scripts/check-latex-refs.py ostrakon-id/latex
@@ -20,6 +22,9 @@ INPUT_RE = re.compile(r"\\input\{([^}]+)\}")
 LABEL_RE = re.compile(r"\\label\{([^}]+)\}")
 # Environments such as lstlisting take their label as an option: label={lst:x} or label=lst:x.
 LABEL_OPT_RE = re.compile(r"[\[,]\s*label\s*=\s*\{?([^,}\]]+)\}?")
+CITE_RE = re.compile(r"\\(?:cite[a-zA-Z]*|nocite)\*?(?:\[[^\]]*\]){0,2}\{([^}]*)\}")
+BIB_RE = re.compile(r"\\bibliography\{([^}]+)\}")
+BIB_ENTRY_RE = re.compile(r"^\s*@(?!comment|string|preamble)[A-Za-z]+\s*\{\s*([^,\s]+)\s*,", re.M | re.I)
 REF_RE = re.compile(r"\\(?:ref|cref|Cref|autoref|pageref|eqref|nameref)\{([^}]+)\}")
 
 
@@ -31,7 +36,7 @@ def check(paper_dir):
     problems = []
     main = os.path.join(paper_dir, "main.tex")
     files = ["main.tex"] + INPUT_RE.findall(strip_comments(open(main, encoding="utf-8").read()))
-    labels, refs = set(), []
+    labels, refs, cites, bibs = set(), [], [], []
     for name in files:
         path = os.path.join(paper_dir, name)
         if not os.path.exists(path):
@@ -42,10 +47,28 @@ def check(paper_dir):
         labels.update(m.strip() for m in LABEL_OPT_RE.findall(text))
         for match in REF_RE.finditer(text):
             refs.extend((name, r.strip()) for r in match.group(1).split(","))
+        for match in CITE_RE.finditer(text):
+            cites.extend((name, c.strip()) for c in match.group(1).split(",") if c.strip())
+        bibs.extend(b.strip() for m in BIB_RE.findall(text) for b in m.split(","))
     for name, ref in refs:
         if ref not in labels:
             problems.append(f"{paper_dir}/{name}: dangling reference {ref}")
-    return problems, len(refs)
+    entries = set()
+    for bib in bibs:
+        path = os.path.join(paper_dir, bib if bib.endswith(".bib") else bib + ".bib")
+        if not os.path.exists(path):
+            problems.append(f"{paper_dir}: \\bibliography names missing file {bib}")
+            continue
+        entries.update(BIB_ENTRY_RE.findall(open(path, encoding="utf-8").read()))
+    if bibs:
+        cited = {c for _, c in cites}
+        for name, key in cites:
+            if key != "*" and key not in entries:
+                problems.append(f"{paper_dir}/{name}: citation {key} has no bibliography entry")
+        if "*" not in cited:
+            for key in sorted(entries - cited):
+                problems.append(f"{paper_dir}: bibliography entry {key} is never cited")
+    return problems, len(refs) + len(cites)
 
 
 def main():

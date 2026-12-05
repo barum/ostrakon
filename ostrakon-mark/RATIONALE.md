@@ -9,8 +9,10 @@
 **OstrakonMark**: in the ostrakon family, *ID* identifies, *Hash* addresses content, *Seal*
 encrypts, *Mark* is what you stamp into the work. "Watermark" alone is too broad (the format is the
 payload, not the embedder); "Serial" suggests sequence, which is exactly what we remove. Alternatives
-considered: OstrakonTrace, OstrakonTag, OstrakonSerial. Name clearance would follow
-`docs/decisions/2026-06-10-name-clearance.md`.
+considered: OstrakonTrace, OstrakonTag, OstrakonSerial. The family name follows the rename
+decision [docs/decisions/2026-12-04-rename-to-ostrakon.md](../docs/decisions/2026-12-04-rename-to-ostrakon.md)
+(the earlier `docs/decisions/2026-06-10-name-clearance.md` covered the old name); a trademark search
+for "Ostrakon" is still an open owner item.
 
 ## 2. The constraint
 The A/B channel carries ~1 bit per segment. Lockitdown today (`crates/ld-watermark`, migration
@@ -27,6 +29,11 @@ CRC is unkeyed (anyone can build a valid word).
 | Random-with-lookup, 64 bits | 64+16 | 2.7 min | collisions fine, but 67 % longer than needed |
 | HMAC(session) truncated to n | n+c | as profile | not invertible, collisions as random-with-lookup |
 | **OstrakonMark (keyed PRP of index)** | n+c | as profile | none of the above; needs key at decode |
+
+**v0.2:** the last row is the v0 design. Under v0.2 nothing of fixed length is embedded: the 40-bit
+code seeds a per-session pattern of one bit per segment, there is no check tag (`c = 0`), and the
+capture needed is the coverage `L_cov` of SPEC §9 (50 clean segments, 100 s at 2 s, for `N = 10⁶`),
+not one cycle of `n + c` bits. Attribution scores candidates with the key; nothing decodes without it.
 
 Birthday figures for random-with-lookup (**v0.2:** `N²/2^(n+1)` is the *expected number of
 colliding pairs*, not a probability; the probability of at least one collision is
@@ -64,10 +71,15 @@ up to 1.1e12 sessions per asset, profile, mode and epoch).
 ## 4. Why a Feistel over KMAC256 rather than FF1
 - ostrakon's discipline is one primitive family (Keccak/SHAKE) across 8 languages; KMAC256 is
   already implementable everywhere ostrakon-hash runs. FF1 pulls in AES and a fiddly numeral-string
-  spec with known implementation bugs (Bleichenbacher's floating-point bug noted by NIST).
-- FF3/FF3-1 are out: the SP 800-38G Rev. 1 2nd public draft (Feb 2025) removes FF3 (incl. FF3-1)
-  after Beyne's tweak-schedule attack. As of Oct 2026 Rev. 1 is still a draft and SP 800-38G (2016)
-  remains the final publication, so FF1 is the only NIST-approved FPE.
+  spec with a known precision trap: the 2016 text computes a length with a `LOG()` step that can
+  give wrong values in floating point, so the Rev. 1 2nd public draft rewrites it with `BITLEN()`
+  and forbids floating-point arithmetic (SP 800-38G Rev. 1 2pd, Appendix on changes). (**v0.2
+  correction:** earlier text called this "Bleichenbacher's floating-point bug noted by NIST"; the
+  NIST draft names no such person.)
+- FF3/FF3-1 are out: Durak–Vaudenay's attack led the Rev. 1 initial public draft to replace FF3
+  with FF3-1, and Beyne's attack on both led the Rev. 1 2nd public draft (Dworkin and Mouha, Feb
+  2025) to remove FF3 altogether. As of December 2026 Rev. 1 is still a draft and SP 800-38G (2016)
+  remains the final publication; FF1 is the only mode the revision keeps.
 - Known small-domain FPE attacks (Bellare–Hoang–Tessaro 2016; Durak–Vaudenay 2017; Hoang–Tessaro–
   Trieu 2018) need many chosen/known plaintext–ciphertext pairs under related tweaks. Here the
   adversary learns at most a handful of codes (their own or their colluders') and never an index.
@@ -112,7 +124,16 @@ OstrakonID), and that is deliberate: the 41-byte OstrakonID cannot fit, and keep
 server-side means a stolen key alone does not reveal identities. Random-with-lookup needs a
 unique index on `code` plus collision retries.
 
+**v0.2:** this inversion applies only to a code read from a record or text form (`Mark.index_of`).
+A captured copy carries no code: it is scored against a candidate set (SPEC §5), so attribution
+costs one KMAC call per candidate per 4096 segments, not O(1) (section 10).
+
 ## 8. Lockitdown adoption (proposal; not implemented)
+
+> **v0.2:** the sketch below predates spec v0.2. Under v0.2 the profile is MS40 (`0x06`), not
+> TM32 (`2`); each row also needs `mode smallint` and the key epoch; the 40-bit code always fits a
+> `bigint`; and the text form in the response header is `MS40-…-…` (SPEC §7).
+
 Migration `0036_ostrakon_mark.sql` (sketch):
 ```sql
 ALTER TABLE watermark_marks ADD COLUMN profile smallint NOT NULL DEFAULT 2,  -- TM32
@@ -147,6 +168,13 @@ CREATE TABLE watermark_allocations (
   ID-migration discussed with the owner and is not required to adopt OstrakonMark.
 
 ## 9. Open questions for the owner
+
+> **v0.2:** answered. (1) The v0 profiles are retired; MS40 is the only profile and the required
+> coverage is stated per `N` (SPEC §9). (2) Yes: `0x05` is allocated to the 16-byte record only
+> (`REGISTRY.md`). (3) Both: KMAC Feistel is MODE `0x01`, FF1 is MODE `0x02`, with no "FIPS"
+> label (SPEC §2). (4) Tardos profiles are reserved (`0x07`–`0x0F`, SPEC §5.4.2) until a channel
+> carries more bits per segment. (5) SPEC §5.5, suspended until the Phase 4 exit (T4.11).
+
 1. Default profile: TM32 (96 s clean @2 s) vs TM40 for assets expecting > 10⁷ sessions?
 2. Accept a 4th variant byte `0x05` for a 16-byte *record* even though the embedded payload has
    no variant byte? (Alternative: OstrakonMark is a sub-format inside an OstrakonHash-style record.)

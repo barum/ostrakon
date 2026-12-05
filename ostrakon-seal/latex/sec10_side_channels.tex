@@ -4,11 +4,10 @@
 \subsection{Known attacks 2024--2026}
 
 \begin{itemize}
-\item \textbf{KyberSlash 1 \& 2} \citep{kyberslash}, Dec 2023 / Jan 2024: division-by-secret timing leak in ML-KEM \texttt{Decaps} and \texttt{poly\_compress}. Patched in pq-crystals reference and liboqs 0.10 in January 2024. \pqcrypt{} pins only post-patch implementations.
-\item \textbf{PQShield power-analysis disclosure} \citep{pqshield2024}, Mar 2024: SPA on Cortex-M4 ML-KEM \texttt{Decaps} recovering the secret in fewer than 1000 traces. Mitigations live in masked implementations (e.g.\ \texttt{mlkem-native}'s masking branch); no library pinned by v1 enables masking.
-\item \textbf{SPA-CCA on ML-KEM} \citep{guo2024spa}, ePrint 2024/2051: single-trace CCA on unmasked Cortex-M4. Masked implementations unaffected.
-\item \textbf{CVE-2024-39427} (liboqs $<$ 0.10.1, Jul 2024): ML-KEM \texttt{Decaps} timing on certain platforms. Fixed pre-v1.
-\item \textbf{CVE-2025-1432} (Bouncy Castle 1.78, Feb 2025): ML-KEM rejection-sampling bias on malformed public keys. Fixed in BouncyCastle 1.79+. The v1.1 Java port avoids the surface entirely by using SunJCE JEP 452 (JDK 24+) as the ML-KEM source rather than BouncyCastle (\cref{sec:mlkem}); a BouncyCastle-backed alternative remains usable but must pin $\geq$ 1.79.
+\item \textbf{KyberSlash 1 \& 2} \citep{kyberslash}, disclosed December 2023: divisions of secret values by the public modulus whose timing depends on the secret, in the decryption step of Kyber/ML-KEM \texttt{Decaps} (KyberSlash1, \texttt{poly\_tomsg}) and in its re-encryption step (KyberSlash2, \texttt{poly\_compress}). The pq-crystals reference code was patched on 1 and 30 December 2023 and liboqs on 15 December 2023 and 8 January 2024 (dates from the KyberSlash library tracker). \pqcrypt{} pins only post-patch implementations.
+\item \textbf{SPA-assisted chosen-ciphertext attack on ML-KEM} \citep{berzati2025spa}: on a Cortex-M4, the leak that the KyberSlash patches removed from timing reappears in power consumption, and the secret key is recovered in about 30 seconds for the patched reference code and about 3 hours for a shuffled implementation. No library pinned by v1 is masked; power analysis is outside v1's scope (below).
+\item \textbf{CVE-2024-36405} (liboqs $<$ 0.10.1, June 2024): a control-flow timing leak in the Kyber reference code when compiled with Clang 15--18 at \texttt{-Os}/\texttt{-O1}; fixed in liboqs 0.10.1. No \pqcrypt{} port uses liboqs.
+\item \textbf{CVE-2024-14041} (Bouncy Castle for Java 1.73 to before 1.78): KyberSlash-class divisions of secret-derived coefficients by $q$ in \texttt{Poly.toMsg}, \texttt{Poly.compressPoly} and \texttt{PolyVec.compressPolyVec}; fixed in 1.78. The Java port avoids the surface by using SunJCE JEP 452 (JDK 24+) as the ML-KEM source rather than Bouncy Castle (\cref{sec:mlkem}); a Bouncy Castle-backed alternative must pin $\geq$ 1.78.
 \end{itemize}
 
 \subsection{What v1 mitigates}

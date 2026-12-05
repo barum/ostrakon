@@ -132,10 +132,14 @@ Balanced Feistel over `n = 40` bits, `R = 12` rounds, halves of `h = 20` bits, `
 ```
 (Lft, Rgt) = (index >> h, index mod 2^h)
 for r in 0..R-1:
-    F = KMAC256(K_prp, left_encode(r) || I2OSP(Rgt, B), 8B, "prp") as integer, masked to h bits
+    F = KMAC256(K_prp, left_encode(r) || I2OSP(Rgt, B), 8·B bits, "prp") as integer, masked to h bits
     (Lft, Rgt) = (Rgt, Lft XOR F)
 code = (Lft << h) | Rgt
 ```
+
+The round output length is `B = 3` bytes (`L = 24` bits, the KMAC `L` input), then masked to `h` bits.
+Earlier text said 8 bytes; no port and no vector ever used that (TMARK-00016 corrected the text to
+the reference and `allocate.json`).
 
 The inverse runs the rounds backwards. `index` and `code` MUST be in `[0, 2^40)` (`INDEX_RANGE`,
 `CODE_RANGE`). Allocation SHOULD start at 0 or a random offset; the permutation hides order either
@@ -149,8 +153,10 @@ way. Codes within one (asset, PROFILE, MODE, epoch) never collide.
 Any exported FF1 function MUST enforce: `2 ≤ radix ≤ 2^16`; `radix^minlen ≥ 1 000 000`;
 `2 ≤ minlen ≤ len ≤ maxlen < 2^32`; tweak length `≤ maxTlen`, with `maxTlen` stated by the
 implementation; and inside OstrakonMark exactly radix 2, `len = 40` and a 4-byte tweak. Anything
-else is `CODE_RANGE` / `INDEX_RANGE`. FF3 and FF3-1 MUST NOT be used (removed in the SP 800-38G
-Rev. 1 2nd public draft). The pattern (§4.3), binding (§4.5) and record (§6) are identical in both
+else is `CODE_RANGE` / `INDEX_RANGE`. FF3 and FF3-1 MUST NOT be used (Durak–Vaudenay's attack led
+the SP 800-38G Rev. 1 initial public draft to replace FF3 with FF3-1; Beyne's attack on both led the
+Rev. 1 2nd public draft to remove FF3 altogether). That draft also turns the 2016 recommendation
+`radix^minlen ≥ 10⁶` into a requirement and forbids floating-point arithmetic in FF1. The pattern (§4.3), binding (§4.5) and record (§6) are identical in both
 modes; the mode changes only which code an index maps to.
 
 ### 4.3 Per-session pattern (MS40)
@@ -246,8 +252,8 @@ N = (candidates scored) × (segment-alignment hypotheses tried) × (scoring runs
 
 summed over every (PROFILE, MODE, epoch) tried. Every run counts, including earlier runs that
 accused nobody. `N` MUST be fixed before scores are compared with the threshold, and MUST NOT be
-reduced after seeing them. An empty candidate set, or `N` smaller than the candidates scored, is
-`BAD_COUNT`.
+reduced after seeing them. An empty candidate set, a duplicated candidate, or `N` smaller than the candidates scored,
+is `BAD_COUNT`.
 
 ### 5.3 Score and false-match bound (MS40)
 
@@ -525,16 +531,31 @@ Key rotation is a new epoch (§3).
 
 ## References
 
-- NIST SP 800-185, *SHA-3 Derived Functions: cSHAKE, KMAC, TupleHash and ParallelHash* (2016),
-  §8.4.2 (KMAC output length).
-- NIST FIPS 202, *SHA-3 Standard* (2015).
-- NIST SP 800-38G (2016, final) and SP 800-38G Rev. 1 2nd Public Draft (Feb 2025): FF3/FF3-1
-  removed, FF1 kept, domain ≥ 10⁶. https://csrc.nist.gov/pubs/sp/800/38/g/r1/2pd
-- G. Tardos, *Optimal probabilistic fingerprint codes*, STOC 2003; J. ACM 55(2), 2008.
-- B. Škorić, S. Katzenbeisser, M. Celik, *Symmetric Tardos fingerprinting codes for arbitrary
-  alphabet sizes*, Des. Codes Cryptogr. 46, 2008. doi:10.1007/s10623-007-9142-x
+Checked against the DOI, RFC and NIST CSRC records on 2026-12-05 (TMARK-00016). The whitepaper
+bibliography ([latex/references.bib](latex/references.bib)) carries the same entries plus the FPE
+attack papers.
+
+- RFC 2119 and RFC 8174 (BCP 14), requirement key words.
+- J. Kelsey, S. Chang, R. Perlner, *SHA-3 Derived Functions: cSHAKE, KMAC, TupleHash and
+  ParallelHash*, NIST SP 800-185, December 2016, doi:10.6028/NIST.SP.800-185 (§2.3 encodings, §4
+  KMAC, §8.4.2 KMAC output length).
+- NIST, *SHA-3 Standard: Permutation-Based Hash and Extendable-Output Functions*, FIPS 202, August
+  2015, doi:10.6028/NIST.FIPS.202.
+- M. Dworkin, *Recommendation for Block Cipher Modes of Operation: Methods for Format-Preserving
+  Encryption*, NIST SP 800-38G, March 2016, doi:10.6028/NIST.SP.800-38G (final; FF1 is §5.1,
+  Algorithms 7 and 8).
+- M. Dworkin, N. Mouha, NIST SP 800-38G Rev. 1, 2nd Public Draft, February 2025 (still a draft):
+  FF3/FF3-1 removed, FF1 kept, `radix^minlen ≥ 10⁶` required, no floating point.
+  https://csrc.nist.gov/pubs/sp/800/38/g/r1/2pd
+- G. Tardos, *Optimal probabilistic fingerprint codes*, J. ACM 55(2), article 10, 2008,
+  doi:10.1145/1346330.1346335; preliminary version STOC 2003, pp. 116–125,
+  doi:10.1145/780542.780561.
+- B. Škorić, S. Katzenbeisser, M. U. Celik, *Symmetric Tardos fingerprinting codes for arbitrary
+  alphabet sizes*, Des. Codes Cryptogr. 46(2):137–166, 2008. doi:10.1007/s10623-007-9142-x
 - K. Nuida, S. Fujitsu, M. Hagiwara, T. Kitagawa, H. Watanabe, K. Ogawa, H. Imai, *An improvement
-  of discrete Tardos fingerprinting codes*, Des. Codes Cryptogr. 52, 2009.
-- D. Boneh, J. Shaw, *Collusion-secure fingerprinting for digital data*, IEEE Trans. IT 44(5),
-  1998 (the marking assumption).
-- D. Crockford, *Base32* (crockford.com/base32.html).
+  of discrete Tardos fingerprinting codes*, Des. Codes Cryptogr. 52(3):339–362, 2009.
+  doi:10.1007/s10623-009-9285-z
+- D. Boneh, J. Shaw, *Collusion-secure fingerprinting for digital data*, IEEE Trans. Inf. Theory
+  44(5):1897–1905, 1998 (the marking assumption). doi:10.1109/18.705568
+- S. Josefsson, *The Base16, Base32, and Base64 Data Encodings*, RFC 4648, 2006 (Base64URL).
+- D. Crockford, *Base32 Encoding*, 2002, https://www.crockford.com/base32.html.

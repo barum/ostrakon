@@ -10,7 +10,7 @@ record \texttt{docs/decisions/2026-12-04-ostrakon-seal-v2.md}). It uses variant 
 Every v1 decoder MUST keep rejecting \code{0x06} (\cref{sec:failure-modes}); the v2 variant byte is
 unrelated to the v1 hybrid \emph{suite} byte \code{0x06}.
 
-v2 wraps a random 32-byte file key to between 1 and 1\,024 recipients with HPKE (RFC~9180)
+v2 wraps a random 32-byte file key to between 1 and 1\,024 recipients with HPKE (RFC~9180, \citealp{rfc9180})
 under KEM \code{0x0042} (ML-KEM-1024, profile \code{0x01}) or \code{0x0051} (MLKEM1024-P384,
 profile \code{0x02}), commits the envelope with a 64-byte HMAC-SHA-512 header MAC, and encrypts
 the payload with c2sp.org/chunked-encryption (Cobblestone-256). It adds per-envelope recipient
