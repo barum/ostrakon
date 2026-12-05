@@ -1809,7 +1809,7 @@ static int ra_open(ostrakon_seal_v2_read_at_fn rd, void *rd_ctx, const uint8_t *
     ostrakon_seal_v2_random_access *ra = OPENSSL_zalloc(sizeof(*ra));
     if (!ra) return OSTRAKON_SEAL_V2_E_INTERNAL;
     ra->sealed = OPENSSL_malloc(SEALED_CHUNK);
-    ra->pt = OPENSSL_malloc(CHUNK);
+    ra->pt = OPENSSL_zalloc(CHUNK);   /* zeroed: no byte past a short chunk is ever uninitialised */
     if (!ra->sealed || !ra->pt) { ostrakon_seal_v2_random_access_free(ra); return OSTRAKON_SEAL_V2_E_INTERNAL; }
     if (buf) {
         ra->buf = buf;
@@ -2616,6 +2616,62 @@ int ostrakon_seal_v2_test_seal_fixed(const uint8_t *msg, size_t msg_len,
     if (!fixed) return OSTRAKON_SEAL_V2_E_INVALID_ARG;
     fixed_t seam = { fixed->file_key, fixed->salt, fixed->order, fixed->stanzas, fixed->signature };
     return seal_oneshot(msg, msg_len, recipients, n_recipients, ad, ad_len, profile, opts, &seam, out, out_len);
+}
+
+/* A genuine header and payload commitment over a caller-crafted payload
+ * plaintext P (TSEAL-00104): non-zero padding, bad length prefixes and bad
+ * trailer counts that no conforming sealer writes. */
+int ostrakon_seal_v2_test_seal_payload(const uint8_t *p, size_t p_len, const ostrakon_seal_v2_recipient *recipient,
+                                       const uint8_t *ad, size_t ad_len, uint16_t flags,
+                                       uint8_t **out, size_t *out_len) {
+    if (!out || !out_len || !recipient || (!p && p_len) || (!ad && ad_len) || ad_len > MAX_AD
+        || (flags & ~FLAGS_KNOWN) || recipient->profile != OSTRAKON_SEAL_V2_PROFILE_MLKEM1024)
+        return OSTRAKON_SEAL_V2_E_INVALID_ARG;
+    *out = NULL;
+    *out_len = 0;
+    const ostrakon_seal_v2_recipient *rs[1] = { recipient };
+    uint8_t fixed16[FIXED_LEN], fk[FK_LEN], mac[MAC_LEN], salt[SALT_LEN], context[64];
+    put_be(fixed16, 0, 6);
+    fixed16[6] = OSTRAKON_SEAL_V2_VARIANT;
+    fixed16[7] = OSTRAKON_SEAL_V2_PROFILE_MLKEM1024;
+    put_be(fixed16 + 8, flags, 2);
+    put_be(fixed16 + 10, ad_len, 4);
+    put_be(fixed16 + 14, 1, 2);
+    uint8_t stanza[OSTRAKON_SEAL_V2_P1_STANZA_BYTES];
+    cobble_t ck;
+    memset(&ck, 0, sizeof(ck));
+    memdst_t md;
+    chunkw_t w;
+    memset(&w, 0, sizeof(w));
+    int rc = memdst_reserve(&md, p_len + p_len / 16 + 8192);
+    if (rc) return rc;
+    dst_t d = { mem_write, &md };
+    if ((rc = rng_priv(fk, FK_LEN)) != 0) goto done;
+    if ((rc = make_stanzas(fk, rs, 1, fixed16, (flags & OSTRAKON_SEAL_V2_FLAG_ANONYMOUS) != 0, NULL, stanza)) != 0)
+        goto done;
+    if ((rc = rng_pub(salt, SALT_LEN)) != 0) goto done;
+    if (!header_mac(fk, fixed16, stanza, sizeof(stanza), ad, ad_len, mac) || !payload_context(fixed16, ad, ad_len, context)
+        || !cobble_keys(fk, salt, context, sizeof(context), &ck)) {
+        rc = OSTRAKON_SEAL_V2_E_INTERNAL;
+        goto done;
+    }
+    if ((rc = write_all(&d, fixed16, FIXED_LEN)) || (rc = write_all(&d, stanza, sizeof(stanza)))
+        || (rc = write_all(&d, mac, MAC_LEN)) || (rc = write_all(&d, ad, ad_len))
+        || (rc = write_all(&d, salt, SALT_LEN)) || (rc = write_all(&d, ck.commitment, COMMIT_LEN))) goto done;
+    w.d = &d;
+    w.k = &ck;
+    w.buf = OPENSSL_malloc(CHUNK);
+    w.out = OPENSSL_malloc(SEALED_CHUNK);
+    if (!w.buf || !w.out) { rc = OSTRAKON_SEAL_V2_E_INTERNAL; goto done; }
+    if ((rc = chunkw_write(&w, p, p_len)) != 0 || (rc = chunkw_emit(&w)) != 0) goto done;
+    rc = memdst_take(&md, out, out_len);
+done:
+    OPENSSL_cleanse(fk, sizeof(fk));
+    OPENSSL_cleanse(&ck, sizeof(ck));
+    if (w.buf) OPENSSL_clear_free(w.buf, CHUNK);
+    OPENSSL_free(w.out);
+    if (rc) memdst_free(&md);
+    return rc;
 }
 
 int ostrakon_seal_v2_test_hpke_seal(const uint8_t *pk, size_t pk_len, const uint8_t ikme[32],

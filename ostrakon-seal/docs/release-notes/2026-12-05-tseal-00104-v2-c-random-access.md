@@ -76,11 +76,29 @@ variant's buffer must outlive the reader, and a reader must not be used from two
   spends the reader), an `E_IO` callback error that does not spend the reader, a source that shrinks
   after open (`DECRYPT_FAILED`), an `envelope_len` that cuts at a chunk boundary, a flipped header MAC
   and a wrong AD (nothing past the header is read), the anonymous bound (`0`, `1`, `2`, default), and
-  argument checks. Result: 1 840 passed, 0 failed.
+  argument checks. Review follow-up: crafted payloads through the new test seam
+  `ostrakon_seal_v2_test_seal_payload` (genuine header, stanza, MAC and commitment over a raw payload
+  plaintext; `OSTRAKON_SEAL_TEST_SEAMS` only) pin non-zero padding in a middle chunk that open does not
+  read (the read touching it fails), padding in chunk 0 when the final chunk is empty, unread non-zero
+  padding left unchecked, trailer `N = 1025`, `4 725 ≤ len(BODY) < 4 677 + 48·N`, bodies below
+  `TRAILER_MIN`, `N = 0` and two accepted trailers, the Padmé rule on its own, `PADDED` with
+  `len(P) < 8`, `k ≥ 2^38` through a read-at source claiming 2^38 chunks (nothing past the commitment
+  is read), and a source that shrinks after the scratch buffer already holds the genuine chunk (so only
+  the length check can catch it). Result: 1 896 passed, 0 failed.
+- Mutation run (the reviewer's script, 14 mutants of the random-access code): 12 killed — padding check
+  in a read, padding of chunk 0 at open, `N > 1024`, `len(BODY) < tlen`, spending the reader, wiping a
+  failed read's output, the shrunk-source check, padding of the final chunk at open, the Padmé rule,
+  `TRAILER_MIN`, the commitment check and the `2^38` chunk bound. Two survive and are equivalent at the
+  API: removing the `len(P) < 8` check (the scratch plaintext buffer is zero-initialised, so the length
+  prefix then read can never satisfy the Padmé rule, and the envelope still fails `DECRYPT_FAILED`; the
+  check stays so no byte past a short chunk is ever read), and removing the wipe of the scratch
+  plaintext after a read (memory hygiene, not observable through the API).
 - `make -C ostrakon-seal/c build-ilp32`: `check-ilp32` passes; the `-m32` compile needs 32-bit libc
   headers that the local machine lacks, so the same `-fsyntax-only` lines were run without `-m32`
   (`-Wall -Wextra -Wpedantic -Wshadow -Werror`, with and without `OSTRAKON_SEAL_TEST_SEAMS`, library
   and test file; gcc and clang): clean. CI runs the `-m32` lines.
+- The C runner also checks that the reader's AD equals the record's AD and that a failed read reports
+  `got = 0` and leaves no plaintext in the caller's buffer.
 - `OSTRAKON_CONFORMANCE_SKIP="cpp go rust typescript java cpython" OSTRAKON_CONFORMANCE_UPDATE_EXPECTED=1
   bash tools/conformance/run.sh`: Python and C green; the pin diff touches only C's `range.json`.
 - `bash tools/check/all.sh --langs "c python" unit harness` and `bash tools/check/all.sh lint
@@ -102,10 +120,16 @@ C `range.json` pin to 0 PASS / 35 SKIP. No envelope, key or vector changes.
   no-retry-after-MAC-failure rule are the same code.
 - **Constant time and one error class.** The header MAC, AD and payload commitment are compared with
   the same `ct_eq` as the full open, and the chunk-tag verdict is the only secret-derived value the read
-  branches on (marked with `OSTRAKON_CT_DECLASSIFY` like the full open). Every authentication failure,
-  including a source that became shorter, is `DECRYPT_FAILED`; `SIGNER` only for the trailer's
-  structure. `tools/ct/memcheck.sh` covers the full open path, not this one (its anchors are unchanged:
-  the new code does not repeat the anchored lines).
+  branches on before the chunk authenticates (marked with `OSTRAKON_CT_DECLASSIFY` like the full open).
+  After a tag verifies, the chunk's plaintext is declassified as authenticated message data, and the
+  padding check, the length prefix and the trailer count branch on it, as the full open's framer does.
+  Every authentication failure, including a source that became shorter, is `DECRYPT_FAILED`; `SIGNER`
+  only for the trailer's structure.
+- **Known gap, every port: no random-access canaries or constant-time evidence.** `tools/ct/memcheck.sh`
+  covers the C full open path, not the random-access path (its anchors are unchanged: the new code does
+  not repeat the anchored lines), and `tools/invariants/canaries.toml` has no random-access mutant in
+  any port (Python, Go and Rust since TSEAL-00099, TypeScript since TSEAL-00105, C here). The random-access checks are pinned by unit
+  tests and `range.json` only; the review's mutation run for this PR is recorded in the test plan.
 - **Signer.** Random access never verifies or reports a signer and takes no signer options, so a caller
   cannot believe a signature or recipient binding was checked (open question Q19). The reported
   recipient kid is the opener's own, unchecked.
@@ -115,6 +139,8 @@ C `range.json` pin to 0 PASS / 35 SKIP. No envelope, key or vector changes.
   `ostrakon_seal_v2_random_access_free` wipes the payload key, base nonce and scratch plaintext
   (`OPENSSL_clear_free`); each read wipes the chunk plaintext after copying, and a failed read wipes
   what it had copied into the caller's buffer.
-- **Bounded reads.** One read is at most 16 MiB of caller buffer; the library allocates only two
-  16 KiB scratch buffers per reader (plus a third during open for padded envelopes).
+- **Bounded reads and what a reader keeps.** One read is at most 16 MiB of caller buffer. A reader
+  holds the payload key and base nonce, a copy of the header's AD (at most 64 KiB, authenticated by the
+  header MAC, returned borrowed by `_get_info`) and two 16 KiB scratch buffers (the plaintext one
+  zero-initialised); open allocates a third 16 KiB buffer for chunk 0 of a padded envelope.
 - No new dependency (OpenSSL 3.5+ EVP only); no randomness is drawn by random-access opening.

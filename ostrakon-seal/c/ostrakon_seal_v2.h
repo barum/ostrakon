@@ -383,7 +383,9 @@ int ostrakon_seal_v2_open(const uint8_t *envelope, size_t envelope_len,
  * the trailer. Errors: INVALID_FORMAT, BAD_KEY, NO_MATCHING_RECIPIENT,
  * CUSTODY, DECRYPT_FAILED (every authentication failure, one class), and
  * SIGNER only for a malformed trailer length (N outside 1..1 024, or a body
- * too short for it).
+ * too short for it); locally also INVALID_ARG (NULL `rd` / `out`, NULL
+ * identities or AD with a non-zero count, too many identities), IO (the
+ * read-at callback failed) and INTERNAL (allocation or OpenSSL failure).
  *
  * ostrakon_seal_v2_random_access_read then verifies and decrypts only the
  * chunks a range touches (each with its own nonce; padding bytes in them must
@@ -421,7 +423,9 @@ int ostrakon_seal_v2_open(const uint8_t *envelope, size_t envelope_len,
 /* Read up to `len` bytes at absolute offset `off` of the source into `buf`.
  * Return 0 and set *got (fewer than `len` only at the end of the source;
  * short reads are retried), or non-zero on error (reported as E_IO, which
- * does not spend the reader). */
+ * does not spend the reader). The callback MUST NOT call back into the
+ * reader it serves (no ostrakon_seal_v2_random_access_read or _free from
+ * inside it): the reader is mid-read and its scratch buffers are in use. */
 typedef int (*ostrakon_seal_v2_read_at_fn)(void *ctx, uint64_t off, uint8_t *buf, size_t len, size_t *got);
 
 typedef struct ostrakon_seal_v2_random_access_st ostrakon_seal_v2_random_access;
@@ -454,8 +458,13 @@ typedef struct {
 /* Open the envelope of `envelope_len` bytes behind `rd` for random access.
  * `identities` and `expected_ad` are used during this call only; `rd_ctx`
  * is borrowed and must outlive the reader. `opts` may be NULL. On success
- * *out is a new reader; on failure *out is NULL. n_identities above
- * SIZE_MAX / 1 024 is INVALID_ARG. */
+ * *out is a new reader; on failure *out is NULL. Errors: INVALID_FORMAT,
+ * BAD_KEY, NO_MATCHING_RECIPIENT, CUSTODY, DECRYPT_FAILED, SIGNER (see
+ * above), INVALID_ARG (NULL `rd` or `out`; NULL identities or expected AD
+ * with a non-zero count; n_identities above SIZE_MAX / 1 024), IO (the
+ * callback failed) and INTERNAL (allocation or OpenSSL failure). The
+ * callback must not re-enter the reader being opened or any reader over the
+ * same state. */
 int ostrakon_seal_v2_open_random_access(ostrakon_seal_v2_read_at_fn rd, void *rd_ctx, uint64_t envelope_len,
                                         const ostrakon_seal_v2_identity *const *identities, size_t n_identities,
                                         const uint8_t *expected_ad, size_t expected_ad_len,
@@ -643,6 +652,15 @@ int ostrakon_seal_v2_test_seal_fixed(const uint8_t *msg, size_t msg_len,
                                      const ostrakon_seal_v2_seal_options *opts,
                                      const ostrakon_seal_v2_test_fixed *fixed,
                                      uint8_t **out, size_t *out_len);
+/* A genuine header (TS 0, FLAGS = `flags`, one recipient), stanza, header
+ * MAC and payload commitment over the caller's raw payload plaintext P
+ * (padding prefix, padding and signer trailer, if any, are the caller's
+ * bytes), chunked as a sealer does (TSEAL-00104: crafted payloads for the
+ * random-access tests). *out is malloc'd (free with
+ * ostrakon_seal_v2_free_buffer). */
+int ostrakon_seal_v2_test_seal_payload(const uint8_t *p, size_t p_len, const ostrakon_seal_v2_recipient *recipient,
+                                       const uint8_t *ad, size_t ad_len, uint16_t flags,
+                                       uint8_t **out, size_t *out_len);
 /* RFC 9180 SealBase with ML-KEM encapsulation randomness `ikme` (32 bytes);
  * out = enc || ct. Returns OK or an error code. */
 int ostrakon_seal_v2_test_hpke_seal(const uint8_t *pk, size_t pk_len, const uint8_t ikme[32],

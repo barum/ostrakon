@@ -1683,7 +1683,8 @@ static void test_random_access(const keys_t *k) {
         }
     }
 
-    /* A 3-chunk signed envelope for the negative cases. */
+    /* A 4-chunk unsigned envelope (3 full chunks and a short final one) for
+     * the negative cases. */
     size_t n = 3 * 16384 + 500;
     uint8_t *m = xmalloc(n);
     for (size_t i = 0; i < n; i++) m[i] = (uint8_t)(i * 3);
@@ -1735,6 +1736,11 @@ static void test_random_access(const keys_t *k) {
     CHECK_RC(ostrakon_seal_v2_random_access_read(ra, 0, w, 10, &got), OSTRAKON_SEAL_V2_E_IO, "I/O error");
     src.fail = 0;
     CHECK(ostrakon_seal_v2_random_access_read(ra, 0, w, 10, &got) == OSTRAKON_SEAL_V2_OK && got == 10, "usable after I/O error");
+    /* Read chunk 1 once (the scratch buffer now holds its genuine sealed
+     * bytes), then cut the source inside chunk 1: the shrink must be caught
+     * by the length check itself, not by a tag failure over stale bytes. */
+    CHECK(ostrakon_seal_v2_random_access_read(ra, 16384, w, 10, &got) == OSTRAKON_SEAL_V2_OK && got == 10
+          && !memcmp(w, m + 16384, 10), "chunk 1 read before the shrink");
     src.n = chunks + 16400 + 100;   /* chunk 1 now cut short */
     CHECK_RC(ostrakon_seal_v2_random_access_read(ra, 16384, w, 10, &got), OSTRAKON_SEAL_V2_E_DECRYPT_FAILED, "shrunk source");
     ostrakon_seal_v2_random_access_free(ra);
@@ -1788,6 +1794,180 @@ static void test_random_access(const keys_t *k) {
     ostrakon_seal_v2_random_access_free(ra);
     ostrakon_seal_v2_free_buffer(env, el);
     free(m);
+}
+
+/* Crafted payloads through ostrakon_seal_v2_test_seal_payload (TSEAL-00104
+ * review): the paths a conforming sealer never produces. Each case names the
+ * check it pins. */
+static const uint8_t CRAFTED_AD[] = "crafted";
+
+static int crafted(const keys_t *k, const uint8_t *p, size_t plen, uint16_t flags, uint8_t **env, size_t *el) {
+    return ostrakon_seal_v2_test_seal_payload(p, plen, PUB(k->a), CRAFTED_AD, sizeof(CRAFTED_AD), flags, env, el);
+}
+
+static int crafted_open(const keys_t *k, const uint8_t *env, size_t el, ostrakon_seal_v2_random_access **ra) {
+    const ostrakon_seal_v2_identity *one[1] = { k->a };
+    return ostrakon_seal_v2_open_random_access_buffer(env, el, one, 1, CRAFTED_AD, sizeof(CRAFTED_AD), NULL, ra);
+}
+
+/* A source of `virt` bytes: the real envelope bytes below `real`, zeros
+ * above. Records the highest offset requested. */
+typedef struct { const uint8_t *p; uint64_t real, virt, max_end; } virt_src_t;
+
+static int virt_read(void *ctx, uint64_t off, uint8_t *buf, size_t len, size_t *got) {
+    virt_src_t *s = ctx;
+    *got = 0;
+    if (off >= s->virt) return 0;
+    size_t take = (uint64_t)len < s->virt - off ? len : (size_t)(s->virt - off);
+    for (size_t i = 0; i < take; i++) buf[i] = off + i < s->real ? s->p[off + i] : 0;
+    if (off + take > s->max_end) s->max_end = off + take;
+    *got = take;
+    return 0;
+}
+
+static void put_len8(uint8_t *p, uint64_t v) {
+    for (int i = 0; i < 8; i++) p[i] = (uint8_t)(v >> (56 - 8 * i));
+}
+
+static void test_random_access_crafted(const keys_t *k) {
+    const uint16_t PADDED = OSTRAKON_SEAL_V2_FLAG_PADDED, SIGNED = OSTRAKON_SEAL_V2_FLAG_SIGNED;
+    ostrakon_seal_v2_random_access *ra = NULL;
+    ostrakon_seal_v2_random_access_info info;
+    uint8_t *env = NULL, w[16];
+    size_t el = 0, got = 0;
+
+    /* (a) Padding over more than one chunk: LEN = 2^20 - 7, so 8 + LEN =
+     * 2^20 + 1 and len(P) = padme(2^20 + 1) = 66 x 16 384 (the final chunk,
+     * index 66, is empty); padding fills chunk 64 from offset 1 and all of
+     * chunk 65. A non-zero padding byte in chunk 64 is not read at open (only
+     * chunks 0 and 66 are), but the read of the last message byte touches
+     * chunk 64 and must fail (ra_chunk's padding check). */
+    uint64_t len_a = (UINT64_C(1) << 20) - 7, plen_a = ostrakon_seal_v2_padme(8 + len_a);
+    CHECK(plen_a == 66 * 16384, "padme(2^20 + 1) = %llu", (unsigned long long)plen_a);
+    uint8_t *pa = calloc(1, (size_t)plen_a);
+    if (!pa) exit(2);
+    put_len8(pa, len_a);
+    for (uint64_t i = 8; i < 8 + len_a; i++) pa[i] = (uint8_t)(i % 251 + 1);
+    pa[64 * 16384 + 100] = 0x01;
+    CHECK_RC(crafted(k, pa, (size_t)plen_a, PADDED, &env, &el), OSTRAKON_SEAL_V2_OK, "crafted (a)");
+    CHECK_RC(crafted_open(k, env, el, &ra), OSTRAKON_SEAL_V2_OK, "(a) open: padding in chunk 64 is not read at open");
+    if (ra) {
+        CHECK(ostrakon_seal_v2_random_access_read(ra, 0, w, 10, &got) == OSTRAKON_SEAL_V2_OK && got == 10
+              && !memcmp(w, pa + 8, 10), "(a) chunk-0 read");
+        CHECK_RC(ostrakon_seal_v2_random_access_read(ra, len_a - 1, w, 1, &got), OSTRAKON_SEAL_V2_E_DECRYPT_FAILED,
+                 "(a) read touching a chunk with non-zero padding");
+        CHECK_RC(ostrakon_seal_v2_random_access_read(ra, 0, w, 1, &got), OSTRAKON_SEAL_V2_E_DECRYPT_FAILED, "(a) spent");
+    }
+    ostrakon_seal_v2_random_access_free(ra);
+    ra = NULL;
+    ostrakon_seal_v2_free_buffer(env, el);
+    /* Non-zero padding only in chunk 65, which no read touches: not checked
+     * (SPEC-v2 11 "No completeness"); every message byte still reads. */
+    pa[64 * 16384 + 100] = 0;
+    pa[65 * 16384 + 7] = 0x01;
+    CHECK_RC(crafted(k, pa, (size_t)plen_a, PADDED, &env, &el), OSTRAKON_SEAL_V2_OK, "crafted (a2)");
+    CHECK_RC(crafted_open(k, env, el, &ra), OSTRAKON_SEAL_V2_OK, "(a2) open");
+    if (ra) {
+        CHECK(ostrakon_seal_v2_random_access_read(ra, len_a - 1, w, 16, &got) == OSTRAKON_SEAL_V2_OK && got == 1
+              && w[0] == pa[8 + len_a - 1], "(a2) last message byte, unread padding unchecked");
+    }
+    ostrakon_seal_v2_random_access_free(ra);
+    ra = NULL;
+    ostrakon_seal_v2_free_buffer(env, el);
+    free(pa);
+
+    /* (b) len(P) = 16 384: the final chunk (index 1) is empty, so the padding
+     * sits in chunk 0, which open reads separately; a non-zero byte there
+     * fails at open. LEN = 15 992, padme(16 000) = 16 384. */
+    uint8_t *pb = calloc(1, 16384);
+    if (!pb) exit(2);
+    uint64_t len_b = 15992;
+    CHECK(ostrakon_seal_v2_padme(8 + len_b) == 16384, "padme(16000)");
+    put_len8(pb, len_b);
+    for (size_t i = 8; i < 8 + len_b; i++) pb[i] = (uint8_t)(i % 13 + 1);
+    pb[16100] = 0x80;
+    CHECK_RC(crafted(k, pb, 16384, PADDED, &env, &el), OSTRAKON_SEAL_V2_OK, "crafted (b)");
+    CHECK_RC(crafted_open(k, env, el, &ra), OSTRAKON_SEAL_V2_E_DECRYPT_FAILED, "(b) non-zero padding in chunk 0");
+    CHECK(ra == NULL, "(b) no reader");
+    ostrakon_seal_v2_free_buffer(env, el);
+    pb[16100] = 0;   /* the same payload with zero padding opens */
+    CHECK_RC(crafted(k, pb, 16384, PADDED, &env, &el), OSTRAKON_SEAL_V2_OK, "crafted (b2)");
+    CHECK_RC(crafted_open(k, env, el, &ra), OSTRAKON_SEAL_V2_OK, "(b2) zero padding opens");
+    ostrakon_seal_v2_random_access_get_info(ra, &info);
+    CHECK(info.message_length == len_b, "(b2) message length");
+    ostrakon_seal_v2_random_access_free(ra);
+    ra = NULL;
+    ostrakon_seal_v2_free_buffer(env, el);
+    free(pb);
+
+    /* (c) Signer-trailer structure: BODY = M || SIGNER_KID || KIDS (48 N) ||
+     * N (2) || SIG (4 627). Each case breaks exactly one rule. */
+    struct { const char *what; size_t body_len; unsigned n; int want; uint64_t msg_len; } sc[] = {
+        { "N = 1025, body long enough for it", 100 + 4677 + 48 * 1025, 1025, OSTRAKON_SEAL_V2_E_SIGNER, 0 },
+        { "N = 2, 4 725 <= body < 4 677 + 96", 4725, 2, OSTRAKON_SEAL_V2_E_SIGNER, 0 },
+        { "N = 1, body 4 724 (< TRAILER_MIN)", 4724, 1, OSTRAKON_SEAL_V2_E_SIGNER, 0 },
+        { "body 100 (< TRAILER_MIN, N unreadable)", 100, 1, OSTRAKON_SEAL_V2_E_SIGNER, 0 },
+        { "N = 0", 4725, 0, OSTRAKON_SEAL_V2_E_SIGNER, 0 },
+        { "N = 1, body 4 735: M is 10 bytes", 4735, 1, OSTRAKON_SEAL_V2_OK, 10 },
+        { "N = 1024, body exact", 4677 + 48 * 1024, 1024, OSTRAKON_SEAL_V2_OK, 0 },
+    };
+    for (size_t ci = 0; ci < sizeof(sc) / sizeof(sc[0]); ci++) {
+        size_t bl = sc[ci].body_len;
+        uint8_t *body = calloc(1, bl);
+        if (!body) exit(2);
+        for (size_t i = 0; i < bl; i++) body[i] = (uint8_t)(i * 7 + 3);
+        if (bl >= 4629) { body[bl - 4629] = (uint8_t)(sc[ci].n >> 8); body[bl - 4628] = (uint8_t)sc[ci].n; }
+        CHECK_RC(crafted(k, body, bl, SIGNED, &env, &el), OSTRAKON_SEAL_V2_OK, "crafted (c)");
+        int rc = crafted_open(k, env, el, &ra);
+        CHECK(rc == sc[ci].want, "(c) %s: rc=%d (%s) want %d", sc[ci].what, rc, ostrakon_seal_v2_strerror(rc), sc[ci].want);
+        if (ra) {
+            ostrakon_seal_v2_random_access_get_info(ra, &info);
+            CHECK(info.message_length == sc[ci].msg_len && info.is_signed, "(c) %s: message length %llu", sc[ci].what,
+                  (unsigned long long)info.message_length);
+        }
+        ostrakon_seal_v2_random_access_free(ra);
+        ra = NULL;
+        ostrakon_seal_v2_free_buffer(env, el);
+        free(body);
+    }
+
+    /* (d) The Padme rule alone: LEN = 10 with every later byte zero (so the
+     * padding check passes) but len(P) = 1 024 != padme(18) = 18. Then PADDED
+     * payloads shorter than the 8-byte prefix. */
+    uint8_t pd[1024] = { 0 };
+    put_len8(pd, 10);
+    for (int i = 8; i < 18; i++) pd[i] = (uint8_t)i;
+    CHECK_RC(crafted(k, pd, sizeof(pd), PADDED, &env, &el), OSTRAKON_SEAL_V2_OK, "crafted (d)");
+    CHECK_RC(crafted_open(k, env, el, &ra), OSTRAKON_SEAL_V2_E_DECRYPT_FAILED, "(d) len(P) != padme(8 + LEN)");
+    ostrakon_seal_v2_free_buffer(env, el);
+    for (size_t short_len = 0; short_len < 8; short_len++) {
+        uint8_t ps[8];
+        memset(ps, 0xFF, sizeof(ps));
+        CHECK_RC(crafted(k, ps, short_len, PADDED, &env, &el), OSTRAKON_SEAL_V2_OK, "crafted (d2)");
+        CHECK_RC(crafted_open(k, env, el, &ra), OSTRAKON_SEAL_V2_E_DECRYPT_FAILED, "(d2) PADDED with len(P) < 8");
+        ostrakon_seal_v2_free_buffer(env, el);
+    }
+
+    /* (e) k >= 2^38: a genuine header, salt and commitment served by a
+     * source that claims 2^38 full chunks plus a 16-byte final one. Refused
+     * from the length alone: nothing past the commitment is read. */
+    uint8_t one_byte = 0x42;
+    CHECK_RC(crafted(k, &one_byte, 1, 0, &env, &el), OSTRAKON_SEAL_V2_OK, "crafted (e)");
+    uint64_t chunks_start = el - 17;   /* one 17-byte final chunk */
+    virt_src_t vs = { env, el, chunks_start + (UINT64_C(1) << 38) * 16400 + 16, 0 };
+    const ostrakon_seal_v2_identity *ida[1] = { k->a };
+    CHECK_RC(ostrakon_seal_v2_open_random_access(virt_read, &vs, vs.virt, ida, 1, CRAFTED_AD, sizeof(CRAFTED_AD), NULL, &ra),
+             OSTRAKON_SEAL_V2_E_DECRYPT_FAILED, "(e) 2^38 chunks");
+    CHECK(vs.max_end <= chunks_start, "(e) read up to %llu, chunks start at %llu", (unsigned long long)vs.max_end,
+          (unsigned long long)chunks_start);
+    /* One chunk fewer is a well-formed length: open reads the (zero, so
+     * forged) final chunk and fails its tag. */
+    vs.virt -= 16400;
+    vs.max_end = 0;
+    CHECK_RC(ostrakon_seal_v2_open_random_access(virt_read, &vs, vs.virt, ida, 1, CRAFTED_AD, sizeof(CRAFTED_AD), NULL, &ra),
+             OSTRAKON_SEAL_V2_E_DECRYPT_FAILED, "(e) 2^38 - 1 chunks");
+    CHECK(vs.max_end == vs.virt, "(e2) the final chunk was read");
+    ostrakon_seal_v2_free_buffer(env, el);
 }
 
 static void test_keys_and_helpers(void) {
@@ -1848,6 +2028,7 @@ int main(void) {
     ostrakon_seal_v2_test_set_epoch_now(OSTRAKON_SEAL_V2_NOW);
     test_range_vectors();
     test_random_access(&k);
+    test_random_access_crafted(&k);
     keys_free(&k);
     printf("OstrakonSeal v2 C: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;

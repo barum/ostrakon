@@ -1308,6 +1308,8 @@ static result run_open_range(json *r) {
     free(rk);
     out = chk_done(&c);
     if (out.k != R_PASS) goto done;
+    /* The AD the reader reports is the header's, authenticated by the MAC. */
+    if (info.ad_len != ad.n || (ad.n && memcmp(info.ad, ad.p, ad.n) != 0)) { out = fail("reader AD differs"); goto done; }
     char msg[400] = "";
     if (!ra_reads(ra, jget(r, "range"), msg, sizeof(msg))) out = fail("%s", msg);
 done:
@@ -1329,12 +1331,18 @@ static result run_open_range_should_fail(json *r) {
     if (rc) { out = fail("open_random_access: %s", kind(rc)); goto done; }
     char msg[400] = "";
     if (!ra_reads(ra, range, msg, sizeof(msg))) { out = fail("%s", msg); goto done; }
-    size_t len = (size_t)ju64(fail_read, "length"), got = 0;
+    size_t len = (size_t)ju64(fail_read, "length"), got = 1;
     uint8_t *buf = xmalloc(len);
+    memset(buf, 0xA5, len);
     rc = ostrakon_seal_v2_random_access_read(ra, ju64(fail_read, "offset"), buf, len, &got);
+    /* A failed read reports nothing and leaves no plaintext behind: every
+     * byte is the sentinel or wiped to zero. */
+    int clean = 1;
+    for (size_t i = 0; i < len; i++) clean &= buf[i] == 0xA5 || buf[i] == 0;
     free(buf);
     out = want_kind(r, rc, "read succeeded");
     if (out.k != R_PASS) goto done;
+    if (got != 0 || !clean) { out = fail("failed read: got=%zu, buffer %s", got, clean ? "clean" : "holds plaintext"); goto done; }
     uint8_t one;
     if (ostrakon_seal_v2_random_access_read(ra, 0, &one, 1, &got) != OSTRAKON_SEAL_V2_E_DECRYPT_FAILED)
         out = fail("reader not spent after a failed read");
