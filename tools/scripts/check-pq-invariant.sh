@@ -15,7 +15,8 @@ set -euo pipefail
 #        0x06 (X25519 alongside ML-KEM-1024) in each port, its tests,
 #        benches, fuzz target, generator and runners, and the OstrakonSeal
 #        v2 draft profile 0x02 (P-384 alongside ML-KEM-1024, HPKE KEM
-#        MLKEM1024-P384) in the Python v2 reference and its tests.
+#        MLKEM1024-P384) in the Python v2 reference, the Go v2 port
+#        (crypto/ecdh P-384) and their tests.
 #   sym  Symmetric keys shorter than 32 bytes: named key-length constants
 #        below 32 (or key-bit constants below 256), byte-typed key buffers
 #        declared with fewer than 32 elements, and 128/192-bit or legacy

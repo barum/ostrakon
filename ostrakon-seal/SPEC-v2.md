@@ -11,8 +11,10 @@
 >
 > The Python reference [python/ostrakon_seal_v2.py](python/ostrakon_seal_v2.py) (V2.2, TSEAL-00065)
 > implements this text except profile `0x02` seed import, epoch bundles (section 13) and
-> decapsulator identities (section 14); see its module docstring. There are no vectors yet. Draft
-> vectors (V2.3) and the Go and Rust ports (V2.4, V2.5) follow this text. Where an implementation and
+> decapsulator identities (section 14); see its module docstring. The Go port
+> [go/v2/](go/v2/) (V2.4, TSEAL-00068) implements this text except epoch bundles and interoperates
+> with the Python reference. There are no vectors yet. Draft vectors (V2.3) and the Rust port (V2.5)
+> follow this text. Where an implementation and
 > this text disagree, this text wins until the freeze; after the freeze the rule in
 > [CLAUDE.md](CLAUDE.md) (whitepaper, then Python) applies, and the whitepaper chapter is generated
 > from this file.

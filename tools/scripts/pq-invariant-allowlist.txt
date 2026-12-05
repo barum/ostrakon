@@ -59,6 +59,14 @@ pk  tools/ct/ct_harness.c                           x25519\w*   # TSEAL-00064: c
 # P-256, RSA, ECDSA or X25519 in these files must still fail.
 pk  ostrakon-seal/python/ostrakon_seal_v2.py           p-?384|secp384r1|ellipticcurvepublickey|asymmetric\s+import\s+ec   # TSEAL-00065: v2 profile 0x02 MLKEM1024-P384 beside ML-KEM-1024
 pk  ostrakon-seal/python/test_ostrakon_seal_v2.py      p-?384   # TSEAL-00065: tests for v2 profile 0x02 MLKEM1024-P384 beside ML-KEM-1024
+# TSEAL-00068: the Go v2 port (stdlib crypto/hpke MLKEM1024P384; crypto/ecdh supplies the P-384 half and the
+# decapsulator identity's ecdh.KeyExchanger). P-384 only, same scope as the Python entries.
+pk  ostrakon-seal/go/v2/sealv2.go                      p-?384|ecdh   # TSEAL-00068: v2 profile 0x02 MLKEM1024-P384 beside ML-KEM-1024
+pk  ostrakon-seal/go/v2/seal.go                        p-?384        # TSEAL-00068: v2 profile 0x02 P-384 point check beside ML-KEM-1024
+pk  ostrakon-seal/go/v2/decapsulator.go                p-?384|ecdh   # TSEAL-00068: v2 profile 0x02 custodian (ML-KEM-1024 decapsulator + P-384 key exchanger)
+pk  ostrakon-seal/go/v2/decapsulator_test.go           p-?384|ecdh   # TSEAL-00068: tests for the v2 profile 0x02 custodian beside ML-KEM-1024
+pk  ostrakon-seal/go/v2/interop_test.go                p-?384        # TSEAL-00068: Go<->Python interop for v2 profile 0x02 MLKEM1024-P384
+pk  ostrakon-seal/go/v2/testdata/py_interop.py         p-?384        # TSEAL-00068: Python side of the v2 interop test (profile 0x02 MLKEM1024-P384)
 
 # --- Short symmetric keys: published known-answer tests only ---
 sym common/c/test_common.c                              key\[20\]   # HMAC-SHA3-256 KAT, key = 0x0b * 20 (RFC 4231 test-case-1 shape)
