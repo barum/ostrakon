@@ -45,8 +45,9 @@ Wrong or dead citations fixed:
 - **Go 1.24.** The acknowledgments said `crypto/mlkem` landed in the Go 1.26 standard library; it
   landed in Go 1.24.
 - **Keccak reuse (`seed_hash-3`, claim half, seal paper).** §4 said HKDF-SHA3 reuses the vendored
-  `common/c/keccak.c`; the C code takes SHAKE-256 from OpenSSL and `common/c/hkdf_sha3.c` carries its
-  own permutation. The sentence now says so.
+  `common/c/keccak.c`; the C code takes SHAKE-256 from OpenSSL, and HMAC/HKDF-SHA3-256 from
+  `common/c/hkdf_sha3.c`, whose Keccak-f[1600] permutation is the shared `common/c/keccak_f1600.h`
+  (also used by `keccak.c`, THASH-00017) with its own SHA3-suffix sponge. The sentence now says so.
 
 Normative references added (`pq-claims-12`): HKDF (RFC 5869) and HMAC (RFC 2104, FIPS 198-1) in §7,
 GCM (SP 800-38D) in §6 and §7, ChaCha20-Poly1305 (RFC 8439) in §1 and §6, HPKE (RFC 9180) in §1 and
