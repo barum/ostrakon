@@ -767,7 +767,10 @@ public final class OstrakonSeal {
 
     // ---- UtC commit --------------------------------------------------------
 
-    private static byte[] utcCommit(byte[] kCommit, byte[] header, byte[] kemCt, byte[] ad, byte[] aeadCt) {
+    // Package-private (not public API) so the in-package test suite can feed
+    // conformance/vectors/commitment.json to the library's own commitment
+    // code (TSEAL-00067).
+    static byte[] utcCommit(byte[] kCommit, byte[] header, byte[] kemCt, byte[] ad, byte[] aeadCt) {
         try {
             Mac mac = Mac.getInstance("HmacSHA3-256");
             mac.init(new SecretKeySpec(kCommit, "HmacSHA3-256"));

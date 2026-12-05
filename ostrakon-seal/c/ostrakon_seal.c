@@ -1369,6 +1369,26 @@ int ostrakon_seal_test_encrypt_hybrid_derand(const uint8_t *pt, size_t pt_len,
     return encrypt_hybrid_impl(pt, pt_len, pub, ad, ad_len, ts_ms, counter,
                                out, out_cap, out_len, m, eph);
 }
+
+/* The library's own UtC commitment, for the unit suite's commitment.json
+ * check (TSEAL-00067, remediation T7.2): the conformance runner recomputes
+ * the HMAC itself, so only this seam reaches `utc_commit`. Same build gate
+ * as the derandomised entries above; not declared in ostrakon_seal.h. */
+int ostrakon_seal_test_utc_commit(const uint8_t k_commit[32],
+                                  const uint8_t header_bytes[OSTRAKON_SEAL_HEADER_BYTES],
+                                  const uint8_t *kem_ct, size_t kem_ct_len,
+                                  const uint8_t *ad, size_t ad_len,
+                                  const uint8_t *aead_ct, size_t aead_ct_len,
+                                  uint8_t commit_out[OSTRAKON_SEAL_COMMIT_BYTES]);
+int ostrakon_seal_test_utc_commit(const uint8_t k_commit[32],
+                                  const uint8_t header_bytes[OSTRAKON_SEAL_HEADER_BYTES],
+                                  const uint8_t *kem_ct, size_t kem_ct_len,
+                                  const uint8_t *ad, size_t ad_len,
+                                  const uint8_t *aead_ct, size_t aead_ct_len,
+                                  uint8_t commit_out[OSTRAKON_SEAL_COMMIT_BYTES]) {
+    return utc_commit(k_commit, header_bytes, kem_ct, kem_ct_len, ad, ad_len,
+                      aead_ct, aead_ct_len, commit_out);
+}
 #endif
 
 static int encrypt_hybrid_impl(const uint8_t *pt, size_t pt_len,

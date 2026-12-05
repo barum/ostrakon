@@ -841,8 +841,10 @@ print(n)
         # + 1 seed-only envelope in key_interchange.json (TSEAL-00056)
         # + 1 routing-hint envelope in key_id.json (TSEAL-00058)
         # + 14 low-order X25519 ephemeral envelopes in upstream_import.json
-        # (TESS-00053).
-        assert int(out.stdout.strip()) == 51
+        # (TESS-00053)
+        # + 12 invalid.json + 11 hybrid_ad_binding.json tamper / tampered-seed
+        # negatives (TSEAL-00067).
+        assert int(out.stdout.strip()) == 74
 
 
 # ---------------------------------------------------------------------------

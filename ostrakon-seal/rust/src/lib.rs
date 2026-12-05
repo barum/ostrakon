@@ -34,6 +34,9 @@ mod key_id;
 // Byte-exact encrypt KATs through the private `encrypt_with` seam (TSEAL-00063).
 #[cfg(test)]
 mod encrypt_kat_tests;
+// commitment.json through the private `utc_commit` (TSEAL-00067).
+#[cfg(test)]
+mod commitment_tests;
 pub use key_id::{KEY_ID_BYTES, KEY_ID_HINT_BYTES, key_id};
 
 // ---------------------------------------------------------------------------

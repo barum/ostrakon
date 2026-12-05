@@ -196,8 +196,26 @@ test("KAT hybrid_ad_binding.json", () => {
         if (r.op === "decrypt") {
             assert.deepEqual(decrypt(env, priv, ad), hex(r.expected_plaintext_hex), r.name);
         } else {
-            assert.throws(() => decrypt(env, priv, ad), Error, r.name);
+            // Every negative (AD mismatch, X25519 / tag / nonce / commit flips,
+            // tampered seeds — TSEAL-00067) is the single auth-class error.
+            assert.throws(() => decrypt(env, priv, ad), DecryptionError, r.name);
         }
+    }
+});
+
+// peek_header.json (incl. the counter-boundary records) was read by no
+// in-suite test before TSEAL-00067 (finding seal-ts-java-8).
+test("KAT peek_header.json", () => {
+    const recs = loadVectors("peek_header.json");
+    assert.ok(recs.length >= 5);
+    for (const r of recs) {
+        const h = peekHeader(hex(r.header_hex));
+        assert.equal(h.timestampMs, r.expected.timestamp_ms, r.name);
+        assert.equal(h.variant, r.expected.variant, r.name);
+        assert.equal(h.suite, r.expected.suite, r.name);
+        assert.equal(h.counter, r.expected.counter, r.name);
+        assert.equal(h.kemCtLen, r.expected.kem_ct_len, r.name);
+        assert.equal(h.adLen, r.expected.ad_len, r.name);
     }
 });
 
@@ -517,7 +535,8 @@ test("KAT invalid.json", () => {
                 // private key is tagged with; default is 0x01.
                 const keySuite = r.suite ?? SUITE_MLKEM1024_AESGCM;
                 const { priv } = generateKeypairFromSeed(hex(r.private_key_seed_hex), keySuite);
-                const expectedClass = r.error_kind === "BAD_KEY" ? BadKeyError : Error;
+                const expectedClass = r.error_kind === "BAD_KEY" ? BadKeyError
+                    : r.error_kind === "DECRYPT_FAILED" ? DecryptionError : Error;
                 assert.throws(() => decrypt(env, priv, hex(r.expected_ad_hex || "")), expectedClass, r.name);
             } else {
                 // truncation cases: peek_header alone may not throw on header_only

@@ -47,6 +47,8 @@ struct Record {
     min_ms: Option<u64>,
     #[serde(default)]
     expected: Option<bool>,
+    #[serde(default)]
+    error_kind: Option<String>,
 }
 
 fn unhex(s: &Option<String>) -> Vec<u8> {
@@ -305,11 +307,18 @@ fn kat_invalid() {
             "decrypt_should_fail" => {
                 if let Some(_seed_hex) = &r.private_key_seed_hex {
                     let seed = unhex(&r.private_key_seed_hex);
-                    let (priv_k, _) =
-                        generate_keypair_from_seed(&seed, SUITE_MLKEM1024_AESGCM).unwrap();
+                    // The key is tagged with the record's suite (default 0x01;
+                    // bad_key_suite_mismatch relies on it).
+                    let suite = r.suite.unwrap_or(SUITE_MLKEM1024_AESGCM);
+                    let (priv_k, _) = generate_keypair_from_seed(&seed, suite).unwrap();
                     let ad = unhex(&r.expected_ad_hex);
                     let result = decrypt(&env, &priv_k, &ad);
                     assert!(result.is_err(), "{}: expected fail", r.name);
+                    // TSEAL-00067: tamper and tampered-key records are
+                    // authentication-class, never a structural class.
+                    if r.error_kind.as_deref() == Some("DECRYPT_FAILED") {
+                        assert!(matches!(result, Err(Error::DecryptFailed)), "{}: {:?}", r.name, result);
+                    }
                 } else {
                     // Truncation cases: peek_header alone exposes the failure.
                     let _ = peek_header(&env);
@@ -416,7 +425,12 @@ fn hybrid_kat_ad_binding() {
         let result = decrypt(&env, &priv_k, &ad);
         match r.op.as_str() {
             "decrypt" => assert!(result.is_ok(), "{}: expected ok, got {:?}", r.name, result),
-            "decrypt_should_fail" => assert!(result.is_err(), "{}: expected fail", r.name),
+            "decrypt_should_fail" => assert!(
+                matches!(result, Err(Error::DecryptFailed)),
+                "{}: expected DecryptFailed, got {:?}",
+                r.name,
+                result
+            ),
             other => panic!("{}: unknown op {}", r.name, other),
         }
     }

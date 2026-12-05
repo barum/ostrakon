@@ -431,13 +431,24 @@ func TestKATInvalid(t *testing.T) {
 			case "decrypt_should_fail":
 				if r.PrivateKeySeed != "" {
 					seed := mustHex(t, r.PrivateKeySeed)
-					priv, _, err := GenerateKeypairFromSeed(seed, SuiteMLKEM1024AESGCM)
+					// The key is tagged with the record's suite (default
+					// 0x01; bad_key_suite_mismatch relies on it).
+					suite := uint8(SuiteMLKEM1024AESGCM)
+					if r.Suite != 0 {
+						suite = uint8(r.Suite)
+					}
+					priv, _, err := GenerateKeypairFromSeed(seed, suite)
 					if err != nil {
 						t.Fatalf("rebuild: %v", err)
 					}
 					ad := mustHex(t, r.ExpectedADHex)
-					if _, err := Decrypt(env, priv, ad); err == nil {
+					_, err = Decrypt(env, priv, ad)
+					if err == nil {
 						t.Errorf("expected failure")
+					} else if r.ErrorKind == "DECRYPT_FAILED" && !errors.Is(err, ErrDecrypt) {
+						// TSEAL-00067: tamper and tampered-key records are
+						// authentication-class, never a structural class.
+						t.Errorf("want ErrDecrypt, got %v", err)
 					}
 				} else {
 					// Truncation tests: no key required.
@@ -619,6 +630,9 @@ func TestHybridKATADBinding(t *testing.T) {
 			case "decrypt_should_fail":
 				if derr == nil {
 					t.Fatal("expected fail")
+				}
+				if !errors.Is(derr, ErrDecrypt) {
+					t.Fatalf("want ErrDecrypt, got %v", derr)
 				}
 			default:
 				t.Fatalf("unknown op %q", r.Op)

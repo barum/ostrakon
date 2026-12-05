@@ -44,6 +44,8 @@ public class OstrakonSealTest {
         testGenerateKeypairFromSeedDeterministic();
         testPkcs8Forms();
         testKATKeyInterchange();
+        testKATPeekHeaderFile();
+        testKATCommitment();
 
         System.out.println();
         System.out.println("Total: " + gPass + " pass, " + gFail + " fail");
@@ -475,11 +477,17 @@ public class OstrakonSealTest {
             } else if ("decrypt_should_fail".equals(op)) {
                 String skHex = str(r, "private_key_hex");
                 if (skHex != null && !skHex.isEmpty()) {
-                    KeyPair kp = OstrakonSeal.importKeypair(null, hex(skHex), OstrakonSeal.SUITE_MLKEM1024_AESGCM);
+                    // Key tagged with the record's suite (default 0x01), as in
+                    // the conformance runners; DECRYPT_FAILED records must
+                    // raise exactly DecryptionError (TSEAL-00067).
+                    byte suite = r.containsKey("suite") ? (byte) lng(r, "suite") : OstrakonSeal.SUITE_MLKEM1024_AESGCM;
+                    KeyPair kp = OstrakonSeal.importKeypair(null, hex(skHex), suite);
                     byte[] ad = hex(str(r, "expected_ad_hex"));
+                    boolean authClass = "DECRYPT_FAILED".equals(str(r, "error_kind"));
                     ok = false;
                     try { OstrakonSeal.decrypt(env, kp.priv, ad); }
-                    catch (OstrakonSealError e) { ok = true; }
+                    catch (DecryptionError e) { ok = true; }
+                    catch (OstrakonSealError e) { ok = !authClass; }
                 } else {
                     // Truncation case
                     ok = true;
@@ -742,6 +750,12 @@ public class OstrakonSealTest {
                         break;
                     }
                     case "keypair_import_should_fail": {
+                        if (hybrid) {
+                            // The TSEAL-00067 hybrid record differs only in the
+                            // classical half, which Java does not implement.
+                            System.out.println("SKIP " + name + " (Java has no suite 0x06)");
+                            continue;
+                        }
                         KeyPair kp = OstrakonSeal.generateKeypairFromSeed(hex(str(r, "private_key_seed_hex")), suite);
                         ok = !Arrays.equals(kp.pub.bytes, hex(str(r, "public_key_hex")));
                         break;
@@ -780,5 +794,66 @@ public class OstrakonSealTest {
             if (got == expected) { System.out.println("PASS kat-ts:" + str(r, "name")); gPass++; }
             else { System.out.println("FAIL kat-ts:" + str(r, "name") + " got=" + got + " want=" + expected); gFail++; }
         }
+    }
+
+    /**
+     * peek_header.json, including the counter-boundary records, was read by
+     * no Java test before TSEAL-00067 (finding seal-ts-java-8). Its records
+     * nest an "expected" object, which parseRecords flattens lossily, so the
+     * fields are read with a pattern per record instead.
+     */
+    static void testKATPeekHeaderFile() throws Exception {
+        String json = slurp("../conformance/vectors/peek_header.json");
+        java.util.regex.Pattern num = java.util.regex.Pattern.compile("\"(\\w+)\": (\\d+)");
+        java.util.regex.Pattern hdr = java.util.regex.Pattern.compile("\"header_hex\": \"([0-9a-f]*)\"");
+        java.util.regex.Pattern nm = java.util.regex.Pattern.compile("\"name\": \"([^\"]*)\"");
+        int n = 0;
+        int i = json.indexOf('[');
+        while (true) {
+            int objStart = json.indexOf('{', i);
+            if (objStart < 0) break;
+            int objEnd = matchBrace(json, objStart);
+            if (objEnd < 0) break;
+            String rec = json.substring(objStart, objEnd + 1);
+            i = objEnd + 1;
+            java.util.regex.Matcher m = nm.matcher(rec);
+            String name = "kat-ph:" + (m.find() ? m.group(1) : "?");
+            Map<String, Long> want = new LinkedHashMap<>();
+            java.util.regex.Matcher nmm = num.matcher(rec);
+            while (nmm.find()) want.put(nmm.group(1), Long.parseLong(nmm.group(2)));
+            java.util.regex.Matcher hm = hdr.matcher(rec);
+            boolean ok = false;
+            try {
+                if (hm.find() && want.size() == 6) {
+                    OstrakonSeal.DecodedHeader h = OstrakonSeal.peekHeader(hex(hm.group(1)));
+                    ok = h.timestampMs == want.get("timestamp_ms") && h.variant == want.get("variant")
+                        && h.suite == want.get("suite") && h.counter == want.get("counter")
+                        && h.kemCtLen == want.get("kem_ct_len") && h.adLen == want.get("ad_len");
+                }
+            } catch (OstrakonSealError e) {
+                System.out.println("  " + e);
+            }
+            expect(ok, name);
+            n++;
+        }
+        expect(n >= 5, "kat_peek_header_count (" + n + ")");
+    }
+
+    /**
+     * commitment.json through the library's own utcCommit (package-private;
+     * TSEAL-00067, findings harness-seal-scripts-11 / seal-ts-java-8).
+     */
+    static void testKATCommitment() throws Exception {
+        int n = 0;
+        for (Map<String, Object> r : parseRecords(slurp("../conformance/vectors/commitment.json"))) {
+            byte[] got = OstrakonSeal.utcCommit(hex(str(r, "k_commit_hex")), hex(str(r, "header_hex")),
+                                                hex(str(r, "kem_ct_hex")), hex(str(r, "ad_hex")),
+                                                hex(str(r, "aead_ct_hex")));
+            expect("utc_commit".equals(str(r, "op"))
+                   && Arrays.equals(got, hex(str(r, "expected_commit_hex"))),
+                   "kat-commit:" + str(r, "name"));
+            n++;
+        }
+        expect(n >= 6, "kat_commitment_count (" + n + ")");
     }
 }

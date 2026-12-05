@@ -452,33 +452,47 @@ static int handle_utc_commit(const char *obj_start, const char *obj_end) {
     char name[128];
     extract_str(obj_start, obj_end, "name", name, sizeof(name));
     /* `header_hex` is the bytes the test wants to bind into the HMAC; it does
-     * NOT need to be 16. Size buffers generously. */
-    static uint8_t k[32], hdr[256], kemct[2048], ad[256], aeadct[2048], expected[32];
-    size_t k_l, hdr_l, kemct_l = 0, ad_l = 0, aeadct_l = 0, exp_l;
-    if (extract_hex(obj_start, obj_end, "k_commit_hex", k, sizeof(k), &k_l) != 0
-        || extract_hex(obj_start, obj_end, "expected_commit_hex", expected, sizeof(expected), &exp_l) != 0) {
-        printf("FAIL %s: missing fields\n", name); g_fail++; return -1;
+     * NOT need to be 16. Every field is required and heap-decoded: the
+     * TSEAL-00067 records carry a 14 800-byte AEAD_CT, beyond extract_hex's
+     * stack buffer, and a field that failed to parse used to be read as
+     * empty instead of failing the record. The library's own utc_commit is
+     * checked against this file by the C unit suite (test seam). */
+    static const char *const field_names[5] = {
+        "k_commit_hex", "header_hex", "kem_ct_hex", "ad_hex", "aead_ct_hex",
+    };
+    uint8_t *f[5] = {0};
+    size_t fl[5] = {0};
+    uint8_t expected[32];
+    size_t exp_l = 0;
+    int rc = -1;
+    for (int i = 0; i < 5; i++) {
+        if (extract_hex_alloc(obj_start, obj_end, field_names[i], &f[i], &fl[i]) != 0) {
+            printf("FAIL %s: missing or malformed %s\n", name, field_names[i]); g_fail++; goto out;
+        }
     }
-    if (extract_hex(obj_start, obj_end, "header_hex", hdr, sizeof(hdr), &hdr_l) != 0) hdr_l = 0;
-    (void)extract_hex(obj_start, obj_end, "kem_ct_hex", kemct, sizeof(kemct), &kemct_l);
-    (void)extract_hex(obj_start, obj_end, "ad_hex", ad, sizeof(ad), &ad_l);
-    (void)extract_hex(obj_start, obj_end, "aead_ct_hex", aeadct, sizeof(aeadct), &aeadct_l);
-
-    /* Compute HMAC-SHA3-256(k, hdr || kemct || ad || aeadct). */
-    size_t total = hdr_l + kemct_l + ad_l + aeadct_l;
-    uint8_t *buf = (uint8_t *) malloc(total > 0 ? total : 1);
-    if (!buf) { printf("FAIL %s: oom\n", name); g_fail++; return -1; }
-    size_t off = 0;
-    if (hdr_l)    { memcpy(buf + off, hdr, hdr_l);       off += hdr_l; }
-    if (kemct_l)  { memcpy(buf + off, kemct, kemct_l);   off += kemct_l; }
-    if (ad_l)     { memcpy(buf + off, ad, ad_l);         off += ad_l; }
-    if (aeadct_l) { memcpy(buf + off, aeadct, aeadct_l); off += aeadct_l; }
-    uint8_t got[32];
-    ostrakon_hmac_sha3_256(k, k_l, buf, off, got);
-    free(buf);
-    if (memcmp(got, expected, 32) == 0) { printf("PASS %s\n", name); g_pass++; }
-    else { printf("FAIL %s: commit mismatch\n", name); g_fail++; }
-    return 0;
+    if (extract_hex(obj_start, obj_end, "expected_commit_hex", expected, sizeof(expected), &exp_l) != 0
+        || exp_l != 32) {
+        printf("FAIL %s: missing expected_commit_hex\n", name); g_fail++; goto out;
+    }
+    {
+        /* Compute HMAC-SHA3-256(k, hdr || kemct || ad || aeadct). */
+        size_t total = fl[1] + fl[2] + fl[3] + fl[4];
+        uint8_t *buf = (uint8_t *) malloc(total > 0 ? total : 1);
+        if (!buf) { printf("FAIL %s: oom\n", name); g_fail++; goto out; }
+        size_t off = 0;
+        for (int i = 1; i < 5; i++) {
+            if (fl[i]) { memcpy(buf + off, f[i], fl[i]); off += fl[i]; }
+        }
+        uint8_t got[32];
+        ostrakon_hmac_sha3_256(f[0], fl[0], buf, off, got);
+        free(buf);
+        if (memcmp(got, expected, 32) == 0) { printf("PASS %s\n", name); g_pass++; }
+        else { printf("FAIL %s: commit mismatch\n", name); g_fail++; }
+        rc = 0;
+    }
+out:
+    for (int i = 0; i < 5; i++) free(f[i]);
+    return rc;
 }
 
 static int handle_validate_min_ts(const char *obj_start, const char *obj_end) {

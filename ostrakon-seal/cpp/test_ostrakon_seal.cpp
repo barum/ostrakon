@@ -608,8 +608,10 @@ int main() {
                            all_ok = false; ++g_fail; }
                 else ++records;
             }
-            EXPECT(all_ok && records == 4 && positives == 2 && negatives == 2,
-                   "kat_hybrid_ad_binding_json_byte_identical (2 pos + 2 neg)");
+            // 2 negatives since TSEAL-00031, + 11 tamper / tampered-seed
+            // negatives appended by TSEAL-00067.
+            EXPECT(all_ok && records == 15 && positives == 2 && negatives == 13,
+                   "kat_hybrid_ad_binding_json_byte_identical (2 pos + 13 neg)");
         }
     }
 
