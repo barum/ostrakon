@@ -86,7 +86,13 @@ Keys: `Identity.generate(profile)` / `Identity.from_seed(0x01, seed64)`, `Signer
   signature verifies. Use `open_file` or `open_envelope` to never see unauthenticated output.
 - Anonymous envelopes: this opener refuses more than `max_anonymous_stanzas` stanzas (default 1 024,
   the format maximum) with `InvalidFormat`.
-- Payload limit: the format's 2^38 chunks; no lower limit.
+- `recipient_kid` is **trusted input** (SPEC-v2 §9.3 step 3, TSEAL-00072): supply it only from your own
+  archive record, written when you re-wrapped an envelope you opened yourself, never from anything
+  received with the envelope; pass only the one identity it belongs to.
+- Profile `0x02`: an invalid P-384 point in a stanza is a failed candidate, checked from public bytes
+  before the KEM step (SPEC-v2 §11 step 4).
+- Payload limit: the format's 2^38 chunks; no lower limit. The payload's distinguishing advantage is
+  data-dependent (SPEC-v2 §16, about 2^-33 at 4 PiB); apply your own lower limit if you need less.
 - Not implemented: importing or exporting a profile `0x02` private key as its 32-byte seed
   (`cryptography` 51 exposes no MLKEM1024-P384 DeriveKeyPair, so profile `0x02` identities exist only in
   memory), epoch bundles (V2.8), decapsulator identities (V2.9: the library's HPKE takes no

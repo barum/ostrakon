@@ -557,6 +557,40 @@ class TestErrors:
             v.RecipientPublicKey.from_bytes(2, pk[:1568] + b"\x02" + pk[1569:])
         assert v.RecipientPublicKey.from_bytes(2, pk) == ids["H"].public_key
 
+    @pytest.mark.parametrize("anonymous", [False, True])
+    def test_invalid_p384_point_is_failed_candidate(self, ids, monkeypatch, anonymous):
+        # SPEC-v2.md 11 step 4 / 14, security-argument issue I2 (TSEAL-00072):
+        # an invalid P-384 point in a profile 0x02 HPKE_ENC is a failed
+        # candidate decided before the KEM step (no Decap call, so never
+        # CustodyError); with no other candidate the result is DecryptionError.
+        H = ids["H"]
+        env = v.seal(b"m", [H.public_key], AD, v.PROFILE_MLKEM1024_P384, anonymous=anonymous)
+        enc_off = v.FIXED_LEN + v.TAG_LEN
+        pt_off = enc_off + v.MLKEM1024_CT_LEN
+        real = v._PROFILES[v.PROFILE_MLKEM1024_P384]
+        calls = []
+
+        class _Counting:
+            def decrypt(self, *a, **kw):
+                calls.append(1)
+                return real.suite.decrypt(*a, **kw)
+
+        monkeypatch.setitem(v._PROFILES, v.PROFILE_MLKEM1024_P384,
+                            v._Profile(real.value, real.npk, real.nenc, _Counting()))
+        assert try_open(env, H)[0] == "OK" and calls == [1]
+        point = env[pt_off: pt_off + v.P384_POINT_LEN]
+        for bad_point in (point[:60] + bytes([point[60] ^ 1]) + point[61:],   # off the curve
+                          b"\x02" + point[1:],                                 # compressed form
+                          bytes(v.P384_POINT_LEN)):                            # identity encoding
+            bad = env[:pt_off] + bad_point + env[pt_off + v.P384_POINT_LEN:]
+            if not anonymous:                   # keep the tag matching, so the point is reached
+                enc = bad[enc_off: enc_off + real.nenc]
+                bad = bad[:v.FIXED_LEN] + v._stanza_tag(H.public_key.to_bytes(), enc) + bad[enc_off:]
+            calls.clear()
+            assert not v._valid_p384_enc(bad[enc_off: enc_off + real.nenc])
+            assert try_open(bad, H)[0] == "DecryptionError"
+            assert calls == []
+
     def test_private_key_is_seed_only(self):
         with pytest.raises(v.BadKey):
             v.Identity.from_seed(1, bytes(3168))

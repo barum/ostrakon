@@ -119,6 +119,7 @@ TRAILER_MAX_LEN = TRAILER_FIXED_LEN + KEY_ID_LEN * MAX_RECIPIENTS  # 53 829
 
 MLKEM1024_PK_LEN = 1_568
 MLKEM1024_SEED_LEN = 64
+MLKEM1024_CT_LEN = 1_568         # ML-KEM-1024 half of a profile 0x02 HPKE_ENC
 P384_POINT_LEN = 97             # SEC 1 uncompressed
 
 # Labels (section 17). New v2 labels; none is a frozen v1 "pqcrypt v1" tag.
@@ -643,6 +644,19 @@ def _as_identities(identities) -> list:
     return out
 
 
+def _valid_p384_enc(enc: bytes) -> bool:
+    """Whether the P-384 half of a profile 0x02 HPKE_ENC is a valid SEC 1
+    uncompressed point on the curve (SPEC-v2.md 11 step 4, issue I2)."""
+    point = enc[MLKEM1024_CT_LEN:]
+    if len(point) != P384_POINT_LEN or point[0] != 0x04:
+        return False
+    try:
+        ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP384R1(), point)
+    except ValueError:
+        return False
+    return True
+
+
 def _open_header(src: BinaryIO, identities, max_anonymous_stanzas: int):
     """Opening steps 1-5. Returns (header, file_key, identity)."""
     h = _read_header(src, max_anonymous_stanzas)                     # step 1
@@ -663,6 +677,11 @@ def _open_header(src: BinaryIO, identities, max_anonymous_stanzas: int):
             raise NoMatchingRecipient("no stanza tag matches any identity")
     info = _WRAP_INFO + h.fixed
     for ident, s in candidates:                                       # step 4
+        if h.profile == PROFILE_MLKEM1024_P384 and not _valid_p384_enc(s[TAG_LEN: TAG_LEN + p.nenc]):
+            # SPEC-v2.md 11 step 4 / 14 (issue I2): an invalid P-384 point is
+            # a failed candidate, decided from public bytes before the KEM
+            # step, so it can never surface as CustodyError.
+            continue
         try:
             file_key = p.suite.decrypt(s[TAG_LEN:], ident._sk, info=info)
         except (InvalidTag, ValueError):
@@ -951,7 +970,12 @@ def open_stream(src: BinaryIO, dst: BinaryIO, identities, expected_ad: bytes, *,
     iterable of SignerPublicKey or a kid -> SignerPublicKey mapping.
     `recipient_kid` overrides the kid checked against a signed envelope's
     recipient list (for an envelope opened through an archive key after
-    re-wrap; SPEC-v2.md 9.3 step 3). `max_anonymous_stanzas` is this opener's
+    re-wrap; SPEC-v2.md 9.3 step 3). It is TRUSTED INPUT: recipient binding
+    on this path holds only for a kid taken from the opener's own records
+    (an archive record this identity wrote when it re-wrapped its own
+    envelope), never for one received with the envelope or from its sender
+    (issue I7). Pass only the one identity the kid belongs to.
+    `max_anonymous_stanzas` is this opener's
     documented bound for ANONYMOUS envelopes (default 1 024, the format
     maximum).
     """

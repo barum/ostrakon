@@ -7,6 +7,12 @@ is the construction and this document is wrong. Where SPEC-v2.md and the remedia
 differ (labels, Expand-only header-key derivation, trailer layout, `PREFIX` in the context), this document
 follows SPEC-v2.md.
 
+**Update TSEAL-00072 (2026-12-05).** The spec issues of §16 have been decided: I1–I5 and I7 are applied
+to SPEC-v2.md (its §24 change log), I6 is kept open for the review as SPEC-v2 Q18. The sections
+below that quoted the old spec text (§5, §7, §10, §11, §13, §14) now quote the amended text; the
+argument's claims are unchanged except that C10 now also covers the epoch-key path, which the spec
+defines by derivation instead of a supplied kid.
+
 **This is not a proof.** It is the skeleton of SPEC-v2 §20 filled in to the point where a reviewer can
 check each step. Every step carries one of these markers:
 
@@ -109,7 +115,7 @@ as far as each section needs):
 | Two recipients that both accept one envelope output the same `(AD, P)` | CONSISTENCY | 7 |
 | Truncation, reordering, extension and splicing of the payload are rejected | INT | 8 |
 | Header fields (profile, flags, `TS`, `AD`, recipient count) are authenticated and bound to the payload | BIND | 8, 9 |
-| An accepted signed envelope was signed by the trusted signer for that `(M, AD, profile, recipient list)` and lists the opener (RB: only when the opener's kid comes from the key that opened the stanza) | SA, RB | 10 |
+| An accepted signed envelope was signed by the trusted signer for that `(M, AD, profile, recipient list)` and lists the opener (RB: only when the opener's kid is derived, from the key that opened the stanza or from a verified epoch bundle) | SA, RB | 10 |
 | Envelopes captured in transit stay confidential after the epoch seed is deleted and every other key is later exposed | FS-DEL | 11 |
 
 ## 3. Assumptions
@@ -260,8 +266,10 @@ Game hops:
 statement. c2sp.org/chunked-encryption ("Security analysis") estimates the single-file distinguishing
 advantage at about 2^-33 for a 4 PiB file and 2^-87 for a 32 MiB file, the familiar AES-GCM bound driven
 by the 128-bit block size, not by the key length. "Category 5" in SPEC-v2 describes key-recovery
-work, not this data-dependent distinguishing bound. The format's 4 PiB limit is upstream's limit; an
-implementation that wants a smaller advantage should apply the lower limit SPEC-v2 §16 permits.
+work, not this data-dependent distinguishing bound. The format's 4 PiB limit is upstream's limit.
+Since TSEAL-00072 (issue I4) SPEC-v2 §16 states this bound and says that an application that needs a
+smaller advantage SHOULD apply a lower per-envelope limit, and §18 carries the bound in its
+confidentiality row.
 
 **Insiders.** C1 says nothing when any recipient in `R` is corrupted: an insider knows `fk`. Confidentiality
 against co-recipients is not a goal.
@@ -334,10 +342,11 @@ read "SHA-512 is collision resistant" for an unkeyed function). ∎
 **Strength [HEURISTIC, flagged].** A SHA-512 collision costs about 2^256 classical work generically.
 Against quantum adversaries the BHT algorithm [BHT98] needs about 2^171 queries but an equal amount of
 quantum-accessible memory; under realistic cost models it does not beat classical parallel collision
-search [Ber09]. SPEC-v2 §7 labels this "NIST category 5". The NIST PQC call (2016, §4.A.5, to confirm)
-defines categories 2 and 4 by SHA-256 and SHA-384 collisions and category 5 by AES-256 key search; it
-does not define a SHA-512-collision category. The honest statement is "generic cost 2^256 classical,
-at least category 4", and the reviewer should decide whether "category 5" may be used (Q2).
+search [Ber09]. SPEC-v2 §7 (draft-00) labelled this "NIST category 5". The NIST PQC call (2016,
+§4.A.5, to confirm) defines categories 2 and 4 by SHA-256 and SHA-384 collisions and category 5 by
+AES-256 key search; it does not define a SHA-512-collision category. The honest statement is
+"generic cost 2^256 classical, at least category 4", which SPEC-v2 §7 and §18 use since TSEAL-00072
+(issue I3); the reviewer should decide whether "category 5" may be used (Q2).
 
 **Claim C4 (full commitment).** An envelope accepted by any opener determines a unique `(fk, AD, P)`.
 **[PROOF, given C3]** The accepting opener verified `HEADER_MAC` under its `fk`; by C3 no other `fk'`
@@ -436,11 +445,14 @@ gives equal hashes of `M` and `AD`, so either equal values or a SHA-512 collisio
 unforgeability is not needed: a second valid signature on a message the signer did sign authenticates
 the same content.
 
-**Claim C10 (RB, recipient binding), direct-open path only.** SPEC-v2 §9.3 step 3 defines the
-opener's recipient kid in two ways: (i) the kid of the recipient key that opened the stanza, or
-(ii) when opening through an epoch key or an archive key after a re-wrap, "the kid the caller supplies
-as the original recipient (the archive records it)"; SPEC-v2 §12 adds that a new recipient not on the
-list "opens with the archive kid recorded at re-wrap time". C10 covers path (i) only:
+**Claim C10 (RB, recipient binding), derived-kid paths only.** SPEC-v2 §9.3 step 3 (as amended by
+TSEAL-00072, issue I7) defines the opener's recipient kid on three paths: (i) direct open, the kid of
+the recipient key that opened the stanza; (i′) epoch key, the `IDENTITY_KID` of the verified bundle
+that published the epoch key, carried by the epoch identity and never supplied per envelope;
+(ii) archive key after a re-wrap, a kid the caller supplies, which is trusted input and MUST come
+from an archive record the identity wrote itself. (Draft-00 let both the epoch and the archive path
+use "the kid the caller supplies as the original recipient", and §12 let a new recipient not on the
+list "open with the archive kid recorded at re-wrap time".) C10 covers paths (i) and (i′):
 
 > If an opener whose recipient kid is computed from the key that opened the stanza accepts a signed
 > envelope, that kid is in the signed `RECIPIENT_KIDS`. So a recipient that forwards `M` with the
@@ -452,15 +464,24 @@ list "opens with the archive kid recorded at re-wrap time". C10 covers path (i) 
 rejects; a different key with a listed kid is a SHA-384 second preimage (or a collision if the
 adversary chose both keys, 2^192 work, category 4).
 
+**[SKETCH, given C9, A7 and A10, for path (i′)]** The epoch identity's kid is the identity kid of a
+bundle the opener verified against a pinned identity key. A forwardee that opens with its own epoch
+key therefore uses its own identity kid, which is listed only if the signer intended that identity;
+making it carry a listed kid needs a bundle under a listed identity's key (an ML-DSA-87 forgery, A10)
+or a kid collision (A7). This relies on the opener holding only epoch keys from bundles it verified;
+no port implements epoch identities yet (V2.8).
+
 **Path (ii) is not covered: the supplied kid is trusted input [no claim].** On path (ii) the kid is not
-derived from the opening key, so the check is only as good as whoever supplies it. A listed recipient
+derived from the opening key, so the check is only as good as whoever supplies it. SPEC-v2 now says
+so normatively (an opener MUST NOT take the kid from anything received with the envelope); the
+library cannot enforce where a supplied kid came from. A listed recipient
 `A` that wants to forward to an unlisted party `B` can re-wrap the envelope to `B`'s key (or to an
 "archive" key `B` holds) and hand `B` a listed kid — its own — as the "original recipient"; `B`'s
 opener then passes step 3. More generally, an opener on path (ii) learns every listed kid from the
 decrypted trailer, so a caller that does not control the provenance of the supplied kid can always
 satisfy the check. On this path recipient binding holds only when the supplied kid comes from a record
-the opener itself trusts (for example, an archive record the identity wrote when it re-wrapped its own
-envelope, or the identity kid of a verified epoch bundle the opener holds). This is spec issue I7 (§16).
+the opener itself trusts (an archive record the identity wrote when it re-wrapped its own envelope).
+This was spec issue I7 (§16), applied by TSEAL-00072.
 
 **Claim C11 (outsiders cannot strip, replace or read the trailer).** The trailer is payload plaintext,
 `FLAGS.SIGNED` is in the header MAC and in `ctx`. Stripping or replacing it changes the payload (C6) or
@@ -503,8 +524,10 @@ The two provisos are not optional:
   archive key and the archived copy learns `fk`, which also opens the transit copy. The two copies are
   also linkable by their identical payload bytes. SPEC-v2 §13's sentence "the archived copy is protected
   only by the archive key" is the same statement; the FS claim is about the transit copy, not the message.
-- **(b)** SPEC-v2 §13 does not say how the epoch seed is generated. If an implementation derived it from
-  the identity key or the archive key, (b) fails and so does C12. See issue I1 in §16.
+- **(b)** SPEC-v2 §13 (draft-00) did not say how the epoch seed is generated. If an implementation
+  derived it from the identity key or the archive key, (b) fails and so does C12. Since TSEAL-00072
+  (issue I1) §13 requires a fresh `CSPRNG(Nsk)` draw independent of every other secret of the
+  identity and forbids deriving it from a long-term secret, so (b) is a spec requirement.
 
 Compromise of the identity key **before** an epoch lets the adversary issue bundles for its own keys,
 so senders encrypt to the adversary from then on. That is impersonation, not a forward-secrecy failure,
@@ -553,9 +576,14 @@ on attacker-chosen ciphertext content **[SKETCH]**:
   rejection); the draft's `DecapError` cases are ciphertext size, decapsulation-key and hash checks,
   none attacker-controlled once the size is fixed by the stanza layout. Safe.
 - Profile `0x02`: the hybrid `enc` contains a P-384 point. An invalid point is attacker-controlled and
-  makes `Decap` fail. That failure is a function of public bytes, so it leaks nothing secret, but SPEC-v2
-  §14 would classify it as `CustodyError` (retryable) when it comes from a custodian and as
-  `DecryptionError` when it comes from a local key. See issue I2 in §16.
+  makes `Decap` fail. That failure is a function of public bytes, so it leaks nothing secret, but
+  SPEC-v2 §14 (draft-00) classified it as `CustodyError` (retryable) when it came from a custodian and
+  as `DecryptionError` when it came from a local key (issue I2). Since TSEAL-00072, SPEC-v2 §11 step 4
+  requires the opener to check the point from public bytes before the KEM step, so an invalid point is
+  a failed candidate in both custody modes and a custodian is called only for an `enc` whose `Decap`
+  cannot fail on attacker-chosen content. Safe, by the same argument as profile `0x01`. (Go checks
+  the point before calling a custodian; the Python reference checks it before the KEM step; Rust has
+  no profile-`0x02` identities.)
 
 The custodian learns the shared secret and so `fk`; it is inside the recipient's trust boundary. The
 channel to a remote custodian must use a post-quantum key exchange, otherwise the envelope's harvest
@@ -569,9 +597,9 @@ These are the boundary of the argument; nothing above should be read as covering
 - **Sender authentication for unsigned envelopes.** Anyone with a recipient public key can seal; any
   insider can forge new envelopes to co-recipients (SPEC-v2 §18).
 - **That a signature binds an envelope.** It binds `(PROFILE, M, AD, recipients)` only (§10, Q9).
-- **Recipient binding when the recipient kid is caller-supplied** (opening through an epoch or archive
-  key after a re-wrap, SPEC-v2 §9.3 step 3 and §12). C10 covers only openers that use the kid of the
-  key that opened the stanza (§10, I7).
+- **Recipient binding when the recipient kid is caller-supplied** (opening through an archive key
+  after a re-wrap, SPEC-v2 §9.3 step 3 and §12). C10 covers only openers whose kid is derived: from
+  the key that opened the stanza, or from the verified epoch bundle (§10, I7).
 - **Deniability.** Signed envelopes are non-repudiable.
 - **Agreement on acceptance.** C5 is "accept ⇒ same output", not "all recipients accept".
 - **Forward secrecy** without epoch keys; against an adversary holding the archive key and the archived
@@ -611,21 +639,23 @@ current answer.
 | Q15 | Anonymous-mode DoS bound | No | Availability, not covered. |
 | Q16 | chunked-encryption stability | **Yes** (A9, C6) | The payload claims rest on upstream's analysis of `@v1`. The upstream page carries no status line; the review should pin the page revision it relied on, and a change upstream re-opens A9. |
 | Q17 | Decapsulator for `0x0042` | **Yes** (§13) | draft-ietf-hpke-pq-05 §3 returns `ML-KEM.Decaps` unchanged, so v1 custodians serve v2 profile `0x01`. Re-check at each draft revision. |
+| Q18 | Multi-user, multi-challenge bound (issue I6, added by TSEAL-00072) | **Yes** (C1) | C1 is stated without a concrete bound; the loss over the `n + q_r` challenge-derived stanzas, the `u` honest keys and the number of challenges (§5) is what the review is asked to compute. |
 
 ## 16. Issues found while writing this argument
 
-These are candidate spec findings for the reviewer and for the next SPEC-v2 revision. This PR does not
-change SPEC-v2.md.
+These were candidate spec findings for the reviewer and for the next SPEC-v2 revision. TSEAL-00066
+did not change SPEC-v2.md; TSEAL-00072 decided each one (last column; detail in the SPEC-v2 §24
+change log).
 
-| ID | Issue | Suggested resolution |
-|----|-------|----------------------|
-| I1 | SPEC-v2 §13 does not require epoch seeds to be independent `CSPRNG` draws. C12 needs it. | Add: "The epoch seed MUST be `CSPRNG(Nsk)`, generated independently of the identity key, the archive key and every other epoch seed." |
-| I2 | Profile `0x02`: an invalid P-384 point in `HPKE_ENC` makes a custodian's `Decap` fail; SPEC-v2 §14 maps every custodian failure to the retryable `CustodyError`, while a local opener gets `DecryptionError`. No secret leaks, but the class depends on the custody mode and invites retry loops. | Validate the P-384 point before calling the custodian and treat an invalid point as a failed candidate (`DecryptionError` if no other candidate opens), or define the custodian's `DecapError` for invalid `enc` as a candidate failure. |
-| I3 | SPEC-v2 §7 and §18 call the header commitment "NIST category 5". The NIST categories define 2 and 4 by SHA-256/SHA-384 collisions and 5 by AES-256 key search; SHA-512 collisions are not listed. | Say "generic 2^256 classical work (at least category 4)" unless the reviewer endorses the category-5 label. |
-| I4 | SPEC-v2 §18 lists confidentiality assumptions without the payload's data-dependent bound. Upstream estimates ≈ 2^-33 single-file advantage at 4 PiB. | Add the bound, or a recommended lower payload limit, to §16 or §18. |
-| I5 | SPEC-v2 §18's forward-secrecy row names "later compromise of recipient long-term **and archive** keys" as the adversary. With the archive key **and** the archived copy, the plaintext is exposed (§11 proviso (a)). | Qualify the row: archive-key compromise is covered only for adversaries without the archived copy. |
-| I6 | The multi-user, multi-challenge loss of C1 ((n + q_r) challenge-derived stanzas × u keys × challenges, where q_r counts the stanzas `Rewrap` emits for a challenge file key, §5) is not quantified. | Compute the bound in the review, using HPKE multi-user results. |
-| I7 | SPEC-v2 §9.3 step 3 and §12 let the recipient kid used for recipient binding be "the kid the caller supplies as the original recipient" when opening through an epoch or archive key after a re-wrap. The opener sees every listed kid in the decrypted trailer, so a listed recipient that re-wraps to an unlisted party and hands over a listed kid defeats recipient binding; C10 holds only for the direct-open path (§10). | State in §9.3 that a supplied kid is trusted input and that binding on that path holds only for kids from the opener's own records. Better: derive it instead of accepting it — for an epoch key, the identity kid of the verified epoch bundle that issued it; for an archive key, only a kid from an archive record the identity wrote itself when re-wrapping its own envelope; never a kid received with the envelope. |
+| ID | Issue | Suggested resolution | Decision (TSEAL-00072) |
+|----|-------|----------------------|------------------------|
+| I1 | SPEC-v2 §13 does not require epoch seeds to be independent `CSPRNG` draws. C12 needs it. | Add: "The epoch seed MUST be `CSPRNG(Nsk)`, generated independently of the identity key, the archive key and every other epoch seed." | **Applied.** SPEC-v2 §13: epoch seed MUST be a fresh `CSPRNG(Nsk)` draw, independent of every other secret, never derived from a long-term secret. No port has epoch bundles yet (V2.8). |
+| I2 | Profile `0x02`: an invalid P-384 point in `HPKE_ENC` makes a custodian's `Decap` fail; SPEC-v2 §14 maps every custodian failure to the retryable `CustodyError`, while a local opener gets `DecryptionError`. No secret leaks, but the class depends on the custody mode and invites retry loops. | Validate the P-384 point before calling the custodian and treat an invalid point as a failed candidate (`DecryptionError` if no other candidate opens), or define the custodian's `DecapError` for invalid `enc` as a candidate failure. | **Applied** (first option). SPEC-v2 §11 step 4, §14, §15: the P-384 point is checked from public bytes before the KEM step; an invalid point is a failed candidate in both custody modes, never `CustodyError`. Go already did this; Python now checks explicitly; Rust has no `0x02` identities. |
+| I3 | SPEC-v2 §7 and §18 call the header commitment "NIST category 5". The NIST categories define 2 and 4 by SHA-256/SHA-384 collisions and 5 by AES-256 key search; SHA-512 collisions are not listed. | Say "generic 2^256 classical work (at least category 4)" unless the reviewer endorses the category-5 label. | **Applied.** SPEC-v2 §7 and §18 say "generic 2^256 classical work, at least category 4"; Q2 asks the reviewer about "category 5". |
+| I4 | SPEC-v2 §18 lists confidentiality assumptions without the payload's data-dependent bound. Upstream estimates ≈ 2^-33 single-file advantage at 4 PiB. | Add the bound, or a recommended lower payload limit, to §16 or §18. | **Applied.** SPEC-v2 §16 states the bound and a SHOULD for a lower per-envelope limit when a smaller advantage is needed; §18's confidentiality row carries it. Limits in code unchanged. |
+| I5 | SPEC-v2 §18's forward-secrecy row names "later compromise of recipient long-term **and archive** keys" as the adversary. With the archive key **and** the archived copy, the plaintext is exposed (§11 proviso (a)). | Qualify the row: archive-key compromise is covered only for adversaries without the archived copy. | **Applied.** SPEC-v2 §18's row and non-claims qualify archive-key compromise (covered only without the archived copy). |
+| I6 | The multi-user, multi-challenge loss of C1 ((n + q_r) challenge-derived stanzas × u keys × challenges, where q_r counts the stanzas `Rewrap` emits for a challenge file key, §5) is not quantified. | Compute the bound in the review, using HPKE multi-user results. | **Kept open** as SPEC-v2 Q18: needs multi-user results for the post-quantum HPKE KEMs that we have not checked; review work; changes no byte of the format. |
+| I7 | SPEC-v2 §9.3 step 3 and §12 let the recipient kid used for recipient binding be "the kid the caller supplies as the original recipient" when opening through an epoch or archive key after a re-wrap. The opener sees every listed kid in the decrypted trailer, so a listed recipient that re-wraps to an unlisted party and hands over a listed kid defeats recipient binding; C10 holds only for the direct-open path (§10). | State in §9.3 that a supplied kid is trusted input and that binding on that path holds only for kids from the opener's own records. Better: derive it instead of accepting it — for an epoch key, the identity kid of the verified epoch bundle that issued it; for an archive key, only a kid from an archive record the identity wrote itself when re-wrapping its own envelope; never a kid received with the envelope. | **Applied.** SPEC-v2 §9.3 step 3, §11, §12, §18: kid derived on the direct and epoch paths; on the archive path the supplied kid is trusted input that MUST come from the opener's own archive record. Port APIs keep their shape and document it; binding the kid to the identity object waits for V2.8 epoch identities. |
 
 ## 17. References
 
