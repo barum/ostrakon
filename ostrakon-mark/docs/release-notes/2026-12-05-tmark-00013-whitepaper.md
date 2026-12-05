@@ -29,9 +29,23 @@ status section, before the accusation analysis, on the accusation policy and in 
 section.
 
 The paper is built by `latex.yml` as a fourth matrix entry, and `tools/scripts/check-latex-refs.py`
-now checks it by default. **PDF build pending:** there is no TeX toolchain on the authoring
-machine, so no `OstrakonMark_Whitepaper.pdf` is committed; the first `latex.yml` build produces it
-and a follow-up commit checks it in.
+now checks it by default. The authoring machine has no TeX toolchain, so the paper was compiled by
+`latex.yml` on the PR branch (run 47473242170, 25 pages) and the produced
+`latex/OstrakonMark_Whitepaper.pdf` is committed with the matching `_buildinfo.tex`. The first CI
+builds compiled without errors; their logs drove layout fixes (overfull table columns and long
+test names, the title-page banner spilling onto page 2, section names overlapping the running
+banner in the header). The Makefile adds one `pdflatex` pass when the log still asks for a rerun.
+
+**Scoring-feedback assumption (review fix).** The Framer may submit copies for scoring, so the
+innocent bound (Proposition 1), the "no framing" row and the post-quantum `2^-L_cov` figure now
+state the assumption they rest on: no scoring output (score, bound, `accusable` flag) and no action
+that depends on one (a takedown) reaches whoever built or supplied the copy before it is fixed.
+With such feedback an adaptive framer can learn a victim's bits one query at a time. The paper adds
+a "No scoring feedback" subsection (with a crude, not-relied-on `2^q` counting bound for `q` binary
+outcomes), puts the assumption in the Assumption column, adds an adaptive-framing non-property row,
+adds policy item 5 (no score, bound or flag returned to the submitter), and lists adaptive/oracle
+framing as an open item for the T4.11 reviewer. `SPEC.md` (§5.3, §5.5, §15, threats table) and
+`RATIONALE.md` §6 change with it.
 
 ## Wire/API changes
 
@@ -42,18 +56,23 @@ states that the two change together.
 ## Migration guidance
 
 None for consumers (there are none: nothing is published). Contributors: a change to the spec now
-edits both `SPEC.md` and the matching `latex/sec*.tex` in the same PR, and says "PDF rebuild
-pending" when no TeX toolchain is available.
+edits both `SPEC.md` and the matching `latex/sec*.tex` in the same PR and commits a rebuilt
+`OstrakonMark_Whitepaper.pdf`; without local TeX, run `latex.yml` on the branch
+(`gh workflow run latex.yml --ref <branch>`) and commit its artifact (see `latex/README.md`).
 
 ## Test plan
 
-- `python3 tools/scripts/check-latex-refs.py` — all four papers, 0 problems (132 references in the
+- `python3 tools/scripts/check-latex-refs.py` — all four papers, 0 problems (147 references in the
   mark paper).
 - Local static checks on the new `.tex` files: balanced braces, environments and math delimiters;
   every `\cite` key present in `references.bib` and every entry used; no unescaped `_`, `^` or `#`
   in text mode.
 - `bash tools/check/all.sh lint validators` (actionlint covers the `latex.yml` change).
-- `latex.yml` (manual dispatch) builds the PDF in CI; not run locally (no TeX).
+- `latex.yml` (manual dispatch) on the PR branch: run 47473242170, all four papers green; the
+  OstrakonMark job finishes with no overfull boxes, no undefined references or citations, and no
+  rerun request. Remaining log noise: longtable's non-fatal "Infinite glue shrinkage found in box
+  being split" at table page breaks (rendered pages at those breaks inspected; no
+  content lost).
 
 ## Rollback
 

@@ -26,7 +26,7 @@ independent segments, and a server-side binding tag to the session OstrakonID. S
 | `rust/` | `ostrakon-mark` crate, **spec v0.2** (Tier 1; KMAC256 on `sha3` cSHAKE, FF1 on `aes`, exact §5.3 bound in in-crate integer arithmetic); reads every v0.2 vector file (TMARK-00010) |
 | `typescript/` | `ostrakon-mark` package, **spec v0.2**, conformance-only (own Keccak/KMAC; FF1 on `node:crypto` AES with the SP 800-38G limits; exact §5.3 bound in bigint); reads every v0.2 vector file (TMARK-00011) |
 | `python/` | Complete reference for **spec v0.2** (MS40, both PRP modes, per-session pattern, scoring with the §5.3 bound, record/text forms; KMAC256 on a stdlib-pinned cSHAKE sponge, FF1 on `cryptography` AES), the generator of every v0.2 vector file, `analysis.py` (v0.2 numbers) and `test_v0_flaws.py` (the v0 flaw properties, passing against v0.2) |
-| [`latex/`](latex/README.md) | Whitepaper source (spec v0.2, threat model, accusation analysis, security analysis table; TMARK-00013). PDF build pending (`latex.yml`) |
+| [`latex/`](latex/README.md) | Whitepaper source (spec v0.2, threat model, accusation analysis, security analysis table; TMARK-00013) and the built [`OstrakonMark_Whitepaper.pdf`](latex/OstrakonMark_Whitepaper.pdf) |
 | `conformance/vectors/` | v0.2: `context`, `kmac`, `allocate`, `pattern`, `score`, `false_match`, `ff1`, `text`, `invalid` (set completed by TMARK-00012, T4.7; pre-1.0, frozen when spec v0.2 is accepted; not yet read by `tools/conformance/run.sh`); the v0 `*_v0.json` files were deleted in TMARK-00010 |
 | [`CLAUDE.md`](CLAUDE.md) | Project invariants, build/test commands, Phase 4 status |
 | [`docs/release-notes/`](docs/release-notes/CHANGELOG.md) | Release notes index |

@@ -14,8 +14,9 @@ LaTeX source of the OstrakonMark whitepaper (spec v0.2 draft, TMARK-00013, remed
   together, in the same PR.
 - `make` builds the PDF (`pdflatex` + `bibtex`); the artifact is `OstrakonMark_Whitepaper.pdf`.
   The `latex.yml` workflow (manual dispatch) builds it and runs
-  `tools/scripts/check-latex-refs.py ostrakon-mark/latex` first. **PDF build pending:** the paper
-  was written without a local TeX toolchain, so no PDF is tracked yet; the first CI build's PDF is
-  checked in by a follow-up commit.
+  `tools/scripts/check-latex-refs.py ostrakon-mark/latex` first. Without a local TeX toolchain,
+  run it on your branch (`gh workflow run latex.yml --ref <branch>`), download the
+  `ostrakon-mark-whitepaper` artifact, commit it as `OstrakonMark_Whitepaper.pdf`, and copy the
+  build date and time from the job log ("Regenerated _buildinfo.tex: ...") into `_buildinfo.tex`.
 - The draft-release workflow (`release.yml`) deliberately does not build this paper: OstrakonMark
   is unpublishable until the Phase 4 exit.

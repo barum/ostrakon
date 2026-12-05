@@ -62,8 +62,8 @@ and is brought under the process by Phase 4 of the
    are the normative target and change together, in the same PR: a spec change edits `SPEC.md`
    and the matching `latex/sec*.tex`. The paper adds the threat model, the accusation analysis
    and the Security analysis table; it keeps the experimental banner and the "not evidence" rule
-   on its title page. `OstrakonMark_Whitepaper.pdf` is not tracked yet (PDF build pending: the
-   first `latex.yml` build is checked in by a follow-up). No port follows
+   on its title page. The built `latex/OstrakonMark_Whitepaper.pdf` is tracked; with no local TeX,
+   rebuild it with `gh workflow run latex.yml --ref <branch>` and commit the artifact. No port follows
    [docs/spec-v0.md](docs/spec-v0.md) any more; it is kept as history. Do not build anything new
    on it.
 2. [python/ostrakon_mark.py](python/ostrakon_mark.py), the complete v0.2 reference (TMARK-00009):
