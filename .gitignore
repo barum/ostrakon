@@ -60,6 +60,7 @@ ostrakon-id/java/build/
 ostrakon-hash/java/build/
 ostrakon-hash/java/build-common/
 ostrakon-seal/java/build-common/
+ostrakon-seal/java/build-v2/
 tools/conformance/java/build/
 
 # Cargo lockfiles are COMMITTED (TP-104, supply-chain reproducibility):

@@ -49,7 +49,7 @@ and the C reference dropped it.
 | Go | Follows the rule, **not measured** | stdlib AEADs verify the tag before decrypting; same reasoning as Rust. |
 | Python | **Not verified constant-time** | `hmac.compare_digest`; CPython gives no timing guarantee. |
 | TypeScript | **Not verified constant-time** | JavaScript gives no timing guarantee; `@noble/ciphers` AES-GCM verifies before decrypting, so the failing check shows for large payloads (finding `seal-ts-java-7`). |
-| Java | **Not verified constant-time** | JCE ChaCha20-Poly1305 and AES-GCM verify before decrypting (finding `seal-ts-java-7`). |
+| Java | **Not verified constant-time** | JCE ChaCha20-Poly1305 and AES-GCM verify before decrypting (finding `seal-ts-java-7`). The v2 draft port (TSEAL-00096) compares the header MAC, payload commitment and AD with `MessageDigest.isEqual` and computes HMAC-SHA-384/512 in Java over SUN's digests; nothing about it is measured either. |
 
 **Timing posture, honestly stated.** A timing-histogram script ships at
 [`tools/scripts/timing-histogram.py`](../../tools/scripts/timing-histogram.py) (TSEAL-00048) as a **manual

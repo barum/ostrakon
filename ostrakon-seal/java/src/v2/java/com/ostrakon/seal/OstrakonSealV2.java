@@ -1,0 +1,1613 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/*
+ * OstrakonSeal v2 DRAFT — Java port, profile 0x01 (TSEAL-00096, remediation V2.13).
+ *
+ * DRAFT. Do not seal data you need to keep with this class. It implements
+ * ../../../../../../SPEC-v2.md (draft-00) for profile 0x01 (HPKE KEM 0x0042
+ * ML-KEM-1024, HKDF-SHA384, AES-256-GCM). Variant byte 0x06 is *draft* in
+ * REGISTRY.md; the wire format may change until the V2.12 freeze. Until then
+ * SPEC-v2.md outranks this file, and after it the Python reference
+ * (python/ostrakon_seal_v2.py) does.
+ *
+ * What it implements (SPEC-v2.md section in brackets), mirroring the Python
+ * reference's public API:
+ *   - the fixed header, stanzas, per-envelope tags, ANONYMOUS [4, 6];
+ *   - the 64-byte header MAC, checked in constant time before any payload
+ *     byte [7];
+ *   - the payload as c2sp.org/chunked-encryption@v1 Cobblestone-256, streamed
+ *     in constant memory [8];
+ *   - Padme padding [9.2] and the ML-DSA-87 signer trailer [9.3];
+ *   - seal, open, rewrap, inspect, and openFile (temporary name + rename)
+ *     [10, 11, 12];
+ *   - epoch bundles: issueEpochKey, verifyEpochBundle, epochRecipient,
+ *     Identity.fromEpochSeed [13];
+ *   - decapsulator identities over javax.crypto.KEM.Decapsulator, so an HSM
+ *     provider can hold the ML-KEM-1024 key [14];
+ *   - key identifiers [5]; the error classes and their precedence [15].
+ *
+ * Profile 0x02 (KEM 0x0051 MLKEM1024-P384): public keys and epoch bundles
+ * parse and validate (the P-384 point is checked on the curve), key ids and
+ * inspect work, but sealing to profile 0x02 and every profile-0x02 identity
+ * (generate, seed import, decapsulator) throw Unsupported, so opening a
+ * profile-0x02 envelope is BadKey (no identity of its profile). The plan
+ * (ostrakon-seal/docs/v2-tier2-plan.md section 6) defers it until D15's RFC
+ * gate, and Java has no public "P-384 point from scalar" call for the seed
+ * import. Not implemented either: random-access opening (no port has it).
+ *
+ * Primitives: SunJCE / SUN only, every object from the named class-checked
+ * JDK provider (TSEAL-00079); HMAC, HKDF and the RFC 9180 key schedule are
+ * written over SUN's SHA-384 / SHA-512 (SealV2Primitives explains why the JDK
+ * KDF API is not used). Needs JDK 25+ (seed-only ML-DSA-87 PKCS#8 import;
+ * decision TSEAL-00093); the v1 class keeps JDK 24.
+ *
+ * Java is NOT verified constant-time (../../docs/side-channel-disclaimer.md);
+ * secret comparisons use MessageDigest.isEqual.
+ */
+package com.ostrakon.seal;
+
+import java.io.*;
+import java.nio.ByteBuffer;
+import java.nio.file.*;
+import java.security.MessageDigest;
+import java.util.*;
+import javax.crypto.DecapsulateException;
+import javax.crypto.KEM;
+import javax.crypto.SecretKey;
+
+import static com.ostrakon.seal.SealV2Primitives.*;
+
+public final class OstrakonSealV2 {
+    private OstrakonSealV2() {}
+
+    // ---- Constants (SPEC-v2.md sections 3, 4, 16, 17) ----------------------
+
+    public static final int VARIANT = 0x06;
+    public static final int PROFILE_MLKEM1024 = 0x01;        // KEM 0x0042
+    public static final int PROFILE_MLKEM1024_P384 = 0x02;   // KEM 0x0051 (parse only in Java)
+
+    public static final int FLAG_SIGNED = 0x0001;
+    public static final int FLAG_ANONYMOUS = 0x0002;
+    public static final int FLAG_PADDED = 0x0004;
+    private static final int RESERVED_FLAGS = 0xFFFF & ~(FLAG_SIGNED | FLAG_ANONYMOUS | FLAG_PADDED);
+
+    public static final int FIXED_LEN = 16;
+    public static final int PREFIX_LEN = 14;
+    public static final int TAG_LEN = 4;
+    public static final int HPKE_CT_LEN = 48;
+    public static final int HEADER_MAC_LEN = 64;
+    public static final int FILE_KEY_LEN = 32;
+    public static final int SALT_LEN = 24;
+    public static final int COMMITMENT_LEN = 32;
+    public static final int CHUNK_SIZE = 16 * 1024;
+    public static final int AEAD_TAG_LEN = 16;
+    private static final int SEALED_CHUNK = CHUNK_SIZE + AEAD_TAG_LEN;
+
+    public static final int MAX_AD_LEN = 65_536;
+    public static final int MAX_RECIPIENTS = 1_024;
+    public static final long MAX_CHUNKS = 1L << 38;
+    public static final long MAX_TIMESTAMP_MS = (1L << 48) - 1;
+
+    public static final int KEY_ID_LEN = 48;
+    public static final int KEY_ID_ALG_ML_DSA_87 = 0x81;
+    public static final int MLDSA87_SEED_LEN = SealV2Primitives.MLDSA87_SEED_LEN;
+    public static final int MLDSA87_PK_LEN = SealV2Primitives.MLDSA87_PK_LEN;
+    public static final int MLDSA87_SIG_LEN = SealV2Primitives.MLDSA87_SIG_LEN;
+
+    public static final int TRAILER_FIXED_LEN = KEY_ID_LEN + 2 + MLDSA87_SIG_LEN;             // 4 677
+    public static final int TRAILER_MIN_LEN = TRAILER_FIXED_LEN + KEY_ID_LEN;                 // 4 725
+    public static final int TRAILER_MAX_LEN = TRAILER_FIXED_LEN + KEY_ID_LEN * MAX_RECIPIENTS; // 53 829
+
+    public static final int MLKEM1024_PK_LEN = 1_568;
+    public static final int MLKEM1024_SEED_LEN = 64;
+    public static final int MLKEM1024_CT_LEN = 1_568;
+    public static final int MLKEM1024_SS_LEN = 32;
+    public static final int P384_POINT_LEN = 97;
+
+    // Epoch bundles (section 13).
+    public static final int EPOCH_BUNDLE_VERSION = 0x01;
+    public static final long EPOCH_PERIOD = 7L * 86_400;
+    public static final long EPOCH_OVERLAP = 86_400;
+    public static final long DEFAULT_EPOCH_MAX_LIFETIME = EPOCH_PERIOD + EPOCH_OVERLAP;
+    public static final int EPOCH_HEAD_LEN = 1 + 1 + KEY_ID_LEN + 8 + 8 + 8;   // 74
+
+    // Labels (section 17): new v2 labels, US-ASCII; none is a frozen v1 "pqcrypt v1" tag.
+    static final byte[] KEY_ID_LABEL = ascii("ostrakon key id v1");     // shared with v1 (TSEAL-00058)
+    static final byte[] WRAP_INFO = ascii("ostrakon-seal v2 wrap\0");
+    static final byte[] TAG_INFO = ascii("ostrakon-seal v2 tag");
+    static final byte[] HEADER_INFO = ascii("ostrakon-seal v2 header");
+    static final byte[] CTX_LABEL = ascii("ostrakon-seal v2 ctx\0");
+    static final byte[] SIG_LABEL = ascii("ostrakon-seal v2 sig\0");
+    static final byte[] EPOCH_LABEL = ascii("ostrakon-seal v2 epoch\0");
+    // c2sp.org/chunked-encryption@v1 key-derivation prefix for Cobblestone-256.
+    static final byte[] C2SP_INFO = ascii("c2sp.org/chunked-encryption@v1+AEAD_AES_256_GCM\0");
+
+    private static final int KEM_ID_MLKEM1024 = 0x0042;
+    private static final int IO_BLOCK = 1 << 16;
+
+    private static int npk(int profile) {
+        switch (profile) {
+            case PROFILE_MLKEM1024: return 1_568;
+            case PROFILE_MLKEM1024_P384: return 1_665;
+            default: return -1;
+        }
+    }
+
+    private static int stanzaLen(int profile) {
+        return TAG_LEN + npk(profile) + HPKE_CT_LEN;   // Nenc == Npk for both profiles
+    }
+
+    private static boolean knownProfile(int profile) {
+        return npk(profile) > 0;
+    }
+
+    // ---- Errors (section 15) -----------------------------------------------
+    //
+    // Precedence: InvalidFormat -> BadKey -> NoMatchingRecipient ->
+    // CustodyError -> DecryptionError -> SignerError.
+
+    /** Base class of every OstrakonSeal v2 error. */
+    public static class SealV2Error extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+        public SealV2Error(String m) { super(m); }
+    }
+
+    /** Header structure or limits; unknown profile; invalid sealing arguments. */
+    public static class InvalidFormat extends SealV2Error {
+        private static final long serialVersionUID = 1L;
+        public InvalidFormat(String m) { super(m); }
+    }
+
+    /** No identity of the envelope's profile; on sealing, a wrong-profile, malformed or duplicate recipient key, or an invalid, expired or unpinned epoch bundle. */
+    public static class BadKey extends SealV2Error {
+        private static final long serialVersionUID = 1L;
+        public BadKey(String m) { super(m); }
+    }
+
+    /** Tagged envelope: no stanza tag matches any identity (decided from public data only). */
+    public static class NoMatchingRecipient extends SealV2Error {
+        private static final long serialVersionUID = 1L;
+        public NoMatchingRecipient(String m) { super(m); }
+    }
+
+    /** A decapsulator identity's custodian failed or returned a secret that is not 32 bytes. Retryable. */
+    public static class CustodyError extends SealV2Error {
+        private static final long serialVersionUID = 1L;
+        public CustodyError(String m) { super(m); }
+    }
+
+    /** Every authentication failure. One class, one message: it never names the failing check. */
+    public static class DecryptionError extends SealV2Error {
+        private static final long serialVersionUID = 1L;
+        public DecryptionError() { super("envelope failed authentication"); }
+    }
+
+    /** Signed-envelope failure after the payload authenticated, or requireSigner unmet. */
+    public static class SignerError extends SealV2Error {
+        private static final long serialVersionUID = 1L;
+        public SignerError(String m) { super(m); }
+    }
+
+    /** A feature this port does not implement (profile 0x02 sealing and identities). */
+    public static class Unsupported extends SealV2Error {
+        private static final long serialVersionUID = 1L;
+        public Unsupported(String m) { super("not implemented in the Java v2 port: " + m); }
+    }
+
+    private static Unsupported profile2Unsupported() {
+        return new Unsupported("profile 0x02 (MLKEM1024-P384) sealing and identities");
+    }
+
+    // ---- Keys -------------------------------------------------------------
+
+    /**
+     * A recipient public key of one profile (SPEC-v2.md 3.2): profile 0x01 is
+     * the 1 568-byte ML-KEM-1024 encapsulation key; profile 0x02 the 1 665-byte
+     * ML-KEM-1024 key followed by the SEC 1 uncompressed P-384 point.
+     */
+    public static final class RecipientPublicKey {
+        private final int profile;
+        private final byte[] bytes;
+        private final byte[] epochKid;   // set only by epochRecipient()
+
+        private RecipientPublicKey(int profile, byte[] bytes, byte[] epochKid) {
+            this.profile = profile;
+            this.bytes = bytes;
+            this.epochKid = epochKid;
+        }
+
+        /**
+         * Parse and check a recipient key: an unknown profile is
+         * InvalidFormat; a wrong length, an ML-KEM-1024 half that fails the
+         * FIPS 203 encapsulation-key check, or (profile 0x02) a P-384 point
+         * that is compressed, off the curve or not 0x04-tagged is BadKey.
+         */
+        public static RecipientPublicKey fromBytes(int profile, byte[] data) {
+            if (!knownProfile(profile)) {
+                throw new InvalidFormat(String.format("unknown profile 0x%02x", profile));
+            }
+            int n = npk(profile);
+            if (data == null || data.length != n) {
+                throw new BadKey(String.format("profile 0x%02x public key must be %d bytes, got %d",
+                    profile, n, data == null ? 0 : data.length));
+            }
+            try {
+                OstrakonSeal.PublicKey.fromBytes(Arrays.copyOf(data, MLKEM1024_PK_LEN), OstrakonSeal.SUITE_MLKEM1024_AESGCM);
+            } catch (OstrakonSeal.BadKey e) {
+                throw new BadKey(String.format("invalid profile 0x%02x public key: %s", profile, e.getMessage()));
+            }
+            if (profile == PROFILE_MLKEM1024_P384 && !validP384Point(data, MLKEM1024_PK_LEN)) {
+                throw new BadKey("invalid profile 0x02 public key: P-384 point is not an uncompressed point on the curve");
+            }
+            return new RecipientPublicKey(profile, data.clone(), null);
+        }
+
+        public int profile() { return profile; }
+        public byte[] toBytes() { return bytes.clone(); }
+        public byte[] keyId() { return OstrakonSealV2.keyId(this); }
+
+        /** The IDENTITY_KID of the verified epoch bundle this key came from (epochRecipient), else null. */
+        public byte[] epochIdentityKid() { return epochKid == null ? null : epochKid.clone(); }
+
+        byte[] raw() { return bytes; }
+
+        @Override public boolean equals(Object o) {
+            return o instanceof RecipientPublicKey r && r.profile == profile && Arrays.equals(r.bytes, bytes);
+        }
+
+        @Override public int hashCode() { return 31 * profile + Arrays.hashCode(bytes); }
+
+        @Override public String toString() {
+            return String.format("RecipientPublicKey(profile=0x%02x, kid=%s…)", profile,
+                HexFormat.of().formatHex(keyId(), 0, 8));
+        }
+    }
+
+    /**
+     * What an opener supplies: a profile-0x01 private key held as its 64-byte
+     * FIPS 203 seed {@code d || z}, an epoch key bound to its verified bundle,
+     * or a decapsulator (the key stays with a custodian).
+     */
+    public static final class Identity {
+        private final int profile;
+        private final RecipientPublicKey publicKey;
+        private final java.security.PrivateKey jdkKey;   // local identities
+        private final byte[] seed;                        // local identities
+        private final KEM.Decapsulator custodian;         // decapsulator identities
+        private final byte[] epochKid;                    // epoch identities
+
+        private Identity(int profile, RecipientPublicKey pk, java.security.PrivateKey jdkKey, byte[] seed,
+                         KEM.Decapsulator custodian, byte[] epochKid) {
+            this.profile = profile;
+            this.publicKey = pk;
+            this.jdkKey = jdkKey;
+            this.seed = seed;
+            this.custodian = custodian;
+            this.epochKid = epochKid;
+        }
+
+        /** A fresh identity from a 64-byte seed drawn from the OS CSPRNG. Profile 0x02: Unsupported. */
+        public static Identity generate(int profile) {
+            if (profile == PROFILE_MLKEM1024_P384) throw profile2Unsupported();
+            if (!knownProfile(profile)) throw new InvalidFormat(String.format("unknown profile 0x%02x", profile));
+            byte[] s = new byte[MLKEM1024_SEED_LEN];
+            OstrakonSeal.osRandom().nextBytes(s);
+            try {
+                return fromSeed(profile, s);
+            } finally {
+                Arrays.fill(s, (byte) 0);
+            }
+        }
+
+        /**
+         * Import a profile-0x01 identity from its 64-byte seed (the only
+         * private-key interchange form, SPEC-v2.md 3.2). Any other length,
+         * a 3 168-byte expanded key included, is BadKey. Profile 0x02:
+         * Unsupported. Unknown profile: InvalidFormat.
+         */
+        public static Identity fromSeed(int profile, byte[] seed) {
+            if (profile == PROFILE_MLKEM1024_P384) throw profile2Unsupported();
+            if (profile != PROFILE_MLKEM1024) throw new InvalidFormat(String.format("unknown profile 0x%02x", profile));
+            if (seed == null || seed.length != MLKEM1024_SEED_LEN) {
+                throw new BadKey("profile 0x01 private key is the 64-byte seed, got "
+                    + (seed == null ? 0 : seed.length) + " bytes");
+            }
+            OstrakonSeal.KeyPair kp;
+            try {
+                kp = OstrakonSeal.generateKeypairFromSeed(seed, OstrakonSeal.SUITE_MLKEM1024_AESGCM);
+            } catch (OstrakonSeal.BadKey e) {
+                throw new BadKey(e.getMessage());
+            } catch (OstrakonSeal.OstrakonSealError e) {
+                throw new SealV2Error(e.getMessage());
+            }
+            RecipientPublicKey pk = RecipientPublicKey.fromBytes(profile, kp.pub.bytes);
+            return new Identity(profile, pk, OstrakonSeal.jdkKeyOf(kp.priv), seed.clone(), null, null);
+        }
+
+        /**
+         * An epoch identity (SPEC-v2.md 13): the epoch key imported from its
+         * seed and bound to the bundle that published its public key. The
+         * bundle's version, signature and IDENTITY_KID are verified against
+         * {@code pinned}, and the seed must derive the bundle's EPOCH_PK; any
+         * failure is BadKey. The validity window is not checked: a recipient
+         * opens until it destroys the seed. The identity's recipient kid is
+         * the bundle's IDENTITY_KID (issue I7).
+         */
+        public static Identity fromEpochSeed(byte[] seed, byte[] bundle, Collection<SignerPublicKey> pinned) {
+            EpochBundle b = verifyBundle(bundle, pinned, null, null, null, null);
+            Identity id = fromSeed(b.profile, seed);
+            if (!Arrays.equals(id.publicKey.bytes, b.epochPublicKey.bytes)) {
+                throw new BadKey("epoch seed does not derive the bundle's epoch public key");
+            }
+            return new Identity(id.profile, id.publicKey, id.jdkKey, id.seed, null, b.identityKid.clone());
+        }
+
+        /**
+         * An identity whose ML-KEM-1024 private key stays with a custodian
+         * (KMS, HSM; SPEC-v2.md 14): a {@link KEM.Decapsulator} for the
+         * recipient key, typically from an HSM provider's
+         * {@code KEM.getInstance("ML-KEM-1024", hsm).newDecapsulator(key)}.
+         * It must take 1 568-byte encapsulations and return 32-byte secrets
+         * (else BadKey here) with FIPS 203 implicit rejection, so a v1
+         * custodian serves v2 profile 0x01 unchanged. Opening calls it at most
+         * once per candidate stanza and runs the HPKE key schedule and AEAD
+         * here; any exception from it, or a secret that is null or not 32
+         * bytes (a non-extractable secret key included), stops opening with
+         * CustodyError. The custodian sees the shared secret: it is inside
+         * the recipient's trust boundary. A Decapsulator object is not
+         * assumed thread-safe: do not open with one identity concurrently
+         * unless the provider documents that it is. Profile 0x02: Unsupported.
+         */
+        public static Identity fromDecapsulator(RecipientPublicKey publicKey, KEM.Decapsulator decapsulator) {
+            if (publicKey == null || decapsulator == null) throw new BadKey("public key and decapsulator are required");
+            if (publicKey.profile == PROFILE_MLKEM1024_P384) throw profile2Unsupported();
+            if (decapsulator.encapsulationSize() != MLKEM1024_CT_LEN || decapsulator.secretSize() != MLKEM1024_SS_LEN) {
+                throw new BadKey("decapsulator is not ML-KEM-1024 (encapsulation " + decapsulator.encapsulationSize()
+                    + " bytes, secret " + decapsulator.secretSize() + " bytes)");
+            }
+            return new Identity(publicKey.profile, publicKey, null, null, decapsulator, null);
+        }
+
+        public int profile() { return profile; }
+        public RecipientPublicKey publicKey() { return publicKey; }
+        public boolean isDecapsulator() { return custodian != null; }
+
+        /** The 64-byte seed. BadKey for a decapsulator identity (the custodian holds the key). */
+        public byte[] seed() {
+            if (custodian != null) throw new BadKey("a decapsulator identity has no exportable seed (the custodian holds it)");
+            return seed.clone();
+        }
+
+        /** IDENTITY_KID of the verified bundle for an epoch identity, else null. */
+        public byte[] epochIdentityKid() { return epochKid == null ? null : epochKid.clone(); }
+
+        /**
+         * The kid this identity is checked under in a signer trailer's
+         * recipient list (SPEC-v2.md 9.3 step 3): the bundle's IDENTITY_KID
+         * for an epoch identity, the kid of its own public key otherwise. A
+         * recipient that re-wraps an envelope to an archive key records this
+         * value in its own archive record.
+         */
+        public byte[] recipientKid() {
+            return epochKid != null ? epochKid.clone() : keyId(publicKey);
+        }
+
+        /**
+         * The KEM step for one candidate stanza: the 32-byte shared secret,
+         * or null if a local key could not decapsulate (a failed candidate).
+         * A custodian failure is CustodyError.
+         */
+        byte[] decapsulate(byte[] enc) {
+            if (custodian == null) {
+                try {
+                    SecretKey k = mlkemDecapsulator(jdkKey).decapsulate(enc);
+                    byte[] ss = k.getEncoded();
+                    return ss != null && ss.length == MLKEM1024_SS_LEN ? ss : null;
+                } catch (DecapsulateException | RuntimeException e) {
+                    return null;
+                }
+            }
+            SecretKey k;
+            try {
+                k = custodian.decapsulate(enc);
+            } catch (DecapsulateException | RuntimeException e) {
+                throw new CustodyError("ML-KEM-1024 custodian failed: " + e.getClass().getSimpleName() + ": " + e.getMessage());
+            }
+            byte[] ss = k == null ? null : k.getEncoded();
+            if (ss == null || ss.length != MLKEM1024_SS_LEN) {
+                throw new CustodyError("ML-KEM-1024 custodian did not return a 32-byte shared secret");
+            }
+            return ss;
+        }
+
+        @Override public String toString() {
+            return String.format("Identity(profile=0x%02x, kid=%s…)", profile, HexFormat.of().formatHex(keyId(publicKey), 0, 8));
+        }
+    }
+
+    /** An ML-DSA-87 public key (2 592 bytes). */
+    public static final class SignerPublicKey {
+        private final byte[] bytes;
+        private final java.security.PublicKey jpub;
+
+        private SignerPublicKey(byte[] bytes, java.security.PublicKey jpub) {
+            this.bytes = bytes;
+            this.jpub = jpub;
+        }
+
+        /** BadKey for a wrong length or a key the provider refuses. */
+        public static SignerPublicKey fromBytes(byte[] data) {
+            if (data == null || data.length != MLDSA87_PK_LEN) {
+                throw new BadKey("ML-DSA-87 public key must be " + MLDSA87_PK_LEN + " bytes, got "
+                    + (data == null ? 0 : data.length));
+            }
+            byte[] c = data.clone();
+            return new SignerPublicKey(c, mldsaPublic(c));
+        }
+
+        public byte[] toBytes() { return bytes.clone(); }
+        public byte[] keyId() { return OstrakonSealV2.keyId(this); }
+        boolean verify(byte[] msg, byte[] sig) { return mldsaVerify(jpub, msg, sig); }
+
+        @Override public boolean equals(Object o) {
+            return o instanceof SignerPublicKey s && Arrays.equals(s.bytes, bytes);
+        }
+
+        @Override public int hashCode() { return Arrays.hashCode(bytes); }
+    }
+
+    /** An ML-DSA-87 signing key, held as its 32-byte FIPS 204 seed. */
+    public static final class SignerKey {
+        private final byte[] seed;
+        private final java.security.PrivateKey jpriv;
+        private final SignerPublicKey publicKey;
+
+        private SignerKey(byte[] seed) {
+            if (seed == null || seed.length != MLDSA87_SEED_LEN) {
+                throw new BadKey("ML-DSA-87 seed must be " + MLDSA87_SEED_LEN + " bytes, got "
+                    + (seed == null ? 0 : seed.length));
+            }
+            this.seed = seed.clone();
+            this.jpriv = mldsaPrivateFromSeed(this.seed);
+            this.publicKey = SignerPublicKey.fromBytes(mldsaPublicFromSeed(this.seed, jpriv));
+        }
+
+        public static SignerKey generate() {
+            byte[] s = new byte[MLDSA87_SEED_LEN];
+            OstrakonSeal.osRandom().nextBytes(s);
+            try {
+                return new SignerKey(s);
+            } finally {
+                Arrays.fill(s, (byte) 0);
+            }
+        }
+
+        public static SignerKey fromSeed(byte[] seed) { return new SignerKey(seed); }
+        public byte[] seed() { return seed.clone(); }
+        public SignerPublicKey publicKey() { return publicKey; }
+
+        /** Pure ML-DSA-87, hedged, empty context. */
+        byte[] sign(byte[] msg) { return mldsaSign(jpriv, msg); }
+    }
+
+    /**
+     * SPEC-v2.md 5: kid(ALG, pk) = SHA-384("ostrakon key id v1" ‖ 0x06 ‖ ALG ‖ pk),
+     * 48 bytes; ALG is the profile for a recipient key. Public, never written
+     * in clear on the wire.
+     */
+    public static byte[] keyId(RecipientPublicKey pk) {
+        return sha384(KEY_ID_LABEL, new byte[] { (byte) VARIANT, (byte) pk.profile }, pk.bytes);
+    }
+
+    /** kid(0x81, pk) for an ML-DSA-87 public key. */
+    public static byte[] keyId(SignerPublicKey pk) {
+        return sha384(KEY_ID_LABEL, new byte[] { (byte) VARIANT, (byte) KEY_ID_ALG_ML_DSA_87 }, pk.bytes);
+    }
+
+    // ---- Epoch recipient keys (SPEC-v2.md 13) -------------------------------
+
+    /**
+     * A parsed epoch bundle. Parsing checks structure only; use
+     * {@link #epochRecipient} / {@link #verifyEpochBundle} before trusting it.
+     * Times are Unix seconds and, like SEQ, unsigned 64-bit values held in
+     * Java longs (compare with {@link Long#compareUnsigned}).
+     */
+    public static final class EpochBundle {
+        public final int version;
+        public final int profile;
+        private final byte[] identityKid;
+        public final long notBefore;
+        public final long notAfter;
+        public final long seq;
+        private final RecipientPublicKey epochPublicKey;
+        private final byte[] signature;
+
+        EpochBundle(int version, int profile, byte[] identityKid, long notBefore, long notAfter, long seq,
+                    RecipientPublicKey epochPublicKey, byte[] signature) {
+            this.version = version;
+            this.profile = profile;
+            this.identityKid = identityKid;
+            this.notBefore = notBefore;
+            this.notAfter = notAfter;
+            this.seq = seq;
+            this.epochPublicKey = epochPublicKey;
+            this.signature = signature;
+        }
+
+        public byte[] identityKid() { return identityKid.clone(); }
+        public RecipientPublicKey epochPublicKey() { return epochPublicKey; }
+        public byte[] signature() { return signature.clone(); }
+
+        public byte[] signedPart() {
+            return concat(new byte[] { (byte) version, (byte) profile }, identityKid,
+                be(notBefore, 8), be(notAfter, 8), be(seq, 8), epochPublicKey.bytes);
+        }
+
+        public byte[] toBytes() { return concat(signedPart(), signature); }
+
+        /** Structural parse; every failure is BadKey (section 13). */
+        public static EpochBundle fromBytes(byte[] data) {
+            if (data == null || data.length < EPOCH_HEAD_LEN + MLDSA87_SIG_LEN) throw new BadKey("epoch bundle too short");
+            int bver = data[0] & 0xff, profile = data[1] & 0xff;
+            if (bver != EPOCH_BUNDLE_VERSION) throw new BadKey(String.format("epoch bundle version 0x%02x is not 0x01", bver));
+            if (!knownProfile(profile)) throw new BadKey(String.format("epoch bundle for unknown profile 0x%02x", profile));
+            int n = npk(profile);
+            if (data.length != EPOCH_HEAD_LEN + n + MLDSA87_SIG_LEN) throw new BadKey("epoch bundle has the wrong length for its profile");
+            int o = 2;
+            byte[] kid = Arrays.copyOfRange(data, o, o + KEY_ID_LEN);
+            o += KEY_ID_LEN;
+            long nb = readBe(data, o, 8), na = readBe(data, o + 8, 8), seq = readBe(data, o + 16, 8);
+            o += 24;
+            RecipientPublicKey pk = RecipientPublicKey.fromBytes(profile, Arrays.copyOfRange(data, o, o + n));
+            return new EpochBundle(bver, profile, kid, nb, na, seq, pk, Arrays.copyOfRange(data, o + n, data.length));
+        }
+    }
+
+    /** An identity's newly issued epoch key: the epoch identity (bound to the bundle) and the bundle. */
+    public static final class IssuedEpoch {
+        public final Identity identity;
+        public final EpochBundle bundle;
+        IssuedEpoch(Identity identity, EpochBundle bundle) {
+            this.identity = identity;
+            this.bundle = bundle;
+        }
+    }
+
+    private static Map<ByteBuffer, SignerPublicKey> kidMap(Collection<SignerPublicKey> keys) {
+        Map<ByteBuffer, SignerPublicKey> out = new HashMap<>();
+        if (keys == null) return out;
+        for (SignerPublicKey k : keys) {
+            if (k == null) throw new BadKey("null signer public key");
+            out.put(ByteBuffer.wrap(keyId(k)), k);
+        }
+        return out;
+    }
+
+    /** Section 13 checks; a null profile / now / maxLifetime / minSeq skips that check. */
+    private static EpochBundle verifyBundle(byte[] bundle, Collection<SignerPublicKey> pinned, Integer profile,
+                                            Long now, Long maxLifetime, Long minSeq) {
+        EpochBundle b = EpochBundle.fromBytes(bundle);
+        if (profile != null && b.profile != profile) {
+            throw new BadKey(String.format("epoch bundle of profile 0x%02x under profile 0x%02x", b.profile, profile));
+        }
+        SignerPublicKey pk = kidMap(pinned).get(ByteBuffer.wrap(b.identityKid));
+        if (pk == null) throw new BadKey("epoch bundle IDENTITY_KID is not a pinned identity key");
+        if (!pk.verify(concat(EPOCH_LABEL, b.signedPart()), b.signature)) {
+            throw new BadKey("epoch bundle signature does not verify");
+        }
+        if (now != null && !(Long.compareUnsigned(b.notBefore, now) <= 0 && Long.compareUnsigned(now, b.notAfter) < 0)) {
+            throw new BadKey("epoch bundle is expired or not yet valid");
+        }
+        if (maxLifetime != null && !(Long.compareUnsigned(b.notAfter, b.notBefore) > 0
+                && Long.compareUnsigned(b.notAfter - b.notBefore, maxLifetime) <= 0)) {
+            throw new BadKey("epoch bundle lifetime exceeds the configured maximum");
+        }
+        if (minSeq != null && Long.compareUnsigned(b.seq, minSeq) < 0) {
+            throw new BadKey("epoch bundle SEQ is below the highest seen for this identity");
+        }
+        return b;
+    }
+
+    /**
+     * Verify an epoch bundle as a sender must before sealing to it
+     * (SPEC-v2.md 13): BVER = 0x01; PROFILE = {@code profile}; IDENTITY_KID is
+     * the kid of a key in {@code pinned} and BSIG verifies under it;
+     * NOT_BEFORE ≤ now < NOT_AFTER ({@code now} in Unix seconds, null = the
+     * current time); 0 < NOT_AFTER − NOT_BEFORE ≤ {@code maxLifetime};
+     * SEQ ≥ {@code minSeq} (pass the highest SEQ seen for this identity to
+     * refuse a rollback; remembering it is the caller's job). Any failure is
+     * BadKey; never fall back to another key.
+     */
+    public static EpochBundle verifyEpochBundle(byte[] bundle, Collection<SignerPublicKey> pinned, int profile,
+                                                Long now, long maxLifetime, long minSeq) {
+        long t = now != null ? now : System.currentTimeMillis() / 1000;
+        return verifyBundle(bundle, pinned, profile, t, maxLifetime, minSeq);
+    }
+
+    /** {@link #verifyEpochBundle} with the current time, the 8-day default maximum lifetime and no SEQ floor. */
+    public static EpochBundle verifyEpochBundle(byte[] bundle, Collection<SignerPublicKey> pinned, int profile) {
+        return verifyEpochBundle(bundle, pinned, profile, null, DEFAULT_EPOCH_MAX_LIFETIME, 0);
+    }
+
+    /**
+     * The recipient key to seal to, from a bundle that passes
+     * {@link #verifyEpochBundle}. It carries the bundle's IDENTITY_KID, which
+     * a signed seal lists in the trailer by default (section 9.3). Seal to an
+     * epoch key only through this call, so the bundle is always verified.
+     */
+    public static RecipientPublicKey epochRecipient(byte[] bundle, Collection<SignerPublicKey> pinned, int profile,
+                                                    Long now, long maxLifetime, long minSeq) {
+        EpochBundle b = verifyEpochBundle(bundle, pinned, profile, now, maxLifetime, minSeq);
+        return new RecipientPublicKey(b.profile, b.epochPublicKey.bytes, b.identityKid.clone());
+    }
+
+    public static RecipientPublicKey epochRecipient(byte[] bundle, Collection<SignerPublicKey> pinned, int profile) {
+        return epochRecipient(bundle, pinned, profile, null, DEFAULT_EPOCH_MAX_LIFETIME, 0);
+    }
+
+    static EpochBundle signEpochBundle(SignerKey identityKey, RecipientPublicKey epochPk, long notBefore, long notAfter,
+                                       long seq) {
+        if (Long.compareUnsigned(notAfter, notBefore) <= 0) throw new InvalidFormat("not_after must be later than not_before");
+        EpochBundle unsigned = new EpochBundle(EPOCH_BUNDLE_VERSION, epochPk.profile, keyId(identityKey.publicKey),
+            notBefore, notAfter, seq, epochPk, new byte[0]);
+        byte[] sig = identityKey.sign(concat(EPOCH_LABEL, unsigned.signedPart()));
+        return new EpochBundle(unsigned.version, unsigned.profile, unsigned.identityKid, notBefore, notAfter, seq, epochPk, sig);
+    }
+
+    /**
+     * Issue a new epoch key (SPEC-v2.md 13). The epoch private key comes from a
+     * FRESH seed drawn from the OS CSPRNG, independent of {@code identityKey}
+     * and every other secret; it is never derived from a long-term secret
+     * (issue I1), so destroying it leaves nothing to recompute it from.
+     * {@code seq} must increase with every bundle the identity issues (the
+     * caller keeps the counter; unsigned). {@code notBefore} null = now (Unix
+     * seconds); {@code lifetime} in seconds (default
+     * {@link #DEFAULT_EPOCH_MAX_LIFETIME}). Keep the epoch seed only until
+     * NOT_AFTER plus a grace period, re-wrap what must stay readable to an
+     * archive key first, then destroy it. Profile 0x02: Unsupported.
+     */
+    public static IssuedEpoch issueEpochKey(SignerKey identityKey, int profile, long seq, Long notBefore, long lifetime) {
+        if (identityKey == null) throw new BadKey("identity key required");
+        if (!knownProfile(profile)) throw new InvalidFormat(String.format("unknown profile 0x%02x", profile));
+        if (profile == PROFILE_MLKEM1024_P384) throw profile2Unsupported();
+        if (lifetime <= 0) throw new InvalidFormat("lifetime must be positive");
+        long nb = notBefore != null ? notBefore : System.currentTimeMillis() / 1000;
+        long na = nb + lifetime;
+        if (Long.compareUnsigned(na, nb) <= 0) throw new InvalidFormat("not_before + lifetime outside the 64-bit range");
+        Identity epoch = Identity.generate(profile);   // fresh CSPRNG seed
+        EpochBundle bundle = signEpochBundle(identityKey, epoch.publicKey, nb, na, seq);
+        Identity bound = new Identity(epoch.profile, epoch.publicKey, epoch.jdkKey, epoch.seed, null, bundle.identityKid.clone());
+        return new IssuedEpoch(bound, bundle);
+    }
+
+    public static IssuedEpoch issueEpochKey(SignerKey identityKey, int profile, long seq) {
+        return issueEpochKey(identityKey, profile, seq, null, DEFAULT_EPOCH_MAX_LIFETIME);
+    }
+
+    // ---- Small helpers ------------------------------------------------------
+
+    /** Padmé (Nikitin et al., PETS 2019), SPEC-v2.md 9.2; {@code length} ≥ 0. */
+    public static long padme(long length) {
+        if (length < 0) throw new IllegalArgumentException("negative length");
+        if (length <= 2) return length;
+        int e = 63 - Long.numberOfLeadingZeros(length);   // floor(log2 L)
+        int s = 32 - Integer.numberOfLeadingZeros(e);    // floor(log2 E) + 1
+        int z = e - s;
+        long mask = (1L << z) - 1;
+        return (length + mask) & ~mask;
+    }
+
+    /** SPEC-v2.md 4.6 for a payload plaintext of the given length. */
+    public static long envelopeSize(int profile, int nrecip, int adLen, long payloadPlaintextLen) {
+        if (!knownProfile(profile)) throw new InvalidFormat(String.format("unknown profile 0x%02x", profile));
+        long n = payloadPlaintextLen;
+        return FIXED_LEN + (long) nrecip * stanzaLen(profile) + HEADER_MAC_LEN + adLen
+            + SALT_LEN + COMMITMENT_LEN + n + AEAD_TAG_LEN * (n / CHUNK_SIZE + 1);
+    }
+
+    private static byte[] readExact(InputStream src, int n) throws IOException {
+        return src.readNBytes(n);
+    }
+
+    private static byte[] fixedHeader(long tsMs, int profile, int flags, int adLen, int nrecip) {
+        return concat(be(tsMs, 6), new byte[] { (byte) VARIANT, (byte) profile }, be(flags, 2), be(adLen, 4), be(nrecip, 2));
+    }
+
+    /** SPEC-v2.md 6.2: HKDF-SHA-384(salt = SHA-384(pkR), ikm = HPKE_ENC, info = "ostrakon-seal v2 tag", L = 4). */
+    static byte[] stanzaTag(byte[] pk, byte[] stanza, int encOff, int encLen) {
+        byte[] enc = Arrays.copyOfRange(stanza, encOff, encOff + encLen);
+        return hkdfExpand(SHA384, hkdfExtract(SHA384, sha384(pk), enc), TAG_INFO, TAG_LEN);
+    }
+
+    /** SPEC-v2.md 6.1: HPKE SealBase(pkR, info = label ‖ FIXED, aad = "", file_key); TAG ‖ HPKE_ENC ‖ HPKE_CT. */
+    static byte[] makeStanza(byte[] fileKey, RecipientPublicKey r, byte[] fixed, boolean anonymous) {
+        if (r.profile != PROFILE_MLKEM1024) throw profile2Unsupported();
+        byte[] out = hpkeSealMlkem1024(r.bytes, concat(WRAP_INFO, fixed), fileKey);
+        if (out.length != MLKEM1024_CT_LEN + HPKE_CT_LEN) throw new SealV2Error("HPKE produced an unexpected length");
+        byte[] tag = anonymous ? new byte[TAG_LEN] : stanzaTag(r.bytes, out, 0, MLKEM1024_CT_LEN);
+        return concat(tag, out);
+    }
+
+    /** SPEC-v2.md 7: HMAC-SHA-512(HKDF-Expand-SHA-512(file_key, "ostrakon-seal v2 header", 64), FIXED ‖ stanzas ‖ AD). */
+    static byte[] headerMac(byte[] fileKey, byte[] fixed, List<byte[]> stanzas, byte[] ad) {
+        byte[] kHdr = hkdfExpand(SHA512, fileKey, HEADER_INFO, HEADER_MAC_LEN);
+        try {
+            Hmac m = new Hmac(SHA512, kHdr).update(fixed);
+            for (byte[] s : stanzas) m.update(s);
+            return m.update(ad).doFinal();
+        } finally {
+            Arrays.fill(kHdr, (byte) 0);
+        }
+    }
+
+    /** SPEC-v2.md 8: context = SHA-512("ostrakon-seal v2 ctx\0" ‖ PREFIX ‖ AD). */
+    static byte[] payloadContext(byte[] prefix, byte[] ad) {
+        return sha512(CTX_LABEL, prefix, ad);
+    }
+
+    // ---- c2sp.org/chunked-encryption@v1, Cobblestone-256 (section 8) --------
+
+    /** {key(32), base_nonce(12), commitment(32)} = HKDF-Expand-SHA-512(file_key, prefix ‖ salt ‖ context, 76). */
+    static byte[][] cobblestoneKeys(byte[] fileKey, byte[] salt, byte[] context) {
+        if (fileKey.length != FILE_KEY_LEN) throw new DecryptionError();   // the input key is exactly 32 bytes
+        byte[] okm = hkdfExpand(SHA512, fileKey, concat(C2SP_INFO, salt, context), 32 + 12 + COMMITMENT_LEN);
+        try {
+            return new byte[][] { Arrays.copyOfRange(okm, 0, 32), Arrays.copyOfRange(okm, 32, 44), Arrays.copyOfRange(okm, 44, 76) };
+        } finally {
+            Arrays.fill(okm, (byte) 0);
+        }
+    }
+
+    private static byte[] chunkNonce(byte[] base, long i) {
+        byte[] n = base.clone();
+        for (int k = 0; k < 8; k++) n[11 - k] ^= (byte) (i >>> (8 * k));
+        return n;
+    }
+
+    /** Constant-memory chunk loop; {@link #finish} writes the final chunk, shorter than CHUNK_SIZE and possibly empty. */
+    private static final class ChunkWriter {
+        private final OutputStream dst;
+        private final Gcm aead;
+        private final byte[] base;
+        private final byte[] buf = new byte[CHUNK_SIZE];
+        private int fill;
+        private long i;
+
+        ChunkWriter(OutputStream dst, byte[] key, byte[] base) {
+            this.dst = dst;
+            this.aead = new Gcm(key);
+            this.base = base;
+        }
+
+        private void emit(int len) throws IOException {
+            if (i >= MAX_CHUNKS) throw new InvalidFormat("payload exceeds 2^38 chunks");
+            dst.write(aead.seal(chunkNonce(base, i), buf, 0, len));
+            i++;
+            fill = 0;
+        }
+
+        void write(byte[] data, int off, int len) throws IOException {
+            while (len > 0) {
+                int n = Math.min(len, CHUNK_SIZE - fill);
+                System.arraycopy(data, off, buf, fill, n);
+                fill += n;
+                off += n;
+                len -= n;
+                if (fill == CHUNK_SIZE) emit(CHUNK_SIZE);
+            }
+        }
+
+        void write(byte[] data) throws IOException { write(data, 0, data.length); }
+
+        void finish() throws IOException {
+            emit(fill);
+            Arrays.fill(buf, (byte) 0);
+        }
+    }
+
+    /** Receives each verified chunk's plaintext. */
+    interface Sink {
+        void accept(byte[] data) throws IOException;
+    }
+
+    /**
+     * Open a Cobblestone-256 payload from {@code src}: the commitment is
+     * compared before any chunk is decrypted; a chunk's plaintext reaches the
+     * sink only after its tag verified. Every failure is DecryptionError.
+     */
+    static void chunkedOpen(InputStream src, Sink sink, byte[] fileKey, byte[] context) throws IOException {
+        byte[] head = readExact(src, SALT_LEN + COMMITMENT_LEN);
+        if (head.length != SALT_LEN + COMMITMENT_LEN) throw new DecryptionError();
+        byte[][] k = cobblestoneKeys(fileKey, Arrays.copyOf(head, SALT_LEN), context);
+        try {
+            if (!ctEq(Arrays.copyOfRange(head, SALT_LEN, head.length), k[2])) throw new DecryptionError();
+            Gcm aead = new Gcm(k[0]);
+            for (long i = 0; ; i++) {
+                if (i >= MAX_CHUNKS) throw new DecryptionError();
+                byte[] buf = readExact(src, SEALED_CHUNK);
+                if (buf.length < AEAD_TAG_LEN) throw new DecryptionError();   // missing or truncated final chunk
+                byte[] pt = aead.openOrNull(chunkNonce(k[1], i), buf, 0, buf.length);
+                if (pt == null) throw new DecryptionError();
+                sink.accept(pt);
+                if (buf.length < SEALED_CHUNK) {                              // short chunk: the final one
+                    if (src.read() != -1) throw new DecryptionError();        // trailing data
+                    return;
+                }
+            }
+        } finally {
+            Arrays.fill(k[0], (byte) 0);
+        }
+    }
+
+    // ---- Header parsing (opening step 1), no secrets ------------------------
+
+    private static final class Header {
+        final byte[] fixed;
+        final long tsMs;
+        final int profile, flags, adLen, nrecip;
+        final List<byte[]> stanzas;
+        final byte[] headerMac, ad;
+
+        Header(byte[] fixed, List<byte[]> stanzas, byte[] headerMac, byte[] ad) {
+            this.fixed = fixed;
+            this.tsMs = readBe(fixed, 0, 6);
+            this.profile = fixed[7] & 0xff;
+            this.flags = (int) readBe(fixed, 8, 2);
+            this.adLen = (int) readBe(fixed, 10, 4);
+            this.nrecip = (int) readBe(fixed, 14, 2);
+            this.stanzas = stanzas;
+            this.headerMac = headerMac;
+            this.ad = ad;
+        }
+
+        byte[] prefix() { return Arrays.copyOf(fixed, PREFIX_LEN); }
+        int length() { return FIXED_LEN + nrecip * stanzaLen(profile) + HEADER_MAC_LEN + adLen; }
+    }
+
+    private static Header readHeader(InputStream src, int maxAnonymousStanzas) throws IOException {
+        byte[] fixed = readExact(src, FIXED_LEN);
+        if (fixed.length != FIXED_LEN) throw new InvalidFormat("truncated fixed header");
+        if ((fixed[6] & 0xff) != VARIANT) {
+            throw new InvalidFormat(String.format("variant byte 0x%02x is not OstrakonSeal v2 (0x06)", fixed[6] & 0xff));
+        }
+        int profile = fixed[7] & 0xff;
+        if (!knownProfile(profile)) throw new InvalidFormat(String.format("unknown profile 0x%02x", profile));
+        int flags = (int) readBe(fixed, 8, 2);
+        if ((flags & RESERVED_FLAGS) != 0) throw new InvalidFormat("reserved FLAGS bit set");
+        long adLen = readBe(fixed, 10, 4);
+        if (adLen > MAX_AD_LEN) throw new InvalidFormat("AD_LEN exceeds 65 536");
+        int nrecip = (int) readBe(fixed, 14, 2);
+        if (nrecip < 1 || nrecip > MAX_RECIPIENTS) throw new InvalidFormat("NRECIP outside 1..1 024");
+        boolean anonymous = (flags & FLAG_ANONYMOUS) != 0;
+        if (anonymous && nrecip > maxAnonymousStanzas) {
+            throw new InvalidFormat("anonymous envelope has more than " + maxAnonymousStanzas + " stanzas");
+        }
+        int sl = stanzaLen(profile);
+        byte[] blob = readExact(src, nrecip * sl);
+        if (blob.length != nrecip * sl) throw new InvalidFormat("truncated stanzas");
+        List<byte[]> stanzas = new ArrayList<>(nrecip);
+        for (int k = 0; k < nrecip; k++) stanzas.add(Arrays.copyOfRange(blob, k * sl, (k + 1) * sl));
+        byte[] mac = readExact(src, HEADER_MAC_LEN);
+        byte[] ad = readExact(src, (int) adLen);
+        if (mac.length != HEADER_MAC_LEN || ad.length != adLen) throw new InvalidFormat("truncated header");
+        if (anonymous) {
+            for (byte[] s : stanzas) {
+                if (s[0] != 0 || s[1] != 0 || s[2] != 0 || s[3] != 0) throw new InvalidFormat("ANONYMOUS envelope with a non-zero tag");
+            }
+        }
+        return new Header(fixed, Collections.unmodifiableList(stanzas), mac, ad);
+    }
+
+    private static List<Identity> asIdentities(Collection<Identity> identities) {
+        if (identities == null) throw new BadKey("no identities");
+        List<Identity> out = new ArrayList<>(identities);
+        for (Identity i : out) if (i == null) throw new BadKey("null identity");
+        return out;
+    }
+
+    private static final class Opened0 {
+        final Header h;
+        final byte[] fileKey;
+        final Identity identity;
+        Opened0(Header h, byte[] fileKey, Identity identity) {
+            this.h = h;
+            this.fileKey = fileKey;
+            this.identity = identity;
+        }
+    }
+
+    /** Opening steps 1-5 (SPEC-v2.md 11). */
+    private static Opened0 openHeader(InputStream src, List<Identity> identities, int maxAnonymousStanzas) throws IOException {
+        Header h = readHeader(src, maxAnonymousStanzas);                               // step 1
+        int nenc = npk(h.profile);
+        List<Identity> kept = new ArrayList<>();
+        for (Identity i : identities) if (i.profile == h.profile) kept.add(i);
+        if (kept.isEmpty()) throw new BadKey(String.format("no identity of profile 0x%02x", h.profile));   // step 2
+        List<Object[]> candidates = new ArrayList<>();                                 // step 3
+        boolean anonymous = (h.flags & FLAG_ANONYMOUS) != 0;
+        for (byte[] s : h.stanzas) {
+            for (Identity ident : kept) {
+                if (anonymous || Arrays.equals(s, 0, TAG_LEN, stanzaTag(ident.publicKey.bytes, s, TAG_LEN, nenc), 0, TAG_LEN)) {
+                    candidates.add(new Object[] { ident, s });
+                }
+            }
+        }
+        if (candidates.isEmpty()) throw new NoMatchingRecipient("no stanza tag matches any identity");
+        byte[] info = concat(WRAP_INFO, h.fixed);
+        for (Object[] c : candidates) {                                                // step 4
+            Identity ident = (Identity) c[0];
+            byte[] s = (byte[]) c[1];
+            // Only profile 0x01 identities exist in this port, so a profile
+            // 0x02 envelope never reaches this loop (step 2 is BadKey).
+            byte[] enc = Arrays.copyOfRange(s, TAG_LEN, TAG_LEN + nenc);
+            byte[] ss = ident.decapsulate(enc);       // CustodyError stops opening
+            if (ss == null) continue;
+            byte[] fileKey = hpkeOpenWithSecret(KEM_ID_MLKEM1024, ss, info, new byte[0],
+                Arrays.copyOfRange(s, TAG_LEN + nenc, s.length));
+            Arrays.fill(ss, (byte) 0);
+            if (fileKey == null) continue;
+            if (fileKey.length != FILE_KEY_LEN) throw new DecryptionError();
+            // Step 5: only the first stanza that opens is checked (no retry after a MAC failure).
+            if (!ctEq(h.headerMac, headerMac(fileKey, h.fixed, h.stanzas, h.ad))) {
+                Arrays.fill(fileKey, (byte) 0);
+                throw new DecryptionError();
+            }
+            return new Opened0(h, fileKey, ident);
+        }
+        throw new DecryptionError();
+    }
+
+    // ---- Signer trailer (SPEC-v2.md 9.3) ---------------------------------------
+
+    private static byte[] sigmsg(int profile, byte[] signerKid, byte[] ad, List<byte[]> kids, byte[] mSha512, long mLen) {
+        ByteArrayOutputStream b = new ByteArrayOutputStream();
+        b.writeBytes(SIG_LABEL);
+        b.write(profile);
+        b.writeBytes(signerKid);
+        b.writeBytes(sha512(ad));
+        b.writeBytes(be(kids.size(), 2));
+        for (byte[] k : kids) b.writeBytes(k);
+        b.writeBytes(mSha512);
+        b.writeBytes(be(mLen, 8));
+        return b.toByteArray();
+    }
+
+    private static List<byte[]> normaliseKids(List<byte[]> kids) {
+        List<byte[]> out = new ArrayList<>();
+        for (byte[] k : kids) {
+            if (k == null) throw new InvalidFormat("null recipient kid");
+            out.add(k.clone());
+        }
+        out.sort(Arrays::compareUnsigned);
+        if (out.size() < 1 || out.size() > MAX_RECIPIENTS) throw new InvalidFormat("signer recipient list must have 1..1 024 kids");
+        for (byte[] k : out) if (k.length != KEY_ID_LEN) throw new InvalidFormat("a recipient kid is not 48 bytes");
+        for (int i = 1; i < out.size(); i++) {
+            if (Arrays.equals(out.get(i - 1), out.get(i))) throw new InvalidFormat("duplicate recipient kid");
+        }
+        return out;
+    }
+
+    // ---- Sealing (SPEC-v2.md 10) ----------------------------------------------
+
+    /** Sealing options. Fluent setters; defaults: unpadded, tagged, unsigned, TS = now. */
+    public static final class SealOptions {
+        boolean pad, anonymous;
+        SignerKey signer;
+        List<byte[]> signerRecipientKids;
+        Long length, tsMs;
+
+        /** Padmé padding (FLAGS.PADDED); needs the message length up front. */
+        public SealOptions pad(boolean v) { pad = v; return this; }
+        /** Zero tags (FLAGS.ANONYMOUS): recipients trial-open every stanza. */
+        public SealOptions anonymous(boolean v) { anonymous = v; return this; }
+        /** Sign with ML-DSA-87 (FLAGS.SIGNED). */
+        public SealOptions signer(SignerKey v) { signer = v; return this; }
+        /** The trailer's recipient kids; default the kids of the recipients (an epoch recipient's IDENTITY_KID). */
+        public SealOptions signerRecipientKids(List<byte[]> v) { signerRecipientKids = v; return this; }
+        /** The exact message length; required by pad for a stream. */
+        public SealOptions length(long v) { length = v; return this; }
+        /** Header TS in ms; default now; pass 0 to hide the sealing time. */
+        public SealOptions tsMs(long v) { tsMs = v; return this; }
+    }
+
+    /**
+     * The randomness and signing of sealing and re-wrapping, behind one
+     * package-private interface so the in-package unit test can replay the
+     * byte-exact KATs of conformance/vectors-v2-draft/unit/seal_kat.json.
+     * Not public and not reachable from any runner: with a fixed file key
+     * and salt two messages would share payload key and nonces (TSEAL-00063).
+     */
+    interface Seams {
+        byte[] fileKey();
+        byte[] salt();
+        void shuffle(List<RecipientPublicKey> order);
+        byte[] makeStanza(byte[] fileKey, RecipientPublicKey r, byte[] fixed, boolean anonymous);
+        byte[] sign(SignerKey k, byte[] msg);
+    }
+
+    static final Seams PRODUCTION = new Seams() {
+        @Override public byte[] fileKey() {
+            byte[] b = new byte[FILE_KEY_LEN];
+            OstrakonSeal.osRandom().nextBytes(b);
+            return b;
+        }
+        @Override public byte[] salt() {
+            byte[] b = new byte[SALT_LEN];
+            OstrakonSeal.osRandom().nextBytes(b);
+            return b;
+        }
+        @Override public void shuffle(List<RecipientPublicKey> order) {
+            Collections.shuffle(order, OstrakonSeal.osRandom());
+        }
+        @Override public byte[] makeStanza(byte[] fk, RecipientPublicKey r, byte[] fixed, boolean anonymous) {
+            return OstrakonSealV2.makeStanza(fk, r, fixed, anonymous);
+        }
+        @Override public byte[] sign(SignerKey k, byte[] msg) {
+            return k.sign(msg);
+        }
+    };
+
+    private static List<RecipientPublicKey> checkRecipients(int profile, List<RecipientPublicKey> recipients) {
+        if (recipients == null || recipients.size() < 1 || recipients.size() > MAX_RECIPIENTS) {
+            throw new InvalidFormat("number of recipients outside 1..1 024");
+        }
+        Set<ByteBuffer> seen = new HashSet<>();
+        for (RecipientPublicKey r : recipients) {
+            if (r == null) throw new BadKey("null recipient key");
+            if (r.profile != profile) {
+                throw new BadKey(String.format("recipient key of profile 0x%02x under profile 0x%02x", r.profile, profile));
+            }
+            if (!seen.add(ByteBuffer.wrap(r.bytes))) throw new BadKey("duplicate recipient public key");
+        }
+        return new ArrayList<>(recipients);
+    }
+
+    private static byte[] trailerKid(RecipientPublicKey r) {
+        return r.epochKid != null ? r.epochKid.clone() : keyId(r);
+    }
+
+    /**
+     * Seal the message read from {@code src} to {@code recipients}, writing the
+     * envelope to {@code dst}, in constant memory. {@code pad} needs
+     * {@code length}; a source that yields a different number of bytes than
+     * {@code length}, or more than the payload limit, aborts with
+     * InvalidFormat and leaves a partial, unopenable envelope in {@code dst}.
+     * To seal to an epoch bundle, pass the key from {@link #epochRecipient}.
+     */
+    public static void sealStream(InputStream src, OutputStream dst, List<RecipientPublicKey> recipients, byte[] ad,
+                                  int profile, SealOptions opts) throws IOException {
+        sealStreamWith(src, dst, recipients, ad, profile, opts, PRODUCTION);
+    }
+
+    static void sealStreamWith(InputStream src, OutputStream dst, List<RecipientPublicKey> recipients, byte[] ad,
+                               int profile, SealOptions opts, Seams seams) throws IOException {
+        SealOptions o = opts != null ? opts : new SealOptions();
+        if (!knownProfile(profile)) throw new InvalidFormat(String.format("unknown profile 0x%02x", profile));
+        List<RecipientPublicKey> rs = checkRecipients(profile, recipients);                  // step 1
+        byte[] adb = ad == null ? new byte[0] : ad.clone();
+        if (adb.length > MAX_AD_LEN) throw new InvalidFormat("AD exceeds 65 536 bytes");
+        long ts = o.tsMs != null ? o.tsMs : System.currentTimeMillis();
+        if (ts < 0 || ts > MAX_TIMESTAMP_MS) throw new InvalidFormat("ts_ms outside the 48-bit range");
+        List<byte[]> kids = null;
+        if (o.signer != null) {
+            List<byte[]> given = o.signerRecipientKids;
+            if (given == null) {
+                given = new ArrayList<>();
+                for (RecipientPublicKey r : rs) given.add(trailerKid(r));
+            }
+            kids = normaliseKids(given);
+        } else if (o.signerRecipientKids != null) {
+            throw new InvalidFormat("signer_recipient_kids without a signer");
+        }
+        long trailerLen = kids == null ? 0 : TRAILER_FIXED_LEN + (long) KEY_ID_LEN * kids.size();
+        if (o.pad && o.length == null) throw new InvalidFormat("pad needs a source of known length (SealOptions.length)");
+        if (o.length != null && o.length < 0) throw new InvalidFormat("negative length");
+        if (profile != PROFILE_MLKEM1024) throw profile2Unsupported();
+
+        int flags = (kids != null ? FLAG_SIGNED : 0) | (o.anonymous ? FLAG_ANONYMOUS : 0) | (o.pad ? FLAG_PADDED : 0);
+        byte[] fixed = fixedHeader(ts, profile, flags, adb.length, rs.size());               // step 3
+        byte[] fileKey = seams.fileKey();                                                     // step 2
+        byte[][] keys = null;
+        try {
+            List<RecipientPublicKey> order = new ArrayList<>(rs);
+            seams.shuffle(order);                                                             // step 4
+            List<byte[]> stanzas = new ArrayList<>();
+            for (RecipientPublicKey r : order) stanzas.add(seams.makeStanza(fileKey, r, fixed, o.anonymous));
+            dst.write(fixed);                                                                 // step 5
+            for (byte[] s : stanzas) dst.write(s);
+            dst.write(headerMac(fileKey, fixed, stanzas, adb));
+            dst.write(adb);
+
+            byte[] salt = seams.salt();                                                       // step 6
+            keys = cobblestoneKeys(fileKey, salt, payloadContext(Arrays.copyOf(fixed, PREFIX_LEN), adb));
+            dst.write(salt);
+            dst.write(keys[2]);
+            ChunkWriter w = new ChunkWriter(dst, keys[0], keys[1]);                           // step 7
+            if (o.pad) w.write(be(o.length + trailerLen, 8));
+            MessageDigest mHash = kids != null ? digest("SHA-512") : null;
+            long mLen = 0;
+            byte[] block = new byte[IO_BLOCK];
+            while (true) {
+                int want = IO_BLOCK;
+                if (o.length != null) want = (int) Math.min(IO_BLOCK, o.length - mLen + 1);
+                int n = want == 0 ? -1 : src.read(block, 0, want);
+                if (n < 0) break;
+                if (n == 0) continue;
+                mLen += n;
+                if (o.length != null && mLen > o.length) throw new InvalidFormat("source is longer than the declared length");
+                if (mLen > (MAX_CHUNKS - 1) * CHUNK_SIZE) throw new InvalidFormat("message exceeds the payload limit");
+                if (mHash != null) mHash.update(block, 0, n);
+                w.write(block, 0, n);
+            }
+            if (o.length != null && mLen != o.length) throw new InvalidFormat("source is shorter than the declared length");
+            if (kids != null) {
+                byte[] signerKid = keyId(o.signer.publicKey);
+                byte[] sig = seams.sign(o.signer, sigmsg(profile, signerKid, adb, kids, mHash.digest(), mLen));
+                w.write(signerKid);
+                for (byte[] k : kids) w.write(k);
+                w.write(be(kids.size(), 2));
+                w.write(sig);
+            }
+            if (o.pad) {
+                long plen = 8 + o.length + trailerLen;
+                long zeros = padme(plen) - plen;
+                byte[] z = new byte[IO_BLOCK];
+                while (zeros > 0) {
+                    int n = (int) Math.min(zeros, IO_BLOCK);
+                    w.write(z, 0, n);
+                    zeros -= n;
+                }
+            }
+            w.finish();
+        } finally {
+            Arrays.fill(fileKey, (byte) 0);                                                   // step 8 (best effort)
+            if (keys != null) Arrays.fill(keys[0], (byte) 0);
+        }
+    }
+
+    // ---- Opening (SPEC-v2.md 11) ----------------------------------------------
+
+    /** Exactly one of: unsigned; signed and verified by signerKid; signed by an unknown signerKid (never authenticated). */
+    public enum SignerStatus {
+        UNSIGNED("unsigned"), VERIFIED("verified"), UNVERIFIED("unverified");
+        private final String wire;
+        SignerStatus(String wire) { this.wire = wire; }
+        @Override public String toString() { return wire; }
+    }
+
+    /** Opening options. */
+    public static final class OpenOptions {
+        Collection<SignerPublicKey> trustedSigners;
+        boolean requireSigner;
+        byte[] recipientKid;
+        int maxAnonymousStanzas = MAX_RECIPIENTS;
+
+        /** Signers whose kid, when found in a trailer, must verify. */
+        public OpenOptions trustedSigners(Collection<SignerPublicKey> v) { trustedSigners = v; return this; }
+        /** An unsigned envelope or an untrusted signer is SignerError. */
+        public OpenOptions requireSigner(boolean v) { requireSigner = v; return this; }
+        /**
+         * TRUSTED INPUT (SPEC-v2.md 9.3 step 3, issue I7): the recipient kid
+         * for an envelope opened through an archive key after re-wrap. Take it
+         * only from this identity's own archive record (written when it
+         * re-wrapped an envelope it had itself opened), never from anything
+         * received with the envelope or from its sender, and pass only the
+         * one identity it belongs to. Refused (InvalidFormat) together with an
+         * epoch identity, whose kid is derived from its bundle.
+         */
+        public OpenOptions recipientKid(byte[] v) { recipientKid = v == null ? null : v.clone(); return this; }
+        /** This opener's documented bound for ANONYMOUS envelopes (default 1 024, the format maximum). */
+        public OpenOptions maxAnonymousStanzas(int v) { maxAnonymousStanzas = v; return this; }
+    }
+
+    /** What a successful open reports. */
+    public static final class OpenResult {
+        public final int profile, flags, nrecip;
+        public final long tsMs, messageLength;
+        public final SignerStatus signer;
+        private final byte[] ad, recipientKid, signerKid;
+
+        OpenResult(int profile, int flags, long tsMs, byte[] ad, int nrecip, byte[] recipientKid, long messageLength,
+                   SignerStatus signer, byte[] signerKid) {
+            this.profile = profile;
+            this.flags = flags;
+            this.tsMs = tsMs;
+            this.ad = ad;
+            this.nrecip = nrecip;
+            this.recipientKid = recipientKid;
+            this.messageLength = messageLength;
+            this.signer = signer;
+            this.signerKid = signerKid;
+        }
+
+        public byte[] ad() { return ad.clone(); }
+        public byte[] recipientKid() { return recipientKid.clone(); }
+        /** The trailer's signer kid; null for an unsigned envelope. Act on this kid, not on "verified" alone. */
+        public byte[] signerKid() { return signerKid == null ? null : signerKid.clone(); }
+    }
+
+    /** A message and its open result. */
+    public static final class Opened {
+        public final byte[] message;
+        public final OpenResult result;
+        Opened(byte[] message, OpenResult result) {
+            this.message = message;
+            this.result = result;
+        }
+    }
+
+    /** Removes padding and holds back the signer trailer (SPEC-v2.md 9). */
+    private static final class Framer implements Sink {
+        private final OutputStream out;
+        private final boolean padded, signed;
+        long pLen;
+        private final byte[] prefix = new byte[8];
+        private int prefixFill;
+        private long bodyLen = -1;          // unsigned value from the wire; -1 = prefix not read yet
+        private boolean bodyLenKnown;
+        private long bodySeen;
+        private boolean padOk = true;
+        byte[] hold = new byte[TRAILER_MAX_LEN + CHUNK_SIZE];
+        int holdLen;
+        final MessageDigest mHash = digest("SHA-512");
+        long mLen;
+
+        Framer(OutputStream out, boolean padded, boolean signed) {
+            this.out = out;
+            this.padded = padded;
+            this.signed = signed;
+        }
+
+        @Override public void accept(byte[] data) throws IOException {
+            pLen += data.length;
+            if (!padded) {
+                body(data, 0, data.length);
+                return;
+            }
+            int off = 0;
+            if (!bodyLenKnown) {
+                int need = Math.min(8 - prefixFill, data.length);
+                System.arraycopy(data, 0, prefix, prefixFill, need);
+                prefixFill += need;
+                off = need;
+                if (prefixFill < 8) return;
+                bodyLen = readBe(prefix, 0, 8);
+                bodyLenKnown = true;
+            }
+            int rem = data.length - off;
+            // bodyLen is unsigned on the wire: a value >= 2^63 is larger than any payload.
+            long left = bodyLen < 0 ? Long.MAX_VALUE : bodyLen - bodySeen;
+            int take = (int) Math.min(rem, left);
+            bodySeen += take;
+            for (int i = off + take; i < data.length; i++) if (data[i] != 0) padOk = false;
+            body(data, off, take);
+        }
+
+        private void body(byte[] data, int off, int len) throws IOException {
+            if (!signed) {
+                release(data, off, len);
+                return;
+            }
+            System.arraycopy(data, off, hold, holdLen, len);
+            holdLen += len;
+            int excess = holdLen - TRAILER_MAX_LEN;
+            if (excess > 0) {
+                release(hold, 0, excess);
+                System.arraycopy(hold, excess, hold, 0, holdLen - excess);
+                holdLen -= excess;
+            }
+        }
+
+        void release(byte[] data, int off, int len) throws IOException {
+            if (len > 0) {
+                mHash.update(data, off, len);
+                mLen += len;
+                out.write(data, off, len);
+            }
+        }
+
+        void checkPadding() {
+            if (!padded) return;
+            boolean ok = bodyLenKnown && bodyLen >= 0 && bodyLen <= pLen - 8
+                && pLen == padme(8 + bodyLen) && padOk;
+            if (!ok) throw new DecryptionError();
+        }
+    }
+
+    /**
+     * Open an envelope from {@code src}, streaming the message to {@code dst}.
+     *
+     * <p><b>WARNING</b> (SPEC-v2.md 11, "Release of plaintext"): bytes are
+     * written to {@code dst} as soon as their chunk verifies, after the header
+     * MAC, AD and payload commitment verified. A failure at a later chunk, in
+     * the padding or in the signer trailer throws and INVALIDATES everything
+     * already written; the caller must discard it. With FLAGS.SIGNED the last
+     * 53 829 message bytes are held back until the signature verified. Use
+     * {@link #openFile} (temporary name + rename) or {@link #open} to never see
+     * unauthenticated output.
+     *
+     * <p>{@code expectedAd} is compared in constant time with the envelope's
+     * AD. The kid checked against a signed envelope's recipient list is the
+     * opening identity's {@link Identity#recipientKid}, or the trusted
+     * {@link OpenOptions#recipientKid} for an archive key.
+     */
+    public static OpenResult openStream(InputStream src, OutputStream dst, Collection<Identity> identities,
+                                        byte[] expectedAd, OpenOptions opts) throws IOException {
+        OpenOptions o = opts != null ? opts : new OpenOptions();
+        Map<ByteBuffer, SignerPublicKey> trusted = kidMap(o.trustedSigners);
+        List<Identity> ids = asIdentities(identities);
+        if (o.recipientKid != null) {
+            if (o.recipientKid.length != KEY_ID_LEN) throw new InvalidFormat("recipient_kid must be 48 bytes");
+            for (Identity i : ids) {
+                if (i.epochKid != null) {
+                    throw new InvalidFormat("recipient_kid cannot be supplied for an epoch identity "
+                        + "(its kid is derived from the verified bundle)");
+                }
+            }
+        }
+        Opened0 op = openHeader(src, ids, o.maxAnonymousStanzas);                              // steps 1-5
+        Header h = op.h;
+        try {
+            byte[] exp = expectedAd == null ? new byte[0] : expectedAd;
+            if (!ctEq(h.ad, exp)) throw new DecryptionError();                                  // step 6
+            boolean signed = (h.flags & FLAG_SIGNED) != 0;
+            Framer framer = new Framer(dst, (h.flags & FLAG_PADDED) != 0, signed);
+            chunkedOpen(src, framer, op.fileKey, payloadContext(h.prefix(), h.ad));             // steps 7-8
+            framer.checkPadding();                                                              // step 9
+            byte[] myKid = o.recipientKid != null ? o.recipientKid.clone() : op.identity.recipientKid();
+            SignerStatus status = SignerStatus.UNSIGNED;
+            byte[] signerKid = null;
+            if (signed) {
+                Object[] st = finishTrailer(framer, h, trusted, myKid, o.requireSigner);
+                status = (SignerStatus) st[0];
+                signerKid = (byte[]) st[1];
+            } else if (o.requireSigner) {
+                throw new SignerError("envelope is not signed");
+            }
+            return new OpenResult(h.profile, h.flags, h.tsMs, h.ad.clone(), h.nrecip, myKid, framer.mLen, status, signerKid);
+        } finally {
+            Arrays.fill(op.fileKey, (byte) 0);
+        }
+    }
+
+    private static Object[] finishTrailer(Framer f, Header h, Map<ByteBuffer, SignerPublicKey> trusted, byte[] myKid,
+                                          boolean requireSigner) throws IOException {
+        byte[] hold = Arrays.copyOf(f.hold, f.holdLen);
+        if (hold.length < TRAILER_MIN_LEN) throw new SignerError("signer trailer too short");
+        byte[] sig = Arrays.copyOfRange(hold, hold.length - MLDSA87_SIG_LEN, hold.length);
+        int n = (int) readBe(hold, hold.length - MLDSA87_SIG_LEN - 2, 2);
+        if (n < 1 || n > MAX_RECIPIENTS) throw new SignerError("signer trailer recipient count outside 1..1 024");
+        int tlen = TRAILER_FIXED_LEN + KEY_ID_LEN * n;
+        if (hold.length < tlen) throw new SignerError("signer trailer too short");
+        int t0 = hold.length - tlen;
+        byte[] signerKid = Arrays.copyOfRange(hold, t0, t0 + KEY_ID_LEN);
+        List<byte[]> kids = new ArrayList<>(n);
+        for (int k = 0; k < n; k++) {
+            int a = t0 + KEY_ID_LEN + k * KEY_ID_LEN;
+            kids.add(Arrays.copyOfRange(hold, a, a + KEY_ID_LEN));
+        }
+        for (int k = 1; k < n; k++) {
+            if (Arrays.compareUnsigned(kids.get(k - 1), kids.get(k)) >= 0) {
+                throw new SignerError("signer trailer recipient kids not strictly ascending");
+            }
+        }
+        MessageDigest mh;
+        try {
+            mh = (MessageDigest) f.mHash.clone();
+        } catch (CloneNotSupportedException e) {
+            throw new SealV2Error("SHA-512 state cannot be cloned");
+        }
+        mh.update(hold, 0, t0);
+        long mLen = f.mLen + t0;
+        SignerPublicKey pk = trusted.get(ByteBuffer.wrap(signerKid));
+        if (pk != null && !pk.verify(sigmsg(h.profile, signerKid, h.ad, kids, mh.digest(), mLen), sig)) {
+            throw new SignerError("signature does not verify");
+        }
+        boolean listed = false;
+        for (byte[] k : kids) listed |= Arrays.equals(k, myKid);
+        if (!listed) throw new SignerError("this recipient is not in the signer's recipient list");
+        if (pk == null && requireSigner) throw new SignerError("signer is not trusted");
+        f.release(hold, 0, t0);
+        return new Object[] { pk != null ? SignerStatus.VERIFIED : SignerStatus.UNVERIFIED, signerKid };
+    }
+
+    /**
+     * Open the envelope at {@code srcPath} into {@code dstPath} (the default
+     * file API of SPEC-v2.md 11): the message goes to a temporary file in the
+     * destination directory, renamed to {@code dstPath} only after the final
+     * chunk (and, if signed, the signature and recipient binding) verified;
+     * on any failure the temporary file is removed and {@code dstPath} is
+     * untouched.
+     */
+    public static OpenResult openFile(Path srcPath, Path dstPath, Collection<Identity> identities, byte[] expectedAd,
+                                      OpenOptions opts) throws IOException {
+        Path abs = dstPath.toAbsolutePath();
+        Path tmp = Files.createTempFile(abs.getParent(), "." + abs.getFileName() + ".", ".partial");
+        boolean done = false;
+        try {
+            OpenResult r;
+            try (InputStream in = new BufferedInputStream(Files.newInputStream(srcPath), 1 << 20);
+                 OutputStream out = new BufferedOutputStream(Files.newOutputStream(tmp), 1 << 20)) {
+                r = openStream(in, out, identities, expectedAd, opts);
+            }
+            try {
+                Files.move(tmp, abs, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(tmp, abs, StandardCopyOption.REPLACE_EXISTING);
+            }
+            done = true;
+            return r;
+        } finally {
+            if (!done) Files.deleteIfExists(tmp);
+        }
+    }
+
+    // ---- Re-wrapping (SPEC-v2.md 12) ------------------------------------------
+
+    /**
+     * Re-wrap the envelope in {@code src} to {@code newRecipients}, writing it
+     * to {@code dst}: opening steps 1-5 and the payload-commitment check
+     * (step 7), the same file key wrapped to the new recipients under FIXED'
+     * (NRECIP changed, every other field kept, ANONYMOUS kept), and the
+     * payload copied byte for byte. For forward secrecy (section 13) a
+     * recipient re-wraps what it received under an epoch key to its archive
+     * key, records {@link Identity#recipientKid} in its own archive record
+     * for later signed opens, and destroys the epoch seed at NOT_AFTER plus
+     * its grace period.
+     */
+    public static void rewrapStream(InputStream src, OutputStream dst, Collection<Identity> identities,
+                                    List<RecipientPublicKey> newRecipients, int maxAnonymousStanzas) throws IOException {
+        rewrapStreamWith(src, dst, identities, newRecipients, maxAnonymousStanzas, PRODUCTION);
+    }
+
+    static void rewrapStreamWith(InputStream src, OutputStream dst, Collection<Identity> identities,
+                                 List<RecipientPublicKey> newRecipients, int maxAnonymousStanzas, Seams seams)
+            throws IOException {
+        Opened0 op = openHeader(src, asIdentities(identities), maxAnonymousStanzas);
+        Header h = op.h;
+        try {
+            List<RecipientPublicKey> rs = checkRecipients(h.profile, newRecipients);
+            byte[] head = readExact(src, SALT_LEN + COMMITMENT_LEN);
+            if (head.length != SALT_LEN + COMMITMENT_LEN) throw new DecryptionError();
+            byte[][] k = cobblestoneKeys(op.fileKey, Arrays.copyOf(head, SALT_LEN), payloadContext(h.prefix(), h.ad));
+            Arrays.fill(k[0], (byte) 0);
+            if (!ctEq(Arrays.copyOfRange(head, SALT_LEN, head.length), k[2])) throw new DecryptionError();
+            byte[] fixed2 = concat(h.prefix(), be(rs.size(), 2));
+            List<RecipientPublicKey> order = new ArrayList<>(rs);
+            seams.shuffle(order);
+            boolean anonymous = (h.flags & FLAG_ANONYMOUS) != 0;
+            List<byte[]> stanzas = new ArrayList<>();
+            for (RecipientPublicKey r : order) stanzas.add(seams.makeStanza(op.fileKey, r, fixed2, anonymous));
+            dst.write(fixed2);
+            for (byte[] s : stanzas) dst.write(s);
+            dst.write(headerMac(op.fileKey, fixed2, stanzas, h.ad));
+            dst.write(h.ad);
+            dst.write(head);
+            src.transferTo(dst);
+        } finally {
+            Arrays.fill(op.fileKey, (byte) 0);
+        }
+    }
+
+    // ---- One-shot wrappers and inspection ----------------------------------------
+
+    /** One-shot {@link #sealStream} over an in-memory message. */
+    public static byte[] seal(byte[] message, List<RecipientPublicKey> recipients, byte[] ad, int profile, SealOptions opts) {
+        return sealWith(message, recipients, ad, profile, opts, PRODUCTION);
+    }
+
+    static byte[] sealWith(byte[] message, List<RecipientPublicKey> recipients, byte[] ad, int profile, SealOptions opts,
+                           Seams seams) {
+        byte[] m = message == null ? new byte[0] : message;
+        SealOptions o = opts != null ? opts : new SealOptions();
+        SealOptions c = new SealOptions().pad(o.pad).anonymous(o.anonymous).signer(o.signer)
+            .signerRecipientKids(o.signerRecipientKids).length(m.length);
+        c.tsMs = o.tsMs;
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try {
+            sealStreamWith(new ByteArrayInputStream(m), out, recipients, ad, profile, c, seams);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        return out.toByteArray();
+    }
+
+    /** One-shot open: the message and result; nothing is returned on failure. */
+    public static Opened open(byte[] envelope, Collection<Identity> identities, byte[] expectedAd, OpenOptions opts) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try {
+            OpenResult r = openStream(new ByteArrayInputStream(envelope), out, identities, expectedAd, opts);
+            return new Opened(out.toByteArray(), r);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    /** One-shot {@link #rewrapStream}. */
+    public static byte[] rewrap(byte[] envelope, Collection<Identity> identities, List<RecipientPublicKey> newRecipients) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try {
+            rewrapStream(new ByteArrayInputStream(envelope), out, identities, newRecipients, MAX_RECIPIENTS);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        return out.toByteArray();
+    }
+
+    /** Public header fields. NOTHING here is authenticated: the header MAC needs a file key (open or rewrap). */
+    public static final class Inspection {
+        public final long tsMs;
+        public final int profile, flags, nrecip, headerLength;
+        public final boolean signed, anonymous, padded;
+        public final Long payloadLength;
+        private final List<byte[]> tags;
+        private final byte[] ad;
+        private final List<List<Integer>> matchingStanzas;
+
+        Inspection(Header h, Long payloadLength, List<List<Integer>> matching) {
+            this.tsMs = h.tsMs;
+            this.profile = h.profile;
+            this.flags = h.flags;
+            this.nrecip = h.nrecip;
+            this.headerLength = h.length();
+            this.signed = (h.flags & FLAG_SIGNED) != 0;
+            this.anonymous = (h.flags & FLAG_ANONYMOUS) != 0;
+            this.padded = (h.flags & FLAG_PADDED) != 0;
+            this.payloadLength = payloadLength;
+            List<byte[]> t = new ArrayList<>();
+            for (byte[] s : h.stanzas) t.add(Arrays.copyOf(s, TAG_LEN));
+            this.tags = t;
+            this.ad = h.ad.clone();
+            this.matchingStanzas = matching;
+        }
+
+        public List<byte[]> tags() {
+            List<byte[]> out = new ArrayList<>();
+            for (byte[] t : tags) out.add(t.clone());
+            return out;
+        }
+
+        public byte[] ad() { return ad.clone(); }
+
+        /** Per recipient given to inspect: the stanza indices whose tag matches (empty for ANONYMOUS envelopes). */
+        public List<List<Integer>> matchingStanzas() { return matchingStanzas; }
+    }
+
+    /**
+     * Parse the header without secrets. With {@code recipients}, also report
+     * the stanza indices whose tag matches each recipient public key (what
+     * anyone holding that public key can learn, SPEC-v2.md 19).
+     */
+    public static Inspection inspect(byte[] envelope, List<RecipientPublicKey> recipients) {
+        try {
+            Header h = readHeader(new ByteArrayInputStream(envelope), MAX_RECIPIENTS);
+            return new Inspection(h, (long) envelope.length - h.length(), matching(h, recipients));
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    /** {@link #inspect(byte[], List)} over a stream; reads only the header, so payloadLength is null. */
+    public static Inspection inspect(InputStream envelope, List<RecipientPublicKey> recipients) throws IOException {
+        Header h = readHeader(envelope, MAX_RECIPIENTS);
+        return new Inspection(h, null, matching(h, recipients));
+    }
+
+    private static List<List<Integer>> matching(Header h, List<RecipientPublicKey> recipients) {
+        List<List<Integer>> matches = new ArrayList<>();
+        if ((h.flags & FLAG_ANONYMOUS) == 0 && recipients != null) {
+            int nenc = npk(h.profile);
+            for (RecipientPublicKey r : recipients) {
+                List<Integer> m = new ArrayList<>();
+                if (r.profile == h.profile) {
+                    for (int k = 0; k < h.stanzas.size(); k++) {
+                        byte[] s = h.stanzas.get(k);
+                        if (Arrays.equals(s, 0, TAG_LEN, stanzaTag(r.bytes, s, TAG_LEN, nenc), 0, TAG_LEN)) m.add(k);
+                    }
+                }
+                matches.add(Collections.unmodifiableList(m));
+            }
+        }
+        return Collections.unmodifiableList(matches);
+    }
+}

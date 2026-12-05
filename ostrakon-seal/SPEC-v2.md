@@ -19,7 +19,10 @@
 > Rust) and interoperates with the Python reference in both directions. Draft, unfrozen
 > conformance vectors generated from the Python reference are in
 > [conformance/vectors-v2-draft/](conformance/vectors-v2-draft/) (V2.3, TSEAL-00070); the
-> Python, Go and Rust runners consume them (TSEAL-00073). **No implementation does random-access opening** (section 11,
+> Python, Go and Rust runners consume them (TSEAL-00073). The Java port
+> ([java/src/v2/](java/src/v2/), V2.13, TSEAL-00096) implements profile `0x01` like the Rust port,
+> adds decapsulator identities, and passes those vectors in its own test suite (it has no seal
+> runner). **No implementation does random-access opening** (section 11,
 > "Random access"): all three open the payload front to back. Where an implementation and
 > this text disagree, this text wins until the freeze; after the freeze the rule in
 > [CLAUDE.md](CLAUDE.md) (whitepaper, then Python) applies, and the whitepaper chapter is generated

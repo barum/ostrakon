@@ -79,6 +79,8 @@ pk  ostrakon-seal/rust/tests/v2_interop.rs              p-?384   # TSEAL-00069: 
 pk  ostrakon-seal/rust/tests/v2_interop.py              p-?384   # TSEAL-00069: Python seals one profile 0x02 MLKEM1024-P384 envelope for the Rust check
 pk  ostrakon-seal/rust/src/v2/epoch.rs                  p-?384   # TSEAL-00082: v2 epoch keys name profile 0x02 MLKEM1024-P384 (its npk length; refused as BadKey/Unsupported in Rust)
 pk  ostrakon-seal/rust/tests/v2_epoch.rs                p-?384   # TSEAL-00082: tests that a profile 0x02 MLKEM1024-P384 epoch key is refused
+pk  ostrakon-seal/java/src/v2/java/com/ostrakon/seal/OstrakonSealV2.java   p-?384   # TSEAL-00096: Java v2 names profile 0x02 MLKEM1024-P384 beside ML-KEM-1024 (keys parse; sealing and identities Unsupported)
+pk  ostrakon-seal/java/src/v2/java/com/ostrakon/seal/SealV2Primitives.java p-?384   # TSEAL-00096: public on-curve check of the P-384 half of a profile 0x02 MLKEM1024-P384 key (no P-384 key agreement in Java)
 # TSEAL-00081 (V2.9): decapsulator identities. The P-384 half of profile 0x02 MLKEM1024-P384 held by a custodian
 # beside the ML-KEM-1024 custodian; the KMS example test also names classical-only TLS groups (x25519, secp384r1)
 # only to prove the post-quantum channel check refuses them. P-384 / those group names only.

@@ -6,6 +6,9 @@ Java reference implementation of OstrakonSeal v1 (suites `0x01` ML-KEM-1024 + AE
 conformance-only port for OstrakonSeal ([../../docs/NOT-DOING.md](../../docs/NOT-DOING.md)). Tier, platforms and
 toolchain floor: the [support table](../../SECURITY.md#support-table).
 
+Since TSEAL-00096 this directory also holds a **draft port of OstrakonSeal v2, profile `0x01`**
+(`OstrakonSealV2`, JDK 25+); see [OstrakonSeal v2 draft](#ostrakonseal-v2-draft-tseal-00096) below.
+
 Authoritative spec: [../latex/](../latex/) and the built `../latex/OstrakonSeal_Whitepaper.pdf`.
 
 **Dependencies:** none outside the repo. JDK 24+ stdlib — `javax.crypto.KEM` ML-KEM-1024 (JEP 452,
@@ -100,3 +103,80 @@ JVM error such as `NegativeArraySizeException`; validate inputs before calling):
   counter at the maximum timestamp.
 - `DecryptionError` — the single class for every authentication-class failure
   (bad AEAD tag, bad commit tag, bad KEM ciphertext, AD mismatch). No distinguishing oracle.
+
+## OstrakonSeal v2 draft (TSEAL-00096)
+
+**DRAFT. Do not seal data you need to keep with it.** `OstrakonSealV2` (in
+[src/v2/](src/v2/java/com/ostrakon/seal/)) implements [../SPEC-v2.md](../SPEC-v2.md) (draft-00) for
+profile `0x01` (HPKE KEM `0x0042` ML-KEM-1024, HKDF-SHA384, AES-256-GCM). Variant `0x06` is *draft*
+in [REGISTRY.md](../../REGISTRY.md) and the wire may still change until the V2.12 freeze; until then
+SPEC-v2.md outranks this code. Remediation task V2.13; plan: `../docs/v2-tier2-plan.md` §3.4
+(TSEAL-00091). The v1 class `OstrakonSeal` is unchanged and keeps rejecting variant `0x06`.
+
+What it has (the public API of the Python reference, `python/ostrakon_seal_v2.py`):
+
+- `sealStream` / `seal`, `openStream` / `open`, `openFile` (temporary name, renamed only after the
+  last chunk and the signature verified), `rewrapStream` / `rewrap`, `inspect`, `keyId`, `padme`,
+  `envelopeSize`; the header MAC is checked in constant time (`MessageDigest.isEqual`) before any
+  payload byte; Cobblestone-256 payload streamed in 16 KiB chunks; Padmé; anonymous tags.
+- `SignerKey` / `SignerPublicKey`: the ML-DSA-87 signer trailer, pure, hedged (randomness from the OS
+  CSPRNG), empty context string. The 32-byte seed loads through the seed-only PKCS#8 (`KeyFactory`
+  `ML-DSA-87`, SUN); its public key comes from the SUN key-pair generator run over a one-shot source
+  that serves exactly that seed, checked fail-closed.
+- Epoch keys: `issueEpochKey` (fresh OS-CSPRNG epoch seed, never derived, issue I1),
+  `verifyEpochBundle` / `epochRecipient` (pinned identity, signature, window, 8-day maximum lifetime,
+  SEQ floor; any failure `BadKey`), `Identity.fromEpochSeed` (recipient kid = the bundle's
+  IDENTITY_KID; a supplied `OpenOptions.recipientKid` is refused for it, issue I7).
+- Decapsulator identities: `Identity.fromDecapsulator(publicKey, javax.crypto.KEM.Decapsulator)`, so
+  an HSM provider can hold the ML-KEM-1024 key. The decapsulator must take 1 568-byte encapsulations
+  and return 32-byte secrets (else `BadKey`); at most one call per tag-matching stanza (one per stanza
+  for anonymous envelopes); any exception, or a secret that is `null` or not 32 bytes (a
+  non-extractable secret key included), is `CustodyError`. A v1 custodian serves profile `0x01`
+  unchanged.
+- `OpenOptions.recipientKid` is **trusted input** (SPEC-v2.md 9.3 step 3): take it only from the
+  identity's own archive record, never from anything received with the envelope.
+- Errors: `SealV2Error` and its subclasses `InvalidFormat`, `BadKey`, `NoMatchingRecipient`,
+  `CustodyError`, `DecryptionError` (one class, one message for every authentication failure),
+  `SignerError`, plus `Unsupported` for what this port does not do.
+
+Profile `0x02` (MLKEM1024-P384): public keys and epoch bundles parse and are checked (FIPS 203 check
+on the ML-KEM half; the P-384 point uncompressed and on the curve), `keyId` and `inspect` work;
+sealing to profile `0x02` and every profile-`0x02` identity throw `Unsupported`, so opening a
+profile-`0x02` envelope is `BadKey`. It waits for D15's RFC gate (plan §6). No random-access opening
+(no port has it).
+
+**Providers.** SunJCE and SUN only, each class-checked as in v1 (TSEAL-00079): ML-KEM-1024 from SunJCE
+`KEM`, AES-256-GCM from SunJCE `Cipher`, SHA-384/512 and ML-DSA-87 from SUN, randomness from
+`NativePRNGNonBlocking` / `Windows-PRNG`. HMAC-SHA-384/512, HKDF and the RFC 9180 key schedule are
+written in `SealV2Primitives` over SUN's digests, **not** taken from SunJCE's `Mac` or the JDK 25
+`KDF` API: on JDK 27 SunJCE's `HmacSHA384`/`HmacSHA512` look their digest up by name and its
+`HKDF-SHA384` looks its `Mac` up by name, so a provider registered first would supply them (a fake
+first-position `Mac` made SunJCE's HKDF output zeros); SunJCE's HKDF also refuses the 32-byte file key
+as a PRK. The JDK HPKE `Cipher` (JDK 26) has no ML-KEM KEM ids, so the schedule is written by hand,
+as in the Rust port. Residual, as in v1: SunJCE's ML-KEM looks up SHA3-256/512 by name.
+
+**JDK floor 25** (decision TSEAL-00093): seed-only ML-DSA-87 PKCS#8 import. The v2 sources compile
+with `--release 25`; `make test` runs v1 and v2 and fails on an older `javac`; `make test-v1` alone is
+the JDK 24 leg. Not packaged: the Maven jar holds v1 only.
+
+**Not verified constant-time** ([../docs/side-channel-disclaimer.md](../docs/side-channel-disclaimer.md)).
+
+Tests (`make test-v2`, [src/test-v2/](src/test-v2/java/com/ostrakon/seal/)):
+
+- every record of [../conformance/vectors-v2-draft/](../conformance/vectors-v2-draft/) with the Python
+  runner's record semantics, through the public API; the one profile-`0x02` sealing record
+  (`seal.json` `p2_seal_only`) is an allow-listed SKIP, and any other SKIP fails the suite;
+- the byte-exact sealing KATs of `vectors-v2-draft/unit/seal_kat.json`, replayed through the
+  package-private `Seams` interface (never public; a test checks that no public method takes it);
+  the 2^32 + 17-byte record runs with `OSTRAKON_SEAL_V2_LARGE=1`;
+- Wycheproof `hpke_mlkem1024` decrypt and encap and c2sp chunked-encryption (Cobblestone-256) from
+  [../../tools/upstream-vectors/data/](../../tools/upstream-vectors/data/);
+- interop with the Python reference in both directions through
+  [../go/v2/testdata/py_interop.py](../go/v2/testdata/py_interop.py) (Python 3.11+ with
+  `cryptography` >= 51; interpreter `$OSTRAKON_PYTHON` or `python3`; skipped without it unless
+  `OSTRAKON_SEAL_V2_INTEROP=require`);
+- custody errors and call counts, a fake first-registered provider that must never be asked, hedged
+  signing, `openFile` clean-up, the epoch flow, profile `0x02` `Unsupported`.
+
+Java has no seal conformance runner, so the harness does not run the v2 vectors for it and
+`tools/conformance/expected.json` is unchanged.

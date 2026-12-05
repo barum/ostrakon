@@ -1,0 +1,1409 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/*
+ * OstrakonSeal v2 DRAFT — Java test suite (TSEAL-00096).
+ *
+ *   cd ostrakon-seal/java && make test-v2        (JDK 25+)
+ *
+ * 1. Every record of ../conformance/vectors-v2-draft/*.json, with the record
+ *    semantics of the Python runner's v2 ops
+ *    (tools/conformance/python/seal_v2_ops.py, seal_v2_epoch_ops.py), through
+ *    the public API only. Records that need profile 0x02 sealing or a
+ *    profile 0x02 identity hit Unsupported and are SKIPped; every SKIP must
+ *    be listed in ALLOWED_SKIPS or the suite fails.
+ * 2. The byte-exact sealing KATs of vectors-v2-draft/unit/seal_kat.json,
+ *    replayed through the package-private Seams (never public).
+ * 3. Wycheproof: hpke_mlkem1024 decrypt and encap, c2sp chunked-encryption
+ *    (Cobblestone-256), from tools/upstream-vectors/data/.
+ * 4. Unit tests: flags, tamper, decapsulator identities and custody errors,
+ *    named providers, hedged ML-DSA-87, openFile, epoch keys, profile 0x02.
+ * 5. Interop with the Python reference through go/v2/testdata/py_interop.py
+ *    (skipped without Python 3.11+ and cryptography >= 51 unless
+ *    OSTRAKON_SEAL_V2_INTEROP=require; interpreter $OSTRAKON_PYTHON or python3).
+ */
+package com.ostrakon.seal;
+
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.security.*;
+import java.security.spec.AlgorithmParameterSpec;
+import java.util.*;
+import java.util.zip.Inflater;
+import javax.crypto.*;
+import javax.crypto.spec.SecretKeySpec;
+import com.ostrakon.seal.OstrakonSealV2.*;
+import com.ostrakon.seal.OstrakonSealV2.Identity;   // not java.security.Identity
+
+public class OstrakonSealV2Test {
+    private static int gPass = 0, gFail = 0, gSkip = 0;
+
+    static final Path VEC = Paths.get("../conformance/vectors-v2-draft");
+    static final Path UPSTREAM = Paths.get("../../tools/upstream-vectors/data");
+
+    /** Records this port does not run, by "file:name". Any other SKIP is a failure. */
+    static final Map<String, String> ALLOWED_SKIPS = Map.of(
+        "seal.json:p2_seal_only", "profile 0x02 sealing is deferred in the Java v2 port",
+        "unit/seal_kat.json:synthetic_4gib_plus_17", "4 GiB stream; set OSTRAKON_SEAL_V2_LARGE=1 to run it");
+
+    private static void expect(boolean ok, String name) {
+        if (ok) { System.out.println("PASS " + name); gPass++; }
+        else    { System.out.println("FAIL " + name); gFail++; }
+    }
+
+    private static void skip(String key, String why) {
+        String allowed = ALLOWED_SKIPS.get(key);
+        if (allowed == null) {
+            System.out.println("FAIL " + key + " (unexpected skip: " + why + ")");
+            gFail++;
+        } else {
+            System.out.println("SKIP " + key + " (" + allowed + ")");
+            gSkip++;
+        }
+    }
+
+    public static void main(String[] args) throws Exception {
+        testVectorFiles();
+        testSealKat();
+        testWycheproofHpkeDecrypt();
+        testWycheproofHpkeEncap();
+        testWycheproofChunked();
+        testRoundtripFlags();
+        testTamperAndAd();
+        testStreamArguments();
+        testDecapsulatorIdentity();
+        testCustodyErrors();
+        testNamedProviders();
+        testHedgedSigning();
+        testOpenFile();
+        testEpochFlow();
+        testProfile2Unsupported();
+        testSeamsNotPublic();
+        testInteropPython();
+        System.out.println();
+        System.out.println(gPass + " passed, " + gFail + " failed, " + gSkip + " skipped (allow-listed)");
+        if (gFail != 0) System.exit(1);
+    }
+
+    // ---- helpers ------------------------------------------------------------
+
+    static byte[] hex(Object s) {
+        String t = (String) s;
+        return t == null || t.isEmpty() ? new byte[0] : HexFormat.of().parseHex(t);
+    }
+
+    static String hx(byte[] b) { return b == null ? null : HexFormat.of().formatHex(b); }
+
+    static String sha512hex(byte[] b) { return hx(SealV2Primitives.sha512(b)); }
+
+    @SuppressWarnings("unchecked")
+    static Map<String, Object> m(Object o) { return (Map<String, Object>) o; }
+
+    @SuppressWarnings("unchecked")
+    static List<Object> l(Object o) { return (List<Object>) o; }
+
+    static int i(Object o) { return (int) (long) (Long) o; }
+
+    static final class Skip extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+        Skip(String m) { super(m); }
+    }
+
+    static String kind(Throwable e) {
+        if (e instanceof Unsupported) throw new Skip(e.getMessage());
+        if (e instanceof InvalidFormat) return "INVALID_FORMAT";
+        if (e instanceof BadKey) return "BAD_KEY";
+        if (e instanceof NoMatchingRecipient) return "NO_MATCHING_RECIPIENT";
+        if (e instanceof CustodyError) return "CUSTODY_ERROR";
+        if (e instanceof DecryptionError) return "DECRYPT_FAILED";
+        if (e instanceof SignerError) return "SIGNER_ERROR";
+        return "UNEXPECTED_" + e.getClass().getSimpleName() + ": " + e.getMessage();
+    }
+
+    static List<Identity> ids(Object specs) {
+        List<Identity> out = new ArrayList<>();
+        for (Object o : l(specs)) out.add(Identity.fromSeed(i(m(o).get("profile")), hex(m(o).get("seed_hex"))));
+        return out;
+    }
+
+    static RecipientPublicKey recipient(Map<String, Object> spec) {
+        return RecipientPublicKey.fromBytes(i(spec.get("profile")), hex(spec.get("public_key_hex")));
+    }
+
+    static List<SignerPublicKey> signers(Object hexes) {
+        List<SignerPublicKey> out = new ArrayList<>();
+        for (Object h : l(hexes)) out.add(SignerPublicKey.fromBytes(hex(h)));
+        return out;
+    }
+
+    static OpenOptions openOpts(Map<String, Object> rec) {
+        OpenOptions o = new OpenOptions();
+        if (rec.containsKey("trusted_signers_hex")) o.trustedSigners(signers(rec.get("trusted_signers_hex")));
+        if (Boolean.TRUE.equals(rec.get("require_signer"))) o.requireSigner(true);
+        if (rec.containsKey("recipient_kid_hex")) o.recipientKid(hex(rec.get("recipient_kid_hex")));
+        if (rec.containsKey("max_anonymous_stanzas")) o.maxAnonymousStanzas(i(rec.get("max_anonymous_stanzas")));
+        return o;
+    }
+
+    static boolean plaintextMatches(byte[] pt, Map<String, Object> exp) {
+        if (exp.containsKey("plaintext_hex")) return hx(pt).equals(exp.get("plaintext_hex"));
+        return sha512hex(pt).equals(exp.get("plaintext_sha512"));
+    }
+
+    static Map<String, Object> resultFields(OpenResult r, byte[] pt) {
+        Map<String, Object> g = new HashMap<>();
+        g.put("plaintext_hex", hx(pt));
+        g.put("plaintext_sha512", sha512hex(pt));
+        g.put("profile", (long) r.profile);
+        g.put("flags", (long) r.flags);
+        g.put("ts_ms", r.tsMs);
+        g.put("nrecip", (long) r.nrecip);
+        g.put("recipient_kid_hex", hx(r.recipientKid()));
+        g.put("message_length", r.messageLength);
+        g.put("signer", r.signer.toString());
+        g.put("signer_kid_hex", hx(r.signerKid()));
+        return g;
+    }
+
+    static String diff(Map<String, Object> got, Map<String, Object> want) {
+        StringBuilder b = new StringBuilder();
+        for (Map.Entry<String, Object> e : want.entrySet()) {
+            Object g = got.get(e.getKey());
+            if (!Objects.equals(g, e.getValue())) {
+                String gs = String.valueOf(g), ws = String.valueOf(e.getValue());
+                b.append(e.getKey()).append(": got=").append(gs, 0, Math.min(64, gs.length()))
+                    .append(" want=").append(ws, 0, Math.min(64, ws.length())).append("; ");
+            }
+        }
+        return b.length() == 0 ? null : b.toString();
+    }
+
+    /** Counts what reaches the output, so a failed open's released bytes can be bounded. */
+    static final class CountingOut extends ByteArrayOutputStream {}
+
+    // ---- 1. vector files ---------------------------------------------------------
+
+    interface Handler {
+        String run(Map<String, Object> rec) throws Exception;
+    }
+
+    static final Map<String, Handler> OPS = new HashMap<>();
+    static {
+        OPS.put("v2_open", OstrakonSealV2Test::runOpen);
+        OPS.put("v2_open_should_fail", OstrakonSealV2Test::runOpenShouldFail);
+        OPS.put("v2_inspect", OstrakonSealV2Test::runInspect);
+        OPS.put("v2_inspect_should_fail", OstrakonSealV2Test::runInspectShouldFail);
+        OPS.put("v2_rewrap_then_open", OstrakonSealV2Test::runRewrapThenOpen);
+        OPS.put("v2_rewrap_should_fail", OstrakonSealV2Test::runRewrapShouldFail);
+        OPS.put("v2_seal_open", OstrakonSealV2Test::runSealOpen);
+        OPS.put("v2_seal_should_fail", OstrakonSealV2Test::runSealShouldFail);
+        OPS.put("v2_key_id", OstrakonSealV2Test::runKeyId);
+        OPS.put("v2_identity_from_seed", OstrakonSealV2Test::runIdentityFromSeed);
+        OPS.put("v2_identity_should_fail", OstrakonSealV2Test::runIdentityShouldFail);
+        OPS.put("v2_signer_from_seed", OstrakonSealV2Test::runSignerFromSeed);
+        OPS.put("v2_recipient_key", OstrakonSealV2Test::runRecipientKey);
+        OPS.put("v2_recipient_key_should_fail", OstrakonSealV2Test::runRecipientKeyShouldFail);
+        OPS.put("v2_padme", OstrakonSealV2Test::runPadme);
+        OPS.put("v2_epoch_recipient", OstrakonSealV2Test::runEpochRecipient);
+        OPS.put("v2_epoch_recipient_should_fail", OstrakonSealV2Test::runEpochRecipientShouldFail);
+        OPS.put("v2_epoch_identity_should_fail", OstrakonSealV2Test::runEpochIdentityShouldFail);
+        OPS.put("v2_epoch_open", OstrakonSealV2Test::runEpochOpen);
+        OPS.put("v2_epoch_open_should_fail", OstrakonSealV2Test::runEpochOpenShouldFail);
+        OPS.put("v2_epoch_rewrap_then_open", OstrakonSealV2Test::runEpochRewrapThenOpen);
+    }
+
+    static List<Map<String, Object>> records(Path p) throws IOException {
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Object o : l(Json.parse(Files.readString(p, StandardCharsets.UTF_8)))) out.add(m(o));
+        // Envelopes spelled as slices of other records' envelopes (TSEAL-00070).
+        Map<String, byte[]> byName = new HashMap<>();
+        for (Map<String, Object> r : out) if (r.containsKey("envelope_hex")) byName.put((String) r.get("name"), hex(r.get("envelope_hex")));
+        for (Map<String, Object> r : out) {
+            if (!r.containsKey("envelope_segments")) continue;
+            ByteArrayOutputStream b = new ByteArrayOutputStream();
+            for (Object so : l(r.get("envelope_segments"))) {
+                Map<String, Object> s = m(so);
+                if (s.containsKey("hex")) b.writeBytes(hex(s.get("hex")));
+                else b.writeBytes(Arrays.copyOfRange(byName.get((String) s.get("from")), i(s.get("start")), i(s.get("end"))));
+            }
+            r.put("envelope_hex", hx(b.toByteArray()));
+        }
+        return out;
+    }
+
+    static void testVectorFiles() throws Exception {
+        List<Path> files = new ArrayList<>();
+        try (DirectoryStream<Path> ds = Files.newDirectoryStream(VEC, "*.json")) {
+            for (Path p : ds) files.add(p);
+        }
+        Collections.sort(files);
+        expect(files.size() >= 10, "vectors_v2_draft_files_present (" + files.size() + ")");
+        for (Path f : files) {
+            String file = f.getFileName().toString();
+            int pass = 0, fail = 0, skipped = 0;
+            for (Map<String, Object> rec : records(f)) {
+                String name = (String) rec.get("name");
+                if ("doc".equals(name)) continue;
+                String key = file + ":" + name;
+                Handler h = OPS.get((String) rec.get("op"));
+                if (h == null) {
+                    expect(false, key + " (unknown op " + rec.get("op") + ")");
+                    fail++;
+                    continue;
+                }
+                String err;
+                try {
+                    err = h.run(rec);
+                } catch (Skip s) {
+                    skip(key, s.getMessage());
+                    skipped++;
+                    continue;
+                } catch (Exception e) {
+                    err = "raised " + e;
+                }
+                if (err != null) System.out.println("  " + key + ": " + err);
+                expect(err == null, key);
+                if (err == null) pass++; else fail++;
+            }
+            System.out.println("  " + file + ": " + pass + " pass, " + fail + " fail, " + skipped + " skip");
+        }
+    }
+
+    static String runOpen(Map<String, Object> rec) throws Exception {
+        byte[] env = hex(rec.get("envelope_hex"));
+        byte[] ad = hex(rec.get("expected_ad_hex"));
+        List<Identity> ids;
+        OpenResult r;
+        CountingOut out = new CountingOut();
+        try {
+            ids = ids(rec.get("identities"));
+            r = OstrakonSealV2.openStream(new ByteArrayInputStream(env), out, ids, ad, openOpts(rec));
+        } catch (SealV2Error e) {
+            kind(e);
+            return "raised " + e;
+        }
+        String d = diff(resultFields(r, out.toByteArray()), m(rec.get("expected")));
+        if (d != null) return d;
+        Opened o = OstrakonSealV2.open(env, ids, ad, openOpts(rec));
+        if (!Arrays.equals(o.message, out.toByteArray()) || !Objects.equals(resultFields(o.result, o.message),
+                resultFields(r, out.toByteArray()))) {
+            return "open disagrees with openStream";
+        }
+        return null;
+    }
+
+    static String runOpenShouldFail(Map<String, Object> rec) throws Exception {
+        byte[] env = hex(rec.get("envelope_hex"));
+        byte[] ad = hex(rec.get("expected_ad_hex"));
+        String want = (String) rec.get("error_kind");
+        List<Identity> ids = ids(rec.get("identities"));
+        CountingOut out = new CountingOut();
+        String got;
+        try {
+            OstrakonSealV2.openStream(new ByteArrayInputStream(env), out, ids, ad, openOpts(rec));
+            return "expected " + want + ", opened " + out.size() + " bytes";
+        } catch (RuntimeException e) {
+            got = kind(e);
+        }
+        if (!got.equals(want)) return "got=" + got + " want=" + want;
+        long max = (Long) rec.get("max_released_bytes");
+        if (out.size() > max) return "released " + out.size() + " bytes before failing, max " + max;
+        try {
+            OstrakonSealV2.open(env, ids, ad, openOpts(rec));
+            return "open returned plaintext";
+        } catch (RuntimeException e) {
+            if (!kind(e).equals(want)) return "open got=" + kind(e) + " want=" + want;
+        }
+        return null;
+    }
+
+    static String runInspect(Map<String, Object> rec) {
+        byte[] env = hex(rec.get("envelope_hex"));
+        List<RecipientPublicKey> rs = new ArrayList<>();
+        for (Object o : l(rec.get("recipients"))) rs.add(recipient(m(o)));
+        Inspection i = OstrakonSealV2.inspect(env, rs);
+        Map<String, Object> g = new HashMap<>();
+        g.put("ts_ms", i.tsMs);
+        g.put("profile", (long) i.profile);
+        g.put("flags", (long) i.flags);
+        g.put("signed", i.signed);
+        g.put("anonymous", i.anonymous);
+        g.put("padded", i.padded);
+        g.put("nrecip", (long) i.nrecip);
+        List<Object> tags = new ArrayList<>();
+        for (byte[] t : i.tags()) tags.add(hx(t));
+        g.put("tags_hex", tags);
+        g.put("ad_hex", hx(i.ad()));
+        g.put("header_length", (long) i.headerLength);
+        g.put("payload_length", i.payloadLength);
+        List<Object> ms = new ArrayList<>();
+        for (List<Integer> mm : i.matchingStanzas()) {
+            List<Object> x = new ArrayList<>();
+            for (int k : mm) x.add((long) k);
+            ms.add(x);
+        }
+        g.put("matching_stanzas", ms);
+        return diff(g, m(rec.get("expected")));
+    }
+
+    static String runInspectShouldFail(Map<String, Object> rec) {
+        String want = (String) rec.get("error_kind");
+        try {
+            OstrakonSealV2.inspect(hex(rec.get("envelope_hex")), List.of());
+            return "expected " + want + ", parsed";
+        } catch (RuntimeException e) {
+            String got = kind(e);
+            return got.equals(want) ? null : "got=" + got + " want=" + want;
+        }
+    }
+
+    static String runRewrapThenOpen(Map<String, Object> rec) {
+        byte[] env = hex(rec.get("envelope_hex"));
+        byte[] ad = hex(rec.get("expected_ad_hex"));
+        Map<String, Object> exp = m(rec.get("expected"));
+        List<Identity> opener = ids(rec.get("identities"));
+        List<Identity> newIds = ids(rec.get("new_recipients"));
+        List<RecipientPublicKey> pks = new ArrayList<>();
+        for (Identity id : newIds) pks.add(id.publicKey());
+        byte[] nw = OstrakonSealV2.rewrap(env, opener, pks);
+        Inspection hOld = OstrakonSealV2.inspect(env, List.of()), hNew = OstrakonSealV2.inspect(nw, List.of());
+        if (!Arrays.equals(Arrays.copyOfRange(env, hOld.headerLength, env.length), Arrays.copyOfRange(nw, hNew.headerLength, nw.length))) {
+            return "payload bytes changed by rewrap";
+        }
+        if (!Arrays.equals(env, 0, 14, nw, 0, 14)) return "FIXED prefix changed by rewrap";
+        if (hNew.nrecip != (Long) exp.get("nrecip") || hNew.anonymous != hOld.anonymous) return "nrecip/anonymous";
+        for (int k = 0; k < newIds.size(); k++) {
+            Opened o;
+            try {
+                o = OstrakonSealV2.open(nw, List.of(newIds.get(k)), ad, openOpts(rec));
+            } catch (SealV2Error e) {
+                return "new recipient " + k + " failed: " + kind(e);
+            }
+            if (!plaintextMatches(o.message, exp)) return "new recipient " + k + ": plaintext differs";
+            if (exp.containsKey("signer") && !o.result.signer.toString().equals(exp.get("signer"))) return "signer " + o.result.signer;
+        }
+        if (rec.containsKey("dropped_identities")) {
+            List<Identity> dropped = ids(rec.get("dropped_identities"));
+            for (int k = 0; k < dropped.size(); k++) {
+                try {
+                    OstrakonSealV2.open(nw, List.of(dropped.get(k)), ad, null);
+                    return "dropped identity " + k + " still opens";
+                } catch (SealV2Error e) {
+                    if (!kind(e).equals(rec.get("dropped_error_kind"))) return "dropped " + k + ": got=" + kind(e);
+                }
+            }
+        }
+        return null;
+    }
+
+    static String runRewrapShouldFail(Map<String, Object> rec) {
+        String want = (String) rec.get("error_kind");
+        try {
+            List<Identity> opener = ids(rec.get("identities"));
+            List<RecipientPublicKey> nw = new ArrayList<>();
+            for (Object o : l(rec.get("new_recipients"))) nw.add(recipient(m(o)));
+            OstrakonSealV2.rewrap(hex(rec.get("envelope_hex")), opener, nw);
+            return "expected " + want + ", re-wrapped";
+        } catch (RuntimeException e) {
+            String got = kind(e);
+            return got.equals(want) ? null : "got=" + got + " want=" + want;
+        }
+    }
+
+    static SealOptions sealOpts(Map<String, Object> rec) {
+        SealOptions o = new SealOptions().tsMs((Long) rec.get("ts_ms"));
+        if (Boolean.TRUE.equals(rec.get("pad"))) o.pad(true);
+        if (Boolean.TRUE.equals(rec.get("anonymous"))) o.anonymous(true);
+        if (rec.containsKey("signer_seed_hex")) o.signer(SignerKey.fromSeed(hex(rec.get("signer_seed_hex"))));
+        if (rec.containsKey("signer_recipient_kids_hex")) {
+            List<byte[]> kids = new ArrayList<>();
+            for (Object k : l(rec.get("signer_recipient_kids_hex"))) kids.add(hex(k));
+            o.signerRecipientKids(kids);
+        }
+        return o;
+    }
+
+    static String runSealOpen(Map<String, Object> rec) {
+        byte[] msg = hex(rec.get("message_hex"));
+        byte[] ad = hex(rec.get("ad_hex"));
+        Map<String, Object> exp = m(rec.get("expected"));
+        int profile = i(rec.get("profile"));
+        List<RecipientPublicKey> rs = new ArrayList<>();
+        for (Object o : l(rec.get("recipients"))) rs.add(recipient(m(o)));
+        SealOptions so = sealOpts(rec);
+        byte[][] envs = new byte[2][];
+        try {
+            for (int k = 0; k < 2; k++) envs[k] = OstrakonSealV2.seal(msg, rs, ad, profile, so);
+        } catch (SealV2Error e) {
+            kind(e);
+            return "raised " + e;
+        }
+        if (Arrays.equals(envs[0], envs[1])) return "two seals produced identical envelopes";
+        for (byte[] env : envs) {
+            Inspection i = OstrakonSealV2.inspect(env, rs);
+            if (i.profile != profile || i.flags != (Long) exp.get("flags") || i.nrecip != (Long) exp.get("nrecip")
+                    || i.tsMs != (Long) rec.get("ts_ms") || !Arrays.equals(i.ad(), ad)) {
+                return "header fields";
+            }
+            if (!i.anonymous) {
+                List<Integer> all = new ArrayList<>();
+                for (List<Integer> mm : i.matchingStanzas()) all.addAll(mm);
+                Collections.sort(all);
+                List<Integer> want = new ArrayList<>();
+                for (int k = 0; k < i.nrecip; k++) want.add(k);
+                if (!all.equals(want)) return "stanza tags do not match the recipients: " + i.matchingStanzas();
+            }
+            if (exp.containsKey("envelope_length") && env.length != (Long) exp.get("envelope_length")) {
+                return "length " + env.length + " want " + exp.get("envelope_length");
+            }
+            OpenOptions oo = new OpenOptions();
+            if (so.signer != null) oo.trustedSigners(List.of(so.signer.publicKey()));
+            for (Identity id : ids(rec.get("identities"))) {
+                Opened o;
+                try {
+                    o = OstrakonSealV2.open(env, List.of(id), ad, oo);
+                } catch (SealV2Error e) {
+                    return "open failed: " + kind(e);
+                }
+                if (!Arrays.equals(o.message, msg) || !o.result.signer.toString().equals(exp.get("signer"))) {
+                    return "open: plaintext or signer (" + o.result.signer + ") differs";
+                }
+            }
+        }
+        return null;
+    }
+
+    static String runSealShouldFail(Map<String, Object> rec) {
+        String want = (String) rec.get("error_kind");
+        byte[] ad = rec.containsKey("ad_zero_length") ? new byte[i(rec.get("ad_zero_length"))] : hex(rec.get("ad_hex"));
+        try {
+            List<RecipientPublicKey> rs = new ArrayList<>();
+            for (Object o : l(rec.get("recipients"))) rs.add(recipient(m(o)));
+            OstrakonSealV2.seal("m".getBytes(StandardCharsets.US_ASCII), rs, ad, i(rec.get("profile")), sealOpts(rec));
+            return "expected " + want + ", sealed";
+        } catch (RuntimeException e) {
+            String got = kind(e);
+            return got.equals(want) ? null : "got=" + got + " want=" + want;
+        }
+    }
+
+    static String runKeyId(Map<String, Object> rec) {
+        byte[] data = hex(rec.get("public_key_hex"));
+        byte[] got = "signer".equals(rec.get("key_kind"))
+            ? SignerPublicKey.fromBytes(data).keyId()
+            : RecipientPublicKey.fromBytes(i(rec.get("profile")), data).keyId();
+        return hx(got).equals(rec.get("expected_hex")) ? null : "got=" + hx(got);
+    }
+
+    static String runIdentityFromSeed(Map<String, Object> rec) {
+        byte[] pk = Identity.fromSeed(i(rec.get("profile")), hex(rec.get("seed_hex"))).publicKey().toBytes();
+        return hx(pk).equals(rec.get("expected_public_key_hex")) ? null : "public key differs";
+    }
+
+    static String runIdentityShouldFail(Map<String, Object> rec) {
+        try {
+            Identity.fromSeed(i(rec.get("profile")), hex(rec.get("seed_hex")));
+            return "expected " + rec.get("error_kind") + ", imported";
+        } catch (RuntimeException e) {
+            String got = kind(e);
+            return got.equals(rec.get("error_kind")) ? null : "got=" + got;
+        }
+    }
+
+    static String runSignerFromSeed(Map<String, Object> rec) {
+        SignerKey s = SignerKey.fromSeed(hex(rec.get("seed_hex")));
+        if (!hx(s.publicKey().toBytes()).equals(rec.get("expected_public_key_hex"))) return "public key differs";
+        if (!hx(s.publicKey().keyId()).equals(rec.get("expected_key_id_hex"))) return "key id differs";
+        return null;
+    }
+
+    static String runRecipientKey(Map<String, Object> rec) {
+        String got = hx(recipient(rec).keyId());
+        return got.equals(rec.get("expected_key_id_hex")) ? null : "key id got=" + got;
+    }
+
+    static String runRecipientKeyShouldFail(Map<String, Object> rec) {
+        try {
+            recipient(rec);
+            return "expected " + rec.get("error_kind") + ", imported";
+        } catch (RuntimeException e) {
+            String got = kind(e);
+            return got.equals(rec.get("error_kind")) ? null : "got=" + got;
+        }
+    }
+
+    static String runPadme(Map<String, Object> rec) {
+        long got = OstrakonSealV2.padme((Long) rec.get("length"));
+        return got == (Long) rec.get("expected") ? null : "got=" + got;
+    }
+
+    // Epoch ops (vectors-v2-draft/epoch.json; seal_v2_epoch_ops.py semantics).
+
+    static RecipientPublicKey epochRecipientOf(Map<String, Object> rec) {
+        Map<String, Object> ep = m(rec.get("epoch"));
+        long maxLifetime = ep.containsKey("max_lifetime") ? (Long) ep.get("max_lifetime") : OstrakonSealV2.DEFAULT_EPOCH_MAX_LIFETIME;
+        long minSeq = ep.containsKey("min_seq") ? (Long) ep.get("min_seq") : 0;
+        return OstrakonSealV2.epochRecipient(hex(ep.get("bundle_hex")), signers(ep.get("pinned_hex")), i(rec.get("profile")),
+            (Long) ep.get("now"), maxLifetime, minSeq);
+    }
+
+    static Identity epochIdentity(Map<String, Object> ep) {
+        return Identity.fromEpochSeed(hex(ep.get("seed_hex")), hex(ep.get("bundle_hex")), signers(ep.get("pinned_hex")));
+    }
+
+    static OpenOptions epochOpenOpts(Map<String, Object> rec) {
+        OpenOptions o = new OpenOptions();
+        if (rec.containsKey("trusted_signers_hex")) o.trustedSigners(signers(rec.get("trusted_signers_hex")));
+        if (rec.containsKey("recipient_kid_hex")) o.recipientKid(hex(rec.get("recipient_kid_hex")));
+        return o;
+    }
+
+    static String runEpochRecipient(Map<String, Object> rec) {
+        RecipientPublicKey r = epochRecipientOf(rec);
+        EpochBundle b = EpochBundle.fromBytes(hex(m(rec.get("epoch")).get("bundle_hex")));
+        Map<String, Object> g = new HashMap<>();
+        g.put("identity_kid_hex", hx(r.epochIdentityKid()));
+        g.put("not_before", b.notBefore);
+        g.put("not_after", b.notAfter);
+        g.put("seq", b.seq);
+        g.put("epoch_public_key_hex", hx(r.toBytes()));
+        g.put("epoch_key_id_hex", hx(r.keyId()));
+        return diff(g, m(rec.get("expected")));
+    }
+
+    static String runEpochRecipientShouldFail(Map<String, Object> rec) {
+        try {
+            epochRecipientOf(rec);
+            return "expected " + rec.get("error_kind") + ", accepted";
+        } catch (RuntimeException e) {
+            String got = kind(e);
+            return got.equals(rec.get("error_kind")) ? null : "got=" + got;
+        }
+    }
+
+    static String runEpochIdentityShouldFail(Map<String, Object> rec) {
+        try {
+            epochIdentity(m(rec.get("epoch")));
+            return "expected " + rec.get("error_kind") + ", imported";
+        } catch (RuntimeException e) {
+            String got = kind(e);
+            return got.equals(rec.get("error_kind")) ? null : "got=" + got;
+        }
+    }
+
+    static String runEpochOpen(Map<String, Object> rec) {
+        Identity id = epochIdentity(m(rec.get("epoch")));
+        Opened o = OstrakonSealV2.open(hex(rec.get("envelope_hex")), List.of(id), hex(rec.get("expected_ad_hex")), epochOpenOpts(rec));
+        Map<String, Object> exp = m(rec.get("expected"));
+        if (!plaintextMatches(o.message, exp)) return "plaintext differs";
+        Map<String, Object> g = new HashMap<>();
+        g.put("recipient_kid_hex", hx(o.result.recipientKid()));
+        g.put("signer", o.result.signer.toString());
+        g.put("message_length", o.result.messageLength);
+        g.put("plaintext_hex", hx(o.message));
+        g.put("plaintext_sha512", sha512hex(o.message));
+        return diff(g, exp);
+    }
+
+    static String runEpochOpenShouldFail(Map<String, Object> rec) {
+        String want = (String) rec.get("error_kind");
+        try {
+            Identity id = epochIdentity(m(rec.get("epoch")));
+            OstrakonSealV2.open(hex(rec.get("envelope_hex")), List.of(id), hex(rec.get("expected_ad_hex")), epochOpenOpts(rec));
+            return "expected " + want + ", opened";
+        } catch (RuntimeException e) {
+            String got = kind(e);
+            return got.equals(want) ? null : "got=" + got + " want=" + want;
+        }
+    }
+
+    static String runEpochRewrapThenOpen(Map<String, Object> rec) {
+        Map<String, Object> ep = m(rec.get("epoch"));
+        Map<String, Object> exp = m(rec.get("expected"));
+        byte[] ad = hex(rec.get("expected_ad_hex"));
+        Identity id = epochIdentity(ep);
+        Identity archive = ids(List.of(ep.get("archive"))).get(0);
+        byte[] env = hex(rec.get("envelope_hex"));
+        byte[] arch = OstrakonSealV2.rewrap(env, List.of(id), List.of(archive.publicKey()));
+        byte[] record = id.recipientKid();
+        OpenOptions oo = epochOpenOpts(rec).recipientKid(record).requireSigner(true);
+        Opened o = OstrakonSealV2.open(arch, List.of(archive), ad, oo);
+        if (!hx(record).equals(exp.get("archive_recipient_kid_hex"))) return "archive record kid differs";
+        if (!plaintextMatches(o.message, exp) || !o.result.signer.toString().equals(exp.get("signer"))) return "archive open differs";
+        int h1 = OstrakonSealV2.inspect(env, List.of()).headerLength, h2 = OstrakonSealV2.inspect(arch, List.of()).headerLength;
+        if (!Arrays.equals(Arrays.copyOfRange(env, h1, env.length), Arrays.copyOfRange(arch, h2, arch.length))) {
+            return "payload bytes changed by rewrap";
+        }
+        try {
+            OstrakonSealV2.open(arch, List.of(archive), ad, epochOpenOpts(rec));
+            return "archive open without the recorded kid succeeded";
+        } catch (SealV2Error e) {
+            if (!kind(e).equals(exp.get("without_record_error_kind"))) return "without record: got=" + kind(e);
+        }
+        return null;
+    }
+
+    // ---- 2. byte-exact sealing KATs through the package-private seams -----------
+
+    static OstrakonSealV2.Seams katSeams(Map<String, Object> rec) {
+        byte[] fk = hex(rec.get("file_key_hex"));
+        byte[] salt = hex(rec.get("salt_hex"));
+        List<Object> order = l(rec.get("order"));
+        Iterator<Object> stanzas = l(rec.get("stanzas_hex")).iterator();
+        byte[] sig = rec.containsKey("signature_hex") ? hex(rec.get("signature_hex")) : null;
+        return new OstrakonSealV2.Seams() {
+            @Override public byte[] fileKey() { return fk.clone(); }
+            @Override public byte[] salt() { return salt.clone(); }
+            @Override public void shuffle(List<RecipientPublicKey> lst) {
+                List<RecipientPublicKey> c = new ArrayList<>(lst);
+                for (int k = 0; k < c.size(); k++) lst.set(k, c.get(i(order.get(k))));
+            }
+            @Override public byte[] makeStanza(byte[] f, RecipientPublicKey r, byte[] fixed, boolean anon) {
+                return hex(stanzas.next());
+            }
+            @Override public byte[] sign(SignerKey k, byte[] msg) {
+                if (sig == null) throw new AssertionError("unexpected signature");
+                return sig;
+            }
+        };
+    }
+
+    static void testSealKat() throws Exception {
+        for (Map<String, Object> rec : records(VEC.resolve("unit/seal_kat.json"))) {
+            String name = (String) rec.get("name");
+            if ("doc".equals(name)) continue;
+            String key = "unit/seal_kat.json:" + name;
+            List<Identity> recips = ids(rec.get("recipients"));
+            List<RecipientPublicKey> pks = new ArrayList<>();
+            for (Identity id : recips) pks.add(id.publicKey());
+            SealOptions so = sealOpts(rec);
+            int profile = i(rec.get("profile"));
+            byte[] ad = hex(rec.get("ad_hex"));
+            if (rec.containsKey("message_generator")) {
+                if (!"1".equals(System.getenv("OSTRAKON_SEAL_V2_LARGE"))) {
+                    skip(key, "large");
+                    continue;
+                }
+                expect(syntheticRoundTrip(rec, recips.get(0), pks, ad, profile, so), key);
+                continue;
+            }
+            byte[] msg = hex(rec.get("message_hex"));
+            byte[] env = OstrakonSealV2.sealWith(msg, pks, ad, profile, so, katSeams(rec));
+            boolean ok = hx(env).equals(rec.get("expected_envelope_hex"));
+            OpenOptions oo = new OpenOptions();
+            if (so.signer != null) oo.trustedSigners(List.of(so.signer.publicKey()));
+            for (Identity id : recips) {
+                Opened o = OstrakonSealV2.open(env, List.of(id), ad, oo);
+                ok &= Arrays.equals(o.message, msg);
+            }
+            expect(ok, key);
+        }
+    }
+
+    /** synthetic_4gib_plus_17: seal a 2^32 + 17-byte stream through the seams and open it, hashing both sides. */
+    static boolean syntheticRoundTrip(Map<String, Object> rec, Identity id, List<RecipientPublicKey> pks, byte[] ad,
+                                      int profile, SealOptions so) throws Exception {
+        long n = (Long) rec.get("message_length");
+        InputStream gen = new InputStream() {
+            long pos;
+            @Override public int read() { return pos < n ? (int) (pos++ % 251) : -1; }
+            @Override public int read(byte[] b, int off, int len) {
+                if (pos >= n) return -1;
+                int k = (int) Math.min(len, n - pos);
+                for (int j = 0; j < k; j++) b[off + j] = (byte) ((pos + j) % 251);
+                pos += k;
+                return k;
+            }
+        };
+        MessageDigest envHash = MessageDigest.getInstance("SHA-512"), msgHash = MessageDigest.getInstance("SHA-512");
+        long[] envLen = { 0 }, msgLen = { 0 };
+        PipedInputStream pin = new PipedInputStream(1 << 20);
+        PipedOutputStream pout = new PipedOutputStream(pin);
+        OutputStream tee = new FilterOutputStream(pout) {
+            @Override public void write(byte[] b, int off, int len) throws IOException {
+                envHash.update(b, off, len);
+                envLen[0] += len;
+                out.write(b, off, len);
+            }
+        };
+        Throwable[] err = { null };
+        Thread t = new Thread(() -> {
+            try (OutputStream o = tee) {
+                SealOptions c = so.length(n);
+                OstrakonSealV2.sealStreamWith(gen, o, pks, ad, profile, c, katSeams(rec));
+            } catch (Throwable e) {
+                err[0] = e;
+            }
+        });
+        t.start();
+        OutputStream sink = new OutputStream() {
+            @Override public void write(int b) { throw new UnsupportedOperationException(); }
+            @Override public void write(byte[] b, int off, int len) {
+                msgHash.update(b, off, len);
+                msgLen[0] += len;
+            }
+        };
+        OpenResult r = OstrakonSealV2.openStream(new BufferedInputStream(pin, 1 << 20), sink, List.of(id), ad, null);
+        t.join();
+        if (err[0] != null) throw new RuntimeException(err[0]);
+        return r.messageLength == n && msgLen[0] == n
+            && hx(msgHash.digest()).equals(rec.get("expected_message_sha512"))
+            && envLen[0] == (Long) rec.get("expected_envelope_length")
+            && hx(envHash.digest()).equals(rec.get("expected_envelope_sha512"));
+    }
+
+    // ---- 3. Wycheproof ----------------------------------------------------------
+
+    static List<String[]> dataFile(String name) throws IOException {
+        List<String[]> out = new ArrayList<>();
+        for (String line : Files.readAllLines(UPSTREAM.resolve(name), StandardCharsets.UTF_8)) {
+            if (line.isBlank() || line.startsWith("#")) continue;
+            out.add(line.trim().split("\\s+"));
+        }
+        return out;
+    }
+
+    static byte[] unhx(String s) { return "-".equals(s) ? new byte[0] : HexFormat.of().parseHex(s); }
+
+    static void testWycheproofHpkeDecrypt() throws Exception {
+        List<String[]> recs = dataFile("wycheproof-hpke-mlkem1024-decrypt.txt");
+        boolean ok = recs.size() == 45;
+        int valid = 0, invalid = 0;
+        for (String[] r : recs) {
+            Identity id = Identity.fromSeed(OstrakonSealV2.PROFILE_MLKEM1024, unhx(r[3]));
+            byte[] ss = id.decapsulate(unhx(r[6]));
+            byte[] got = ss == null ? null : SealV2Primitives.hpkeOpenWithSecret(0x0042, ss, unhx(r[4]), unhx(r[5]), unhx(r[7]));
+            byte[] pt = unhx(r[8]);
+            switch (r[1]) {
+                case "valid" -> { valid++; if (!Arrays.equals(got, pt)) { ok = false; System.out.println("  tc" + r[0] + " valid did not open"); } }
+                case "invalid" -> { invalid++; if (got != null) { ok = false; System.out.println("  tc" + r[0] + " invalid opened"); } }
+                default -> { if (got != null && !Arrays.equals(got, pt)) ok = false; }
+            }
+        }
+        expect(ok && valid > 0 && invalid > 0, "wycheproof_hpke_mlkem1024_decrypt (" + recs.size() + " records)");
+    }
+
+    static void testWycheproofHpkeEncap() throws Exception {
+        // Encapsulation with fixed ikmE goes through the JCA directly here
+        // (a one-shot SecureRandom), never through the library: the library
+        // has no derandomised path (TSEAL-00063).
+        List<String[]> recs = dataFile("wycheproof-hpke-mlkem1024-encap.txt");
+        boolean ok = recs.size() == 22;
+        for (String[] r : recs) {
+            byte[] pkb = unhx(r[3]);
+            if (r[1].equals("invalid")) {
+                try {
+                    RecipientPublicKey.fromBytes(1, pkb);
+                    ok = false;
+                    System.out.println("  tc" + r[0] + " invalid key accepted");
+                } catch (BadKey e) {
+                    // expected
+                }
+                continue;
+            }
+            RecipientPublicKey.fromBytes(1, pkb);
+            KEM kem = KEM.getInstance("ML-KEM-1024", OstrakonSeal.sunJce());
+            KEM.Encapsulated e = kem.newEncapsulator(OstrakonSeal.x509ToPublicKey(pkb), null,
+                new OstrakonSeal.OneShotRandom(unhx(r[4]))).encapsulate();
+            byte[][] kn = SealV2Primitives.hpkeKeySchedule(0x0042, e.key().getEncoded(), unhx(r[5]));
+            Cipher c = Cipher.getInstance("AES/GCM/NoPadding", OstrakonSeal.sunJce());
+            c.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(kn[0], "AES"), new javax.crypto.spec.GCMParameterSpec(128, kn[1]));
+            c.updateAAD(unhx(r[6]));
+            byte[] ct = c.doFinal(unhx(r[7]));
+            if (!Arrays.equals(SealV2Primitives.concat(e.encapsulation(), ct), SealV2Primitives.concat(unhx(r[8]), unhx(r[9])))) {
+                ok = false;
+                System.out.println("  tc" + r[0] + " enc || ct differs");
+            }
+        }
+        expect(ok, "wycheproof_hpke_mlkem1024_encap (" + recs.size() + " records)");
+    }
+
+    static byte[] inflate(byte[] z) throws Exception {
+        Inflater inf = new Inflater();
+        inf.setInput(z);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buf = new byte[1 << 16];
+        while (!inf.finished()) {
+            int n = inf.inflate(buf);
+            if (n == 0 && (inf.needsInput() || inf.needsDictionary())) break;
+            out.write(buf, 0, n);
+        }
+        inf.end();
+        return out.toByteArray();
+    }
+
+    static void testWycheproofChunked() throws Exception {
+        List<String[]> recs = dataFile("wycheproof-c2sp-chunked-aes-256-gcm.txt");
+        boolean ok = recs.size() == 35;
+        for (String[] r : recs) {
+            boolean valid = r[1].equals("valid");
+            boolean partial = Arrays.asList(r[2].split(",")).contains("PartialPlaintext");
+            Long n = r[5].equals("-") ? null : Long.parseLong(r[5]);
+            byte[] ct = inflate(unhx(r[7]));
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            String res;
+            try {
+                OstrakonSealV2.chunkedOpen(new ByteArrayInputStream(ct), out::writeBytes, unhx(r[3]), unhx(r[4]));
+                res = "ok";
+            } catch (DecryptionError e) {
+                res = "DecryptionError";
+            }
+            byte[] pt = out.toByteArray();
+            boolean good;
+            if (valid) {
+                good = res.equals("ok") && n != null && pt.length == n && hx(SealV2Primitives.sha512(pt)).equals(r[6]);
+            } else if (partial) {
+                good = res.equals("DecryptionError") && n != null && pt.length <= n
+                    && (pt.length != n || hx(SealV2Primitives.sha512(pt)).equals(r[6]));
+            } else {
+                good = res.equals("DecryptionError") && pt.length == 0;
+            }
+            if (!good) System.out.println("  tc" + r[0] + " " + r[1] + " " + res + " released " + pt.length);
+            ok &= good;
+        }
+        expect(ok, "wycheproof_c2sp_chunked_cobblestone_256 (" + recs.size() + " records)");
+    }
+
+    // ---- 4. unit tests ------------------------------------------------------------
+
+    static byte[] rnd(int n) {
+        // Test data only, a fixed SHA-512 counter stream (no userspace PRNG, validator:csprng-apis).
+        byte[] b = new byte[n];
+        for (int o = 0, c = 0; o < n; c++) {
+            byte[] blk = SealV2Primitives.sha512(SealV2Primitives.be(n, 8), SealV2Primitives.be(c, 8));
+            int k = Math.min(blk.length, n - o);
+            System.arraycopy(blk, 0, b, o, k);
+            o += k;
+        }
+        return b;
+    }
+
+    static final byte[] AD = "record-0001".getBytes(StandardCharsets.US_ASCII);
+
+    static boolean throwsKind(Class<? extends Throwable> c, Runnable r) {
+        try {
+            r.run();
+            return false;
+        } catch (Throwable t) {
+            if (!c.isInstance(t)) System.out.println("  got " + t);
+            return c.isInstance(t);
+        }
+    }
+
+    static void testRoundtripFlags() {
+        Identity a = Identity.generate(1), b = Identity.generate(1);
+        SignerKey s = SignerKey.generate();
+        boolean ok = true;
+        for (int flags = 0; flags < 8; flags++) {
+            for (int len : new int[] { 0, 1, 16383, 16384, 16385, 50_000 }) {
+                byte[] msg = rnd(len);
+                SealOptions so = new SealOptions().pad((flags & 4) != 0).anonymous((flags & 2) != 0);
+                if ((flags & 1) != 0) so.signer(s);
+                byte[] env = OstrakonSealV2.seal(msg, List.of(a.publicKey(), b.publicKey()), AD, 1, so);
+                if (flags == 0 && env.length != OstrakonSealV2.envelopeSize(1, 2, AD.length, len)) ok = false;
+                for (Identity id : List.of(a, b)) {
+                    Opened o = OstrakonSealV2.open(env, List.of(id), AD, new OpenOptions().trustedSigners(List.of(s.publicKey())));
+                    ok &= Arrays.equals(o.message, msg) && o.result.flags == flags
+                        && o.result.signer == ((flags & 1) != 0 ? SignerStatus.VERIFIED : SignerStatus.UNSIGNED)
+                        && Arrays.equals(o.result.recipientKid(), id.recipientKid());
+                    if ((flags & 1) != 0) ok &= Arrays.equals(o.result.signerKid(), s.publicKey().keyId());
+                }
+            }
+        }
+        expect(ok, "roundtrip_every_flag_combination_and_chunk_boundary");
+        // Stanza order is random (SPEC-v2.md 6.4).
+        Set<List<List<Integer>>> orders = new HashSet<>();
+        for (int k = 0; k < 16; k++) {
+            byte[] env = OstrakonSealV2.seal(new byte[1], List.of(a.publicKey(), b.publicKey()), AD, 1, null);
+            orders.add(OstrakonSealV2.inspect(env, List.of(a.publicKey(), b.publicKey())).matchingStanzas());
+        }
+        expect(orders.size() > 1, "stanza_order_random");
+    }
+
+    static void testTamperAndAd() {
+        Identity a = Identity.generate(1);
+        byte[] msg = rnd(40_000);
+        byte[] env = OstrakonSealV2.seal(msg, List.of(a.publicKey()), AD, 1, null);
+        boolean ok = true;
+        int hdr = OstrakonSealV2.inspect(env, List.of()).headerLength;
+        // TS, HPKE ciphertext, header MAC, AD, salt, commitment, chunks: DecryptionError.
+        // (Bits of TAG or HPKE_ENC change the tag match: NoMatchingRecipient, below.)
+        int macStart = 16 + 1620;
+        int[] positions = { 0, 5, macStart - 10, macStart, macStart + 63, hdr - 1, hdr, hdr + 30, hdr + 60, env.length - 1 };
+        for (int p : positions) {
+            byte[] t = env.clone();
+            t[p] ^= 1;
+            ok &= throwsKind(DecryptionError.class, () -> OstrakonSealV2.open(t, List.of(a), AD, null));
+        }
+        ok &= throwsKind(DecryptionError.class, () -> OstrakonSealV2.open(env, List.of(a), "other".getBytes(), null));
+        ok &= throwsKind(DecryptionError.class, () -> OstrakonSealV2.open(Arrays.copyOf(env, env.length - 1), List.of(a), AD, null));
+        ok &= throwsKind(DecryptionError.class, () -> OstrakonSealV2.open(SealV2Primitives.concat(env, new byte[1]), List.of(a), AD, null));
+        ok &= throwsKind(NoMatchingRecipient.class, () -> OstrakonSealV2.open(env, List.of(Identity.generate(1)), AD, null));
+        byte[] t = env.clone();
+        t[16] ^= 1;   // first tag byte
+        ok &= throwsKind(NoMatchingRecipient.class, () -> OstrakonSealV2.open(t, List.of(a), AD, null));
+        byte[] v = env.clone();
+        v[6] = 0x04;
+        ok &= throwsKind(InvalidFormat.class, () -> OstrakonSealV2.open(v, List.of(a), AD, null));
+        // One message for every authentication failure.
+        try {
+            OstrakonSealV2.open(env, List.of(a), "x".getBytes(), null);
+        } catch (DecryptionError e) {
+            ok &= e.getMessage().equals("envelope failed authentication");
+        }
+        expect(ok, "tamper_and_ad_single_error_class");
+    }
+
+    static void testStreamArguments() throws Exception {
+        Identity a = Identity.generate(1);
+        List<RecipientPublicKey> r = List.of(a.publicKey());
+        boolean ok = throwsKind(InvalidFormat.class, () -> {
+            try {
+                OstrakonSealV2.sealStream(new ByteArrayInputStream(new byte[3]), new ByteArrayOutputStream(), r, AD, 1,
+                    new SealOptions().pad(true));
+            } catch (IOException e) { throw new UncheckedIOException(e); }
+        });
+        ok &= throwsKind(InvalidFormat.class, () -> {
+            try {
+                OstrakonSealV2.sealStream(new ByteArrayInputStream(new byte[3]), new ByteArrayOutputStream(), r, AD, 1,
+                    new SealOptions().length(4));
+            } catch (IOException e) { throw new UncheckedIOException(e); }
+        });
+        ok &= throwsKind(InvalidFormat.class, () -> {
+            try {
+                OstrakonSealV2.sealStream(new ByteArrayInputStream(new byte[5]), new ByteArrayOutputStream(), r, AD, 1,
+                    new SealOptions().length(4));
+            } catch (IOException e) { throw new UncheckedIOException(e); }
+        });
+        ok &= throwsKind(InvalidFormat.class, () -> OstrakonSealV2.seal(new byte[1], r, AD, 1, new SealOptions().tsMs(1L << 48)));
+        ok &= throwsKind(BadKey.class, () -> OstrakonSealV2.seal(new byte[1], List.of(a.publicKey(), a.publicKey()), AD, 1, null));
+        ok &= throwsKind(InvalidFormat.class, () -> OstrakonSealV2.seal(new byte[1], r, AD, 1,
+            new SealOptions().signerRecipientKids(List.of(new byte[48]))));
+        ok &= throwsKind(InvalidFormat.class, () -> OstrakonSealV2.open(new byte[10], List.of(a), AD, null));
+        ok &= throwsKind(BadKey.class, () -> Identity.fromSeed(1, new byte[3168]));
+        // A streamed pad with a declared length works and matches the one-shot length.
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        OstrakonSealV2.sealStream(new ByteArrayInputStream(new byte[777]), out, r, AD, 1, new SealOptions().pad(true).length(777));
+        ok &= OstrakonSealV2.open(out.toByteArray(), List.of(a), AD, null).message.length == 777;
+        expect(ok, "stream_arguments_and_limits");
+    }
+
+    static void testDecapsulatorIdentity() throws Exception {
+        OstrakonSeal.KeyPair kp = OstrakonSeal.generateKeypair(OstrakonSeal.SUITE_MLKEM1024_AESGCM);
+        RecipientPublicKey pk = RecipientPublicKey.fromBytes(1, kp.pub.bytes);
+        KEM.Decapsulator d = KEM.getInstance("ML-KEM-1024", OstrakonSeal.sunJce()).newDecapsulator(OstrakonSeal.jdkKeyOf(kp.priv));
+        Identity custody = Identity.fromDecapsulator(pk, d);
+        Identity local = Identity.fromSeed(1, kp.priv.seed);
+        SignerKey s = SignerKey.generate();
+        byte[] msg = rnd(20_000);
+        boolean ok = custody.isDecapsulator() && Arrays.equals(custody.recipientKid(), local.recipientKid());
+        for (boolean anon : new boolean[] { false, true }) {
+            byte[] env = OstrakonSealV2.seal(msg, List.of(Identity.generate(1).publicKey(), pk), AD, 1,
+                new SealOptions().anonymous(anon).signer(s));
+            Opened o = OstrakonSealV2.open(env, List.of(custody), AD, new OpenOptions().trustedSigners(List.of(s.publicKey())));
+            ok &= Arrays.equals(o.message, msg) && o.result.signer == SignerStatus.VERIFIED;
+            // Rewrap through a custodian.
+            Identity c = Identity.generate(1);
+            byte[] re = OstrakonSealV2.rewrap(env, List.of(custody), List.of(c.publicKey()));
+            ok &= Arrays.equals(OstrakonSealV2.open(re, List.of(c), AD,
+                new OpenOptions().recipientKid(custody.recipientKid())).message, msg);
+        }
+        ok &= throwsKind(BadKey.class, custody::seed);
+        expect(ok, "decapsulator_identity_over_KEM_Decapsulator");
+    }
+
+    // A test-only KEM provider whose decapsulator misbehaves or counts calls.
+    static final int[] CALLS = { 0 };
+
+    public static final class TestKemSpi implements KEMSpi {
+        final String mode;
+        public TestKemSpi(String mode) { this.mode = mode; }
+        @Override public EncapsulatorSpi engineNewEncapsulator(PublicKey pk, AlgorithmParameterSpec spec, SecureRandom r) {
+            throw new UnsupportedOperationException();
+        }
+        @Override public DecapsulatorSpi engineNewDecapsulator(PrivateKey sk, AlgorithmParameterSpec spec) {
+            return new DecapsulatorSpi() {
+                @Override public SecretKey engineDecapsulate(byte[] enc, int from, int to, String alg) throws DecapsulateException {
+                    CALLS[0]++;
+                    switch (mode) {
+                        case "throw": throw new DecapsulateException("custodian unavailable");
+                        case "runtime": throw new IllegalStateException("network down");
+                        case "short": return new SecretKeySpec(new byte[31], "Generic");
+                        case "null-encoded": return new SecretKey() {
+                            private static final long serialVersionUID = 1L;
+                            @Override public String getAlgorithm() { return "Generic"; }
+                            @Override public String getFormat() { return null; }
+                            @Override public byte[] getEncoded() { return null; }
+                        };
+                        default: {
+                            try {
+                                return REAL.decapsulate(enc);
+                            } catch (DecapsulateException e) {
+                                throw e;
+                            }
+                        }
+                    }
+                }
+                @Override public int engineSecretSize() { return 32; }
+                @Override public int engineEncapsulationSize() { return "wrong-size".equals(mode) ? 1600 : 1568; }
+            };
+        }
+    }
+
+    static KEM.Decapsulator REAL;
+
+    static KEM.Decapsulator testDecapsulator(String mode) throws Exception {
+        Provider p = new Provider("OstrakonV2TestKEM-" + mode, "1.0", "test") {
+            private static final long serialVersionUID = 1L;
+            {
+                putService(new Provider.Service(this, "KEM", "TEST", TestKemSpi.class.getName(), null, null) {
+                    @Override public Object newInstance(Object param) { return new TestKemSpi(mode); }
+                });
+            }
+        };
+        PrivateKey dummy = new PrivateKey() {
+            private static final long serialVersionUID = 1L;
+            @Override public String getAlgorithm() { return "TEST"; }
+            @Override public String getFormat() { return null; }
+            @Override public byte[] getEncoded() { return null; }
+        };
+        return KEM.getInstance("TEST", p).newDecapsulator(dummy);
+    }
+
+    static void testCustodyErrors() throws Exception {
+        OstrakonSeal.KeyPair kp = OstrakonSeal.generateKeypair(OstrakonSeal.SUITE_MLKEM1024_AESGCM);
+        REAL = KEM.getInstance("ML-KEM-1024", OstrakonSeal.sunJce()).newDecapsulator(OstrakonSeal.jdkKeyOf(kp.priv));
+        RecipientPublicKey pk = RecipientPublicKey.fromBytes(1, kp.pub.bytes);
+        Identity other = Identity.generate(1), other2 = Identity.generate(1);
+        byte[] env = OstrakonSealV2.seal(rnd(100), List.of(other.publicKey(), pk, other2.publicKey()), AD, 1, null);
+        byte[] anon = OstrakonSealV2.seal(rnd(100), List.of(other.publicKey(), pk, other2.publicKey()), AD, 1,
+            new SealOptions().anonymous(true));
+        boolean ok = true;
+        for (String mode : new String[] { "throw", "runtime", "short", "null-encoded" }) {
+            Identity id = Identity.fromDecapsulator(pk, testDecapsulator(mode));
+            ok &= throwsKind(CustodyError.class, () -> OstrakonSealV2.open(env, List.of(id), AD, null));
+        }
+        ok &= throwsKind(BadKey.class, () -> {
+            KEM.Decapsulator d;
+            try {
+                d = testDecapsulator("wrong-size");
+            } catch (Exception e) { throw new IllegalStateException(e); }
+            Identity.fromDecapsulator(pk, d);
+        });
+        // Call counts: one per tag-matching stanza; one per stanza for ANONYMOUS
+        // (the matching stanza is the second); none before structural or tag errors.
+        Identity counted = Identity.fromDecapsulator(pk, testDecapsulator("real"));
+        CALLS[0] = 0;
+        OstrakonSealV2.open(env, List.of(counted), AD, null);
+        ok &= CALLS[0] == 1;
+        CALLS[0] = 0;
+        OstrakonSealV2.open(anon, List.of(counted), AD, null);
+        ok &= CALLS[0] >= 1 && CALLS[0] <= 3;
+        CALLS[0] = 0;
+        byte[] bad = env.clone();
+        bad[6] = 0x05;
+        ok &= throwsKind(InvalidFormat.class, () -> OstrakonSealV2.open(bad, List.of(counted), AD, null));
+        byte[] other3 = OstrakonSealV2.seal(rnd(10), List.of(other.publicKey()), AD, 1, null);
+        ok &= throwsKind(NoMatchingRecipient.class, () -> OstrakonSealV2.open(other3, List.of(counted), AD, null));
+        ok &= CALLS[0] == 0;
+        // A custodian that answers with the wrong secret is an ordinary failed candidate (implicit rejection).
+        expect(ok, "custody_errors_and_call_counts");
+    }
+
+    static void testNamedProviders() {
+        final boolean[] touched = { false };
+        final Set<String> residual = new TreeSet<>();
+        Provider fake = new Provider("OstrakonV2FakeFirst", "1.0", "test") {
+            private static final long serialVersionUID = 1L;
+            {
+                String[][] svcs = {
+                    { "KEM", "ML-KEM-1024" }, { "KEM", "ML-KEM" },
+                    { "KeyPairGenerator", "ML-KEM-1024" }, { "KeyFactory", "ML-KEM-1024" },
+                    { "KeyPairGenerator", "ML-DSA-87" }, { "KeyFactory", "ML-DSA-87" }, { "Signature", "ML-DSA-87" },
+                    { "KeyPairGenerator", "ML-DSA" }, { "KeyFactory", "ML-DSA" }, { "Signature", "ML-DSA" },
+                    { "Cipher", "AES/GCM/NoPadding" }, { "Cipher", "AES" },
+                    { "Mac", "HmacSHA384" }, { "Mac", "HmacSHA512" }, { "KDF", "HKDF-SHA384" }, { "KDF", "HKDF-SHA512" },
+                    { "MessageDigest", "SHA-384" }, { "MessageDigest", "SHA-512" },
+                    { "MessageDigest", "SHA3-256" }, { "MessageDigest", "SHA3-512" },
+                    { "MessageDigest", "SHAKE128" }, { "MessageDigest", "SHAKE256" },
+                    { "MessageDigest", "SHAKE128-LEN" }, { "MessageDigest", "SHAKE256-LEN" },
+                    { "SecureRandom", "NativePRNGNonBlocking" }, { "SecureRandom", "DRBG" }, { "SecureRandom", "FakeDefault" },
+                };
+                for (String[] s : svcs) {
+                    putService(new Provider.Service(this, s[0], s[1], "no.such.Class", null, null) {
+                        @Override public Object newInstance(Object p) throws NoSuchAlgorithmException {
+                            // Known residual (v1, TSEAL-00079): SunJCE's ML-KEM code looks up
+                            // SHA3-256 / SHA3-512 by name itself.
+                            boolean mlkemInternal = false;
+                            for (StackTraceElement f : new Throwable().getStackTrace()) {
+                                if (f.getClassName().equals("com.sun.crypto.provider.ML_KEM")) mlkemInternal = true;
+                            }
+                            String what = getType() + " " + getAlgorithm();
+                            if (mlkemInternal && getType().equals("MessageDigest")) residual.add(what);
+                            else {
+                                touched[0] = true;
+                                new Throwable("fake provider asked for " + what).printStackTrace(System.out);
+                            }
+                            throw new NoSuchAlgorithmException("fake provider refuses");
+                        }
+                    });
+                }
+            }
+        };
+        Security.insertProviderAt(fake, 1);
+        boolean ok;
+        try {
+            Identity a = Identity.generate(1);
+            SignerKey s = SignerKey.generate();
+            byte[] env = OstrakonSealV2.seal(rnd(20_000), List.of(a.publicKey()), AD, 1, new SealOptions().signer(s).pad(true));
+            Opened o = OstrakonSealV2.open(env, List.of(a), AD, new OpenOptions().trustedSigners(List.of(s.publicKey())));
+            IssuedEpoch ie = OstrakonSealV2.issueEpochKey(s, 1, 1);
+            OstrakonSealV2.epochRecipient(ie.bundle.toBytes(), List.of(s.publicKey()), 1);
+            ok = !touched[0] && o.result.signer == SignerStatus.VERIFIED;
+            System.out.println("  JDK-internal ML-KEM digest lookups (documented residual): " + residual);
+        } catch (Exception e) {
+            System.out.println("  " + e);
+            ok = false;
+        } finally {
+            Security.removeProvider(fake.getName());
+        }
+        expect(ok, "named_providers_ignore_first_registered");
+    }
+
+    static void testHedgedSigning() {
+        SignerKey s = SignerKey.fromSeed(new byte[32]);
+        byte[] msg = "m".getBytes(StandardCharsets.US_ASCII);
+        byte[] s1 = s.sign(msg), s2 = s.sign(msg);
+        boolean ok = !Arrays.equals(s1, s2) && s.publicKey().verify(msg, s1) && s.publicKey().verify(msg, s2);
+        ok &= s.publicKey().equals(SignerKey.fromSeed(new byte[32]).publicKey());
+        ok &= throwsKind(BadKey.class, () -> SignerKey.fromSeed(new byte[31]));
+        ok &= throwsKind(BadKey.class, () -> SignerPublicKey.fromBytes(new byte[2591]));
+        expect(ok, "mldsa87_hedged_and_seed_deterministic");
+    }
+
+    static void testOpenFile() throws Exception {
+        Path dir = Files.createTempDirectory("ostrakon-v2-java");
+        try {
+            Identity a = Identity.generate(1);
+            byte[] msg = rnd(70_000);
+            byte[] env = OstrakonSealV2.seal(msg, List.of(a.publicKey()), AD, 1, null);
+            Path src = dir.resolve("env.bin"), dst = dir.resolve("out.bin");
+            Files.write(src, env);
+            OstrakonSealV2.openFile(src, dst, List.of(a), AD, null);
+            boolean ok = Arrays.equals(Files.readAllBytes(dst), msg);
+            Files.delete(dst);
+            byte[] bad = env.clone();
+            bad[bad.length - 1] ^= 1;
+            Files.write(src, bad);
+            ok &= throwsKind(DecryptionError.class, () -> {
+                try {
+                    OstrakonSealV2.openFile(src, dst, List.of(a), AD, null);
+                } catch (IOException e) { throw new UncheckedIOException(e); }
+            });
+            try (var ls = Files.list(dir)) {
+                ok &= ls.count() == 1 && !Files.exists(dst);   // only env.bin: no output, no .partial left
+            }
+            expect(ok, "open_file_temporary_name_and_cleanup");
+        } finally {
+            try (var ls = Files.list(dir)) {
+                for (Path p : ls.toList()) Files.delete(p);
+            }
+            Files.delete(dir);
+        }
+    }
+
+    static void testEpochFlow() {
+        SignerKey idKey = SignerKey.generate(), sender = SignerKey.generate();
+        IssuedEpoch ie = OstrakonSealV2.issueEpochKey(idKey, 1, 7);
+        boolean ok = Arrays.equals(ie.identity.recipientKid(), idKey.publicKey().keyId());
+        ok &= ie.bundle.notAfter - ie.bundle.notBefore == OstrakonSealV2.DEFAULT_EPOCH_MAX_LIFETIME;
+        byte[] bundle = ie.bundle.toBytes();
+        RecipientPublicKey r = OstrakonSealV2.epochRecipient(bundle, List.of(idKey.publicKey()), 1);
+        ok &= Arrays.equals(r.epochIdentityKid(), idKey.publicKey().keyId());
+        byte[] msg = rnd(30_000);
+        byte[] env = OstrakonSealV2.seal(msg, List.of(r), AD, 1, new SealOptions().signer(sender));
+        Identity ep = Identity.fromEpochSeed(ie.identity.seed(), bundle, List.of(idKey.publicKey()));
+        OpenOptions trusted = new OpenOptions().trustedSigners(List.of(sender.publicKey()));
+        Opened o = OstrakonSealV2.open(env, List.of(ep), AD, trusted);
+        ok &= Arrays.equals(o.message, msg) && o.result.signer == SignerStatus.VERIFIED
+            && Arrays.equals(o.result.recipientKid(), idKey.publicKey().keyId());
+        ok &= throwsKind(InvalidFormat.class, () -> OstrakonSealV2.open(env, List.of(ep), AD,
+            new OpenOptions().recipientKid(ep.recipientKid())));
+        Identity archive = Identity.generate(1);
+        byte[] arch = OstrakonSealV2.rewrap(env, List.of(ep), List.of(archive.publicKey()));
+        ok &= Arrays.equals(OstrakonSealV2.open(arch, List.of(archive), AD,
+            new OpenOptions().trustedSigners(List.of(sender.publicKey())).recipientKid(ep.recipientKid()).requireSigner(true)).message, msg);
+        ok &= throwsKind(SignerError.class, () -> OstrakonSealV2.open(arch, List.of(archive), AD, trusted));
+        // Sender-side checks: expired, unpinned, rollback, wrong profile.
+        long now = ie.bundle.notBefore;
+        ok &= throwsKind(BadKey.class, () -> OstrakonSealV2.epochRecipient(bundle, List.of(idKey.publicKey()), 1,
+            ie.bundle.notAfter, OstrakonSealV2.DEFAULT_EPOCH_MAX_LIFETIME, 0));
+        ok &= throwsKind(BadKey.class, () -> OstrakonSealV2.epochRecipient(bundle, List.of(sender.publicKey()), 1));
+        ok &= throwsKind(BadKey.class, () -> OstrakonSealV2.epochRecipient(bundle, List.of(idKey.publicKey()), 1,
+            now, OstrakonSealV2.DEFAULT_EPOCH_MAX_LIFETIME, 8));
+        ok &= throwsKind(BadKey.class, () -> OstrakonSealV2.epochRecipient(bundle, List.of(idKey.publicKey()), 2));
+        // Two epoch seeds are independent draws.
+        ok &= !Arrays.equals(OstrakonSealV2.issueEpochKey(idKey, 1, 8).identity.seed(), ie.identity.seed());
+        expect(ok, "epoch_issue_seal_open_rewrap_archive");
+    }
+
+    static void testProfile2Unsupported() {
+        boolean ok = throwsKind(Unsupported.class, () -> Identity.generate(2));
+        ok &= throwsKind(Unsupported.class, () -> Identity.fromSeed(2, new byte[32]));
+        ok &= throwsKind(Unsupported.class, () -> OstrakonSealV2.issueEpochKey(SignerKey.generate(), 2, 1));
+        ok &= throwsKind(InvalidFormat.class, () -> Identity.fromSeed(3, new byte[64]));
+        expect(ok, "profile_0x02_identities_and_sealing_unsupported");
+    }
+
+    static void testSeamsNotPublic() {
+        boolean ok = !java.lang.reflect.Modifier.isPublic(OstrakonSealV2.Seams.class.getModifiers());
+        for (java.lang.reflect.Method meth : OstrakonSealV2.class.getMethods()) {
+            for (Class<?> p : meth.getParameterTypes()) ok &= p != OstrakonSealV2.Seams.class;
+        }
+        for (java.lang.reflect.Field f : OstrakonSealV2.class.getFields()) ok &= f.getType() != OstrakonSealV2.Seams.class;
+        expect(ok, "derandomisation_seams_not_public");
+    }
+
+    // ---- 5. interop with the Python reference ----------------------------------------
+
+    static final class Py implements AutoCloseable {
+        final Process p;
+        final BufferedWriter in;
+        final BufferedReader out;
+
+        Py(Process p) {
+            this.p = p;
+            this.in = new BufferedWriter(new OutputStreamWriter(p.getOutputStream(), StandardCharsets.UTF_8));
+            this.out = new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8), 1 << 20);
+        }
+
+        Map<String, Object> call(Map<String, Object> req) throws IOException {
+            in.write(Json.write(req));
+            in.write('\n');
+            in.flush();
+            String line = out.readLine();
+            if (line == null) throw new IOException("python helper exited");
+            return m(Json.parse(line));
+        }
+
+        Map<String, Object> must(Map<String, Object> req) throws IOException {
+            Map<String, Object> r = call(req);
+            if (r.containsKey("error")) throw new IllegalStateException("python " + req.get("op") + ": " + r.get("error") + ": " + r.get("detail"));
+            return r;
+        }
+
+        @Override public void close() throws Exception {
+            in.close();
+            p.waitFor();
+        }
+    }
+
+    static Map<String, Object> req(Object... kv) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        for (int k = 0; k < kv.length; k += 2) m.put((String) kv[k], kv[k + 1]);
+        return m;
+    }
+
+    static void testInteropPython() throws Exception {
+        String py = Optional.ofNullable(System.getenv("OSTRAKON_PYTHON")).orElse("python3");
+        boolean required = "require".equals(System.getenv("OSTRAKON_SEAL_V2_INTEROP"));
+        Path script = Paths.get("../go/v2/testdata/py_interop.py").toAbsolutePath().normalize();
+        int probe;
+        try {
+            Process pr = new ProcessBuilder(py, "-I", "-B", "-c",
+                "import sys; assert sys.version_info >= (3, 11); "
+                    + "from cryptography.hazmat.primitives import hpke; "
+                    + "from cryptography.hazmat.primitives.asymmetric import mldsa; hpke.KEM.MLKEM1024")
+                .redirectErrorStream(true).start();
+            pr.getInputStream().readAllBytes();
+            probe = pr.waitFor();
+        } catch (IOException e) {
+            probe = -1;
+        }
+        if (probe != 0) {
+            String msg = "interop_python (Python with cryptography >= 51 not available: " + py + ")";
+            if (required) expect(false, msg);
+            else System.out.println("SKIP " + msg + "; set OSTRAKON_PYTHON, or OSTRAKON_SEAL_V2_INTEROP=require to fail instead");
+            return;
+        }
+        ProcessBuilder pb = new ProcessBuilder(py, "-I", "-B", script.toString()).redirectError(ProcessBuilder.Redirect.INHERIT);
+        pb.environment().put("PYTHONDONTWRITEBYTECODE", "1");
+        boolean ok = true;
+        int cases = 0;
+        try (Py p = new Py(pb.start())) {
+            SignerKey signer = SignerKey.generate();
+            Map<String, Object> r = p.must(req("op", "signer", "seed", hx(signer.seed())));
+            ok &= r.get("pk").equals(hx(signer.publicKey().toBytes())) && r.get("kid").equals(hx(signer.publicKey().keyId()));
+
+            Identity jid = Identity.generate(1);
+            Map<String, Object> g = p.must(req("op", "gen", "profile", 1L));
+            String pyHandle = (String) g.get("handle");
+            RecipientPublicKey pyPk = RecipientPublicKey.fromBytes(1, hex(g.get("pk")));
+            r = p.must(req("op", "kid", "profile", 1L, "pk", hx(jid.publicKey().toBytes())));
+            ok &= r.get("kid").equals(hx(jid.publicKey().keyId()));
+            r = p.must(req("op", "import", "profile", 1L, "seed", hx(jid.seed())));
+            ok &= r.get("pk").equals(hx(jid.publicKey().toBytes()));
+            ok &= Identity.fromSeed(1, hex(g.get("seed"))).publicKey().equals(pyPk);
+
+            boolean[][] flagsets = { { false, false, false }, { true, false, false }, { false, true, false },
+                { false, false, true }, { true, true, true } };   // pad, anonymous, signed
+            byte[][] msgs = { new byte[0], "hello".getBytes(StandardCharsets.US_ASCII), rnd(16384), rnd(3 * 16384 + 777) };
+            OpenOptions trusted = new OpenOptions().trustedSigners(List.of(signer.publicKey()));
+            for (boolean[] fs : flagsets) {
+                for (byte[] msg : msgs) {
+                    cases++;
+                    String tag = "pad=" + fs[0] + " anon=" + fs[1] + " signed=" + fs[2] + " len=" + msg.length;
+                    // Python seals to Java (and itself); Java opens.
+                    r = p.must(req("op", "seal", "profile", 1L,
+                        "recipients", List.of(hx(jid.publicKey().toBytes()), hx(pyPk.toBytes())),
+                        "ad", hx(AD), "msg", hx(msg), "pad", fs[0], "anonymous", fs[1],
+                        "signer_seed", fs[2] ? hx(signer.seed()) : ""));
+                    byte[] env = hex(r.get("env"));
+                    Opened o = OstrakonSealV2.open(env, List.of(jid), AD, trusted);
+                    SignerStatus want = fs[2] ? SignerStatus.VERIFIED : SignerStatus.UNSIGNED;
+                    boolean good = Arrays.equals(o.message, msg) && o.result.signer == want && o.result.nrecip == 2;
+                    Inspection ins = OstrakonSealV2.inspect(env, List.of(jid.publicKey()));
+                    good &= ins.padded == fs[0] && ins.anonymous == fs[1] && ins.signed == fs[2];
+                    byte[] bad = env.clone();
+                    bad[bad.length - 1] ^= 1;
+                    good &= throwsKind(DecryptionError.class, () -> OstrakonSealV2.open(bad, List.of(jid), AD, trusted));
+                    // Java seals to Python (and itself); Python opens.
+                    SealOptions so = new SealOptions().pad(fs[0]).anonymous(fs[1]);
+                    if (fs[2]) so.signer(signer);
+                    byte[] jenv = OstrakonSealV2.seal(msg, List.of(pyPk, jid.publicKey()), AD, 1, so);
+                    r = p.must(req("op", "open", "env", hx(jenv), "handles", List.of(pyHandle), "ad", hx(AD),
+                        "trusted", List.of(hx(signer.publicKey().toBytes()))));
+                    good &= Boolean.TRUE.equals(r.get("ok")) && r.get("msg").equals(hx(msg))
+                        && r.get("signer").equals(want.toString()) && r.get("recipient_kid").equals(hx(pyPk.keyId()));
+                    byte[] jbad = jenv.clone();
+                    jbad[jbad.length - 1] ^= 1;
+                    r = p.call(req("op", "open", "env", hx(jbad), "handles", List.of(pyHandle), "ad", hx(AD)));
+                    good &= "DecryptionError".equals(r.get("error"));
+                    r = p.call(req("op", "open", "env", hx(jenv), "handles", List.of(pyHandle), "ad", hx("other".getBytes())));
+                    good &= "DecryptionError".equals(r.get("error"));
+                    if (!good) System.out.println("  interop case failed: " + tag);
+                    ok &= good;
+                }
+            }
+            // Rewrap across implementations; payload bytes unchanged.
+            byte[] msg = rnd(2 * 16384 + 3);
+            r = p.must(req("op", "seal", "profile", 1L, "recipients", List.of(hx(jid.publicKey().toBytes())),
+                "ad", hx(AD), "msg", hx(msg), "pad", false, "anonymous", false, "signer_seed", ""));
+            byte[] env = hex(r.get("env"));
+            byte[] env2 = OstrakonSealV2.rewrap(env, List.of(jid), List.of(pyPk));
+            int h1 = OstrakonSealV2.inspect(env, List.of()).headerLength, h2 = OstrakonSealV2.inspect(env2, List.of()).headerLength;
+            ok &= Arrays.equals(Arrays.copyOfRange(env, h1, env.length), Arrays.copyOfRange(env2, h2, env2.length));
+            r = p.must(req("op", "open", "env", hx(env2), "handles", List.of(pyHandle), "ad", hx(AD)));
+            ok &= r.get("msg").equals(hx(msg));
+            byte[] jenv = OstrakonSealV2.seal(msg, List.of(pyPk), AD, 1, null);
+            r = p.must(req("op", "rewrap", "env", hx(jenv), "handles", List.of(pyHandle), "recipients", List.of(hx(jid.publicKey().toBytes()))));
+            ok &= Arrays.equals(OstrakonSealV2.open(hex(r.get("env")), List.of(jid), AD, null).message, msg);
+            r = p.must(req("op", "inspect", "env", hx(jenv)));
+            ok &= (Long) r.get("header_length") == OstrakonSealV2.inspect(jenv, List.of()).headerLength;
+        } catch (Exception e) {
+            System.out.println("  " + e);
+            ok = false;
+        }
+        expect(ok, "interop_python_both_directions (" + cases + " flag/length cases, profile 0x01)");
+    }
+}
