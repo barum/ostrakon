@@ -33,6 +33,7 @@ pub enum V2Outcome {
 }
 
 const P2_DEFERRED: &str = "profile 0x02 deferred in the Rust v2 port, TSEAL-00069";
+const EPOCH_DEFERRED: &str = "epoch bundles not yet in the Rust v2 port, TSEAL-00078 follow-up";
 
 /// A record-level failure: either a real failure or the profile 0x02 skip.
 enum Stop {
@@ -572,7 +573,11 @@ fn dispatch(r: &Value) -> V2Outcome {
         "v2_recipient_key" => done(run_recipient_key(r)),
         "v2_recipient_key_should_fail" => want_kind(r, recipient(r), "imported"),
         "v2_padme" => done(run_padme(r)),
-        op => V2Outcome::Fail(format!("unknown op {op:?}")),
+        // Epoch bundles (SPEC-v2.md 13, TSEAL-00078) are in Python and Go
+        // only; every epoch.json record is allow-listed as a SKIP in
+        // expected.json until the Rust port gains them (V2.8 follow-up).
+        op if op.starts_with("v2_epoch_") => V2Outcome::Skip(EPOCH_DEFERRED.into()),
+        op =>V2Outcome::Fail(format!("unknown op {op:?}")),
     }
 }
 

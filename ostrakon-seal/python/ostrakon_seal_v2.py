@@ -19,6 +19,13 @@ What this module implements (SPEC-v2.md section in brackets):
   constant memory [8];
 * Padme padding [9.2] and the ML-DSA-87 signer trailer [9.3];
 * sealing, opening, re-wrapping and inspection [10, 11, 12];
+* epoch recipient keys [13] (TSEAL-00078, V2.8): `issue_epoch_key` draws a
+  fresh epoch seed from the OS CSPRNG and signs its bundle with a long-term
+  ML-DSA-87 identity key; `epoch_recipient` verifies a bundle against pinned
+  identity keys (signature, version, profile, validity window, maximum
+  lifetime, optional SEQ floor) before anyone can seal to it;
+  `Identity.from_epoch_seed` binds an epoch seed to its verified bundle so the
+  opener's recipient kid is the bundle's IDENTITY_KID (issue I7);
 * key identifiers [5]; the error classes and their precedence [15].
 
 What it does NOT implement yet (each is a later remediation task):
@@ -29,9 +36,9 @@ What it does NOT implement yet (each is a later remediation task):
   can generate profile 0x02 identities in memory but cannot import or export
   the interchange seed (SPEC-v2.md 3.2). `Identity.from_seed(0x02, ...)` and
   `Identity.seed()` on a 0x02 identity raise NotImplementedError.
-* epoch bundles [13] (V2.8) and decapsulator identities [14] (V2.9):
-  `cryptography`'s single-shot HPKE takes a private key object, not a
-  decapsulation callback. `CustodyError` is defined for the API shape only.
+* decapsulator identities [14] (V2.9): `cryptography`'s single-shot HPKE
+  takes a private key object, not a decapsulation callback. `CustodyError` is
+  defined for the API shape only.
 * random-access opening [11, "Random access"].
 
 All primitives come from `cryptography` >= 51 (HPKE, ML-KEM-1024, P-384,
@@ -72,6 +79,8 @@ __all__ = [
     "CustodyError", "DecryptionError", "SignerError",
     "RecipientPublicKey", "Identity", "SignerKey", "SignerPublicKey",
     "OpenResult", "Inspection", "key_id", "padme", "envelope_size",
+    "EpochBundle", "issue_epoch_key", "epoch_recipient", "verify_epoch_bundle",
+    "EPOCH_BUNDLE_VERSION", "EPOCH_PERIOD", "EPOCH_OVERLAP", "DEFAULT_EPOCH_MAX_LIFETIME",
     "seal_stream", "open_stream", "rewrap_stream", "open_file",
     "seal", "open_envelope", "rewrap", "inspect",
 ]
@@ -129,8 +138,16 @@ _TAG_INFO = b"ostrakon-seal v2 tag"
 _HEADER_INFO = b"ostrakon-seal v2 header"
 _CTX_LABEL = b"ostrakon-seal v2 ctx\x00"
 _SIG_LABEL = b"ostrakon-seal v2 sig\x00"
+_EPOCH_LABEL = b"ostrakon-seal v2 epoch\x00"
 # c2sp.org/chunked-encryption@v1 key-derivation prefix for Cobblestone-256.
 _C2SP_INFO = b"c2sp.org/chunked-encryption@v1+" + b"AEAD_AES_256_GCM" + b"\x00"
+
+# Epoch bundles (section 13, TSEAL-00078).
+EPOCH_BUNDLE_VERSION = 0x01
+EPOCH_PERIOD = 7 * 86_400                 # a new epoch key every 7 days
+EPOCH_OVERLAP = 86_400                    # 1 day of overlap with the next epoch
+DEFAULT_EPOCH_MAX_LIFETIME = EPOCH_PERIOD + EPOCH_OVERLAP   # 8 days, NOT_AFTER - NOT_BEFORE
+EPOCH_HEAD_LEN = 1 + 1 + KEY_ID_LEN + 8 + 8 + 8   # BVER PROFILE IDENTITY_KID NB NA SEQ = 74
 
 _DECRYPT_MSG = "envelope failed authentication"
 _IO_BLOCK = 1 << 16
@@ -175,7 +192,8 @@ class InvalidFormat(SealV2Error):
 
 class BadKey(SealV2Error):
     """No identity of the envelope's profile; on sealing, a wrong-profile,
-    malformed or duplicate recipient key."""
+    malformed or duplicate recipient key, or an invalid, expired or
+    unpinned epoch bundle."""
 
 
 class NoMatchingRecipient(SealV2Error):
@@ -236,13 +254,22 @@ class RecipientPublicKey:
     draft-irtf-cfrg-concrete-hybrid-kems).
     """
 
-    __slots__ = ("profile", "_bytes", "_obj")
+    __slots__ = ("profile", "_bytes", "_obj", "_epoch_kid")
 
     def __init__(self, profile: int, data: bytes, _obj=None) -> None:
         data = bytes(data)
         self._obj = _obj if _obj is not None else _parse_recipient_public(profile, data)
         self.profile = profile
         self._bytes = data
+        # Set only by epoch_recipient(): the IDENTITY_KID of the verified
+        # bundle, used as this recipient's kid in a signer trailer (9.3).
+        self._epoch_kid: Optional[bytes] = None
+
+    @property
+    def epoch_identity_kid(self) -> Optional[bytes]:
+        """The IDENTITY_KID of the verified epoch bundle this key came from
+        (`epoch_recipient`), else None."""
+        return self._epoch_kid
 
     @classmethod
     def from_bytes(cls, profile: int, data: bytes) -> "RecipientPublicKey":
@@ -271,7 +298,7 @@ class Identity:
     the module docstring).
     """
 
-    __slots__ = ("profile", "public_key", "_sk", "_seed")
+    __slots__ = ("profile", "public_key", "_sk", "_seed", "_epoch_kid")
 
     def __init__(self, profile: int, sk, public_key: RecipientPublicKey,
                  seed: Optional[bytes]) -> None:
@@ -279,6 +306,7 @@ class Identity:
         self._sk = sk
         self.public_key = public_key
         self._seed = seed
+        self._epoch_kid: Optional[bytes] = None
 
     @classmethod
     def generate(cls, profile: int = PROFILE_MLKEM1024) -> "Identity":
@@ -309,10 +337,45 @@ class Identity:
         pub = RecipientPublicKey(profile, sk.public_key().public_bytes_raw())
         return cls(profile, sk, pub, seed)
 
+    @classmethod
+    def from_epoch_seed(cls, seed: bytes, bundle: Union["EpochBundle", bytes], pinned) -> "Identity":
+        """An epoch identity (SPEC-v2.md 13): the epoch private key imported
+        from its seed and bound to the bundle that published its public key.
+
+        The bundle's signature, version and IDENTITY_KID are verified against
+        `pinned` (a SignerPublicKey, an iterable of them, or a kid -> key
+        mapping), and the seed must derive the bundle's EPOCH_PK; any failure
+        is BadKey. The validity window is NOT checked: a recipient may open
+        envelopes until it destroys the seed at NOT_AFTER plus its grace
+        period. The returned identity's `recipient_kid` is the bundle's
+        IDENTITY_KID, which open_stream uses for recipient binding (9.3 step
+        3, issue I7); it is derived here, never supplied per envelope.
+        """
+        b = _verify_bundle(bundle, pinned, profile=None, now=None, max_lifetime=None, min_seq=None)
+        ident = cls.from_seed(b.profile, seed)
+        if ident.public_key.to_bytes() != b.epoch_public_key.to_bytes():
+            raise BadKey("epoch seed does not derive the bundle's epoch public key")
+        ident._epoch_kid = b.identity_kid
+        return ident
+
     def seed(self) -> bytes:
         if self._seed is None:
             raise NotImplementedError("profile 0x02 identities cannot be exported as a seed yet")
         return self._seed
+
+    @property
+    def epoch_identity_kid(self) -> Optional[bytes]:
+        """IDENTITY_KID of the verified bundle for an epoch identity, else None."""
+        return self._epoch_kid
+
+    @property
+    def recipient_kid(self) -> bytes:
+        """The kid this identity is checked under in a signer trailer's
+        recipient list (SPEC-v2.md 9.3 step 3): the bundle's IDENTITY_KID for
+        an epoch identity, the kid of its own public key otherwise. A
+        recipient that re-wraps an envelope to an archive key records this
+        value in its own archive record."""
+        return self._epoch_kid if self._epoch_kid is not None else key_id(self.public_key)
 
     def __repr__(self) -> str:
         return f"Identity(profile=0x{self.profile:02x}, kid={key_id(self.public_key)[:8].hex()}…)"
@@ -392,6 +455,191 @@ def key_id(pub: Union[RecipientPublicKey, SignerPublicKey, Identity, SignerKey])
     else:
         raise TypeError("key_id takes a RecipientPublicKey or a SignerPublicKey")
     return hashlib.sha384(_KEY_ID_LABEL + bytes([VARIANT, alg]) + pub.to_bytes()).digest()
+
+
+
+# ---------------------------------------------------------------------------
+# Epoch recipient keys (SPEC-v2.md 13, TSEAL-00078, remediation V2.8)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class EpochBundle:
+    """A parsed epoch bundle (SPEC-v2.md 13). Parsing checks structure only;
+    use `epoch_recipient` / `verify_epoch_bundle` before trusting it.
+
+    EPOCH_BUNDLE = BVER(1)=0x01 || PROFILE(1) || IDENTITY_KID(48) ||
+                   NOT_BEFORE(8) || NOT_AFTER(8) || SEQ(8) || EPOCH_PK(Npk) ||
+                   BSIG(4 627)
+    """
+
+    version: int
+    profile: int
+    identity_kid: bytes
+    not_before: int
+    not_after: int
+    seq: int
+    epoch_public_key: RecipientPublicKey
+    signature: bytes
+
+    def signed_part(self) -> bytes:
+        return (bytes([self.version, self.profile]) + self.identity_kid
+                + self.not_before.to_bytes(8, "big") + self.not_after.to_bytes(8, "big")
+                + self.seq.to_bytes(8, "big") + self.epoch_public_key.to_bytes())
+
+    def to_bytes(self) -> bytes:
+        return self.signed_part() + self.signature
+
+    @classmethod
+    def from_bytes(cls, data: bytes) -> "EpochBundle":
+        """Structural parse; every failure is BadKey (section 13: any bundle
+        failure is BadKey)."""
+        data = bytes(data)
+        if len(data) < EPOCH_HEAD_LEN + MLDSA87_SIG_LEN:
+            raise BadKey("epoch bundle too short")
+        bver, profile = data[0], data[1]
+        if bver != EPOCH_BUNDLE_VERSION:
+            raise BadKey(f"epoch bundle version 0x{bver:02x} is not 0x01")
+        p = _PROFILES.get(profile)
+        if p is None:
+            raise BadKey(f"epoch bundle for unknown profile 0x{profile:02x}")
+        if len(data) != EPOCH_HEAD_LEN + p.npk + MLDSA87_SIG_LEN:
+            raise BadKey("epoch bundle has the wrong length for its profile")
+        o = 2
+        kid = data[o: o + KEY_ID_LEN]
+        o += KEY_ID_LEN
+        nb, na, seq = (int.from_bytes(data[o + 8 * k: o + 8 * (k + 1)], "big") for k in range(3))
+        o += 24
+        pk = RecipientPublicKey(profile, data[o: o + p.npk])   # FIPS 203 check: BadKey
+        return cls(bver, profile, kid, nb, na, seq, pk, data[o + p.npk:])
+
+
+def _pinned_map(pinned) -> dict:
+    if isinstance(pinned, SignerPublicKey):
+        pinned = [pinned]
+    if isinstance(pinned, Mapping):
+        out = {}
+        for kid, pk in pinned.items():
+            if not isinstance(pk, SignerPublicKey) or key_id(pk) != bytes(kid):
+                raise BadKey("pinned identities map a kid to a key it does not identify")
+            out[bytes(kid)] = pk
+        return out
+    out = {}
+    for pk in pinned:
+        if not isinstance(pk, SignerPublicKey):
+            raise TypeError("pinned identities must be SignerPublicKey objects")
+        out[key_id(pk)] = pk
+    return out
+
+
+def _verify_bundle(bundle, pinned, *, profile: Optional[int], now: Optional[int],
+                   max_lifetime: Optional[int], min_seq: Optional[int]) -> EpochBundle:
+    """Section 13 checks. `profile`, `now`, `max_lifetime` and `min_seq` of
+    None skip that check (Identity.from_epoch_seed skips the window: an
+    opener may use the seed until it destroys it)."""
+    b = bundle if isinstance(bundle, EpochBundle) else EpochBundle.from_bytes(bundle)
+    if profile is not None and b.profile != profile:
+        raise BadKey(f"epoch bundle of profile 0x{b.profile:02x} under profile 0x{profile:02x}")
+    pk = _pinned_map(pinned).get(b.identity_kid)
+    if pk is None:
+        raise BadKey("epoch bundle IDENTITY_KID is not a pinned identity key")
+    try:
+        pk._obj.verify(b.signature, _EPOCH_LABEL + b.signed_part())
+    except InvalidSignature:
+        raise BadKey("epoch bundle signature does not verify") from None
+    if now is not None and not b.not_before <= now < b.not_after:
+        raise BadKey("epoch bundle is expired or not yet valid")
+    if max_lifetime is not None and not 0 < b.not_after - b.not_before <= max_lifetime:
+        raise BadKey("epoch bundle lifetime exceeds the configured maximum")
+    if min_seq is not None and b.seq < min_seq:
+        raise BadKey("epoch bundle SEQ is below the highest seen for this identity")
+    return b
+
+
+def verify_epoch_bundle(bundle: Union[EpochBundle, bytes], pinned, profile: int, *,
+                        now: Optional[int] = None,
+                        max_lifetime: int = DEFAULT_EPOCH_MAX_LIFETIME,
+                        min_seq: int = 0) -> EpochBundle:
+    """Verify an epoch bundle as a sender must before sealing to it
+    (SPEC-v2.md 13): BVER = 0x01; PROFILE = `profile`; IDENTITY_KID is the
+    kid of a key in `pinned` (a SignerPublicKey, an iterable of them, or a
+    kid -> key mapping) and BSIG verifies under it; NOT_BEFORE <= now <
+    NOT_AFTER (`now` in Unix seconds, default the current time);
+    0 < NOT_AFTER - NOT_BEFORE <= `max_lifetime` (default 8 days); SEQ >=
+    `min_seq`. Any failure is BadKey; never fall back to another key.
+
+    `min_seq` is how a sender applies the SHOULD of section 13: pass the
+    highest SEQ it has seen for this identity, so an older bundle (a
+    rollback) is refused. Remembering it is the caller's job.
+    """
+    if now is None:
+        now = int(time.time())
+    return _verify_bundle(bundle, pinned, profile=profile, now=now, max_lifetime=max_lifetime,
+                          min_seq=min_seq)
+
+
+def epoch_recipient(bundle: Union[EpochBundle, bytes], pinned, profile: int,
+                    **kwargs) -> RecipientPublicKey:
+    """The recipient key to seal to, from a bundle that passes
+    `verify_epoch_bundle(bundle, pinned, profile, **kwargs)`.
+
+    The key carries the bundle's IDENTITY_KID, which a signed seal lists in
+    the trailer's recipient kids by default (section 9.3: the identity kid,
+    not the epoch key's, so the list stays meaningful after the epoch key is
+    destroyed). Seal to an epoch key only through this call, so the bundle is
+    always verified first.
+    """
+    b = verify_epoch_bundle(bundle, pinned, profile, **kwargs)
+    r = RecipientPublicKey(b.profile, b.epoch_public_key.to_bytes(), b.epoch_public_key._obj)
+    r._epoch_kid = b.identity_kid
+    return r
+
+
+def _sign_epoch_bundle(identity_key: SignerKey, epoch_public_key: RecipientPublicKey,
+                       not_before: int, not_after: int, seq: int) -> EpochBundle:
+    for name, val in (("not_before", not_before), ("not_after", not_after), ("seq", seq)):
+        if not 0 <= val < 1 << 64:
+            raise InvalidFormat(f"{name} outside the 64-bit range")
+    if not_after <= not_before:
+        raise InvalidFormat("not_after must be later than not_before")
+    unsigned = EpochBundle(EPOCH_BUNDLE_VERSION, epoch_public_key.profile, key_id(identity_key.public_key),
+                           not_before, not_after, seq, epoch_public_key, b"")
+    sig = identity_key._sign(_EPOCH_LABEL + unsigned.signed_part())
+    return EpochBundle(unsigned.version, unsigned.profile, unsigned.identity_kid, not_before, not_after,
+                       seq, epoch_public_key, sig)
+
+
+def issue_epoch_key(identity_key: SignerKey, profile: int = PROFILE_MLKEM1024, *, seq: int,
+                    not_before: Optional[int] = None,
+                    lifetime: int = DEFAULT_EPOCH_MAX_LIFETIME):
+    """Issue a new epoch key (SPEC-v2.md 13). Returns (epoch_identity, bundle).
+
+    The epoch private key is generated from a FRESH seed drawn from the OS
+    CSPRNG, independent of `identity_key` and of every other secret: it is
+    never derived from a long-term secret (issue I1), so destroying the seed
+    leaves nothing to recompute it from. `seq` must increase with every
+    bundle the identity issues (the caller keeps the counter). `not_before`
+    defaults to now (Unix seconds); `lifetime` defaults to 8 days (a 7-day
+    epoch plus 1 day of overlap; issue the next one every EPOCH_PERIOD).
+
+    The returned identity is already bound to the bundle (its
+    `recipient_kid` is the identity kid). Keep its seed only until NOT_AFTER
+    plus a grace period, re-wrap what must stay readable to an archive key
+    first (section 12), then destroy it. Profile 0x02 epoch identities stay
+    in memory (no MLKEM1024-P384 seed export in this backend).
+    """
+    if not isinstance(identity_key, SignerKey):
+        raise TypeError("identity_key must be a SignerKey (ML-DSA-87)")
+    if profile not in _PROFILES:
+        raise InvalidFormat(f"unknown profile 0x{profile:02x}")
+    if not_before is None:
+        not_before = int(time.time())
+    if not 0 < lifetime < 1 << 64:
+        raise InvalidFormat("lifetime must be positive")
+    epoch = Identity.generate(profile)          # fresh CSPRNG seed (os.urandom)
+    bundle = _sign_epoch_bundle(identity_key, epoch.public_key, not_before, not_before + lifetime, seq)
+    epoch._epoch_kid = bundle.identity_kid
+    return epoch, bundle
 
 
 # ---------------------------------------------------------------------------
@@ -742,6 +990,11 @@ def _check_recipients(profile: int, recipients) -> list:
     return recipients
 
 
+def _trailer_kid(r: RecipientPublicKey) -> bytes:
+    """Kid listed for a recipient in a signer trailer (SPEC-v2.md 9.3)."""
+    return r._epoch_kid if r._epoch_kid is not None else key_id(r)
+
+
 def _source_length(src: BinaryIO) -> Optional[int]:
     try:
         if not src.seekable():
@@ -769,7 +1022,10 @@ def seal_stream(src: BinaryIO, dst: BinaryIO, recipients, ad: bytes = b"",
     `dst` holds a partial, unopenable envelope.
 
     `signer` adds the ML-DSA-87 trailer (FLAGS.SIGNED); its recipient list is
-    `signer_recipient_kids`, by default the kids of `recipients`.
+    `signer_recipient_kids`, by default the kids of `recipients` (for an
+    epoch recipient from `epoch_recipient`, the bundle's IDENTITY_KID,
+    SPEC-v2.md 9.3). To seal to an epoch bundle, pass the key returned by
+    `epoch_recipient`, which verifies the bundle first (section 13).
     `ts_ms` defaults to the current time; pass 0 to hide the sealing time.
     """
     if profile not in _PROFILES:
@@ -787,7 +1043,7 @@ def seal_stream(src: BinaryIO, dst: BinaryIO, recipients, ad: bytes = b"",
         if not isinstance(signer, SignerKey):
             raise TypeError("signer must be a SignerKey")
         kids = _normalise_kids(signer_recipient_kids if signer_recipient_kids is not None
-                               else (key_id(r) for r in recipients))
+                               else (_trailer_kid(r) for r in recipients))
     elif signer_recipient_kids is not None:
         raise InvalidFormat("signer_recipient_kids without a signer")
     trailer_len = 0 if kids is None else TRAILER_FIXED_LEN + KEY_ID_LEN * len(kids)
@@ -968,9 +1224,14 @@ def open_stream(src: BinaryIO, dst: BinaryIO, identities, expected_ad: bytes, *,
     `identities` is one Identity or an iterable of them. `expected_ad` is
     compared in constant time with the envelope's AD. `trusted_signers` is an
     iterable of SignerPublicKey or a kid -> SignerPublicKey mapping.
-    `recipient_kid` overrides the kid checked against a signed envelope's
-    recipient list (for an envelope opened through an archive key after
-    re-wrap; SPEC-v2.md 9.3 step 3). It is TRUSTED INPUT: recipient binding
+    The kid checked against a signed envelope's recipient list is derived
+    from the identity that opened the stanza (`Identity.recipient_kid`: its
+    own kid, or for an epoch identity from `Identity.from_epoch_seed` /
+    `issue_epoch_key` the IDENTITY_KID of its verified bundle).
+    `recipient_kid` overrides it for an envelope opened through an archive
+    key after re-wrap (SPEC-v2.md 9.3 step 3); it may not be combined with an
+    epoch identity (InvalidFormat: the epoch path is derived, never
+    supplied). It is TRUSTED INPUT: recipient binding
     on this path holds only for a kid taken from the opener's own records
     (an archive record this identity wrote when it re-wrapped its own
     envelope), never for one received with the envelope or from its sender
@@ -980,6 +1241,13 @@ def open_stream(src: BinaryIO, dst: BinaryIO, identities, expected_ad: bytes, *,
     maximum).
     """
     trusted = _trusted_map(trusted_signers)
+    identities = _as_identities(identities)
+    if recipient_kid is not None:
+        if len(bytes(recipient_kid)) != KEY_ID_LEN:
+            raise InvalidFormat("recipient_kid must be 48 bytes")
+        if any(i._epoch_kid is not None for i in identities):
+            raise InvalidFormat("recipient_kid cannot be supplied for an epoch identity "
+                                "(its kid is derived from the verified bundle)")
     h, file_key, ident = _open_header(src, identities, max_anonymous_stanzas)   # steps 1-5
     expected_ad = bytes(expected_ad)
     # Step 6: lengths are public; bytes compared in constant time.
@@ -990,7 +1258,7 @@ def open_stream(src: BinaryIO, dst: BinaryIO, identities, expected_ad: bytes, *,
     _chunked_open(src, framer.feed, file_key, _payload_context(h.prefix, h.ad))   # steps 7-8
     del file_key
     framer.check_padding()                                                         # step 9
-    my_kid = bytes(recipient_kid) if recipient_kid is not None else key_id(ident.public_key)
+    my_kid = bytes(recipient_kid) if recipient_kid is not None else ident.recipient_kid
     status, signer_kid = "unsigned", None
     if signed:
         status, signer_kid = _finish_trailer(framer, h, trusted, my_kid, require_signer)
@@ -1072,6 +1340,12 @@ def rewrap_stream(src: BinaryIO, dst: BinaryIO, identities, new_recipients, *,
     same file key to the new recipients under FIXED' (NRECIP changed, every
     other field kept), and copies the payload byte for byte. The ANONYMOUS
     flag is kept (flags are in the payload context).
+
+    Forward secrecy (SPEC-v2.md 13): a recipient re-wraps each envelope it
+    received under an epoch key to its archive key, records
+    `identity.recipient_kid` (the bundle's IDENTITY_KID) in its own archive
+    record for later signed opens, and destroys the epoch seed at
+    NOT_AFTER plus its grace period.
     """
     h, file_key, _ident = _open_header(src, identities, max_anonymous_stanzas)
     new_recipients = _check_recipients(h.profile, new_recipients)

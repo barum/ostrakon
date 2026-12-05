@@ -30,10 +30,15 @@
 //   - decapsulator identities: a crypto.Decapsulator (profile 0x01) or a
 //     crypto.Decapsulator plus an ecdh.KeyExchanger (profile 0x02) held by a
 //     KMS or HSM [14];
-//   - key identifiers [5]; the error classes and their precedence [15].
+//   - key identifiers [5]; the error classes and their precedence [15];
+//   - epoch recipient keys [13] (TSEAL-00078, remediation V2.8): IssueEpochKey
+//     draws a fresh epoch seed from the OS CSPRNG and signs its bundle with a
+//     long-term ML-DSA-87 identity key; EpochRecipient verifies a bundle
+//     against pinned identity keys before anyone can seal to it;
+//     NewEpochIdentityFromSeed binds an epoch seed to its verified bundle so
+//     the opener's recipient kid is the bundle's IDENTITY_KID (issue I7).
 //
-// What it does NOT implement yet: epoch bundles [13] (remediation V2.8) and
-// random-access opening [11, "Random access"].
+// What it does NOT implement yet: random-access opening [11, "Random access"].
 //
 // Every primitive comes from the Go standard library (crypto/hpke,
 // crypto/mlkem, crypto/ecdh for the P-384 half of profile 0x02, crypto/mldsa,
@@ -108,6 +113,7 @@ const (
 	headerInfo = "ostrakon-seal v2 header"
 	ctxLabel   = "ostrakon-seal v2 ctx\x00"
 	sigLabel   = "ostrakon-seal v2 sig\x00"
+	epochLabel = "ostrakon-seal v2 epoch\x00"
 )
 
 // Errors (SPEC-v2.md section 15). Precedence: ErrInvalidFormat -> ErrBadKey ->
@@ -119,7 +125,8 @@ var (
 	// anonymous bound exceeded; invalid sealing or opening arguments.
 	ErrInvalidFormat = errors.New("ostrakon_seal v2: invalid format")
 	// ErrBadKey: no identity of the envelope's profile; on sealing, a
-	// wrong-profile, malformed or duplicate recipient key.
+	// wrong-profile, malformed or duplicate recipient key, or an invalid,
+	// expired or unpinned epoch bundle.
 	ErrBadKey = errors.New("ostrakon_seal v2: bad key")
 	// ErrNoMatchingRecipient: tagged envelope, no stanza tag matches any
 	// identity (decided from public data only).
@@ -183,6 +190,9 @@ type RecipientPublicKey struct {
 	profile byte
 	raw     []byte
 	pk      hpke.PublicKey
+	// epochKID is set only by EpochRecipient: the IDENTITY_KID of the
+	// verified bundle, listed for this recipient in a signer trailer (9.3).
+	epochKID []byte
 }
 
 // ParseRecipientPublicKey parses and validates a recipient public key: wrong
@@ -223,6 +233,19 @@ func (k *RecipientPublicKey) Equal(o *RecipientPublicKey) bool {
 // KeyID returns kid(PROFILE, pk) (SPEC-v2.md 5).
 func (k *RecipientPublicKey) KeyID() []byte { return keyID(k.profile, k.raw) }
 
+// EpochIdentityKID returns the IDENTITY_KID of the verified epoch bundle this
+// key came from (EpochRecipient), or nil.
+func (k *RecipientPublicKey) EpochIdentityKID() []byte { return bytes.Clone(k.epochKID) }
+
+// trailerKID is the kid listed for this recipient in a signer trailer
+// (SPEC-v2.md 9.3): the identity kid for an epoch recipient.
+func (k *RecipientPublicKey) trailerKID() []byte {
+	if k.epochKID != nil {
+		return bytes.Clone(k.epochKID)
+	}
+	return k.KeyID()
+}
+
 // Identity is what an opener supplies: a recipient private key held in
 // memory, or a decapsulator whose private key a custodian (KMS, HSM) holds.
 type Identity struct {
@@ -233,6 +256,9 @@ type Identity struct {
 	// Decapsulator identities (SPEC-v2.md 14): the custodian halves.
 	custPQ crypto.Decapsulator
 	custT  ecdh.KeyExchanger // profile 0x02 only
+	// epochKID is the IDENTITY_KID of the verified bundle for an epoch
+	// identity (SPEC-v2.md 13), nil otherwise.
+	epochKID []byte
 }
 
 // GenerateIdentity draws a fresh recipient key of the profile from the OS
@@ -333,6 +359,22 @@ func (id *Identity) Seed() []byte { return bytes.Clone(id.seed) }
 
 // IsDecapsulator reports whether a custodian holds the private key.
 func (id *Identity) IsDecapsulator() bool { return id.custPQ != nil }
+
+// EpochIdentityKID returns the IDENTITY_KID of the verified bundle for an
+// epoch identity, or nil.
+func (id *Identity) EpochIdentityKID() []byte { return bytes.Clone(id.epochKID) }
+
+// RecipientKID is the kid this identity is checked under in a signer
+// trailer's recipient list (SPEC-v2.md 9.3 step 3): the bundle's IDENTITY_KID
+// for an epoch identity, the kid of its own public key otherwise. A
+// recipient that re-wraps an envelope to an archive key records this value
+// in its own archive record.
+func (id *Identity) RecipientKID() []byte {
+	if id.epochKID != nil {
+		return bytes.Clone(id.epochKID)
+	}
+	return id.public.KeyID()
+}
 
 // SignerPublicKey is an ML-DSA-87 public key (2 592 bytes).
 type SignerPublicKey struct {

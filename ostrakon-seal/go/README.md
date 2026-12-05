@@ -57,7 +57,13 @@ invalidates it — use `OpenFile`, which renames only after everything verified)
 `Inspect`, `KeyID`, ML-DSA-87 signer trailer (`SealOptions.Signer`, `OpenOptions.TrustedSigners`),
 and KMS/HSM custody via `NewDecapsulatorIdentity(crypto.Decapsulator)` (profile `0x01`) and
 `NewHybridDecapsulatorIdentity(crypto.Decapsulator, ecdh.KeyExchanger)` (profile `0x02`); custodian
-failures are `ErrCustody`. Not yet: epoch bundles (V2.8), random-access opening.
+failures are `ErrCustody`. Epoch recipient keys for forward secrecy (SPEC-v2 §13, TSEAL-00078):
+`IssueEpochKey(identityKey, profile, notBeforeUnix, lifetime, seq)` (fresh epoch seed from
+`crypto/rand`, bundle signed by the ML-DSA-87 identity key), `EpochRecipient(bundle, profile,
+&EpochPolicy{Pinned, NowUnix, MaxLifetime, MinSeq})` (the only way to seal to an epoch key: expired,
+wrongly signed or unpinned bundles are `ErrBadKey`), `NewEpochIdentityFromSeed(seed, bundle, pinned)`
+(its `RecipientKID()` is the bundle's identity kid; `OpenOptions.RecipientKID` is refused for it).
+See [../docs/forward-secrecy.md](../docs/forward-secrecy.md). Not yet: random-access opening.
 
 ```bash
 cd ostrakon-seal/go && go test ./v2/

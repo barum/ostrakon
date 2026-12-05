@@ -43,6 +43,12 @@ prefix so they never collide with v1 ops in the same runner):
   padme.json             v2_padme
   upstream_hpke.json     v2_recipient_key, v2_recipient_key_should_fail from the pinned
                          Wycheproof hpke_mlkem1024_encap subset
+  epoch.json             v2_epoch_recipient, v2_epoch_recipient_should_fail (expired,
+                         not yet valid, wrong-identity, tampered, rollback bundles),
+                         v2_epoch_identity_should_fail, v2_epoch_open,
+                         v2_epoch_open_should_fail, v2_epoch_rewrap_then_open
+                         (SPEC-v2.md 13, TSEAL-00078); epoch-specific inputs sit
+                         under each record's "epoch" object
 
 NOT written by this script but checked by --check (file set + Python runner):
 
@@ -68,6 +74,8 @@ and, NOT harness input (run.sh reads only the top level):
 Modes:
   (default)  dry run: generate in memory and report what --write would change
   --write    rewrite every file in the directory (all records regenerated)
+  --write --only FILE [--only FILE ...]
+             rewrite only the named files (the others keep their bytes)
   --check    the shipped files hold exactly the generator's record names, every
              harness file passes the Python runner, and the unit KATs replay
              (the 4 GiB one only with --slow)
@@ -1148,11 +1156,188 @@ def gen_seal_kat(keys: Keys, slow: bool, old: dict) -> list:
 
 
 # ---------------------------------------------------------------------------
+# epoch.json (SPEC-v2.md 13; TSEAL-00078, remediation V2.8)
+# ---------------------------------------------------------------------------
+
+EPOCH_NB = TS // 1000                       # NOT_BEFORE of the vector bundles
+EPOCH_NOW = EPOCH_NB + 3600                 # a time inside every valid window
+
+
+def gen_epoch(keys: Keys) -> list:
+    """Epoch bundles: verification (the sender's gate before sealing), the
+    epoch identity (seed bound to its verified bundle, recipient kid derived
+    from the bundle), opening and re-wrapping to an archive key. Expired and
+    wrong-identity bundles are BAD_KEY. Epoch seeds here are fixed labels
+    for reproducible key material; the public issue_epoch_key draws them
+    from the OS CSPRNG (issue I1)."""
+    I = v.SignerKey.from_seed(_seed("epoch identity I", 32))
+    J = v.SignerKey.from_seed(_seed("epoch identity J", 32))
+    S = keys.signers["S"]
+    A = keys.ids["A"]
+    kidI = v.key_id(I.public_key)
+    e1 = v.Identity.from_seed(1, _seed("epoch E1", 64))
+    e2 = v.Identity.from_seed(1, _seed("epoch E2", 64))
+    day = 86_400
+    b1 = v._sign_epoch_bundle(I, e1.public_key, EPOCH_NB, EPOCH_NB + 8 * day, 5)
+    b2 = v._sign_epoch_bundle(I, keys.h.public_key, EPOCH_NB, EPOCH_NB + 7 * day, 6)   # profile 0x02
+    b_long = v._sign_epoch_bundle(I, e1.public_key, EPOCH_NB, EPOCH_NB + 8 * day + 1, 7)
+    b_j = v._sign_epoch_bundle(J, e2.public_key, EPOCH_NB, EPOCH_NB + day, 1)
+    raw1 = b1.to_bytes()
+    pin_i = [I.public_key.to_bytes().hex()]
+    recs = []
+
+    def epoch_obj(bundle: bytes, pinned, now=None, **extra) -> dict:
+        o = {"bundle_hex": bundle.hex(), "pinned_hex": list(pinned)}
+        if now is not None:
+            o["now"] = now
+        o.update(extra)
+        return o
+
+    def pins(hexes):
+        return [v.SignerPublicKey.from_bytes(bytes.fromhex(p)) for p in hexes]
+
+    # v2_epoch_recipient: bundles a sender accepts.
+    for name, desc, b, prof, now in (
+        ("recipient_p1", "profile 0x01 bundle, 8-day lifetime, inside the window", b1, 1, EPOCH_NOW),
+        ("recipient_p1_at_not_before", "now = NOT_BEFORE (inclusive)", b1, 1, EPOCH_NB),
+        ("recipient_p1_last_second", "now = NOT_AFTER - 1", b1, 1, b1.not_after - 1),
+        ("recipient_p2", "profile 0x02 bundle (MLKEM1024-P384 epoch key), 7-day lifetime", b2, 2, EPOCH_NOW),
+    ):
+        r = v.epoch_recipient(b.to_bytes(), pins(pin_i), prof, now=now)
+        recs.append({"name": name, "op": "v2_epoch_recipient", "description": desc, "profile": prof,
+                     "epoch": epoch_obj(b.to_bytes(), pin_i, now),
+                     "expected": {"identity_kid_hex": kidI.hex(), "not_before": b.not_before,
+                                  "not_after": b.not_after, "seq": b.seq,
+                                  "epoch_public_key_hex": b.epoch_public_key.to_bytes().hex(),
+                                  "epoch_key_id_hex": v.key_id(r).hex()}})
+    recs.append({"name": "recipient_p1_seq_floor_equal", "op": "v2_epoch_recipient",
+                 "description": "SEQ equal to the sender's floor is accepted", "profile": 1,
+                 "epoch": epoch_obj(raw1, pin_i, EPOCH_NOW, min_seq=5),
+                 "expected": {"identity_kid_hex": kidI.hex(), "seq": 5}})
+
+    # v2_epoch_recipient_should_fail: every failure is BAD_KEY (section 13).
+    claimed = raw1[:2] + v.key_id(J.public_key) + raw1[50:]
+    both = pin_i + [J.public_key.to_bytes().hex()]
+    for name, desc, bundle, prof, pinned, now, extra in (
+        ("expired_at_not_after", "expired: now = NOT_AFTER (exclusive bound)", raw1, 1, pin_i, b1.not_after, {}),
+        ("expired_one_year", "expired: now = NOT_AFTER + 365 days", raw1, 1, pin_i,
+         b1.not_after + 365 * day, {}),
+        ("not_yet_valid", "now = NOT_BEFORE - 1", raw1, 1, pin_i, EPOCH_NB - 1, {}),
+        ("wrong_identity_pinned", "wrong identity: bundle by I, only J pinned", raw1, 1,
+         [J.public_key.to_bytes().hex()], EPOCH_NOW, {}),
+        ("wrong_identity_kid_claimed", "wrong identity: IDENTITY_KID claims J, signature by I, both pinned",
+         claimed, 1, both, EPOCH_NOW, {}),
+        ("wrong_identity_other_bundle", "wrong identity: a valid bundle of J, only I pinned", b_j.to_bytes(), 1,
+         pin_i, EPOCH_NOW, {}),
+        ("no_pinned_identity", "no pinned identity key", raw1, 1, [], EPOCH_NOW, {}),
+        ("signature_flipped", "last BSIG byte flipped", _flip(raw1, len(raw1) - 1), 1, pin_i, EPOCH_NOW, {}),
+        ("not_after_extended", "NOT_AFTER low bit flipped (lifetime extended, signature breaks)",
+         _flip(raw1, 2 + 48 + 8 + 7), 1, pin_i, EPOCH_NOW, {}),
+        ("epoch_key_swapped", "EPOCH_PK replaced by another valid key, signature kept",
+         raw1[:74] + e2.public_key.to_bytes() + raw1[74 + 1568:], 1, pin_i, EPOCH_NOW, {}),
+        ("version_02", "BVER = 0x02", b"\x02" + raw1[1:], 1, pin_i, EPOCH_NOW, {}),
+        ("profile_mismatch", "profile 0x01 bundle for a profile 0x02 envelope", raw1, 2, pin_i, EPOCH_NOW, {}),
+        ("unknown_profile_03", "PROFILE = 0x03 in the bundle", raw1[:1] + b"\x03" + raw1[2:], 1, pin_i,
+         EPOCH_NOW, {}),
+        ("lifetime_over_default", "NOT_AFTER - NOT_BEFORE = 8 days + 1 s (default maximum 8 days)",
+         b_long.to_bytes(), 1, pin_i, EPOCH_NOW, {}),
+        ("lifetime_over_policy", "8-day bundle, sender maximum 1 day", raw1, 1, pin_i, EPOCH_NOW,
+         {"max_lifetime": day}),
+        ("seq_rollback", "SEQ 5 below the sender's floor 6", raw1, 1, pin_i, EPOCH_NOW, {"min_seq": 6}),
+        ("truncated", "last byte missing", raw1[:-1], 1, pin_i, EPOCH_NOW, {}),
+        ("trailing_byte", "one extra byte", raw1 + b"\x00", 1, pin_i, EPOCH_NOW, {}),
+    ):
+        try:
+            v.epoch_recipient(bundle, pins(pinned), prof, now=now, **extra)
+            raise SystemExit(f"generator bug: epoch {name} accepted")
+        except v.BadKey:
+            pass
+        recs.append({"name": name, "op": "v2_epoch_recipient_should_fail", "description": desc, "profile": prof,
+                     "epoch": epoch_obj(bundle, pinned, now, **extra), "error_kind": "BAD_KEY"})
+
+    # v2_epoch_identity_should_fail: the seed must derive EPOCH_PK of a bundle
+    # that verifies under a pinned key.
+    for name, desc, seed, bundle, pinned in (
+        ("identity_seed_of_other_epoch", "seed of E2 with E1's bundle", e2.seed(), raw1, pin_i),
+        ("identity_wrong_pinned", "E1's bundle with only J pinned", e1.seed(), raw1,
+         [J.public_key.to_bytes().hex()]),
+        ("identity_bad_signature", "E1's bundle with a flipped signature byte", e1.seed(),
+         _flip(raw1, len(raw1) - 5), pin_i),
+    ):
+        try:
+            v.Identity.from_epoch_seed(seed, bundle, pins(pinned))
+            raise SystemExit(f"generator bug: {name} imported")
+        except v.BadKey:
+            pass
+        recs.append({"name": name, "op": "v2_epoch_identity_should_fail", "description": desc, "profile": 1,
+                     "epoch": epoch_obj(bundle, pinned, seed_hex=seed.hex()), "error_kind": "BAD_KEY"})
+
+    # v2_epoch_open: envelopes sealed to E1 through epoch_recipient; the
+    # epoch identity's recipient kid is I's kid, derived from the bundle.
+    ep1 = v.epoch_recipient(raw1, I.public_key, 1, now=EPOCH_NOW)
+    trusted = [S.public_key.to_bytes().hex()]
+
+    def epoch_open(name, desc, env, op="v2_epoch_open", kind=None, **kw):
+        ident_ = v.Identity.from_epoch_seed(e1.seed(), raw1, I.public_key)
+        okw = {}
+        if kw.get("trusted"):
+            okw["trusted_signers"] = [S.public_key]
+        if "recipient_kid" in kw:
+            okw["recipient_kid"] = kw["recipient_kid"]
+        outcome, pt, r = open_ref(env, [ident_], AD, **okw)
+        rec = {"name": name, "op": op, "description": desc, "profile": 1, "envelope_hex": env.hex(),
+               "epoch": epoch_obj(raw1, pin_i, seed_hex=e1.seed().hex()), "expected_ad_hex": AD.hex()}
+        if kw.get("trusted"):
+            rec["trusted_signers_hex"] = trusted
+        if "recipient_kid" in kw:
+            rec["recipient_kid_hex"] = kw["recipient_kid"].hex()
+        if kind is None:
+            assert outcome == "OK", (name, outcome)
+            rec["expected"] = {**expected_plaintext(pt), "recipient_kid_hex": r.recipient_kid.hex(),
+                               "signer": r.signer, "message_length": r.message_length}
+        else:
+            assert outcome == kind, (name, outcome)
+            rec["error_kind"] = kind
+        recs.append(rec)
+        return rec
+
+    m = msg(300, "epoch")
+    env_signed = v.seal(m, [ep1], AD, ts_ms=TS, signer=S)
+    env_plain = v.seal(m, [ep1, A.public_key], AD, ts_ms=TS)
+    env_epoch_kid = v.seal(m, [ep1], AD, ts_ms=TS, signer=S, signer_recipient_kids=[v.key_id(e1.public_key)])
+    epoch_open("open_unsigned", "unsigned, epoch key plus a static recipient", env_plain)
+    epoch_open("open_signed_lists_identity_kid",
+               "signed by S; the trailer lists I's kid (default for an epoch recipient)", env_signed, trusted=True)
+    epoch_open("open_signed_lists_epoch_key_kid",
+               "signed by S listing only the epoch key's own kid: the epoch path's kid is I's, so SIGNER_ERROR",
+               env_epoch_kid, op="v2_epoch_open_should_fail", kind="SIGNER_ERROR", trusted=True)
+    epoch_open("open_supplied_kid_refused",
+               "a supplied recipient kid is refused on the epoch path (derived, never supplied)", env_signed,
+               op="v2_epoch_open_should_fail", kind="INVALID_FORMAT", trusted=True, recipient_kid=kidI)
+
+    # v2_epoch_rewrap_then_open: re-wrap on receipt to the archive key A; the
+    # archive copy opens with A and the archived recipient kid (I's).
+    e1i = v.Identity.from_epoch_seed(e1.seed(), raw1, I.public_key)
+    arch = v.rewrap(env_signed, e1i, [A.public_key])
+    pt, r = v.open_envelope(arch, A, AD, trusted_signers=[S.public_key], recipient_kid=e1i.recipient_kid)
+    assert pt == m and r.signer == "verified"
+    recs.append({"name": "rewrap_to_archive", "op": "v2_epoch_rewrap_then_open",
+                 "description": "re-wrap the signed envelope from E1 to archive key A; open with A and the "
+                                "archived recipient kid (I's); without it the signed open is SIGNER_ERROR",
+                 "profile": 1, "envelope_hex": env_signed.hex(),
+                 "epoch": epoch_obj(raw1, pin_i, seed_hex=e1.seed().hex(), archive=ident(A)),
+                 "expected_ad_hex": AD.hex(), "trusted_signers_hex": trusted,
+                 "expected": {**expected_plaintext(m), "archive_recipient_kid_hex": kidI.hex(),
+                              "signer": "verified", "without_record_error_kind": "SIGNER_ERROR"}})
+    return recs
+
+
+# ---------------------------------------------------------------------------
 # Driver
 # ---------------------------------------------------------------------------
 
 FILES = ["open.json", "open_should_fail.json", "inspect.json", "rewrap.json", "seal.json", "keys.json",
-         "padme.json", "upstream_hpke.json", "unit/seal_kat.json"]
+         "padme.json", "upstream_hpke.json", "epoch.json", "unit/seal_kat.json"]
 # Written elsewhere (see the module docstring); --check runs the Python runner
 # over them, --write leaves them alone.
 EXTERNAL = ["signed_kat.json"]
@@ -1182,6 +1367,7 @@ def generate(slow: bool) -> dict:
         "keys.json": gen_keys(keys),
         "padme.json": gen_padme(),
         "upstream_hpke.json": gen_upstream_hpke(),
+        "epoch.json": gen_epoch(keys),
         "unit/seal_kat.json": gen_seal_kat(keys, slow, old),
     }
     for f, recs in out.items():
@@ -1237,6 +1423,8 @@ def main() -> int:
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument("--write", action="store_true", help="rewrite the draft vector files")
     mode.add_argument("--check", action="store_true", help="verify the shipped draft vector files")
+    ap.add_argument("--only", action="append", choices=FILES, metavar="FILE",
+                    help="with --write: rewrite only this file (repeatable)")
     ap.add_argument("--slow", action="store_true",
                     help="with --write: (re)compute the 2^32 + 17-byte synthetic KAT (minutes)")
     args = ap.parse_args()
@@ -1244,6 +1432,8 @@ def main() -> int:
         return check(args.slow)
     files = generate(args.slow)
     for f, recs in files.items():
+        if args.only and f not in args.only:
+            continue
         p = OUT / f
         text = dump(recs)
         if args.write:

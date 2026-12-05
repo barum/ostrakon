@@ -566,6 +566,25 @@ def _v2_handler(op: str):
 for _op in _V2_OPS:
     DISPATCH[_op] = _v2_handler(_op)
 
+# Epoch-bundle ops (SPEC-v2.md 13; TSEAL-00078), in seal_v2_epoch_ops.py.
+_V2_EPOCH_OPS = (
+    "v2_epoch_recipient", "v2_epoch_recipient_should_fail", "v2_epoch_identity_should_fail",
+    "v2_epoch_open", "v2_epoch_open_should_fail", "v2_epoch_rewrap_then_open",
+)
+
+
+def _v2_epoch_handler(op: str):
+    def run(rec):
+        import seal_v2_epoch_ops
+
+        return seal_v2_epoch_ops.DISPATCH[op](rec)
+
+    return run
+
+
+for _op in _V2_EPOCH_OPS:
+    DISPATCH[_op] = _v2_epoch_handler(_op)
+
 
 def seal_v2_matrix(path: str) -> int:
     """`--v2-seal <cases.json>`: the sealing side of the OstrakonSeal v2

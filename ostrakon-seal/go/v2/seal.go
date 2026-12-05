@@ -27,7 +27,8 @@ type SealOptions struct {
 	// Signer adds the ML-DSA-87 trailer (FLAGS.SIGNED).
 	Signer *SignerKey
 	// SignerRecipientKIDs is the trailer's recipient list; by default the
-	// kids of the recipients. Only valid with Signer.
+	// kids of the recipients (for an epoch recipient from EpochRecipient, the
+	// bundle's IDENTITY_KID, SPEC-v2.md 9.3). Only valid with Signer.
 	SignerRecipientKIDs [][]byte
 	// Pad sets FLAGS.PADDED (Padmé). It needs the message length up front:
 	// Length, or a src that implements io.Seeker (its remaining length).
@@ -186,7 +187,7 @@ func SealStream(dst io.Writer, src io.Reader, profile byte, recipients []*Recipi
 		list := opts.SignerRecipientKIDs
 		if list == nil {
 			for _, r := range recipients {
-				list = append(list, r.KeyID())
+				list = append(list, r.trailerKID())
 			}
 		}
 		var err error
@@ -511,7 +512,10 @@ type OpenOptions struct {
 	RequireSigner bool
 	// RecipientKID overrides the kid checked against a signed envelope's
 	// recipient list (SPEC-v2.md 9.3 step 3: opening through an archive key
-	// after re-wrap). It is TRUSTED INPUT: recipient binding on this path
+	// after re-wrap). Without it the kid is derived from the identity that
+	// opened the stanza (Identity.RecipientKID: for an epoch identity the
+	// IDENTITY_KID of its verified bundle). It may not be combined with an
+	// epoch identity (ErrInvalidFormat: that path is derived, never supplied). It is TRUSTED INPUT: recipient binding on this path
 	// holds only for a kid from the opener's own records (an archive record
 	// this identity wrote when it re-wrapped its own envelope), never for one
 	// received with the envelope or from its sender (SPEC-v2.md 9.3,
@@ -693,8 +697,15 @@ func OpenStream(dst io.Writer, src io.Reader, identities []*Identity, expectedAD
 	if opts == nil {
 		opts = &OpenOptions{}
 	}
-	if opts.RecipientKID != nil && len(opts.RecipientKID) != KeyIDLen {
-		return nil, errf(ErrInvalidFormat, "RecipientKID must be 48 bytes")
+	if opts.RecipientKID != nil {
+		if len(opts.RecipientKID) != KeyIDLen {
+			return nil, errf(ErrInvalidFormat, "RecipientKID must be 48 bytes")
+		}
+		for _, id := range identities {
+			if id != nil && id.epochKID != nil {
+				return nil, errf(ErrInvalidFormat, "RecipientKID cannot be supplied for an epoch identity (its kid is derived from the verified bundle)")
+			}
+		}
 	}
 	trusted := make(map[string]*SignerPublicKey, len(opts.TrustedSigners))
 	for _, pk := range opts.TrustedSigners {
@@ -722,7 +733,7 @@ func OpenStream(dst io.Writer, src io.Reader, identities []*Identity, expectedAD
 	}
 	myKID := opts.RecipientKID
 	if myKID == nil {
-		myKID = id.public.KeyID()
+		myKID = id.RecipientKID()
 	}
 	res := &OpenResult{
 		Profile: h.profile.value, Flags: h.flags, TimestampMS: h.ts, AD: bytes.Clone(h.ad),
@@ -793,6 +804,12 @@ func OpenFile(srcPath, dstPath string, identities []*Identity, expectedAD []byte
 // wraps the same file key to the new recipients under FIXED' (NRECIP changed,
 // every other field kept, ANONYMOUS included), and copies the payload byte
 // for byte. maxAnonymous is the opener's anonymous bound (0 = 1 024).
+//
+// Forward secrecy (SPEC-v2.md 13): a recipient re-wraps each envelope it
+// received under an epoch key to its archive key, records the epoch
+// identity's RecipientKID (the bundle's IDENTITY_KID) in its own archive
+// record for later signed opens, and destroys the epoch seed at NOT_AFTER
+// plus its grace period.
 func RewrapStream(dst io.Writer, src io.Reader, identities []*Identity, newRecipients []*RecipientPublicKey, maxAnonymous int) error {
 	h, fileKey, _, err := openHeader(src, identities, maxAnonymous)
 	if err != nil {

@@ -1,0 +1,272 @@
+package sealv2
+
+// Epoch recipient keys (SPEC-v2.md 13; TSEAL-00078, remediation V2.8).
+//
+// An identity key is a long-term ML-DSA-87 key. An epoch bundle publishes a
+// short-lived recipient public key signed by it:
+//
+//	EPOCH_BUNDLE = BVER(1)=0x01 || PROFILE(1) || IDENTITY_KID(48) ||
+//	               NOT_BEFORE(8) || NOT_AFTER(8) || SEQ(8) || EPOCH_PK(Npk) ||
+//	               BSIG(4 627)
+//	BSIG = ML-DSA-87.Sign(sk_identity, "ostrakon-seal v2 epoch\0" ||
+//	                      EPOCH_BUNDLE[0 : len - 4 627], ctx = "")
+
+import (
+	"bytes"
+	"crypto/mldsa"
+	"encoding/binary"
+	"math"
+	"time"
+)
+
+// Epoch-bundle constants (SPEC-v2.md 13).
+const (
+	EpochBundleVersion = 0x01
+	// EpochPeriod is how often a new epoch key is issued (7 days).
+	EpochPeriod uint64 = 7 * 86_400
+	// EpochOverlap is the overlap of one epoch with the next (1 day).
+	EpochOverlap uint64 = 86_400
+	// DefaultEpochMaxLifetime is the default bound on NOT_AFTER - NOT_BEFORE
+	// (8 days: a 7-day epoch plus 1 day of overlap).
+	DefaultEpochMaxLifetime = EpochPeriod + EpochOverlap
+	// EpochHeadLen is BVER || PROFILE || IDENTITY_KID || NOT_BEFORE ||
+	// NOT_AFTER || SEQ.
+	EpochHeadLen = 1 + 1 + KeyIDLen + 8 + 8 + 8 // 74
+)
+
+// EpochBundle is a parsed epoch bundle. ParseEpochBundle checks structure
+// only; seal to an epoch key only through EpochRecipient, which verifies it.
+type EpochBundle struct {
+	Version     byte
+	Profile     byte
+	IdentityKID []byte
+	NotBefore   uint64 // Unix seconds
+	NotAfter    uint64 // Unix seconds
+	Seq         uint64
+	EpochKey    *RecipientPublicKey
+	Signature   []byte
+}
+
+func (b *EpochBundle) signedPart() []byte {
+	out := make([]byte, 0, EpochHeadLen+len(b.EpochKey.raw))
+	out = append(out, b.Version, b.Profile)
+	out = append(out, b.IdentityKID...)
+	out = binary.BigEndian.AppendUint64(out, b.NotBefore)
+	out = binary.BigEndian.AppendUint64(out, b.NotAfter)
+	out = binary.BigEndian.AppendUint64(out, b.Seq)
+	return append(out, b.EpochKey.raw...)
+}
+
+func (b *EpochBundle) signedMessage() []byte {
+	return append([]byte(epochLabel), b.signedPart()...)
+}
+
+// Bytes returns the bundle's encoding.
+func (b *EpochBundle) Bytes() []byte {
+	return append(b.signedPart(), b.Signature...)
+}
+
+// ParseEpochBundle parses an epoch bundle. Every failure is ErrBadKey
+// (SPEC-v2.md 13: any bundle failure is BadKey), including an EPOCH_PK that
+// fails the profile's public-key checks.
+func ParseEpochBundle(data []byte) (*EpochBundle, error) {
+	if len(data) < EpochHeadLen+MLDSA87SigLen {
+		return nil, errf(ErrBadKey, "epoch bundle too short")
+	}
+	if data[0] != EpochBundleVersion {
+		return nil, errf(ErrBadKey, "epoch bundle version 0x%02x is not 0x01", data[0])
+	}
+	p, ok := profiles[data[1]]
+	if !ok {
+		return nil, errf(ErrBadKey, "epoch bundle for unknown profile 0x%02x", data[1])
+	}
+	if len(data) != EpochHeadLen+p.npk+MLDSA87SigLen {
+		return nil, errf(ErrBadKey, "epoch bundle has the wrong length for its profile")
+	}
+	o := 2
+	b := &EpochBundle{Version: data[0], Profile: data[1], IdentityKID: bytes.Clone(data[o : o+KeyIDLen])}
+	o += KeyIDLen
+	b.NotBefore = binary.BigEndian.Uint64(data[o:])
+	b.NotAfter = binary.BigEndian.Uint64(data[o+8:])
+	b.Seq = binary.BigEndian.Uint64(data[o+16:])
+	o += 24
+	pk, err := ParseRecipientPublicKey(b.Profile, data[o:o+p.npk])
+	if err != nil {
+		return nil, errf(ErrBadKey, "epoch bundle public key: %v", err)
+	}
+	b.EpochKey = pk
+	b.Signature = bytes.Clone(data[o+p.npk:])
+	return b, nil
+}
+
+// EpochPolicy is what a sender checks an epoch bundle against.
+type EpochPolicy struct {
+	// Pinned are the identity public keys the caller trusts; the bundle's
+	// IDENTITY_KID must be the kid of one of them and BSIG must verify
+	// under it. Required.
+	Pinned []*SignerPublicKey
+	// NowUnix, if non-nil, is the current time in Unix seconds; nil means
+	// time.Now().
+	NowUnix *uint64
+	// MaxLifetime bounds NOT_AFTER - NOT_BEFORE in seconds; 0 means
+	// DefaultEpochMaxLifetime (8 days).
+	MaxLifetime uint64
+	// MinSeq refuses a bundle whose SEQ is lower: pass the highest SEQ seen
+	// for this identity (the SHOULD of SPEC-v2.md 13 against rollback).
+	// Remembering it is the caller's job.
+	MinSeq uint64
+}
+
+// verifyBundle runs the section 13 checks. checkWindow false skips the
+// validity window, the lifetime bound and the SEQ floor (opening with an
+// epoch seed is allowed until the seed is destroyed).
+func verifyBundle(data []byte, profile *byte, pinned []*SignerPublicKey, pol *EpochPolicy, checkWindow bool) (*EpochBundle, error) {
+	b, err := ParseEpochBundle(data)
+	if err != nil {
+		return nil, err
+	}
+	if profile != nil && b.Profile != *profile {
+		return nil, errf(ErrBadKey, "epoch bundle of profile 0x%02x under profile 0x%02x", b.Profile, *profile)
+	}
+	var pk *SignerPublicKey
+	for _, k := range pinned {
+		if k != nil && bytes.Equal(k.KeyID(), b.IdentityKID) {
+			pk = k
+			break
+		}
+	}
+	if pk == nil {
+		return nil, errf(ErrBadKey, "epoch bundle IDENTITY_KID is not a pinned identity key")
+	}
+	if err := mldsa.Verify(pk.pk, b.signedMessage(), b.Signature, nil); err != nil {
+		return nil, errf(ErrBadKey, "epoch bundle signature does not verify")
+	}
+	if !checkWindow {
+		return b, nil
+	}
+	now := uint64(time.Now().Unix())
+	if pol.NowUnix != nil {
+		now = *pol.NowUnix
+	}
+	if !(b.NotBefore <= now && now < b.NotAfter) {
+		return nil, errf(ErrBadKey, "epoch bundle is expired or not yet valid")
+	}
+	maxLife := pol.MaxLifetime
+	if maxLife == 0 {
+		maxLife = DefaultEpochMaxLifetime
+	}
+	if b.NotAfter-b.NotBefore > maxLife { // NotBefore <= now < NotAfter: no underflow
+		return nil, errf(ErrBadKey, "epoch bundle lifetime exceeds the configured maximum")
+	}
+	if b.Seq < pol.MinSeq {
+		return nil, errf(ErrBadKey, "epoch bundle SEQ is below the highest seen for this identity")
+	}
+	return b, nil
+}
+
+// VerifyEpochBundle verifies an epoch bundle as a sender must before sealing
+// to it (SPEC-v2.md 13): BVER = 0x01; PROFILE = profile; IDENTITY_KID is the
+// kid of a key in pol.Pinned and BSIG verifies under it; NOT_BEFORE <= now <
+// NOT_AFTER; NOT_AFTER - NOT_BEFORE <= the maximum lifetime; SEQ >= MinSeq.
+// Any failure is ErrBadKey; never fall back to another key.
+func VerifyEpochBundle(bundle []byte, profile byte, pol *EpochPolicy) (*EpochBundle, error) {
+	if pol == nil {
+		return nil, errf(ErrBadKey, "epoch bundle needs pinned identity keys")
+	}
+	return verifyBundle(bundle, &profile, pol.Pinned, pol, true)
+}
+
+// EpochRecipient returns the recipient key to seal to from a bundle that
+// passes VerifyEpochBundle. The key carries the bundle's IDENTITY_KID, which
+// a signed seal lists in the trailer's recipient kids by default (SPEC-v2.md
+// 9.3: the identity kid, so the list stays meaningful after the epoch key is
+// destroyed). Seal to an epoch key only through this call, so the bundle is
+// always verified first.
+func EpochRecipient(bundle []byte, profile byte, pol *EpochPolicy) (*RecipientPublicKey, error) {
+	b, err := VerifyEpochBundle(bundle, profile, pol)
+	if err != nil {
+		return nil, err
+	}
+	r := *b.EpochKey
+	r.raw = bytes.Clone(b.EpochKey.raw)
+	r.epochKID = bytes.Clone(b.IdentityKID)
+	return &r, nil
+}
+
+// NewEpochIdentityFromSeed returns an epoch identity (SPEC-v2.md 13): the
+// epoch private key imported from its seed and bound to the bundle that
+// published its public key. The bundle's signature, version and IDENTITY_KID
+// are verified against pinned, and the seed must derive the bundle's
+// EPOCH_PK; any failure is ErrBadKey. The validity window is not checked: a
+// recipient opens envelopes until it destroys the seed at NOT_AFTER plus its
+// grace period. The identity's RecipientKID is the bundle's IDENTITY_KID,
+// which OpenStream uses for recipient binding (9.3 step 3, issue I7); it is
+// derived here, never supplied per envelope.
+func NewEpochIdentityFromSeed(seed, bundle []byte, pinned []*SignerPublicKey) (*Identity, error) {
+	b, err := verifyBundle(bundle, nil, pinned, nil, false)
+	if err != nil {
+		return nil, err
+	}
+	id, err := NewIdentityFromSeed(b.Profile, seed)
+	if err != nil {
+		return nil, err
+	}
+	if !id.public.Equal(b.EpochKey) {
+		return nil, errf(ErrBadKey, "epoch seed does not derive the bundle's epoch public key")
+	}
+	id.epochKID = bytes.Clone(b.IdentityKID)
+	return id, nil
+}
+
+func signEpochBundle(identityKey *SignerKey, epochKey *RecipientPublicKey, notBefore, notAfter, seq uint64) (*EpochBundle, error) {
+	if notAfter <= notBefore {
+		return nil, errf(ErrInvalidFormat, "not_after must be later than not_before")
+	}
+	b := &EpochBundle{
+		Version: EpochBundleVersion, Profile: epochKey.profile, IdentityKID: identityKey.PublicKey().KeyID(),
+		NotBefore: notBefore, NotAfter: notAfter, Seq: seq, EpochKey: epochKey,
+	}
+	sig, err := identityKey.sign(b.signedMessage())
+	if err != nil {
+		return nil, err
+	}
+	b.Signature = sig
+	return b, nil
+}
+
+// IssueEpochKey issues a new epoch key (SPEC-v2.md 13) and returns the epoch
+// identity and its bundle.
+//
+// The epoch private key is generated from a FRESH seed drawn from the OS
+// CSPRNG, independent of identityKey and of every other secret: it is never
+// derived from a long-term secret (issue I1), so destroying the seed leaves
+// nothing to recompute it from. seq must increase with every bundle the
+// identity issues (the caller keeps the counter). notBeforeUnix is in Unix
+// seconds; lifetime 0 means DefaultEpochMaxLifetime (a 7-day epoch plus 1
+// day of overlap; issue the next one every EpochPeriod).
+//
+// The returned identity is already bound to the bundle (its RecipientKID is
+// the identity kid). Keep its seed only until NOT_AFTER plus a grace period,
+// re-wrap what must stay readable to an archive key first (SPEC-v2.md 12),
+// then destroy it.
+func IssueEpochKey(identityKey *SignerKey, profile byte, notBeforeUnix, lifetime, seq uint64) (*Identity, *EpochBundle, error) {
+	if identityKey == nil {
+		return nil, nil, errf(ErrBadKey, "nil identity key")
+	}
+	if lifetime == 0 {
+		lifetime = DefaultEpochMaxLifetime
+	}
+	if notBeforeUnix > math.MaxUint64-lifetime {
+		return nil, nil, errf(ErrInvalidFormat, "not_after outside the 64-bit range")
+	}
+	epoch, err := GenerateIdentity(profile) // fresh seed from crypto/rand
+	if err != nil {
+		return nil, nil, err
+	}
+	b, err := signEpochBundle(identityKey, epoch.public, notBeforeUnix, notBeforeUnix+lifetime, seq)
+	if err != nil {
+		return nil, nil, err
+	}
+	epoch.epochKID = bytes.Clone(b.IdentityKID)
+	return epoch, b, nil
+}
