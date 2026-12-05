@@ -36,9 +36,7 @@ byte at offset 6; its allocations live in [../REGISTRY.md](../REGISTRY.md). The 
 `ostrakon_header.h`, which claimed a 9-byte header shared by all projects and had no users of its
 macros, was deleted in TESS-00044.
 
-### `common/cpp/`
-
-Keccak / SHAKE-256 wrappers for C++ (used by ostrakon-hash).
+There is no `common/cpp/`: the C++ ports compile `common/c/keccak.c` directly.
 
 ### `common/java/`
 

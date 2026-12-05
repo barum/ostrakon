@@ -1,9 +1,9 @@
 ---
 name: ostrakon-security
 description: This skill should be used when the user wants to "do a security review", "audit ostrakon for vulnerabilities", "check CSPRNG usage", "review variant byte handling", "audit HLC drift handling", "check for timing side-channels", "review supply-chain dependencies", "review FFI boundaries", "audit Crockford decode for malleability", "assess post-quantum claims", "audit OstrakonSeal", "review the UtC commitment construction", "audit the hybrid suite 0x06", "review ML-KEM-1024 library choices", "audit OstrakonMark tag comparisons", "check the constant-time evidence", "run the canaries", or any security-focused review, threat-model question, or hardening request that spans OstrakonID, OstrakonHash, OstrakonSeal and/or OstrakonMark in the ostrakon monorepo.
-version: 1.6.0
+version: 1.7.0
 created: 2026-05-20T00:00:00Z
-updated: 2026-12-05T12:00:00Z
+updated: 2026-12-05T23:00:00Z
 ---
 
 # ostrakon-security — Security review and hardening playbook
@@ -70,7 +70,7 @@ A 66-char Crockford string carries 330 bits for a 328-bit (41-byte) value. The 2
 
 ### 5. Constant-time discipline
 
-OstrakonMark (`0x05`, experimental) is the family's first keyed variant. Its KMAC256 check tag and binding tag are secret-correlated and MUST be compared in constant time in every port. Remediation T4.5 is closed in every existing port: Rust (TMARK-00006), TypeScript (TMARK-00007, `node:crypto` `timingSafeEqual`) and Python (TMARK-00008, `hmac.compare_digest`) compare both tags in constant time and expose `verify_binding` / `verifyBinding`. Flag any new variable-time tag comparison, including in the future Go port (T4.10) (see [ostrakon-mark-impl](../ostrakon-mark-impl/SKILL.md)). OstrakonID/OstrakonHash/OstrakonSeal wire fields are not secret-correlated, but check that no equality comparison short-circuits on per-byte mismatch in code paths that might be reused for MAC/keyed variants. Also flag any `memcmp`-style early exit.
+OstrakonMark (`0x05`, experimental) is the family's first keyed variant. Its KMAC256 check tag and binding tag are secret-correlated and MUST be compared in constant time in every port. Remediation T4.5 is closed in every existing port: Rust (TMARK-00006) and TypeScript (TMARK-00007, `node:crypto` `timingSafeEqual`) compare both v0 tags in constant time and expose `verify_binding` / `verifyBinding`. The Python reference implements spec v0.2 (TMARK-00009), which has no check tag; its only keyed tag, the 256-bit binding tag, is compared by `Mark.verify_binding` via `hmac.compare_digest`. Flag any new variable-time tag comparison, including in the future Go port (T4.10) (see [ostrakon-mark-impl](../ostrakon-mark-impl/SKILL.md)). OstrakonID/OstrakonHash/OstrakonSeal wire fields are not secret-correlated, but check that no equality comparison short-circuits on per-byte mismatch in code paths that might be reused for MAC/keyed variants. Also flag any `memcmp`-style early exit.
 
 ### 6. Supply-chain hygiene
 
@@ -81,7 +81,7 @@ Verify dependency manifests:
 - `ostrakon-id/typescript/package.json`, `ostrakon-hash/typescript/package.json` — no `npm` packages providing crypto; rely on platform `crypto.getRandomValues` and a vetted SHAKE-256 (if not native).
 - `ostrakon-id/python/`, `ostrakon-hash/python/` — no runtime dependencies (`dependencies = []` in `pyproject.toml`); SHAKE-256 from stdlib `hashlib`.
 - `ostrakon-id/java/`, `ostrakon-hash/java/` — Maven (`pom.xml`, built via the `Makefile`); SHAKE-256 from `common/java/com/ostrakon/common/Keccak.java`, not BouncyCastle.
-- `ostrakon-mark/` — Rust `sha3` 0.10 (KMAC256 via cSHAKE) and `aes` (FF1); TypeScript and Python carry their own Keccak/KMAC. These are listed in security invariant 7; reconciling them with the "never re-vendor Keccak" rule is remediation task T4.1.
+- `ostrakon-mark/` — Rust `sha3` 0.10 (KMAC256 via cSHAKE) and `aes` (FF1); TypeScript carries its own Keccak (`keccak.ts`); Python takes SHAKE256 from `hashlib`, cSHAKE256/KMAC256 from the minimal sponge `python/kmac.py` (recorded exception, TMARK-00005: no stdlib or `cryptography` cSHAKE) and FF1 AES from `cryptography` >= 51. All are listed in security invariant 7.
 
 Flag any new transitive dep that touches randomness, parsing, or network.
 
@@ -124,7 +124,7 @@ Touching `ostrakon-seal/`? Run this OstrakonSeal block in addition to 1–9 abov
 - **No key-on-disk surface (TSEAL-00062, D5).** The plugin protocol, the keyfile format and the CLI are deleted. Flag any PR that reintroduces a keyfile, a passphrase-wrapped key, a plugin or a CLI in `ostrakon-seal/`; custody goes through the decapsulator contract, and a failing custodian is the custody-failure class, never `DecryptionError`.
 - **Invalid recipient keys are `BadKey` (TSEAL-00063, TESS-00053).** `encrypt()` must refuse a wrong-length key, an ML-KEM-1024 key with a coefficient ≥ q, and under `0x06` a low-order X25519 half (all-zero shared secret), with `BadKey`; a low-order X25519 ephemeral inside an envelope is `DecryptionError`. Pinned by `upstream_import.json` (Wycheproof) and the `encrypt_should_fail` records.
 - **No derandomisation hook (TSEAL-00063).** No exported or runner-reachable symbol may fix ML-KEM encapsulation randomness or the X25519 ephemeral; byte-exact encrypt KATs (`conformance/vectors/unit/encrypt_kat.json`) go through private test seams only. With fixed randomness, timestamp and counter, two plaintexts share key and nonce.
-- **v2 is draft (TSEAL-00061).** [ostrakon-seal/SPEC-v2.md](../../../ostrakon-seal/SPEC-v2.md) is a draft spec with no code; variant `0x06` is draft in [REGISTRY.md](../../../REGISTRY.md) and every released decoder rejects it. Reject any doc that presents v2 properties (forward secrecy via epoch keys, ML-DSA signer, 64-byte header MAC) as shipped.
+- **v2 is draft (TSEAL-00061).** [ostrakon-seal/SPEC-v2.md](../../../ostrakon-seal/SPEC-v2.md) is a draft spec; its only code is the unpackaged Python draft reference `ostrakon-seal/python/ostrakon_seal_v2.py` (TSEAL-00065; no vectors, not verified constant-time), and the composition argument for external review is `ostrakon-seal/docs/v2-security-argument.md` (TSEAL-00066, non-normative); variant `0x06` is draft in [REGISTRY.md](../../../REGISTRY.md) and every released decoder rejects it. Reject any doc that presents v2 properties (forward secrecy via epoch keys, ML-DSA signer, 64-byte header MAC) as shipped.
 - **Claims stay inside what v1 provides (TSEAL-00054).** Reject any document text that (a) calls `kyber-py` audited or constant-time (its own README says educational, not constant-time, not for cryptographic use); (b) claims CNSA 2.0 compliance for any v1 suite (HKDF and UtC use SHA3-256, outside CNSA 2.0) or calls a deployment FIPS-compliant because its algorithms are NIST-specified (only a validated module in approved mode counts — at most C on a validated OpenSSL); (c) states *harvest-now, decrypt-later* resistance without its two conditions (ML-KEM-1024 unbroken, recipient key never exposed — v1 has **no forward secrecy**); (d) implies an envelope authenticates its sender (v1 has **no sender authentication**); (e) calls OstrakonSeal the only format with pure-PQ + key commitment. References: [forward-secrecy.md](../../../ostrakon-seal/docs/forward-secrecy.md), [hpke-pq-comparison.md](../../../ostrakon-seal/docs/hpke-pq-comparison.md), [fips-deployment.md](../../../ostrakon-seal/docs/fips-deployment.md).
 - **Internal audit doc current.** [ostrakon-seal/docs/security-audit-v1.2.md](../../../ostrakon-seal/docs/security-audit-v1.2.md) is the canonical threat-model checklist + known-attacks table. Refresh after any v1.x release with security-relevant content (TSEAL-00025 shape).
 
@@ -145,7 +145,7 @@ bash tools/scripts/check-pq-invariant.sh              # whole tree; exit 1 on an
 bash tools/scripts/check-pq-invariant.sh --self-test  # proves the guard can fail
 ```
 
-Classical tokens are permitted only by file + token in [tools/scripts/pq-invariant-allowlist.txt](../../../tools/scripts/pq-invariant-allowlist.txt) — today only OstrakonSeal hybrid suite `0x06` code, tests, benches, generator and runners. A PR that adds or widens an entry is `sec(...)`: confirm the classical half sits beside ML-KEM (or ML-DSA) in the same construction, and that the entry's token ERE is no wider than the file needs. The guard is lexical: also read new dependencies (manifests and lockfiles) for curve or RSA libraries pulled in transitively.
+Classical tokens are permitted only by file + token in [tools/scripts/pq-invariant-allowlist.txt](../../../tools/scripts/pq-invariant-allowlist.txt) — today OstrakonSeal hybrid suite `0x06` code, tests, benches, generator and runners, plus the P-384 half of the v2 draft profile `0x02` (MLKEM1024-P384) in `ostrakon-seal/python/ostrakon_seal_v2.py` and its tests (TSEAL-00065; P-384 only). A PR that adds or widens an entry is `sec(...)`: confirm the classical half sits beside ML-KEM (or ML-DSA) in the same construction, and that the entry's token ERE is no wider than the file needs. The guard is lexical: also read new dependencies (manifests and lockfiles) for curve or RSA libraries pulled in transitively.
 
 Finally, re-read the [per-feature post-quantum statement](../../../SECURITY.md#post-quantum-statement-per-feature) in `SECURITY.md`. If a change moves a property, a security level or an assumption, update that row in the same PR. "Quantum-safe" or "quantum-resistant" without a named property and level is an overclaim (remediation T3.4).
 

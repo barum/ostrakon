@@ -97,21 +97,24 @@ OstrakonHash makes no post-quantum claim.
 
 ### [ostrakon-mark/](ostrakon-mark/) — Keyed Compact Forensic Mark
 
-> **Experimental (v0, pre-1.0).** The accusation probability in its spec (§5.2) is invalid; a
-> decoded mark **MUST NOT** be used as the basis of an accusation. The wire may still change, the
-> packages are unpublishable, and the project is not yet in the conformance harness or CI. It is
-> being redesigned under remediation Phase 4
+> **Experimental, pre-1.0.** A decoded or scored mark **MUST NOT** be used as the basis of an
+> accusation. The Python reference implements the spec v0.2 draft; the Rust and TypeScript ports
+> still implement v0, whose accusation probability (§5.2) is invalid. The wire may still change,
+> the packages are unpublishable, and the project is not yet in the conformance harness (its unit
+> suites run in CI). It is being redesigned under remediation Phase 4
 > ([admission record](docs/decisions/2026-12-04-tesseramark-admission.md)).
 
-A short (24–64 bit) **keyed code** for low-bandwidth forensic channels (A/B segment watermarks,
-audio, image, text marks). It is a keyed permutation (12-round KMAC256 Feistel by default, FF1
-per SP 800-38G as an optional FIPS mode) of a per-asset allocation index, so codes are unique per
-asset by construction, non-sequential, authenticated by a keyed check tag, and invert to the index
-without a search. Profiles TM24/TM32 (default)/TM40/TM48/TM64. Owns variant byte `0x05`, which
-appears only in the 16-byte storage record, never in the embedded word.
+A short **keyed code** for low-bandwidth forensic channels (A/B segment watermarks, audio, image,
+text marks). It is a keyed permutation (12-round KMAC256 Feistel, or FF1-AES-256 per SP 800-38G
+as PRP mode `0x02`; no FIPS claim) of a per-asset allocation index, so codes are unique per asset
+by construction and non-sequential. Spec v0.2 (profile MS40, 40-bit codes) embeds a per-session
+KMAC256 pattern and attributes a capture only by scoring candidate codes against a stated
+false-match bound; v0 (profiles TM24–TM64) embedded a code word with a keyed check tag. Owns
+variant byte `0x05`, which appears only in the 16-byte storage record, never in the embedded
+channel.
 
 - Spec: [ostrakon-mark/SPEC.md](ostrakon-mark/SPEC.md) · Rationale: [ostrakon-mark/RATIONALE.md](ostrakon-mark/RATIONALE.md)
-- Implementations: Rust (`ostrakon-mark/rust`), TypeScript (`ostrakon-mark/typescript`), Python reference (`ostrakon-mark/python`)
+- Implementations: Python reference (`ostrakon-mark/python`, spec v0.2), Rust (`ostrakon-mark/rust`, v0), TypeScript (`ostrakon-mark/typescript`, v0)
 - Vectors: [ostrakon-mark/conformance/vectors/](ostrakon-mark/conformance/vectors/) (pre-1.0, not yet frozen)
 - Project CLAUDE.md: [ostrakon-mark/CLAUDE.md](ostrakon-mark/CLAUDE.md)
 - Release notes index: [ostrakon-mark/docs/release-notes/CHANGELOG.md](ostrakon-mark/docs/release-notes/CHANGELOG.md)

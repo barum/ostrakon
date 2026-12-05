@@ -188,8 +188,9 @@ Vector generation (pre-1.0, so regeneration may rewrite until T4.7 freezes them)
   reference (re-stamp 0/40; v0 was 40/40).
 
 **Not in the harness yet.** `tools/conformance/run.sh` does not read
-`ostrakon-mark/conformance/vectors/`, and no workflow builds or tests this project. That is T4.8.
-Until then, run all three suites above for any change here.
+`ostrakon-mark/conformance/vectors/`; that is T4.8. The three unit suites above do run in the
+`verdict` gate (`unit:python:ostrakon-mark`, `unit:typescript:ostrakon-mark`, and the Rust crate
+through `unit:rust:workspace`). Run all three for any change here.
 
 ## Files to keep aligned
 
