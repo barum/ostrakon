@@ -108,8 +108,10 @@ Per-language commands (run from repo root). Filled in as ports land:
 |--------|------|-------|
 | Python | `cd ostrakon-seal/python && python3 -m pytest test_ostrakon_seal.py -v` | `cd ostrakon-seal/python && python bench.py` |
 | C      | `cd ostrakon-seal/c && make test` | `cd ostrakon-seal/c && make bench` |
-| Go     | `cd ostrakon-seal/go && go test ./...` | `cd ostrakon-seal/go && go test -bench=.` |
-| Rust   | `cd ostrakon-seal/rust && cargo test --release` | `cd ostrakon-seal/rust && cargo run --release --bin ostrakon-seal-bench` (`cargo bench` runs nothing: the bench is a `[[bin]]` target) |
+| Go     | `cd ostrakon-seal/go && go test ./...` | `cd ostrakon-seal/go && OSTRAKON_SEAL_BENCH=1 go test -run '^TestBenchHarness$' -count=1 -v` (the `Benchmark*` functions stay for local `go test -bench`) |
+| Rust   | `cd ostrakon-seal/rust && cargo test --release` | `cd ostrakon-seal/rust && cargo run --release --bin ostrakon-seal-bench` (a `[[bin]]` target; `autobenches = false`, so `cargo bench` has no seal bench) |
+
+**Performance numbers (TSEAL-00089).** Committed captures are written only by `bash ostrakon-seal/benchmarks/capture.sh <lang>…` (provenance header: date, commit, host, CPU, load, toolchain; then the harness output verbatim). All four harnesses share one methodology: fixed warm-up, 5 trials, wall and CPU time, median trial. Any performance figure in this project's docs, READMEs or whitepaper must come from a capture, which is never presented as reference hardware; the whitepaper cites the files and quotes no figures. The 1 MiB cost is the HMAC-SHA3-256 commitment over the ciphertext, not the AEAD (`part_1MB` rows; [benchmarks/README.md](benchmarks/README.md)).
 
 Cross-language conformance (v1 alpha):
 ```

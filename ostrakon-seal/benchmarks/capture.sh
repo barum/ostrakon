@@ -83,7 +83,11 @@ governor() {
 commit() {
     local rev dirty=""
     rev="$(git -C "$seal" rev-parse --short=12 HEAD 2>/dev/null || echo unknown)"
-    if ! git -C "$seal" diff --quiet HEAD -- . ':!benchmarks' 2>/dev/null; then dirty=" (ostrakon-seal/ has uncommitted changes)"; fi
+    # Only code can change a number: docs, the whitepaper, Markdown and the
+    # captures themselves do not mark the tree dirty.
+    if ! git -C "$seal" diff --quiet HEAD -- . ':!benchmarks' ':!docs' ':!latex' ':(glob,exclude)**/*.md' 2>/dev/null; then
+        dirty=" (uncommitted code changes under ostrakon-seal/)"
+    fi
     echo "$rev$dirty"
 }
 

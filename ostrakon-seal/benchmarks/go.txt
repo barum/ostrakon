@@ -1,15 +1,27 @@
-goos: darwin
-goarch: arm64
-pkg: ostrakonseal
-cpu: Apple M4 Max
-BenchmarkKeygen-14               	   26460	     46006 ns/op	   15480 B/op	       5 allocs/op
-BenchmarkEncrypt1KB_AESGCM-14    	   21331	     56741 ns/op	   24448 B/op	      51 allocs/op
-BenchmarkDecrypt1KB_AESGCM-14    	   20881	     56962 ns/op	   10088 B/op	      48 allocs/op
-BenchmarkEncrypt1MB_AESGCM-14    	     822	   1485447 ns/op	 2134160 B/op	      51 allocs/op
-BenchmarkDecrypt1MB_AESGCM-14    	     846	   1336643 ns/op	 2113274 B/op	      48 allocs/op
-BenchmarkPeekHeader-14           	249611108	         4.785 ns/op	       0 B/op	       0 allocs/op
-BenchmarkKeygenHybrid-14         	   17578	     67819 ns/op	   15880 B/op	      11 allocs/op
-BenchmarkEncrypt1KB_Hybrid-14    	   10000	    103608 ns/op	   28800 B/op	      62 allocs/op
-BenchmarkDecrypt1KB_Hybrid-14    	   14946	     80811 ns/op	   12040 B/op	      53 allocs/op
+# OstrakonSeal benchmark capture: go (ostrakon-seal/benchmarks/capture.sh)
+# date (UTC):    2026-12-05T08:04:43Z
+# commit:        f34cdd5a6c8b
+# host:          Linux 7.0.0-1018-aws x86_64
+# cpu:           AMD EPYC 7R13 Processor; 16 logical CPUs
+# virtualization: amazon
+# cpu governor:  n/a (no cpufreq interface); no pinning or isolation applied
+# load average:  10.85 38.90 49.53 (at start)
+# toolchain:     go version go1.27.4 linux/amd64
+#
+OstrakonSeal Go benchmarks (go1.27.4 linux/amd64; stdlib ML-KEM, X25519 and AES-GCM; x/crypto sha3, chacha20poly1305)
+median of 5 trials; wall = time.Now, cpu = getrusage(RUSAGE_SELF), all threads
+----------------------------------------------------------------------
+keygen (ML-KEM-1024)                             8216 ops/sec  (    121713 ns/op wall,     127216 ns/op cpu)
+encrypt_1KB (AES-256-GCM)                        6479 ops/sec  (    154346 ns/op wall,     163597 ns/op cpu)
+decrypt_1KB (AES-256-GCM)                        6466 ops/sec  (    154665 ns/op wall,     159437 ns/op cpu)
+encrypt_1MB (AES-256-GCM)                         227 ops/sec  (   4405185 ns/op wall,    4919090 ns/op cpu)
+decrypt_1MB (AES-256-GCM)                         228 ops/sec  (   4385119 ns/op wall,    4947700 ns/op cpu)
+part_1MB: AES-256-GCM pass only                  1814 ops/sec  (    551346 ns/op wall,     889185 ns/op cpu)
+part_1MB: HMAC-SHA3-256 commit only               296 ops/sec  (   3381870 ns/op wall,    3394330 ns/op cpu)
+peek_header                                  68684330 ops/sec  (        15 ns/op wall,         15 ns/op cpu)
+encrypt_1KB (ChaCha20-Poly1305)                  6512 ops/sec  (    153570 ns/op wall,     161024 ns/op cpu)
+decrypt_1KB (ChaCha20-Poly1305)                  6509 ops/sec  (    153642 ns/op wall,     157146 ns/op cpu)
+keygen (hybrid suite 0x06)                       5742 ops/sec  (    174166 ns/op wall,     179008 ns/op cpu)
+encrypt_1KB (hybrid suite 0x06)                  3637 ops/sec  (    274979 ns/op wall,     284611 ns/op cpu)
+decrypt_1KB (hybrid suite 0x06)                  4675 ops/sec  (    213923 ns/op wall,     218433 ns/op cpu)
 PASS
-ok  	ostrakonseal	14.727s

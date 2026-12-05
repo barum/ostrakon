@@ -1,82 +1,115 @@
 # ostrakon-seal/benchmarks
 
-One `.txt` file per language, refreshed when a performance-relevant change lands. Format mirrors
-`ostrakon-id/benchmarks/` exactly: left-aligned operation name (~40 chars), right-aligned ops/sec,
-ns/op in parentheses. Captures exist for the four languages that have a bench harness today:
-Python, C, Go, Rust.
+One capture file per language with a bench harness (Python, C, Go, Rust), written by
+[capture.sh](capture.sh). Every number about OstrakonSeal performance in this project's docs,
+README files and whitepaper must come from one of these files; a number that no capture backs is
+removed, not kept (TSEAL-00089, remediation T11.1).
 
 ## Provenance rules
 
-- **Captured outputs are verbatim tool output; never hand-edited.** If a number needs to change,
-  re-run the bench and overwrite the whole capture file. Captures are stdout-only.
-- Every re-run on different hardware MUST update the hardware section below in the same change.
+- **A capture is the verbatim output of `capture.sh`, never hand-edited.** To change a number,
+  re-run `capture.sh` for that language; it overwrites the whole file, and only when the harness
+  exits 0.
+- **Every capture records its own provenance** in its `#` header: date (UTC), commit, host
+  (`uname`), CPU model and logical CPU count, virtualization, CPU governor, load average at start,
+  and the toolchain (interpreter, compiler, OpenSSL, Go, rustc and crypto library versions). There
+  is no separate hardware table to keep in sync.
+- **No capture is reference hardware.** The current captures come from a shared virtual machine
+  (16 vCPUs) that other jobs were loading at the time: one-minute load average 8 to 16 at the start
+  of each run, after 50 to 80 minutes earlier. Read the CPU-time column; the wall-clock column
+  carries the contention. Compare languages only within one host, and treat differences under about
+  20 % as noise: three capture runs on this host in one hour moved single rows by up to 2x.
+- Earlier captures (Apple M4 Max, 2026-06-10) had no CPU-time column and no provenance header, and
+  the harnesses used different statistics per language; they were replaced by TSEAL-00089 and stay
+  in git history.
 
-## Hardware (current captures)
+## Methodology (same in every harness)
 
-| Field | Value |
-|-------|-------|
-| Machine | Apple M4 Max (physical, `sysctl -n machdep.cpu.brand_string`) |
-| Cores | 14 (`sysctl -n hw.ncpu`) |
-| OS | macOS 26.5.1 (build 25F80, `sw_vers`) |
-| CPU governor | n/a (macOS performs its own frequency management; no isolation/pinning applied) |
-| Toolchains | Python 3.14.3 (kyber-py; `python.txt` re-run 2026-12-04 on cryptography 51.0.1, see below), OpenSSL 3.6.2 (Homebrew, C leg), Go 1.26.1, Rust/cargo 1.96.0 |
-| Captured | 2026-06-10 |
+| Step | Rule |
+|------|------|
+| Warm-up | Fixed count per row (100 to 1 000 calls; 5 for Python's 1 MiB rows, 20 elsewhere) |
+| Trials | 5 trials of a fixed iteration count per row (counts are in each harness source) |
+| Clocks | Wall clock (monotonic) **and** CPU time, both recorded per trial |
+| Statistic | Median trial, separately for wall and CPU; `ops/sec` is from the median wall time |
+| Output | `<operation> <ops/sec> ops/sec  (<ns/op> ns/op wall, <ns/op> ns/op cpu)` |
+| Inputs | All-zero (C, Go, Rust) or random (Python) plaintext; empty AD unless the row says otherwise; decrypt output buffers allocated once in C |
 
-Earlier captures in this directory (May–June 2026) were produced in a virtualized AI-agent sandbox
-(generic KVM CPU string); they were regenerated from scratch on the hardware above (TESS-00011).
+CPU time per language: Python `time.process_time()`, C `CLOCK_PROCESS_CPUTIME_ID`, Go
+`getrusage(RUSAGE_SELF)` (whole process, so Go's garbage-collector threads count and the CPU column
+can exceed the wall column), Rust the main thread's on-CPU time from `/proc/self/schedstat` (Linux
+only; `n/a` elsewhere, because std has no CPU clock and the crate forbids `unsafe`).
 
-## Operations measured per language
+The Go capture runs `TestBenchHarness`, a test gated on `OSTRAKON_SEAL_BENCH=1`, so that Go uses
+the same fixed counts and statistic as the other harnesses. The `Benchmark*` functions in
+`go/bench_test.go` remain for local `testing.B` and `benchstat` comparisons and are not captured.
 
-| Operation | Target |
-|-----------|--------|
+## Rows
+
+| Row | Measures |
+|-----|----------|
 | `keygen` | ML-KEM-1024 keypair generation |
-| `encrypt_1KB` | Encrypt 1 KiB plaintext under fresh recipient |
-| `encrypt_1MB` | Encrypt 1 MiB plaintext under fresh recipient |
-| `decrypt_1KB` | Decrypt the 1 KiB envelope |
-| `decrypt_1MB` | Decrypt the 1 MiB envelope |
-| `peek_header` | Parse header without authentication |
-| `encrypt/decrypt_1KB` (ChaCha20-Poly1305) | Suite `0x02` 1 KiB round-trip legs |
-| `keygen / encrypt_1KB / decrypt_1KB` (hybrid `0x06`) | X25519+ML-KEM-1024 — Python/Go/Rust (C: TSEAL-00030) |
-| `encrypt_with_ostrakon_id_ad` | Same as `encrypt_1KB` but with a 41-byte OstrakonID as AD (Python harness only today) |
+| `encrypt_1KB` / `decrypt_1KB` | 1 KiB envelope, suite `0x01` (AES-256-GCM) |
+| `encrypt_1MB` / `decrypt_1MB` | 1 MiB envelope, suite `0x01` |
+| `part_1MB: AES-256-GCM pass only` | One AES-256-GCM encryption of 1 MiB with the port's AEAD, nothing else |
+| `part_1MB: HMAC-SHA3-256 commit only` | HMAC-SHA3-256 over a 1 MiB envelope's `header ‖ KEM_CT ‖ AD ‖ AEAD_CT`, the UtC commitment input, with the port's HMAC |
+| `peek_header` | Header parse without authentication |
+| `… (ChaCha20-Poly1305)` | Suite `0x02`, 1 KiB |
+| `… (hybrid …)` | Suite `0x06` (X25519 + ML-KEM-1024), 1 KiB |
+| `decrypt_… (cached key)` | C only: `ostrakon_seal_decrypt_with_ctx` with the imported key cached |
+| `encrypt_with_ostrakon_id_ad` | Python only: `encrypt_1KB` with a 41-byte AD |
 
-The 1 MiB rows are dominated by AEAD throughput; the 1 KiB rows by ML-KEM-1024
-encapsulation/decapsulation. Python remains below the compiled
-languages. Since TSEAL-00055 the Python reference's ML-KEM-1024 runs in `cryptography` (OpenSSL), so
-`python.txt` was refreshed (2026-12-04, Linux x86_64, Python 3.15.2, cryptography 51.0.1 — a different,
-noisier host than the rest of the table); the remaining overhead is the Python envelope code. The
-Python reference still optimizes for spec readability, not speed.
+## What the captures show (2026-12-05 08:03–08:06 UTC captures, CPU-time column)
+
+**The 1 MiB cost is the UtC commitment, not the AEAD.** v1 computes HMAC-SHA3-256 over the whole
+ciphertext on encrypt and on decrypt, and SHA3-256 is much slower than AES-256-GCM with AES-NI:
+
+| Port | `encrypt_1MB` | commit only | AEAD only | commit share | AEAD share |
+|------|---------------|-------------|-----------|--------------|------------|
+| C (`common/c` Keccak; OpenSSL AES-GCM) | 4.18 ms | 3.56 ms | 0.28 ms | 85 % | 7 % |
+| Go (`x/crypto/sha3`; stdlib AES-GCM) | 4.92 ms | 3.39 ms | 0.89 ms | 69 % | 18 % |
+| Rust (`sha3`/`hmac`; `aes-gcm` 0.11) | 5.19 ms | 3.25 ms | 0.59 ms | 63 % | 11 % |
+| Python (`hashlib` SHA3; `cryptography` AES-GCM) | 5.41 ms | 2.60 ms | 0.29 ms | 48 % | 5 % |
+
+The shares are the `part_1MB` rows divided by `encrypt_1MB`, CPU column of each file. The
+commitment is the largest single cost in every port and the AEAD is at most about a fifth (Go's
+CPU column includes its garbage collector). The captures do not break down the rest of the time in
+Rust and Python; it is outside the two cryptographic passes (buffer allocation and copies are the
+likely remainder, not measured). So end-to-end v1 throughput on this host is about 0.2 to
+0.25 GB/s per core whatever the AEAD's own speed, and AES intrinsics in the Rust AEAD cannot change
+the Rust 1 MiB rows by more than about a tenth. In the v2 draft (SPEC-v2.md §7–8) the header MAC covers the header, stanzas and AD and
+the payload commitment is a 32-byte HKDF output, so no pass hashes the whole ciphertext; this cost
+is specific to v1 (v2 has no bench harness yet).
+
+**1 KiB rows** are dominated by ML-KEM-1024 encapsulation and decapsulation. C's one-shot
+`decrypt_1KB` re-imports the private key on every call; its `cached key` row shows the cost without
+that import. **Hybrid `0x06`** adds one X25519 key generation and one X25519 exchange on encrypt and
+one exchange on decrypt; the difference between the hybrid and the `0x01` 1 KiB rows of each
+capture is that cost on the captured host.
+
+No headline table is copied here: read the per-language files.
 
 ## How to reproduce
 
-Per-language commands (each capture is harness stdout only; full run is well under two minutes
-per language on the hardware above — iteration counts are fixed in each harness source):
-
 ```bash
-# Python (iteration counts documented at the top of python/bench.py)
-cd ostrakon-seal/python && python3 bench.py > ../benchmarks/python.txt
+# All four captures (about one minute each); overwrites benchmarks/<lang>.txt
+bash ostrakon-seal/benchmarks/capture.sh python c go rust
 
-# C (needs OpenSSL 3.5+; Homebrew openssl@3 is auto-discovered by the Makefile)
-cd ostrakon-seal/c && make bench_ostrakon_seal && ./bench_ostrakon_seal > ../benchmarks/c.txt
-
-# Go
-cd ostrakon-seal/go && go test -bench=. -benchmem > ../benchmarks/go.txt
-
-# Rust (the bench is the `ostrakon-seal-bench` [[bin]] target, not a `cargo bench` target)
-cd ostrakon-seal/rust && cargo run --release --bin ostrakon-seal-bench > ../benchmarks/rust.txt
+# One language, printed only
+bash ostrakon-seal/benchmarks/capture.sh --stdout rust
 ```
 
-## Headline numbers (2026-06-10 captures, suite 0x01 unless noted)
+Prerequisites: Python with the reference's dependencies (`cryptography` >= 51; set `PYTHON` to
+choose the interpreter), a C compiler and OpenSSL >= 3.5 (the C Makefile finds it through
+`OPENSSL_PREFIX`, `pkg-config` or Homebrew), Go 1.27+, and a Rust toolchain.
 
-| Op (ops/sec) | Python | C (OpenSSL) | Go | Rust |
-|--------------|--------|-------------|-----|------|
-| `keygen` | 422 | 25,560 | 21,736 | 30,374 |
-| `encrypt_1KB` | 343 | 19,569 | 17,624 | 23,385 |
-| `decrypt_1KB` | 263 | 8,669 | 17,555 | 21,495 |
-| `encrypt_1MB` | 241 | 394 | 673 | 161 |
-| `decrypt_1MB` | 189 | 420 | 748 | 160 |
-| `peek_header` | 1,188,008 | 489,763,934 | 208,985,372 | 532,571,146 |
+The harnesses also run on their own, without the provenance header:
 
-Go rows are derived from `go test -bench` ns/op (1e9 / ns/op); all other rows are the harnesses'
-own ops/sec output. See the per-language `.txt` files for the verbatim captures, including the
-ChaCha20-Poly1305 and hybrid `0x06` rows. Whitepaper/doc tables should cite these capture files
-rather than copying numbers forward.
+```bash
+cd ostrakon-seal/python && python3 bench.py
+cd ostrakon-seal/c && make bench
+cd ostrakon-seal/go && OSTRAKON_SEAL_BENCH=1 go test -run '^TestBenchHarness$' -count=1 -v
+cd ostrakon-seal/rust && cargo run --release --bin ostrakon-seal-bench   # a [[bin]], not `cargo bench`
+```
+
+On a quiet, dedicated host with frequency scaling pinned the numbers will be higher and tighter;
+record such a run by re-running `capture.sh` there, and keep the host line it writes.

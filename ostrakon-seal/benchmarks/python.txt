@@ -1,14 +1,27 @@
-OstrakonSeal Python benchmarks (canonical reference, ostrakon_seal.py)
+# OstrakonSeal benchmark capture: python (ostrakon-seal/benchmarks/capture.sh)
+# date (UTC):    2026-12-05T08:03:38Z
+# commit:        f34cdd5a6c8b
+# host:          Linux 7.0.0-1018-aws x86_64
+# cpu:           AMD EPYC 7R13 Processor; 16 logical CPUs
+# virtualization: amazon
+# cpu governor:  n/a (no cpufreq interface); no pinning or isolation applied
+# load average:  16.29 46.36 52.53 (at start)
+# toolchain:     Python 3.15.2, cryptography 51.0.1
+#
+OstrakonSeal Python benchmarks (canonical reference, ostrakon_seal.py; cryptography 51.0.1)
+median of 5 trials; wall = perf_counter, cpu = process CPU time
 ----------------------------------------------------------------------
-keygen (ML-KEM-1024)                               3851 ops/sec   (    259678 ns/op)
-encrypt_1KB (AES-256-GCM)                          5114 ops/sec   (    195555 ns/op)
-decrypt_1KB (AES-256-GCM)                          6807 ops/sec   (    146905 ns/op)
-encrypt_1MB (AES-256-GCM)                           163 ops/sec   (   6147827 ns/op)
-decrypt_1MB (AES-256-GCM)                           269 ops/sec   (   3720058 ns/op)
-peek_header                                      299505 ops/sec   (      3339 ns/op)
-encrypt_with_ostrakon_id_ad                        6934 ops/sec   (    144210 ns/op)
-encrypt_1KB (ChaCha20-Poly1305)                    7371 ops/sec   (    135660 ns/op)
-decrypt_1KB (ChaCha20-Poly1305)                    9024 ops/sec   (    110810 ns/op)
-keygen (hybrid X25519+ML-KEM-1024)                 3680 ops/sec   (    271737 ns/op)
-encrypt_1KB (hybrid suite 0x06)                    3638 ops/sec   (    274865 ns/op)
-decrypt_1KB (hybrid suite 0x06)                    5542 ops/sec   (    180438 ns/op)
+keygen (ML-KEM-1024)                             5183 ops/sec  (    192940 ns/op wall,     192852 ns/op cpu)
+encrypt_1KB (AES-256-GCM)                        7254 ops/sec  (    137855 ns/op wall,     137825 ns/op cpu)
+decrypt_1KB (AES-256-GCM)                        8913 ops/sec  (    112196 ns/op wall,     112185 ns/op cpu)
+encrypt_1MB (AES-256-GCM)                         185 ops/sec  (   5407487 ns/op wall,    5407230 ns/op cpu)
+decrypt_1MB (AES-256-GCM)                         293 ops/sec  (   3414171 ns/op wall,    3406934 ns/op cpu)
+part_1MB: AES-256-GCM pass only                  3460 ops/sec  (    289027 ns/op wall,     288901 ns/op cpu)
+part_1MB: HMAC-SHA3-256 commit only               384 ops/sec  (   2603477 ns/op wall,    2603273 ns/op cpu)
+peek_header                                    321339 ops/sec  (      3112 ns/op wall,       3112 ns/op cpu)
+encrypt_with_ostrakon_id_ad                      7468 ops/sec  (    133897 ns/op wall,     133887 ns/op cpu)
+encrypt_1KB (ChaCha20-Poly1305)                  7403 ops/sec  (    135089 ns/op wall,     135074 ns/op cpu)
+decrypt_1KB (ChaCha20-Poly1305)                  8744 ops/sec  (    114361 ns/op wall,     114349 ns/op cpu)
+keygen (hybrid suite 0x06)                       4334 ops/sec  (    230744 ns/op wall,     230716 ns/op cpu)
+encrypt_1KB (hybrid suite 0x06)                  4197 ops/sec  (    238273 ns/op wall,     238258 ns/op cpu)
+decrypt_1KB (hybrid suite 0x06)                  5942 ops/sec  (    168303 ns/op wall,     168290 ns/op cpu)

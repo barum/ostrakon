@@ -59,9 +59,9 @@ runs it. It is not evidence and not a gate: it times only the Python reference, 
 decapsulation code (ML-KEM implicit rejection does the same work for a bad ciphertext), so a secret-dependent leak
 inside the KEM library cannot show up, and its thresholds are uncalibrated (readings on unmodified code spanned
 59 µs across runs on shared runners). Read its JSON artifact (`schema_version` 1, fields `verdict`, `exit_code`,
-`gate_passed`, `primary_metric_ns`) as a trend point. The most recent quiet-host **manual** measurement (Python
-reference, 2026-05-19, Apple M4 Max) observed a median good-vs-bad decrypt difference under 50 ns over 100,000
-pairs — see [security-audit-v1.2.md](security-audit-v1.2.md). `conformance/vectors/kyberslash_regression.json`
+`gate_passed`, `primary_metric_ns`) as a trend point. An earlier **manual** run (Python reference,
+2026-05-19, Apple M4 Max) was reported as a median good-vs-bad decrypt difference under 50 ns over 100,000 pairs;
+its output was never committed, so nothing here relies on it (TSEAL-00089). `conformance/vectors/kyberslash_regression.json`
 (append-only; the file name is historical) pins only functional decapsulation rejection — a corrupted ML-KEM
 ciphertext ends in `DecryptionError` — and makes no timing assertion. Neither the script nor that record is a
 KyberSlash mitigation: the mitigation is the pinned post-patch ML-KEM libraries (security invariant 7, kept current
