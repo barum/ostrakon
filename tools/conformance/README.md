@@ -42,7 +42,7 @@ OSTRAKON_CONFORMANCE_UPDATE_EXPECTED=1 bash tools/conformance/run.sh
 
 Pins may only grow: [`tools/scripts/check-expected-growth.sh <base-ref>`](../scripts/check-expected-growth.sh)
 fails when a language or file pin disappears or a PASS count drops against the base ref; `conformance.yml`
-runs it on every pull request. Documentation does not restate the totals — read them from the harness
+runs it when dispatched by hand before each merge (all workflows are manual-only, TESS-00081). Documentation does not restate the totals — read them from the harness
 summary or from `expected.json`.
 
 ### Draft vectors: OstrakonSeal v2 (TSEAL-00070)
@@ -77,7 +77,7 @@ expected results (recipient kid, signer kid, header fields) it computes with the
 Profile `0x02` is out of the matrix (Rust defers it; Python cannot import a `0x02` seed); the Go ↔
 Python interop test covers it between those two. `bash tools/check/all.sh matrix` runs the matrix and
 that interop test with `OSTRAKON_SEAL_V2_INTEROP=require`; CI job `seal-v2-matrix` (in `verdict`) runs
-it on PRs touching `ostrakon-seal/`, `tools/conformance/`, the Cargo workspace or `.github/`.
+it on every dispatch of the gate (all workflows are manual-only, TESS-00081).
 
 ### Scratch state
 

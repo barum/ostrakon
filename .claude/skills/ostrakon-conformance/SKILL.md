@@ -8,7 +8,7 @@ updated: 2026-12-05T07:32:06Z
 
 # ostrakon-conformance — Cross-language KAT harness
 
-The conformance harness is the single quality signal that catches polyglot drift. It's part of the merge gate: `.github/workflows/conformance.yml` runs on every pull_request and push to main, its `cross-language` job runs the full eight-language harness via `bash tools/check/all.sh harness` (blocking, no `continue-on-error`), and the `verdict` job — the one required check — aggregates it with lint, validators and every port's unit suite (TESS-00040) and should be the first thing you run when changing wire/encoding/generator behavior. See umbrella discipline in [../../../CLAUDE.md](../../../CLAUDE.md).
+The conformance harness is the single quality signal that catches polyglot drift. It's part of the merge gate: `.github/workflows/conformance.yml` runs only when dispatched by hand (owner rule: no automatic GitHub Actions, TESS-00081; dispatch it on the PR branch before merging), its `cross-language` job runs the full eight-language harness via `bash tools/check/all.sh harness` (blocking, no `continue-on-error`), and the `verdict` job — the one required check — aggregates it with lint, validators and every port's unit suite (TESS-00040) and should be the first thing you run when changing wire/encoding/generator behavior. See umbrella discipline in [../../../CLAUDE.md](../../../CLAUDE.md).
 
 ## Layout
 

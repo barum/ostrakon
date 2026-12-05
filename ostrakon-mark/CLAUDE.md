@@ -243,7 +243,7 @@ and the Rust crate through `unit:rust:workspace`). The statistical Python tests 
 suite's ~100 CPU-seconds) are marked `slow` in [python/conftest.py](python/conftest.py):
 `unit:python:ostrakon-mark` runs `-m "not slow"`, and `slow:python:ostrakon-mark`
 (`bash tools/check/all.sh --langs python slow`, CI job `mark-slow`, in `verdict`) runs `-m slow` on
-every push to `main` and on pull requests that touch `ostrakon-mark/`, `tools/check/` or `.github/`.
+every dispatch of the gate (all workflows are manual-only, TESS-00081).
 A renamed slow test fails collection until `conftest.SLOW` is updated. Run all three suites, slow
 tests included, for any change here.
 

@@ -1,7 +1,10 @@
 name: conformance
 
 # The merge gate (TESS-00006 restored it; TESS-00040 / T1.3 made it complete).
-# Runs on every PR, every push to main, and manual dispatch. Every blocking job
+# Manual dispatch only (owner rule, 2026-12-05: no GitHub Actions run
+# automatically). Dispatch it on a PR branch (`gh workflow run conformance.yml
+# --ref <branch>`); the run's check results attach to that branch's head commit,
+# which is what branch protection reads. Every blocking job
 # calls tools/check/all.sh, so CI and a local `bash tools/check/all.sh` run the
 # same checks. The `verdict` job aggregates every job below and is the one
 # required status check on `main` (branch protection switched to it on
@@ -9,17 +12,14 @@ name: conformance
 # The per-language and OstrakonSeal workflows stay manual-only (per-OS and
 # per-toolchain matrices, cost control).
 on:
-  pull_request:
-  push:
-    branches: [main]
-  workflow_dispatch:
+  workflow_dispatch:   # manual only — owner rule (TESS-00081): no push, PR or schedule triggers
 
 permissions:
   contents: read
 
 concurrency:
   group: conformance-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
   PYTHONDONTWRITEBYTECODE: "1"
@@ -66,6 +66,10 @@ jobs:
           set -euo pipefail
           if [ "$EVENT" = "pull_request" ]; then
             base="$(git merge-base "origin/$BASE_REF" HEAD)"
+          elif [ "$EVENT" = "workflow_dispatch" ] &&
+               base="$(git merge-base origin/main HEAD 2>/dev/null)" &&
+               [ "$base" != "$(git rev-parse HEAD)" ]; then
+            : # dispatched on a branch: compare against where it left main
           elif [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ] &&
                git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
             base="$BEFORE"

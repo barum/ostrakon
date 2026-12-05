@@ -7,9 +7,7 @@ name: scorecard
 # add the badge). The SARIF report is always kept as a run artifact so the
 # score and per-check deductions are reviewable on a private repo today.
 on:
-  schedule:
-    - cron: "30 5 * * 1" # Mondays 05:30 UTC
-  workflow_dispatch:
+  workflow_dispatch:   # manual only — owner rule (TESS-00081): no schedule
 
 # Least privilege at the top level (repo convention, TESS-00006 / TP-015).
 # The analysis job elevates only what the Scorecard docs require:
