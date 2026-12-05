@@ -28,7 +28,8 @@ jobs:
         run: |
           cargo build --release --locked --bin conformance_runner
           for f in ostrakon-id/conformance/vectors/*.json ostrakon-hash/conformance/vectors/*.json; do
-            ./target/release/conformance_runner "$f"
+            # Report-only runner; judge.py decides (TESS-00061).
+            ./target/release/conformance_runner "$f" | python3 -B tools/conformance/judge.py records "$f"
           done
       # GNU `timeout` does not exist on macOS runners (exit 127). The harness
       # takes an iteration budget as argv[1], which bounds the runtime portably

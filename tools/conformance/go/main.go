@@ -1,4 +1,18 @@
 // Go conformance runner. Usage: conformance_runner <vectors.json>
+//
+// Report-only (TESS-00061, remediation T7.1): for every OstrakonID /
+// OstrakonHash record the runner hands the input to the library and prints
+// what came back, one line per record:
+//
+//	<name> ok <value>...         the library returned
+//	<name> err <CLASS> [detail]  the library refused (closed enum below)
+//	<name> unsupported <why>     the runner cannot execute the record
+//
+// It never compares against the vector: tools/conformance/judge.py owns the
+// expected values, the error classes and the verdict. Exit status is 0 once
+// the file is read and parsed, 2 on a usage, read or JSON error.
+//
+//	conformance_runner X.json | python3 tools/conformance/judge.py records X.json
 package main
 
 import (
@@ -7,427 +21,350 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 
 	ostrakonhash "github.com/barum/ostrakon/ostrakon-hash/go"
 	ostrakonid "github.com/barum/ostrakon/ostrakon-id/go"
 )
 
-type Record struct {
-	Name            string           `json:"name"`
-	Op              string           `json:"op"`
-	InputHex        string           `json:"input_hex,omitempty"`
-	InputStr        string           `json:"input_str,omitempty"`
-	InputKind       string           `json:"input_kind,omitempty"`
-	ExpectedHex     string           `json:"expected_hex,omitempty"`
-	ExpectedStr     string           `json:"expected_str,omitempty"`
-	ExpectedError   string           `json:"expected_error,omitempty"`
-	Expected        json.RawMessage  `json:"expected,omitempty"`
-	Start           map[string]int64 `json:"start,omitempty"`
-	PhysicalTimeMs  int64            `json:"physical_time_ms,omitempty"`
-	Observe         map[string]int64 `json:"observe,omitempty"`
-	ExpectsError    string           `json:"expects_error,omitempty"`
-	Doc             string           `json:"doc,omitempty"`
-	ExpectedTailHex string           `json:"expected_tail_hex,omitempty"`
-	ContentHex      string           `json:"content_hex,omitempty"`
+// Record keeps every key raw, so a missing key is an error rather than a
+// zero value (harness-core-12).
+type Record map[string]json.RawMessage
+
+// harnessError marks a problem with the vector record itself; it is reported
+// as err HARNESS, which is outside the enum, so the judge FAILs the record.
+type harnessError struct{ msg string }
+
+func (e harnessError) Error() string { return e.msg }
+
+func harness(format string, a ...any) error { return harnessError{fmt.Sprintf(format, a...)} }
+
+func (r Record) str(key string) (string, error) {
+	raw, ok := r[key]
+	if !ok {
+		return "", harness("no %s", key)
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err != nil {
+		return "", harness("%s is not a string", key)
+	}
+	return s, nil
 }
 
-func (r Record) expectedAsMap() map[string]interface{} {
-	if len(r.Expected) == 0 {
-		return nil
+func (r Record) hexBytes(key string) ([]byte, error) {
+	s, err := r.str(key)
+	if err != nil {
+		return nil, err
 	}
-	var m map[string]interface{}
-	if err := json.Unmarshal(r.Expected, &m); err != nil {
-		return nil
-	}
-	return m
-}
-
-func (r Record) expectedAsBool() (bool, bool) {
-	if len(r.Expected) == 0 {
-		return false, false
-	}
-	var b bool
-	if err := json.Unmarshal(r.Expected, &b); err != nil {
-		return false, false
-	}
-	return b, true
-}
-
-func hexToArr(s string) ([ostrakonid.SizeBytes]byte, error) {
-	var a [ostrakonid.SizeBytes]byte
 	b, err := hex.DecodeString(s)
 	if err != nil {
-		return a, err
+		return nil, harness("bad %s: %v", key, err)
 	}
-	if len(b) != ostrakonid.SizeBytes {
-		return a, fmt.Errorf("hex len %d != %d", len(b), ostrakonid.SizeBytes)
-	}
-	copy(a[:], b)
-	return a, nil
+	return b, nil
 }
 
-func runDecode(r Record) (bool, string) {
-	b, err := hex.DecodeString(r.InputHex)
+func (r Record) ints(key string) (map[string]int64, bool, error) {
+	raw, ok := r[key]
+	if !ok {
+		return nil, false, harness("no %s", key)
+	}
+	if string(raw) == "null" {
+		return nil, true, nil
+	}
+	var m map[string]int64
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return nil, false, harness("%s is not an object of integers", key)
+	}
+	return m, false, nil
+}
+
+func (r Record) int64(key string) (int64, error) {
+	raw, ok := r[key]
+	if !ok {
+		return 0, harness("no %s", key)
+	}
+	var n int64
+	if err := json.Unmarshal(raw, &n); err != nil {
+		return 0, harness("%s is not an integer", key)
+	}
+	return n, nil
+}
+
+// fixedLen rejects an encode input of the wrong size: the encoders take a
+// fixed-size array, so a short input would otherwise be zero-padded silently.
+func fixedLen(b []byte, n int) error {
+	if len(b) != n {
+		return harness("input is %d bytes, the encoder takes %d", len(b), n)
+	}
+	return nil
+}
+
+// errorClass maps a library error to the closed OstrakonID/OstrakonHash enum
+// (judge.py). A port's separate "invalid length" error is an encoding error
+// in the Python reference's taxonomy.
+func errorClass(err error) string {
+	var h harnessError
+	switch {
+	case errors.As(err, &h):
+		return "HARNESS " + h.msg
+	case errors.Is(err, ostrakonid.ErrHLCDrift):
+		return "HLC_DRIFT"
+	case errors.Is(err, ostrakonid.ErrInvalidEncoding), errors.Is(err, ostrakonid.ErrInvalidLength),
+		errors.Is(err, ostrakonhash.ErrInvalidEncoding), errors.Is(err, ostrakonhash.ErrInvalidLength):
+		return "INVALID_ENCODING"
+	case errors.Is(err, ostrakonid.ErrUnknownVariant), errors.Is(err, ostrakonhash.ErrUnknownVariant):
+		return "UNKNOWN_VARIANT"
+	}
+	return "UNMAPPED " + strings.ReplaceAll(err.Error(), "\n", " ")
+}
+
+func okBool(b bool) string {
+	if b {
+		return "ok true"
+	}
+	return "ok false"
+}
+
+func reportDecode(r Record) (string, error) {
+	b, err := r.hexBytes("input_hex")
 	if err != nil {
-		return false, fmt.Sprintf("bad hex: %v", err)
+		return "", err
 	}
 	d, err := ostrakonid.Decode(b)
 	if err != nil {
-		return false, fmt.Sprintf("Decode error: %v", err)
+		return "", err
 	}
-	exp := r.expectedAsMap()
-	if exp == nil {
-		return false, "no expected object"
-	}
-	if int64(d.Variant) != int64(exp["variant"].(float64)) {
-		return false, fmt.Sprintf("variant got=%d want=%v", d.Variant, exp["variant"])
-	}
-	if d.TimestampMS != int64(exp["timestamp_ms"].(float64)) {
-		return false, fmt.Sprintf("ts got=%d want=%v", d.TimestampMS, exp["timestamp_ms"])
-	}
-	if int64(d.Counter) != int64(exp["counter"].(float64)) {
-		return false, fmt.Sprintf("counter got=%d want=%v", d.Counter, exp["counter"])
-	}
-	gotRand := hex.EncodeToString(d.Random[:])
-	if gotRand != exp["random_hex"].(string) {
-		return false, fmt.Sprintf("random got=%s want=%s", gotRand, exp["random_hex"])
-	}
-	return true, ""
+	return fmt.Sprintf("ok %d %d %d %s", d.Variant, d.TimestampMS, d.Counter, hex.EncodeToString(d.Random[:])), nil
 }
 
-func runValidateMinTimestamp(r Record) (bool, string) {
-	raw, err := hex.DecodeString(r.InputHex)
+func reportEncodeID(r Record, enc func([ostrakonid.SizeBytes]byte) string) (string, error) {
+	b, err := r.hexBytes("input_hex")
 	if err != nil {
-		return false, fmt.Sprintf("bad hex: %v", err)
+		return "", err
 	}
-	got := ostrakonid.ValidateMinTimestamp(raw)
-	want, ok := r.expectedAsBool()
-	if !ok {
-		return false, "no expected bool"
+	if err := fixedLen(b, ostrakonid.SizeBytes); err != nil {
+		return "", err
 	}
-	if got != want {
-		return false, fmt.Sprintf("got=%v want=%v", got, want)
-	}
-	return true, ""
+	var arr [ostrakonid.SizeBytes]byte
+	copy(arr[:], b)
+	return "ok " + enc(arr), nil
 }
 
-func runEncodeB64(r Record) (bool, string) {
-	arr, err := hexToArr(r.InputHex)
+func reportDecodeIDText(r Record, dec func(string) ([ostrakonid.SizeBytes]byte, error)) (string, error) {
+	s, err := r.str("input_str")
 	if err != nil {
-		return false, err.Error()
+		return "", err
 	}
-	s := ostrakonid.EncodeBase64URL(arr)
-	if s != r.ExpectedStr {
-		return false, fmt.Sprintf("got=%q want=%q", s, r.ExpectedStr)
-	}
-	return true, ""
-}
-
-func runDecodeB64(r Record) (bool, string) {
-	arr, err := ostrakonid.DecodeBase64URL(r.InputStr)
+	arr, err := dec(s)
 	if err != nil {
-		return false, fmt.Sprintf("error: %v", err)
+		return "", err
 	}
-	got := hex.EncodeToString(arr[:])
-	if got != r.ExpectedHex {
-		return false, fmt.Sprintf("got=%s want=%s", got, r.ExpectedHex)
-	}
-	return true, ""
+	return "ok " + hex.EncodeToString(arr[:]), nil
 }
 
-func runEncodeCrockford(r Record) (bool, string) {
-	arr, err := hexToArr(r.InputHex)
+// reportReject hands a reject record to the one entry point its input_kind
+// names; a text decoder is never chained into Decode (harness-core-7).
+func reportReject(r Record, decode func([]byte) error, b64, b32 func(string) ([]byte, error)) (string, error) {
+	kind, err := r.str("input_kind")
 	if err != nil {
-		return false, err.Error()
+		return "", err
 	}
-	s := ostrakonid.EncodeCrockford(arr)
-	if s != r.ExpectedStr {
-		return false, fmt.Sprintf("got=%q want=%q", s, r.ExpectedStr)
-	}
-	return true, ""
-}
-
-func runDecodeCrockford(r Record) (bool, string) {
-	arr, err := ostrakonid.DecodeCrockford(r.InputStr)
-	if err != nil {
-		return false, fmt.Sprintf("error: %v", err)
-	}
-	got := hex.EncodeToString(arr[:])
-	if got != r.ExpectedHex {
-		return false, fmt.Sprintf("got=%s want=%s", got, r.ExpectedHex)
-	}
-	return true, ""
-}
-
-func runValidateInvalid(r Record) (bool, string) {
-	switch r.InputKind {
+	switch kind {
 	case "binary_hex":
-		b, err := hex.DecodeString(r.InputHex)
+		b, err := r.hexBytes("input_hex")
 		if err != nil {
-			return true, "" // hex parse failure also counts as reject
+			return "", err
 		}
-		if _, err := ostrakonid.Decode(b); err != nil {
-			return true, ""
+		if err := decode(b); err != nil {
+			return "", err
 		}
-		return false, "expected error, got success"
-	case "b64":
-		if _, err := ostrakonid.DecodeBase64URL(r.InputStr); err != nil {
-			return true, ""
-		}
-		return false, "expected error, got success"
-	case "crockford":
-		if _, err := ostrakonid.DecodeCrockford(r.InputStr); err != nil {
-			return true, ""
-		}
-		return false, "expected error, got success"
-	}
-	return false, fmt.Sprintf("unknown input_kind %q", r.InputKind)
-}
-
-func runOstrakonHashHashOnly(r Record) (bool, string) {
-	content, err := hex.DecodeString(r.InputHex)
-	if err != nil {
-		return false, fmt.Sprintf("bad hex: %v", err)
-	}
-	tail := ostrakonhash.HashOnly(content)
-	got := hex.EncodeToString(tail[:])
-	if got != r.ExpectedTailHex {
-		return false, fmt.Sprintf("got=%s want=%s", got, r.ExpectedTailHex)
-	}
-	return true, ""
-}
-
-func runOstrakonHashDecode(r Record) (bool, string) {
-	raw, err := hex.DecodeString(r.InputHex)
-	if err != nil {
-		return false, fmt.Sprintf("bad hex: %v", err)
-	}
-	d, err := ostrakonhash.Decode(raw)
-	if err != nil {
-		return false, fmt.Sprintf("decode: %v", err)
-	}
-	exp := r.expectedAsMap()
-	if exp == nil {
-		return false, "no expected object"
-	}
-	if int64(d.Variant) != int64(exp["variant"].(float64)) {
-		return false, fmt.Sprintf("variant got=%d want=%v", d.Variant, exp["variant"])
-	}
-	if d.TimestampMS != int64(exp["timestamp_ms"].(float64)) {
-		return false, fmt.Sprintf("ts got=%d want=%v", d.TimestampMS, exp["timestamp_ms"])
-	}
-	if int64(d.Counter) != int64(exp["counter"].(float64)) {
-		return false, fmt.Sprintf("counter got=%d want=%v", d.Counter, exp["counter"])
-	}
-	gotTail := hex.EncodeToString(d.Tail[:])
-	if gotTail != exp["tail_hex"].(string) {
-		return false, fmt.Sprintf("tail got=%s want=%s", gotTail, exp["tail_hex"])
-	}
-	return true, ""
-}
-
-func runOstrakonHashEncodeB64(r Record) (bool, string) {
-	raw, err := hex.DecodeString(r.InputHex)
-	if err != nil {
-		return false, fmt.Sprintf("bad hex: %v", err)
-	}
-	var arr [ostrakonhash.SizeBytes]byte
-	copy(arr[:], raw)
-	got := ostrakonhash.EncodeBase64URL(arr)
-	if got != r.ExpectedStr {
-		return false, fmt.Sprintf("got=%q want=%q", got, r.ExpectedStr)
-	}
-	return true, ""
-}
-
-func runOstrakonHashDecodeB64(r Record) (bool, string) {
-	arr, err := ostrakonhash.DecodeBase64URL(r.InputStr)
-	if err != nil {
-		return false, fmt.Sprintf("decode: %v", err)
-	}
-	got := hex.EncodeToString(arr[:])
-	if got != r.ExpectedHex {
-		return false, fmt.Sprintf("got=%s want=%s", got, r.ExpectedHex)
-	}
-	return true, ""
-}
-
-func runOstrakonHashEncodeCrockford(r Record) (bool, string) {
-	raw, err := hex.DecodeString(r.InputHex)
-	if err != nil {
-		return false, fmt.Sprintf("bad hex: %v", err)
-	}
-	var arr [ostrakonhash.SizeBytes]byte
-	copy(arr[:], raw)
-	got := ostrakonhash.EncodeCrockford(arr)
-	if got != r.ExpectedStr {
-		return false, fmt.Sprintf("got=%q want=%q", got, r.ExpectedStr)
-	}
-	return true, ""
-}
-
-func runOstrakonHashDecodeCrockford(r Record) (bool, string) {
-	arr, err := ostrakonhash.DecodeCrockford(r.InputStr)
-	if err != nil {
-		return false, fmt.Sprintf("decode: %v", err)
-	}
-	got := hex.EncodeToString(arr[:])
-	if got != r.ExpectedHex {
-		return false, fmt.Sprintf("got=%s want=%s", got, r.ExpectedHex)
-	}
-	return true, ""
-}
-
-func runOstrakonHashValidateInvalid(r Record) (bool, string) {
-	switch r.InputKind {
-	case "binary_hex":
-		raw, err := hex.DecodeString(r.InputHex)
+		return "ok accepted", nil
+	case "b64", "crockford":
+		s, err := r.str("input_str")
 		if err != nil {
-			return true, ""
+			return "", err
 		}
-		if _, err := ostrakonhash.Decode(raw); err != nil {
-			return true, ""
+		dec := b64
+		if kind == "crockford" {
+			dec = b32
 		}
-		return false, "expected error, got success"
-	case "b64":
-		if _, err := ostrakonhash.DecodeBase64URL(r.InputStr); err != nil {
-			return true, ""
+		out, err := dec(s)
+		if err != nil {
+			return "", err
 		}
-		return false, "expected error, got success"
-	case "crockford":
-		if _, err := ostrakonhash.DecodeCrockford(r.InputStr); err != nil {
-			return true, ""
-		}
-		return false, "expected error, got success"
+		return "ok " + hex.EncodeToString(out), nil
 	}
-	return false, fmt.Sprintf("unknown input_kind %q", r.InputKind)
+	return "", harness("unknown input_kind %q", kind)
 }
 
-func runOstrakonHashVerify(r Record) (bool, string) {
-	raw, err := hex.DecodeString(r.InputHex)
-	if err != nil {
-		return false, fmt.Sprintf("bad hex: %v", err)
-	}
-	content, err := hex.DecodeString(r.ContentHex)
-	if err != nil {
-		return false, fmt.Sprintf("bad content_hex: %v", err)
-	}
-	got := ostrakonhash.Verify(raw, content)
-	var want bool
-	if err := json.Unmarshal(r.Expected, &want); err != nil {
-		return false, "no expected bool"
-	}
-	if got != want {
-		return false, fmt.Sprintf("got=%v want=%v", got, want)
-	}
-	return true, ""
+func reportValidateInvalid(r Record) (string, error) {
+	return reportReject(r,
+		func(b []byte) error { _, err := ostrakonid.Decode(b); return err },
+		func(s string) ([]byte, error) { a, err := ostrakonid.DecodeBase64URL(s); return a[:], err },
+		func(s string) ([]byte, error) { a, err := ostrakonid.DecodeCrockford(s); return a[:], err })
 }
 
-func runHLCOverflow(r Record) (bool, string) {
-	// 'doc' pseudo-records never reach this handler — main() emits SKIP for them.
-	//
-	// Two record shapes share this op (hlc_overflow.json and hlc_drift.json,
-	// TESS-00009 / TP-043): records with "expected" assert the resulting
-	// (l_new, c_new); records with "expects_error": "HLC_DRIFT" assert that
-	// generation fails with ErrHLCDrift and produces no output — success is
-	// a FAIL.
+func reportHashValidateInvalid(r Record) (string, error) {
+	return reportReject(r,
+		func(b []byte) error { _, err := ostrakonhash.Decode(b); return err },
+		func(s string) ([]byte, error) { a, err := ostrakonhash.DecodeBase64URL(s); return a[:], err },
+		func(s string) ([]byte, error) { a, err := ostrakonhash.DecodeCrockford(s); return a[:], err })
+}
+
+func reportValidateMinTimestamp(r Record) (string, error) {
+	b, err := r.hexBytes("input_hex")
+	if err != nil {
+		return "", err
+	}
+	return okBool(ostrakonid.ValidateMinTimestamp(b)), nil
+}
+
+// reportHLC drives an HLC generator through one (state, clock, observation)
+// step and reports the generated ID; the judge checks variant 0x02, l and c,
+// or the HLC_DRIFT refusal.
+func reportHLC(r Record) (string, error) {
+	start, _, err := r.ints("start")
+	if err != nil {
+		return "", err
+	}
+	lOld, ok1 := start["l_old"]
+	cOld, ok2 := start["c_old"]
+	if !ok1 || !ok2 {
+		return "", harness("start needs l_old and c_old")
+	}
+	pt, err := r.int64("physical_time_ms")
+	if err != nil {
+		return "", err
+	}
+	observe, isNull, err := r.ints("observe")
+	if err != nil {
+		return "", err
+	}
 	g := &ostrakonid.HLCGenerator{}
-	g.SetHLCStateForTesting(r.Start["l_old"], uint16(r.Start["c_old"]))
-
-	restore := ostrakonid.SetNowMSForTesting(func() int64 { return r.PhysicalTimeMs })
+	g.SetHLCStateForTesting(lOld, uint16(cOld))
+	restore := ostrakonid.SetNowMSForTesting(func() int64 { return pt })
 	defer ostrakonid.SetNowMSForTesting(restore)
 
 	var out [ostrakonid.SizeBytes]byte
-	var err error
-	if r.Observe == nil {
+	if isNull {
 		out, err = g.New(nil)
 	} else {
+		lMsg, ok1 := observe["l_msg"]
+		cMsgRaw, ok2 := observe["c_msg"]
+		if !ok1 || !ok2 {
+			return "", harness("observe needs l_msg and c_msg")
+		}
+		cMsg := uint16(cMsgRaw)
 		var peer [ostrakonid.SizeBytes]byte
-		lMsg := r.Observe["l_msg"]
-		cMsg := uint16(r.Observe["c_msg"])
-		peer[0] = byte(lMsg >> 40)
-		peer[1] = byte(lMsg >> 32)
-		peer[2] = byte(lMsg >> 24)
-		peer[3] = byte(lMsg >> 16)
-		peer[4] = byte(lMsg >> 8)
-		peer[5] = byte(lMsg)
+		for i := 0; i < 6; i++ {
+			peer[i] = byte(lMsg >> (40 - 8*i))
+		}
 		peer[6] = ostrakonid.VariantHLC
 		peer[7] = byte(cMsg >> 8)
 		peer[8] = byte(cMsg)
 		out, err = g.New(&peer)
 	}
-	if r.ExpectsError != "" {
-		if r.ExpectsError != "HLC_DRIFT" {
-			return false, fmt.Sprintf("unsupported expects_error %q", r.ExpectsError)
-		}
-		if err == nil {
-			return false, "expected HLC_DRIFT error, got success"
-		}
-		if !errors.Is(err, ostrakonid.ErrHLCDrift) {
-			return false, fmt.Sprintf("expected ErrHLCDrift, got: %v", err)
-		}
-		return true, ""
-	}
 	if err != nil {
-		return false, fmt.Sprintf("error: %v", err)
+		return "", err
 	}
-	d, err := ostrakonid.Decode(out[:])
-	if err != nil {
-		return false, fmt.Sprintf("decode error: %v", err)
-	}
-	// TID-00026: an HLC generator emits variant 0x02, never 0x01.
-	if d.Variant != ostrakonid.VariantHLC {
-		return false, fmt.Sprintf("HLC output variant 0x%02x, want 0x02", d.Variant)
-	}
-	exp := r.expectedAsMap()
-	if exp == nil {
-		return false, "no expected object"
-	}
-	expL := int64(exp["l_new"].(float64))
-	expC := uint16(exp["c_new"].(float64))
-	if d.TimestampMS != expL || d.Counter != expC {
-		return false, fmt.Sprintf("got=(l=%d, c=%d) want=(l=%d, c=%d)",
-			d.TimestampMS, d.Counter, expL, expC)
-	}
-	return true, ""
+	return "ok " + hex.EncodeToString(out[:]), nil
 }
 
-func dispatch(r Record) (bool, string) {
-	switch r.Op {
-	case "decode":
-		return runDecode(r)
-	case "encode_b64":
-		return runEncodeB64(r)
-	case "decode_b64":
-		return runDecodeB64(r)
-	case "encode_crockford":
-		return runEncodeCrockford(r)
-	case "decode_crockford":
-		return runDecodeCrockford(r)
-	case "validate_invalid":
-		return runValidateInvalid(r)
-	case "hlc_overflow":
-		return runHLCOverflow(r)
-	case "validate_min_timestamp":
-		return runValidateMinTimestamp(r)
-	case "tessera_hash_hash_only":
-		return runOstrakonHashHashOnly(r)
-	case "tessera_hash_decode":
-		return runOstrakonHashDecode(r)
-	case "tessera_hash_encode_b64":
-		return runOstrakonHashEncodeB64(r)
-	case "tessera_hash_decode_b64":
-		return runOstrakonHashDecodeB64(r)
-	case "tessera_hash_encode_crockford":
-		return runOstrakonHashEncodeCrockford(r)
-	case "tessera_hash_decode_crockford":
-		return runOstrakonHashDecodeCrockford(r)
-	case "tessera_hash_validate_invalid":
-		return runOstrakonHashValidateInvalid(r)
-	case "tessera_hash_verify":
-		return runOstrakonHashVerify(r)
+func reportHashOnly(r Record) (string, error) {
+	b, err := r.hexBytes("input_hex")
+	if err != nil {
+		return "", err
 	}
-	return false, fmt.Sprintf("unknown op %q", r.Op)
+	tail := ostrakonhash.HashOnly(b)
+	return "ok " + hex.EncodeToString(tail[:]), nil
+}
+
+func reportHashDecode(r Record) (string, error) {
+	b, err := r.hexBytes("input_hex")
+	if err != nil {
+		return "", err
+	}
+	d, err := ostrakonhash.Decode(b)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("ok %d %d %d %s", d.Variant, d.TimestampMS, d.Counter, hex.EncodeToString(d.Tail[:])), nil
+}
+
+func reportHashEncode(r Record, enc func([ostrakonhash.SizeBytes]byte) string) (string, error) {
+	b, err := r.hexBytes("input_hex")
+	if err != nil {
+		return "", err
+	}
+	if err := fixedLen(b, ostrakonhash.SizeBytes); err != nil {
+		return "", err
+	}
+	var arr [ostrakonhash.SizeBytes]byte
+	copy(arr[:], b)
+	return "ok " + enc(arr), nil
+}
+
+func reportHashDecodeText(r Record, dec func(string) ([ostrakonhash.SizeBytes]byte, error)) (string, error) {
+	s, err := r.str("input_str")
+	if err != nil {
+		return "", err
+	}
+	arr, err := dec(s)
+	if err != nil {
+		return "", err
+	}
+	return "ok " + hex.EncodeToString(arr[:]), nil
+}
+
+func reportHashVerify(r Record) (string, error) {
+	b, err := r.hexBytes("input_hex")
+	if err != nil {
+		return "", err
+	}
+	content, err := r.hexBytes("content_hex")
+	if err != nil {
+		return "", err
+	}
+	return okBool(ostrakonhash.Verify(b, content)), nil
+}
+
+var ops = map[string]func(Record) (string, error){
+	"decode":                        reportDecode,
+	"encode_b64":                    func(r Record) (string, error) { return reportEncodeID(r, ostrakonid.EncodeBase64URL) },
+	"decode_b64":                    func(r Record) (string, error) { return reportDecodeIDText(r, ostrakonid.DecodeBase64URL) },
+	"encode_crockford":              func(r Record) (string, error) { return reportEncodeID(r, ostrakonid.EncodeCrockford) },
+	"decode_crockford":              func(r Record) (string, error) { return reportDecodeIDText(r, ostrakonid.DecodeCrockford) },
+	"validate_invalid":              reportValidateInvalid,
+	"hlc_overflow":                  reportHLC,
+	"validate_min_timestamp":        reportValidateMinTimestamp,
+	"tessera_hash_hash_only":        reportHashOnly,
+	"tessera_hash_decode":           reportHashDecode,
+	"tessera_hash_encode_b64":       func(r Record) (string, error) { return reportHashEncode(r, ostrakonhash.EncodeBase64URL) },
+	"tessera_hash_decode_b64":       func(r Record) (string, error) { return reportHashDecodeText(r, ostrakonhash.DecodeBase64URL) },
+	"tessera_hash_encode_crockford": func(r Record) (string, error) { return reportHashEncode(r, ostrakonhash.EncodeCrockford) },
+	"tessera_hash_decode_crockford": func(r Record) (string, error) { return reportHashDecodeText(r, ostrakonhash.DecodeCrockford) },
+	"tessera_hash_validate_invalid": reportHashValidateInvalid,
+	"tessera_hash_verify":           reportHashVerify,
+}
+
+func report(r Record) string {
+	name, _ := r.str("name")
+	if name == "doc" {
+		return "unsupported doc pseudo-record"
+	}
+	op, err := r.str("op")
+	if err != nil {
+		return "unsupported no op field"
+	}
+	fn, ok := ops[op]
+	if !ok {
+		return fmt.Sprintf("unsupported unknown op %q", op)
+	}
+	out, err := fn(r)
+	if err != nil {
+		return "err " + errorClass(err)
+	}
+	return out
 }
 
 func main() {
@@ -445,24 +382,11 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
-
-	failures := 0
 	for _, r := range records {
-		// 'doc' pseudo-records are documentation, not executable tests. Emit an
-		// explicit SKIP line so the harness can reconcile record counts (TP-021).
-		if r.Name == "doc" {
-			fmt.Printf("SKIP %s (doc pseudo-record)\n", r.Name)
-			continue
+		name, err := r.str("name")
+		if err != nil || name == "" {
+			name = "?"
 		}
-		ok, detail := dispatch(r)
-		if ok {
-			fmt.Printf("PASS %s\n", r.Name)
-		} else {
-			fmt.Printf("FAIL %s %s\n", r.Name, detail)
-			failures++
-		}
-	}
-	if failures > 0 {
-		os.Exit(1)
+		fmt.Printf("%s %s\n", name, report(r))
 	}
 }

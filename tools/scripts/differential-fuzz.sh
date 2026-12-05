@@ -114,12 +114,12 @@ def id_invalid_record(name, kind, value):
         if kind == "binary_hex":
             ostrakon_id.decode(bytes.fromhex(value))
         elif kind == "b64":
-            ostrakon_id.decode(ostrakon_id.decode_b64(value))
+            ostrakon_id.decode_b64(value)  # text decoder alone (harness-core-7)
         elif kind == "crockford":
-            ostrakon_id.decode(ostrakon_id.decode_b32(value))
-    except ostrakon_id.OstrakonIDError:
+            ostrakon_id.decode_b32(value)
+    except ostrakon_id.OstrakonIDError as e:
         rec = {"name": name, "op": "validate_invalid", "input_kind": kind,
-               "expected_error": "rejected"}
+               "expected_error": type(e).__name__}  # judge.py class (TESS-00061)
         rec["input_hex" if kind == "binary_hex" else "input_str"] = value
         records.append(rec)
         return
@@ -151,12 +151,12 @@ def hash_invalid_record(name, kind, value):
         if kind == "binary_hex":
             ostrakon_hash.decode(bytes.fromhex(value))
         elif kind == "b64":
-            ostrakon_hash.decode(ostrakon_hash.decode_b64(value))
+            ostrakon_hash.decode_b64(value)  # text decoder alone (harness-core-7)
         elif kind == "crockford":
-            ostrakon_hash.decode(ostrakon_hash.decode_b32(value))
-    except ostrakon_hash.OstrakonHashError:
+            ostrakon_hash.decode_b32(value)
+    except ostrakon_hash.OstrakonHashError as e:
         rec = {"name": name, "op": "tessera_hash_validate_invalid", "input_kind": kind,
-               "expected_error": "rejected"}
+               "expected_error": type(e).__name__}  # judge.py class (TESS-00061)
         rec["input_hex" if kind == "binary_hex" else "input_str"] = value
         records.append(rec)
         return
@@ -302,6 +302,15 @@ for lang in $LANGS; do
     cmd=$(runner_cmd "$lang")
     out=$($cmd "$VECTOR" 2>&1)
     rc=$?
+    # Report-only runners (python, go, rust; TESS-00061): judge.py decides,
+    # exactly as in tools/conformance/run.sh.
+    case "$lang" in
+        python|go|rust)
+            out=$(printf '%s\n' "$out" | python3 "$CONF/judge.py" records "$VECTOR" 2>&1)
+            jrc=$?
+            [ "$rc" -eq 0 ] && rc=$jrc
+            ;;
+    esac
     p=$(echo "$out" | grep -c "^PASS")
     f=$(echo "$out" | grep -c "^FAIL")
     s=$(echo "$out" | grep -c "^SKIP")

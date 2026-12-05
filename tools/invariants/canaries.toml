@@ -67,13 +67,13 @@ cmd = "cd ostrakon-id/python && python3 -m pytest -q -p no:cacheprovider test_os
 [killers.py-id-variant]
 cmd = "cd ostrakon-id/python && python3 -m pytest -q -p no:cacheprovider test_ostrakon_id.py -k unknown_variant"
 [killers.py-conf-id-invalid]
-cmd = "python3 tools/conformance/python/python_runner.py ostrakon-id/conformance/vectors/invalid.json"
+cmd = "python3 tools/conformance/python/python_runner.py ostrakon-id/conformance/vectors/invalid.json | python3 -B tools/conformance/judge.py records ostrakon-id/conformance/vectors/invalid.json"
 [killers.py-hash-variant]
 cmd = "cd ostrakon-hash/python && python3 -m pytest -q -p no:cacheprovider test_ostrakon_hash.py -k 'decode_unknown_variant or rejects_ostrakon_id'"
 [killers.py-conf-hash-invalid]
-cmd = "python3 tools/conformance/python/python_runner.py ostrakon-hash/conformance/vectors/tessera_hash_invalid.json"
+cmd = "python3 tools/conformance/python/python_runner.py ostrakon-hash/conformance/vectors/tessera_hash_invalid.json | python3 -B tools/conformance/judge.py records ostrakon-hash/conformance/vectors/tessera_hash_invalid.json"
 [killers.py-conf-hash-verify]
-cmd = "python3 tools/conformance/python/python_runner.py ostrakon-hash/conformance/vectors/tessera_hash_verify.json"
+cmd = "python3 tools/conformance/python/python_runner.py ostrakon-hash/conformance/vectors/tessera_hash_verify.json | python3 -B tools/conformance/judge.py records ostrakon-hash/conformance/vectors/tessera_hash_verify.json"
 [killers.py-seal-variant]
 cmd = "cd ostrakon-seal/python && python3 -m pytest -q -p no:cacheprovider test_ostrakon_seal.py -k TestVariantRejection"
 [killers.py-seal-commit]
@@ -89,13 +89,13 @@ cmd = "cd ostrakon-id/go && go test -count=1 -run '^TestTwoIDsHaveDifferentTails
 [killers.go-id-variant]
 cmd = "cd ostrakon-id/go && go test -count=1 -run '^TestDecodeUnknownVariant$' ."
 [killers.go-conf-id-invalid]
-cmd = "go -C tools/conformance/go run . \"$PWD/ostrakon-id/conformance/vectors/invalid.json\""
+cmd = "go -C tools/conformance/go run . \"$PWD/ostrakon-id/conformance/vectors/invalid.json\" | python3 -B tools/conformance/judge.py records \"$PWD/ostrakon-id/conformance/vectors/invalid.json\""
 [killers.go-hash-unit]
 cmd = "cd ostrakon-hash/go && go test -count=1 -run '^TestOstrakonHash(Verify|DecodeUnknownVariant)$' ."
 [killers.go-conf-hash-invalid]
-cmd = "go -C tools/conformance/go run . \"$PWD/ostrakon-hash/conformance/vectors/tessera_hash_invalid.json\""
+cmd = "go -C tools/conformance/go run . \"$PWD/ostrakon-hash/conformance/vectors/tessera_hash_invalid.json\" | python3 -B tools/conformance/judge.py records \"$PWD/ostrakon-hash/conformance/vectors/tessera_hash_invalid.json\""
 [killers.go-conf-hash-verify]
-cmd = "go -C tools/conformance/go run . \"$PWD/ostrakon-hash/conformance/vectors/tessera_hash_verify.json\""
+cmd = "go -C tools/conformance/go run . \"$PWD/ostrakon-hash/conformance/vectors/tessera_hash_verify.json\" | python3 -B tools/conformance/judge.py records \"$PWD/ostrakon-hash/conformance/vectors/tessera_hash_verify.json\""
 [killers.go-seal-variant]
 cmd = "cd ostrakon-seal/go && go test -count=1 -run '^TestUnknownVariantRejected$' ."
 [killers.go-seal-invariants]
@@ -109,13 +109,13 @@ cmd = "cargo test -q --locked -p ostrakon-id --lib two_ids_have_different_tails"
 [killers.rust-id-variant]
 cmd = "cargo test -q --locked -p ostrakon-id --lib unknown_variant"
 [killers.rust-conf-id-invalid]
-cmd = "cargo run -q --locked -p conformance_runner --bin conformance_runner -- ostrakon-id/conformance/vectors/invalid.json"
+cmd = "cargo run -q --locked -p conformance_runner --bin conformance_runner -- ostrakon-id/conformance/vectors/invalid.json | python3 -B tools/conformance/judge.py records ostrakon-id/conformance/vectors/invalid.json"
 [killers.rust-hash-vectors]
 cmd = "cargo test -q --locked -p ostrakon-hash --test vectors"
 [killers.rust-conf-hash-invalid]
-cmd = "cargo run -q --locked -p conformance_runner --bin conformance_runner -- ostrakon-hash/conformance/vectors/tessera_hash_invalid.json"
+cmd = "cargo run -q --locked -p conformance_runner --bin conformance_runner -- ostrakon-hash/conformance/vectors/tessera_hash_invalid.json | python3 -B tools/conformance/judge.py records ostrakon-hash/conformance/vectors/tessera_hash_invalid.json"
 [killers.rust-conf-hash-verify]
-cmd = "cargo run -q --locked -p conformance_runner --bin conformance_runner -- ostrakon-hash/conformance/vectors/tessera_hash_verify.json"
+cmd = "cargo run -q --locked -p conformance_runner --bin conformance_runner -- ostrakon-hash/conformance/vectors/tessera_hash_verify.json | python3 -B tools/conformance/judge.py records ostrakon-hash/conformance/vectors/tessera_hash_verify.json"
 [killers.rust-seal-variant]
 cmd = "cargo test -q --locked -p ostrakon-seal --test integration variant_rejection"
 [killers.rust-seal-invariants]

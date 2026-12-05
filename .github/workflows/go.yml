@@ -41,7 +41,8 @@ jobs:
           go build -o conformance_runner .
           cd ../../..
           for f in ostrakon-id/conformance/vectors/*.json ostrakon-hash/conformance/vectors/*.json; do
-            tools/conformance/go/conformance_runner "$f"
+            # Report-only runner; judge.py decides (TESS-00061).
+            tools/conformance/go/conformance_runner "$f" | python3 -B tools/conformance/judge.py records "$f"
           done
       - name: OstrakonID fuzz smoke (20s each)
         working-directory: ostrakon-id/go
