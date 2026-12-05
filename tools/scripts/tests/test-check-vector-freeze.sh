@@ -38,6 +38,8 @@ g add -A && g commit -qm "base: vectors under tessera-*"
 prerename="$(g rev-parse HEAD)"
 
 for p in id hash seal mark; do g mv "tessera-$p" "ostrakon-$p"; done
+# OstrakonSeal v2 draft vectors (TSEAL-00070): a sibling of vectors/, outside the freeze until V2.12.
+write ostrakon-seal/conformance/vectors-v2-draft/open.json '[{"name": "o", "op": "v2_open", "envelope_hex": "00"}]'
 write docs/decisions/rename.md '# rename'
 write docs/decisions/erratum.md '# erratum'
 write tools/conformance/freeze-exceptions.toml '
@@ -229,6 +231,16 @@ p = sys.argv[1] + "/tools/conformance/freeze-exceptions.toml"
 s = open(p).read(); open(p, "w").write(s.split("[[project_move]]")[0] + "[[unfrozen]]" + s.split("[[unfrozen]]")[1])
 EOF
 expect 1 "without the project_move map, pre-rename files count as removed" "$prerename"
+
+reset; write ostrakon-seal/conformance/vectors-v2-draft/open.json '[{"name": "o", "op": "v2_open", "envelope_hex": "01"}]'
+expect 0 "draft directory vectors-v2-draft/: editing a record is not a freeze violation" "$postrename"
+
+reset; g rm -q ostrakon-seal/conformance/vectors-v2-draft/open.json
+expect 0 "draft directory vectors-v2-draft/: deleting a file is not a freeze violation" "$postrename"
+
+reset; mkdir -p "$R/ostrakon-seal/conformance/vectors-v2-draft"
+g mv ostrakon-seal/conformance/vectors/invalid.json ostrakon-seal/conformance/vectors-v2-draft/invalid.json
+expect 1 "moving a frozen file into the draft directory counts as removing it" "$prerename"
 
 # Committed changes: the check must not be vacuous once the change is in HEAD.
 reset; g switch -q -c feature

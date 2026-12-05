@@ -9,12 +9,16 @@ of the upstream file:
     SHAKE-256 internalProjection.json (test cases with expected answers);
   - C2SP Wycheproof (github.com/C2SP/wycheproof): hmac_sha3_256,
     mlkem_1024_keygen_seed, mlkem_1024_encaps, mlkem_1024_semi_expanded_decaps,
-    x25519 and c2sp_chunked_encryption_aes_256_gcm.
+    x25519, c2sp_chunked_encryption_aes_256_gcm, hpke_mlkem1024_decrypt and
+    hpke_mlkem1024_encap.
 
 manifest.json records every pin, the subset rule of every output file and the
 output's SHA-256. Consumers: common/c (make kat), common/java (make test),
 the OstrakonSeal generator (upstream_import.json) and the OstrakonSeal v2
-draft Python reference's payload layer (ostrakon-seal/python/test_ostrakon_seal_v2.py).
+draft: the Python reference's payload and HPKE layers
+(ostrakon-seal/python/test_ostrakon_seal_v2.py) and the draft vector
+generator (ostrakon-seal/conformance/scripts/generate_v2_draft.py,
+upstream_hpke.json).
 
 Modes:
   (default) / --verify  offline: every data file matches its manifest SHA-256,
@@ -225,6 +229,40 @@ def rule_c2sp_chunked_aes_256_gcm(doc: dict) -> list[str]:
     return lines
 
 
+def _hpke_group_check(g: dict) -> None:
+    # OstrakonSeal v2 profile 0x01 is exactly this HPKE suite (SPEC-v2.md 3.1).
+    if (g.get("kemId"), g.get("kdfId"), g.get("aeadId")) != (0x0042, 0x0002, 0x0002):
+        raise SystemExit("unexpected HPKE test group (want ML-KEM-1024, HKDF-SHA384, AES-256-GCM)")
+
+
+def rule_hpke_mlkem1024_decrypt(doc: dict) -> list[str]:
+    # Every single-shot base-mode Open record (valid, invalid, acceptable),
+    # ikmE and pkRm dropped (no port takes encapsulation randomness; the
+    # public key follows from the seed skRm).
+    lines = []
+    for g in doc["testGroups"]:
+        _hpke_group_check(g)
+        for t in g["tests"]:
+            flags = ",".join(t.get("flags", [])) or "-"
+            lines.append(
+                f"{t['tcId']} {t['result']} {flags} {hx(t['skRm'])} {hx(t['info'])} "
+                f"{hx(t['aad'])} {hx(t['enc'])} {hx(t['ct'])} {hx(t['pt'])}"
+            )
+    return lines
+
+
+def rule_hpke_mlkem1024_encap(doc: dict) -> list[str]:
+    # Every encapsulation-key validation record; only the key is kept (the
+    # valid cases' enc/ct need ikmE, which no port accepts).
+    lines = []
+    for g in doc["testGroups"]:
+        _hpke_group_check(g)
+        for t in g["tests"]:
+            flags = ",".join(t.get("flags", [])) or "-"
+            lines.append(f"{t['tcId']} {t['result']} {flags} {hx(t['pkRm'])}")
+    return lines
+
+
 # --------------------------------------------------------------------------
 # Local, non-upstream rate-boundary cases (seed_hash-2: ACVP SHAKE-256 has
 # no exact-rate message, so these are the exact-rate checks of keccak.c and
@@ -293,6 +331,8 @@ RULES = {
     "mlkem_semi_expanded_invalid_dk": rule_mlkem_semi_expanded_invalid_dk,
     "x25519_zero_shared": rule_x25519_zero_shared,
     "c2sp_chunked_aes_256_gcm": rule_c2sp_chunked_aes_256_gcm,
+    "hpke_mlkem1024_decrypt": rule_hpke_mlkem1024_decrypt,
+    "hpke_mlkem1024_encap": rule_hpke_mlkem1024_encap,
 }
 
 

@@ -817,3 +817,182 @@ class TestConstantMemory:
         assert seal_peak < 2 << 20, seal_peak
         assert open_peak < 2 << 20, open_peak
         env_path.unlink()
+
+
+# ---------------------------------------------------------------------------
+# HPKE layer against Wycheproof hpke_mlkem1024_* (TSEAL-00070, remediation V2.3)
+# ---------------------------------------------------------------------------
+#
+# Profile 0x01 is HPKE (RFC 9180) base mode with KEM 0x0042 ML-KEM-1024, KDF
+# 0x0002 HKDF-SHA384, AEAD 0x0002 AES-256-GCM: exactly the Wycheproof suite.
+# The reference wraps the file key with `cryptography`'s single-shot
+# Suite.encrypt/decrypt, which takes no AAD, so the library path consumes
+# only the records with an empty aad. Every record (any aad) also runs
+# through a 30-line RFC 9180 key schedule written here over the library's
+# ML-KEM-1024 decapsulation and AES-256-GCM; that schedule is checked against
+# the library on fresh encryptions, so it is a validated oracle for the
+# parameters the profile claims and for ML-KEM implicit rejection inside
+# HPKE (ImplicitRejection, Strcmp, MalleableCiphertext, ModifiedEnc).
+# hpke_mlkem1024_sequence_test.json is not consumed: v2 opens exactly one
+# message per HPKE context (sequence number 0).
+
+UPSTREAM_DATA = REPO / "tools" / "upstream-vectors" / "data"
+
+
+def _rows(name):
+    unh = lambda s: b"" if s == "-" else bytes.fromhex(s)  # noqa: E731
+    out = []
+    for ln in (UPSTREAM_DATA / name).read_text(encoding="ascii").splitlines():
+        if ln and not ln.startswith("#"):
+            f = ln.split()
+            out.append([int(f[0]), f[1], [] if f[2] == "-" else f[2].split(",")] + [unh(x) for x in f[3:]])
+    return out
+
+
+HPKE_DECRYPT = _rows("wycheproof-hpke-mlkem1024-decrypt.txt")
+HPKE_ENCAP = _rows("wycheproof-hpke-mlkem1024-encap.txt")
+_SUITE_ID = b"HPKE" + (0x0042).to_bytes(2, "big") + (0x0002).to_bytes(2, "big") + (0x0002).to_bytes(2, "big")
+
+
+def _labeled_extract(salt, label, ikm):
+    import hmac as _hmac
+    return _hmac.new(salt or bytes(48), b"HPKE-v1" + _SUITE_ID + label + ikm, hashlib.sha384).digest()
+
+
+def _labeled_expand(prk, label, info, n):
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.kdf.hkdf import HKDFExpand
+    return HKDFExpand(hashes.SHA384(), n, n.to_bytes(2, "big") + b"HPKE-v1" + _SUITE_ID + label + info).derive(prk)
+
+
+def _hpke_open_base(seed, enc, info, aad, ct):
+    """RFC 9180 SetupBaseR + Open (sequence 0), ML-KEM-1024 per draft-ietf-hpke-pq."""
+    from cryptography.exceptions import InvalidTag
+    from cryptography.hazmat.primitives.asymmetric import mlkem
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    if len(enc) != 1568:
+        raise ValueError("enc length")
+    ss = mlkem.MLKEM1024PrivateKey.from_seed_bytes(seed).decapsulate(enc)
+    ctx = (b"\x00" + _labeled_extract(b"", b"psk_id_hash", b"")
+           + _labeled_extract(b"", b"info_hash", info))
+    secret = _labeled_extract(ss, b"secret", b"")
+    key = _labeled_expand(secret, b"key", ctx, 32)
+    nonce = _labeled_expand(secret, b"base_nonce", ctx, 12)
+    try:
+        return AESGCM(key).decrypt(nonce, ct, aad)
+    except InvalidTag:
+        raise ValueError("tag") from None
+
+
+class TestWycheproofHPKE:
+    def test_files_present(self):
+        assert len(HPKE_DECRYPT) == 45 and len(HPKE_ENCAP) == 22
+
+    def test_key_schedule_matches_library(self, ids):
+        suite = v._PROFILES[1].suite
+        A = ids["A"]
+        for info in (b"", b"x", v._WRAP_INFO + bytes(16)):
+            out = suite.encrypt(b"file key " * 4, A.public_key._obj, info=info)
+            assert _hpke_open_base(A.seed(), out[:1568], info, b"", out[1568:]) == b"file key " * 4
+
+    @pytest.mark.parametrize("rec", HPKE_DECRYPT, ids=lambda r: f"tc{r[0]}")
+    def test_open_rfc9180(self, rec):
+        tc, result, flags, seed, info, aad, enc, ct, pt = rec
+        if result in ("valid", "acceptable"):
+            assert _hpke_open_base(seed, enc, info, aad, ct) == pt
+        else:
+            with pytest.raises(ValueError):
+                _hpke_open_base(seed, enc, info, aad, ct)
+
+    @pytest.mark.parametrize("rec", [r for r in HPKE_DECRYPT if r[5] == b""], ids=lambda r: f"tc{r[0]}")
+    def test_open_library_single_shot(self, rec):
+        # The exact call the reference makes in opening step 4.
+        from cryptography.exceptions import InvalidTag
+        from cryptography.hazmat.primitives.asymmetric import mlkem
+        tc, result, flags, seed, info, aad, enc, ct, pt = rec
+        sk = mlkem.MLKEM1024PrivateKey.from_seed_bytes(seed)
+        if result == "valid":
+            assert v._PROFILES[1].suite.decrypt(enc + ct, sk, info=info) == pt
+        else:
+            with pytest.raises((InvalidTag, ValueError)):
+                v._PROFILES[1].suite.decrypt(enc + ct, sk, info=info)
+
+    @pytest.mark.parametrize("rec", HPKE_ENCAP, ids=lambda r: f"tc{r[0]}")
+    def test_recipient_key(self, rec):
+        tc, result, flags, pk = rec
+        if result == "valid":
+            r = v.RecipientPublicKey.from_bytes(1, pk)
+            # A valid key can be sealed to (the all-zero key included).
+            assert v.inspect(v.seal(b"m", [r], b"")).nrecip == 1
+        else:
+            with pytest.raises(v.BadKey):
+                v.RecipientPublicKey.from_bytes(1, pk)
+
+
+# ---------------------------------------------------------------------------
+# Byte-exact sealing KATs through the private seams (TSEAL-00070, V2.3)
+# ---------------------------------------------------------------------------
+#
+# conformance/vectors-v2-draft/unit/seal_kat.json fixes the file key, salt,
+# stanza order, the stanzas themselves (HPKE encapsulation randomness cannot
+# be fixed through `cryptography`) and the ML-DSA-87 signature (hedged), and
+# pins every other byte of the envelope. The seams are module-private names
+# swapped here only; the conformance runner cannot reach them.
+
+SEAL_KAT = REPO / "ostrakon-seal" / "conformance" / "vectors-v2-draft" / "unit" / "seal_kat.json"
+
+
+def _gen_module():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "generate_v2_draft", REPO / "ostrakon-seal" / "conformance" / "scripts" / "generate_v2_draft.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert mod.v is v
+    return mod
+
+
+def _seal_kats():
+    import json
+    return [r for r in json.loads(SEAL_KAT.read_text()) if r.get("op") == "v2_seal_kat"]
+
+
+class TestSealKAT:
+    @pytest.mark.parametrize("rec", [r for r in _seal_kats() if "message_hex" in r], ids=lambda r: r["name"])
+    def test_replay(self, rec):
+        g = _gen_module()
+        ids_ = [v.Identity.from_seed(i["profile"], bytes.fromhex(i["seed_hex"])) for i in rec["recipients"]]
+        signer = v.SignerKey.from_seed(bytes.fromhex(rec["signer_seed_hex"])) if "signer_seed_hex" in rec else None
+        sig = bytes.fromhex(rec["signature_hex"]) if "signature_hex" in rec else None
+        m, ad = bytes.fromhex(rec["message_hex"]), bytes.fromhex(rec["ad_hex"])
+        with g._Seams(bytes.fromhex(rec["file_key_hex"]), bytes.fromhex(rec["salt_hex"]), rec["order"],
+                      stanzas=[bytes.fromhex(s) for s in rec["stanzas_hex"]], signature=sig):
+            env = v.seal(m, [i.public_key for i in ids_], ad, rec["profile"], ts_ms=rec["ts_ms"],
+                         pad=rec["pad"], anonymous=rec["anonymous"], signer=signer)
+        assert env.hex() == rec["expected_envelope_hex"]
+        # The recorded stanzas and signature are genuine: every recipient opens,
+        # and the signature verifies.
+        for i in ids_:
+            pt, r = v.open_envelope(env, i, ad, trusted_signers=[signer.public_key] if signer else None)
+            assert pt == m and r.signer == ("verified" if signer else "unsigned")
+
+    def test_seams_restored(self):
+        g = _gen_module()
+        before = (v._random_file_key, v._random_salt, v._shuffle, v._make_stanza, v.SignerKey._sign)
+        with g._Seams(bytes(32), bytes(24), [0], stanzas=[b""]):
+            pass
+        assert (v._random_file_key, v._random_salt, v._shuffle, v._make_stanza, v.SignerKey._sign) == before
+        assert v._random_file_key() != v._random_file_key()
+
+    @pytest.mark.skipif(os.environ.get("OSTRAKON_SEAL_V2_SLOW") != "1",
+                        reason="2^32 + 17-byte stream; set OSTRAKON_SEAL_V2_SLOW=1")
+    def test_synthetic_over_4_gib(self):
+        g = _gen_module()
+        (rec,) = [r for r in _seal_kats() if r.get("message_generator")]
+        A = v.Identity.from_seed(1, bytes.fromhex(rec["recipients"][0]["seed_hex"]))
+        seams = g._Seams(bytes.fromhex(rec["file_key_hex"]), bytes.fromhex(rec["salt_hex"]), rec["order"],
+                         stanzas=[bytes.fromhex(s) for s in rec["stanzas_hex"]])
+        eh, en, mh, mn = g.synthetic_round_trip(rec, A, seams)
+        assert mn == rec["message_length"] > 1 << 32
+        assert mh == rec["expected_message_sha512"]
+        assert en == rec["expected_envelope_length"] and eh == rec["expected_envelope_sha512"]

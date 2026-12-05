@@ -543,6 +543,30 @@ def _is_report_record(rec: dict) -> bool:
     return rec.get("op") in REPORT and "envelope_hex" not in rec
 
 
+# OstrakonSeal v2 DRAFT ops (TSEAL-00070, remediation V2.6), consumed from
+# ostrakon-seal/conformance/vectors-v2-draft/. The handlers live in
+# seal_v2_ops.py and import ostrakon_seal_v2 lazily, like ostrakon_seal above.
+_V2_OPS = (
+    "v2_open", "v2_open_should_fail", "v2_inspect", "v2_inspect_should_fail",
+    "v2_rewrap_then_open", "v2_rewrap_should_fail", "v2_seal_open", "v2_seal_should_fail",
+    "v2_key_id", "v2_identity_from_seed", "v2_identity_should_fail", "v2_signer_from_seed",
+    "v2_recipient_key", "v2_recipient_key_should_fail", "v2_padme",
+)
+
+
+def _v2_handler(op: str):
+    def run(rec):
+        import seal_v2_ops
+
+        return seal_v2_ops.DISPATCH[op](rec)
+
+    return run
+
+
+for _op in _V2_OPS:
+    DISPATCH[_op] = _v2_handler(_op)
+
+
 def main(argv: list[str]) -> int:
     if len(argv) != 2:
         print("usage: python_runner.py <vectors.json>", file=sys.stderr)
@@ -565,6 +589,16 @@ def main(argv: list[str]) -> int:
         return 0
 
     failures = 0
+    # OstrakonSeal v2 draft records may spell their envelope as slices of
+    # other records' envelopes in the same file (TSEAL-00070).
+    by_name = {r.get("name"): r for r in records if isinstance(r, dict) and "envelope_hex" in r}
+    for rec in records:
+        if isinstance(rec, dict) and "envelope_segments" in rec:
+            rec["envelope_hex"] = b"".join(
+                bytes.fromhex(s["hex"]) if "hex" in s
+                else bytes.fromhex(by_name[s["from"]]["envelope_hex"])[s["start"]: s["end"]]
+                for s in rec["envelope_segments"]
+            ).hex()
     for rec in records:
         # 'doc' pseudo-records are documentation, not executable tests. Emit an
         # explicit SKIP line so the harness can reconcile record counts (TP-021).

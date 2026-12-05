@@ -44,6 +44,24 @@ fails when a language or file pin disappears or a PASS count drops against the b
 runs it on every pull request. Documentation does not restate the totals — read them from the harness
 summary or from `expected.json`.
 
+### Draft vectors: OstrakonSeal v2 (TSEAL-00070)
+
+`run.sh` also feeds `ostrakon-seal/conformance/vectors-v2-draft/*.json` (top level only; `unit/` is never
+harness input) to the seal runners of the languages listed in `v2_draft_supported()` — Python today;
+Go and Rust join when their v2 ports land (remediation V2.4, V2.5). The ops are prefixed `v2_`
+(`v2_open`, `v2_open_should_fail`, `v2_inspect`, `v2_inspect_should_fail`, `v2_rewrap_then_open`,
+`v2_rewrap_should_fail`, `v2_seal_open`, `v2_seal_should_fail`, `v2_key_id`, `v2_identity_from_seed`,
+`v2_identity_should_fail`, `v2_signer_from_seed`, `v2_recipient_key`, `v2_recipient_key_should_fail`,
+`v2_padme`); the Python handlers are in [`python/seal_v2_ops.py`](python/seal_v2_ops.py). A record may
+give its envelope as `envelope_segments` (slices of other records' `envelope_hex` in the same file, plus
+hex literals) instead of `envelope_hex`; a runner resolves them before dispatch. Schema:
+[`ostrakon-seal/conformance/README.md`](../../ostrakon-seal/conformance/README.md#v2-draft-vectors-tseal-00070).
+
+The draft files are **unfrozen** until V2.12: they sit outside the freeze glob (`check_vector_freeze.py`
+reads only `conformance/vectors/`), and their pins live in a separate `"_draft"` section of
+`expected.json`, `{"_draft": {"<lang>": {"<path>": {...}}}}`, which `verify` checks like any pin,
+`update` writes, and `grow` (`check-expected-growth.sh`) ignores, so records may be rewritten or removed.
+
 ### Scratch state
 
 Each run creates a private `mktemp -d` work directory under `$TMPDIR` (default `/tmp`) holding the build

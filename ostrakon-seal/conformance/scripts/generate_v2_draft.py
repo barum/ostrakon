@@ -1,0 +1,1248 @@
+#!/usr/bin/env python3
+"""generate_v2_draft.py — OstrakonSeal v2 DRAFT conformance vectors (TSEAL-00070, remediation V2.3).
+
+Writes ostrakon-seal/conformance/vectors-v2-draft/ from the Python draft
+reference ostrakon-seal/python/ostrakon_seal_v2.py (SPEC-v2.md draft-00).
+
+DRAFT, NOT FROZEN. The directory sits outside the freeze glob
+(<project>/conformance/vectors/**, tools/scripts/check_vector_freeze.py) and
+its pins live in the "_draft" section of tools/conformance/expected.json,
+which check-expected-growth.sh does not hold to growth. Records may be
+rewritten or removed until remediation task V2.12 freezes v2; at that point
+the files move under conformance/vectors/ and become append-only.
+
+Why the files are not reproducible byte for byte: HPKE encapsulation
+randomness comes from `cryptography` (OpenSSL), which offers no
+derandomised entry, and ML-DSA-87 signing is hedged. Every envelope is
+therefore sealed once with fresh randomness and recorded; what is pinned is
+its opening (a byte-exact open KAT). Key material is deterministic (seeds
+derived from fixed labels) except the profile 0x02 identity: cryptography 51
+cannot import or export an MLKEM1024-P384 seed, so profile 0x02 appears only
+in records that need no private key (inspect, seal, key ids, BAD_KEY).
+
+Files (harness input, `*.json` in the directory; op names carry a `v2_`
+prefix so they never collide with v1 ops in the same runner):
+
+  open.json              v2_open                byte-exact opens: sizes around the chunk
+                                                boundary, maximal AD, multi-recipient,
+                                                anonymous, padded, signed (verified and
+                                                unverified), re-wrapped
+  open_should_fail.json  v2_open_should_fail    structural and limit negatives, the tamper
+                                                matrix (stanza, tag, header MAC, AD, salt,
+                                                commitment, each chunk, truncation, reorder,
+                                                splice, extension), equivocating sender,
+                                                profile/key mismatch, padding framing,
+                                                signer rejects (forwarded, stripped, swapped,
+                                                malformed trailer, require_signer)
+  inspect.json           v2_inspect, v2_inspect_should_fail
+  rewrap.json            v2_rewrap_then_open, v2_rewrap_should_fail
+  seal.json              v2_seal_open (seal through the public API, then open),
+                         v2_seal_should_fail
+  keys.json              v2_key_id, v2_identity_from_seed, v2_identity_should_fail,
+                         v2_signer_from_seed, v2_recipient_key_should_fail
+  padme.json             v2_padme
+  upstream_hpke.json     v2_recipient_key, v2_recipient_key_should_fail from the pinned
+                         Wycheproof hpke_mlkem1024_encap subset
+
+and, NOT harness input (run.sh reads only the top level):
+
+  unit/seal_kat.json     v2_seal_kat: byte-exact sealing with a fixed file key, salt,
+                         stanza order, recorded stanzas and recorded signature,
+                         replayed only by python/test_ostrakon_seal_v2.py through the
+                         module-private seams _random_file_key, _random_salt, _shuffle,
+                         _make_stanza and SignerKey._sign. Includes a synthetic
+                         stream of 2^32 + 17 bytes (message generated, envelope pinned
+                         by SHA-512), replayed only with OSTRAKON_SEAL_V2_SLOW=1.
+
+Modes:
+  (default)  dry run: generate in memory and report what --write would change
+  --write    rewrite every file in the directory (all records regenerated)
+  --check    the shipped files hold exactly the generator's record names, every
+             harness file passes the Python runner, and the unit KATs replay
+             (the 4 GiB one only with --slow)
+
+Run from anywhere: python3 ostrakon-seal/conformance/scripts/generate_v2_draft.py --check
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import io
+import json
+import os
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+SEAL = HERE.parent.parent
+REPO = SEAL.parent
+OUT = SEAL / "conformance" / "vectors-v2-draft"
+UPSTREAM = REPO / "tools" / "upstream-vectors" / "data"
+RUNNER = REPO / "tools" / "conformance" / "python" / "python_runner.py"
+sys.path.insert(0, str(SEAL / "python"))
+
+import ostrakon_seal_v2 as v  # noqa: E402
+
+CHUNK = v.CHUNK_SIZE
+E = CHUNK + v.AEAD_TAG_LEN
+AD = b"ostrakon-seal v2 draft vector AD"
+TS = 1_764_892_800_000          # 2025-12-05T00:00:00Z, a fixed sealing time
+SYNTH_LEN = (1 << 32) + 17      # > 4 GiB, the v1 plaintext cap
+WYCHEPROOF = "C2SP/wycheproof@c0cfeee0654850a5f407628a00381e6e685227cd"
+
+ERROR_KIND = {
+    "InvalidFormat": "INVALID_FORMAT",
+    "BadKey": "BAD_KEY",
+    "NoMatchingRecipient": "NO_MATCHING_RECIPIENT",
+    "CustodyError": "CUSTODY_ERROR",
+    "DecryptionError": "DECRYPT_FAILED",
+    "SignerError": "SIGNER_ERROR",
+}
+
+
+# ---------------------------------------------------------------------------
+# Deterministic key material
+# ---------------------------------------------------------------------------
+
+
+def _seed(label: str, n: int) -> bytes:
+    return hashlib.shake_256(b"ostrakon-seal v2 draft vectors " + label.encode()).digest(n)
+
+
+class Keys:
+    def __init__(self) -> None:
+        self.ids = {k: v.Identity.from_seed(1, _seed(f"identity {k}", 64)) for k in "ABCD"}
+        self.signers = {k: v.SignerKey.from_seed(_seed(f"signer {k}", 32)) for k in ("S", "S2")}
+        # Profile 0x02: generated in memory (no seed import in cryptography 51).
+        self.h = v.Identity.generate(v.PROFILE_MLKEM1024_P384)
+
+    def pk(self, k):
+        return self.ids[k].public_key
+
+    def kid(self, k) -> bytes:
+        return v.key_id(self.ids[k].public_key)
+
+
+def ident(I: v.Identity) -> dict:
+    return {"profile": I.profile, "seed_hex": I.seed().hex()}
+
+
+def pkspec(pub: v.RecipientPublicKey) -> dict:
+    return {"profile": pub.profile, "public_key_hex": pub.to_bytes().hex()}
+
+
+# ---------------------------------------------------------------------------
+# Envelope helpers (generator side only; these use module-private parts to
+# build envelopes the public API refuses to make)
+# ---------------------------------------------------------------------------
+
+
+def _flip(env: bytes, off: int, mask: int = 0x01) -> bytes:
+    t = bytearray(env)
+    t[off] ^= mask
+    return bytes(t)
+
+
+def _set(env: bytes, off: int, data: bytes) -> bytes:
+    t = bytearray(env)
+    t[off: off + len(data)] = data
+    return bytes(t)
+
+
+def raw_envelope(payload_plaintext: bytes, recipients, ad: bytes = b"", flags: int = 0,
+                 profile: int = 1, file_keys=None, ts: int = TS) -> bytes:
+    """Envelope with a caller-chosen payload plaintext (padding / trailer
+    framing included by the caller), stanzas in the given order; `file_keys`
+    gives each recipient its own file key (an equivocating sender)."""
+    fixed = v._fixed(ts, profile, flags, len(ad), len(recipients))
+    fks = file_keys or [os.urandom(32)] * len(recipients)
+    stanzas = [v._make_stanza(fk, r, fixed, bool(flags & v.FLAG_ANONYMOUS))
+               for fk, r in zip(fks, recipients)]
+    out = io.BytesIO()
+    out.write(fixed + b"".join(stanzas) + v._header_mac(fks[0], fixed, stanzas, ad) + ad)
+    salt = os.urandom(v.SALT_LEN)
+    key, base, commitment = v._cobblestone_keys(fks[0], salt, v._payload_context(fixed[:14], ad))
+    out.write(salt + commitment)
+    w = v._ChunkWriter(out, key, base)
+    w.write(payload_plaintext)
+    w.finish()
+    return out.getvalue()
+
+
+def signed_raw(keys: Keys, m: bytes, kids, recipients, ad: bytes = AD, sig_m=None, tweak=None,
+               signer: str = "S") -> bytes:
+    S = keys.signers[signer]
+    kids = sorted(kids)
+    skid = v.key_id(S.public_key)
+    sig_m = m if sig_m is None else sig_m
+    sig = S._sign(v._sigmsg(1, skid, ad, kids, hashlib.sha512(sig_m).digest(), len(sig_m)))
+    trailer = skid + b"".join(kids) + len(kids).to_bytes(2, "big") + sig
+    if tweak:
+        trailer = tweak(trailer)
+    return raw_envelope(m + trailer, recipients, ad, flags=v.FLAG_SIGNED)
+
+
+def padded_plaintext(body: bytes, total=None, pad_byte: int = 0) -> bytes:
+    total = v.padme(8 + len(body)) if total is None else total
+    return len(body).to_bytes(8, "big") + body + bytes([pad_byte]) * (total - 8 - len(body))
+
+
+def msg(n: int, label: str) -> bytes:
+    return hashlib.shake_256(b"message " + label.encode()).digest(n) if n else b""
+
+
+def open_ref(env: bytes, identities, ad: bytes, **kw):
+    """Open with the reference; returns (outcome, released bytes, result)."""
+    out = io.BytesIO()
+    try:
+        r = v.open_stream(io.BytesIO(env), out, identities, ad, **kw)
+        return "OK", out.getvalue(), r
+    except v.SealV2Error as e:
+        return ERROR_KIND[type(e).__name__], out.getvalue(), None
+
+
+# ---------------------------------------------------------------------------
+# open.json
+# ---------------------------------------------------------------------------
+
+
+# Expected plaintexts longer than this are pinned by SHA-512 (with the length
+# in message_length) instead of inline hex, to keep the files small.
+INLINE_PT = 1024
+
+
+def expected_plaintext(pt: bytes) -> dict:
+    if len(pt) <= INLINE_PT:
+        return {"plaintext_hex": pt.hex()}
+    return {"plaintext_sha512": hashlib.sha512(pt).hexdigest()}
+
+
+def open_record(name: str, desc: str, env: bytes, identities, ad: bytes, expect_pt: bytes, same_as=None,
+                **kw) -> dict:
+    """`same_as` names an earlier record of the same file with this envelope;
+    the record then refers to it through envelope_segments."""
+    outcome, pt, r = open_ref(env, identities, ad, **kw)
+    if outcome != "OK" or pt != expect_pt:
+        raise SystemExit(f"generator bug: {name} does not open ({outcome})")
+    rec = {"name": name, "op": "v2_open", "description": desc}
+    if same_as is None:
+        rec["envelope_hex"] = env.hex()
+    else:
+        rec["envelope_segments"] = [{"from": same_as, "start": 0, "end": len(env)}]
+    rec.update({"identities": [ident(i) for i in identities], "expected_ad_hex": ad.hex()})
+    if "trusted_signers" in kw:
+        rec["trusted_signers_hex"] = [p.to_bytes().hex() for p in kw["trusted_signers"]]
+    if kw.get("require_signer"):
+        rec["require_signer"] = True
+    if "recipient_kid" in kw:
+        rec["recipient_kid_hex"] = kw["recipient_kid"].hex()
+    if "max_anonymous_stanzas" in kw:
+        rec["max_anonymous_stanzas"] = kw["max_anonymous_stanzas"]
+    rec["expected"] = {
+        **expected_plaintext(pt), "profile": r.profile, "flags": r.flags, "ts_ms": r.ts_ms,
+        "nrecip": r.nrecip, "recipient_kid_hex": r.recipient_kid.hex(),
+        "message_length": r.message_length, "signer": r.signer,
+        "signer_kid_hex": None if r.signer_kid is None else r.signer_kid.hex(),
+    }
+    return rec
+
+
+def gen_open(keys: Keys, shared: dict) -> list:
+    A, B, C, D = (keys.ids[k] for k in "ABCD")
+    S = keys.signers["S"]
+    pk = keys.pk
+    recs = []
+
+    def add(name, desc, m, recipients, ad=AD, open_with=None, seal_kw=None, **open_kw):
+        env = v.seal(m, recipients, ad, ts_ms=(seal_kw or {}).pop("ts_ms", TS), **(seal_kw or {}))
+        recs.append(open_record(name, desc, env, open_with, ad, m, **open_kw))
+        return env
+
+    add("single_empty_message_empty_ad", "one recipient, empty message, empty AD, TS = 0",
+        b"", [pk("A")], b"", [A], seal_kw={"ts_ms": 0})
+    add("single_short", "one recipient, short message", msg(29, "short"), [pk("A")], AD, [A])
+    for n in (CHUNK - 1, CHUNK, CHUNK + 1, 2 * CHUNK):
+        add(f"single_len_{n}", f"one recipient, {n}-byte message (chunk boundary at {CHUNK})",
+            msg(n, str(n)), [pk("A")], AD, [A])
+    add("ad_max_65536", "AD of exactly 65 536 bytes (the limit)", msg(5, "admax"), [pk("A")],
+        bytes(range(256)) * 256, [A])
+    add("ts_max", "TS = 2^48 - 1", msg(3, "tsmax"), [pk("A")], AD, [A],
+        seal_kw={"ts_ms": (1 << 48) - 1})
+
+    m3 = msg(3_000, "multi")
+    env3 = v.seal(m3, [pk("A"), pk("B"), pk("C")], AD, ts_ms=TS)
+    shared["multi3"] = (env3, m3)
+    for k in "ABC":
+        recs.append(open_record(f"multi_recipient_3_open_{k}", f"three recipients A, B, C; opened by {k}",
+                                env3, [keys.ids[k]], AD, m3,
+                                same_as=None if k == "A" else "multi_recipient_3_open_A"))
+    recs.append(open_record("multi_recipient_identity_list", "identities [D, B]: D holds no stanza, B opens",
+                            env3, [D, B], AD, m3, same_as="multi_recipient_3_open_A"))
+
+    ma = msg(1000, "anon")
+    enva = v.seal(ma, [pk("A"), pk("B"), pk("C")], AD, anonymous=True, ts_ms=TS)
+    shared["anon3"] = (enva, ma)
+    recs.append(open_record("anonymous_3_open_C", "ANONYMOUS, three zero-tag stanzas, opened by C "
+                            "(trial decapsulation)", enva, [C], AD, ma))
+    recs.append(open_record("anonymous_3_bound_3", "ANONYMOUS with max_anonymous_stanzas = 3 (the bound itself)",
+                            enva, [B], AD, ma, same_as="anonymous_3_open_C", max_anonymous_stanzas=3))
+
+    add("padded_small", "PADDED, 250-byte message", msg(250, "pad"), [pk("A")], AD, [A], seal_kw={"pad": True})
+    add("padded_multi_chunk", "PADDED, 17 000-byte message", msg(17_000, "pad2"), [pk("A")], AD, [A],
+        seal_kw={"pad": True})
+    add("padded_empty", "PADDED, empty message", b"", [pk("A")], AD, [A], seal_kw={"pad": True})
+    add("padded_anonymous", "PADDED and ANONYMOUS, two recipients", msg(77, "padanon"),
+        [pk("A"), pk("B")], AD, [B], seal_kw={"pad": True, "anonymous": True})
+
+    ms = msg(20_000, "signed")
+    envs = v.seal(ms, [pk("A"), pk("B")], AD, signer=S, ts_ms=TS)
+    shared["signed"] = (envs, ms)
+    recs.append(open_record("signed_verified", "SIGNED by S, S trusted, opened by B", envs, [B], AD, ms,
+                            trusted_signers=[S.public_key]))
+    recs.append(open_record("signed_verified_require_signer", "SIGNED, S trusted, require_signer", envs, [A],
+                            AD, ms, same_as="signed_verified", trusted_signers=[S.public_key],
+                            require_signer=True))
+    recs.append(open_record("signed_unverified", "SIGNED, no trusted signers: reported unverified", envs, [A],
+                            AD, ms, same_as="signed_verified"))
+    recs.append(open_record("signed_untrusted_other_signer", "SIGNED by S, only S2 trusted: unverified",
+                            envs, [A], AD, ms, same_as="signed_verified",
+                            trusted_signers=[keys.signers["S2"].public_key]))
+    add("signed_padded", "SIGNED and PADDED, S trusted", msg(3000, "sp"), [pk("A")], AD, [A],
+        seal_kw={"signer": S, "pad": True}, trusted_signers=[S.public_key])
+    add("signed_empty_message", "SIGNED, empty message", b"", [pk("A")], AD, [A],
+        seal_kw={"signer": S}, trusted_signers=[S.public_key])
+    add("signed_short_message", "SIGNED, message shorter than the 53 829-byte hold-back",
+        msg(10, "ss"), [pk("A")], AD, [A], seal_kw={"signer": S}, trusted_signers=[S.public_key])
+
+    # Re-encrypted to a recipient listed by the signer: accepted.
+    env = signed_raw(keys, b"listed", [keys.kid("A"), keys.kid("B")], [pk("B")])
+    recs.append(open_record("signed_reencrypted_to_listed_recipient",
+                            "B re-encrypts the message and trailer (listing A and B) to B only: verified",
+                            env, [B], AD, b"listed", trusted_signers=[S.public_key]))
+
+    # Re-wrapped signed envelope opened through the archive-recorded kid.
+    new = v.rewrap(envs, A, [pk("C")])
+    recs.append(open_record("signed_after_rewrap_recipient_kid",
+                            "SIGNED to A, B; re-wrapped by A to C; C opens with recipient_kid = kid(A)",
+                            new, [C], AD, ms, trusted_signers=[S.public_key], recipient_kid=keys.kid("A")))
+
+    # Equivocating sender: the stanza for A carries the payload key.
+    P = msg(2 * CHUNK + 3, "equiv")
+    enve = raw_envelope(P, [pk("A"), pk("B")], AD, file_keys=[os.urandom(32), os.urandom(32)])
+    shared["equivocating"] = (enve, P)
+    recs.append(open_record("equivocating_sender_open_A",
+                            "different file keys per stanza; A's file key keys the MAC and payload: A opens",
+                            enve, [A], AD, P))
+    return recs
+
+
+# ---------------------------------------------------------------------------
+# open_should_fail.json
+# ---------------------------------------------------------------------------
+
+
+def segments(new: bytes, bases: dict):
+    """Encode `new` as `envelope_segments` over the named base envelopes:
+    a list of {"from": name, "start": a, "end": b} slices and {"hex": ...}
+    literals. Greedy longest match on 8-byte anchors. Returns None when
+    the encoding would not save much (the record then carries envelope_hex)."""
+    G, MIN = 8, 32
+    index = {}
+    for name, b in bases.items():
+        for j in range(0, len(b) - G + 1):
+            lst = index.setdefault(b[j: j + G], [])
+            if len(lst) < 8:
+                lst.append((name, j))
+    out, lit, i = [], bytearray(), 0
+    while i < len(new):
+        best = None
+        for name, j in index.get(new[i: i + G], ()):
+            b = bases[name]
+            n = 0
+            while i + n < len(new) and j + n < len(b) and new[i + n] == b[j + n]:
+                n += 1
+            if best is None or n > best[2]:
+                best = (name, j, n)
+        if best is not None and best[2] >= MIN:
+            if lit:
+                out.append({"hex": bytes(lit).hex()})
+                lit = bytearray()
+            out.append({"from": best[0], "start": best[1], "end": best[1] + best[2]})
+            i += best[2]
+        else:
+            lit.append(new[i])
+            i += 1
+    if lit:
+        out.append({"hex": bytes(lit).hex()})
+    if sum(len(x.get("hex", "")) // 2 for x in out) > len(new) // 2:
+        return None
+    assert resolve_segments(out, bases) == new
+    return out
+
+
+def resolve_segments(segs, bases: dict) -> bytes:
+    return b"".join(bytes.fromhex(x["hex"]) if "hex" in x else bases[x["from"]][x["start"]: x["end"]]
+                    for x in segs)
+
+
+def fail_record(name: str, desc: str, env: bytes, identities, ad: bytes, kind: str, released: int = 0,
+                bases=None, **kw) -> dict:
+    outcome, pt, _ = open_ref(env, identities, ad, **kw)
+    if outcome != kind or len(pt) > released:
+        raise SystemExit(f"generator bug: {name}: got {outcome} after {len(pt)} bytes, want {kind} <= {released}")
+    rec = {"name": name, "op": "v2_open_should_fail", "description": desc}
+    segs = segments(env, bases) if bases else None
+    if segs is None:
+        rec["envelope_hex"] = env.hex()
+    else:
+        rec["envelope_segments"] = segs
+    rec.update({"identities": [ident(i) for i in identities], "expected_ad_hex": ad.hex()})
+    if "trusted_signers" in kw:
+        rec["trusted_signers_hex"] = [p.to_bytes().hex() for p in kw["trusted_signers"]]
+    if kw.get("require_signer"):
+        rec["require_signer"] = True
+    if "max_anonymous_stanzas" in kw:
+        rec["max_anonymous_stanzas"] = kw["max_anonymous_stanzas"]
+    rec["error_kind"] = kind
+    rec["max_released_bytes"] = released
+    return rec
+
+
+def gen_open_should_fail(keys: Keys, shared: dict) -> list:
+    A, B, C, D = (keys.ids[k] for k in "ABCD")
+    S, S2 = keys.signers["S"], keys.signers["S2"]
+    pk = keys.pk
+    recs = []
+
+    bases: dict = {}
+
+    def add(name, desc, env, identities, kind, released=0, ad=AD, **kw):
+        if isinstance(identities, v.Identity):
+            identities = [identities]
+        recs.append(fail_record(name, desc, env, identities, ad, kind, released, bases=bases, **kw))
+
+    # --- tamper matrix (SPEC-v2.md 18 "V2.3 tamper matrix") ---------------
+    # The two base envelopes are ordinary v2_open records in this file; the
+    # tampered envelopes refer to them through envelope_segments.
+    P = msg(3 * CHUNK + 777, "tamper")
+    env = raw_envelope(P, [pk("A"), pk("B")], AD)
+    other = raw_envelope(msg(len(P), "other"), [pk("A"), pk("B")], AD)
+    bases["tamper_baseline"] = env
+    bases["tamper_other"] = other
+    St = v._PROFILES[1].stanza_len
+    sa, sb = 16, 16 + St
+    mac = 16 + 2 * St
+    ad = mac + 64
+    salt = ad + len(AD)
+    com = salt + 24
+    c0 = com + 32
+    ch = [env[c0 + i * E: c0 + (i + 1) * E] for i in range(3)]
+    fin = env[c0 + 3 * E:]
+    encA = env[sa + 4: sa + 4 + 1568]
+    recs.append(open_record("tamper_baseline", "the untampered envelope of the tamper matrix (A opens)",
+                            env, [A], AD, P))
+    recs.append(open_record("tamper_other", "a second envelope to A and B, source of the splices",
+                            other, [B], AD, msg(len(P), "other")))
+    T = "tamper_"
+    add(T + "fixed_ts_bit", "FIXED: TS bit flipped (header MAC)", _flip(env, 5), A, "DECRYPT_FAILED")
+    add(T + "fixed_variant", "FIXED: variant byte 0x06 -> 0x07", _flip(env, 6), A, "INVALID_FORMAT")
+    add(T + "fixed_profile_03", "FIXED: profile -> 0x03 (unallocated)", _set(env, 7, b"\x03"), A,
+        "INVALID_FORMAT")
+    add(T + "fixed_reserved_flag_bit15", "FIXED: reserved FLAGS bit 15", _flip(env, 8, 0x80), A, "INVALID_FORMAT")
+    add(T + "fixed_reserved_flag_bit3", "FIXED: reserved FLAGS bit 3", _flip(env, 9, 0x08), A, "INVALID_FORMAT")
+    add(T + "fixed_anonymous_set_with_tags", "FIXED: ANONYMOUS set on a tagged envelope", _flip(env, 9, 0x02),
+        A, "INVALID_FORMAT")
+    add(T + "fixed_padded_set", "FIXED: PADDED set (header MAC)", _flip(env, 9, 0x04), A, "DECRYPT_FAILED")
+    add(T + "fixed_signed_set", "FIXED: SIGNED set (header MAC)", _flip(env, 9, 0x01), A, "DECRYPT_FAILED")
+    add(T + "fixed_ad_len_plus_1", "FIXED: AD_LEN + 1", _flip(env, 13), A, "DECRYPT_FAILED")
+    add(T + "fixed_nrecip_2_to_1", "FIXED: NRECIP 2 -> 1", _set(env, 14, b"\x00\x01"), A, "DECRYPT_FAILED")
+    add(T + "stanza_tag", "stanza A: tag bit", _flip(env, sa), A, "NO_MATCHING_RECIPIENT")
+    add(T + "stanza_enc_tag_mismatch", "stanza A: HPKE enc bit (the tag no longer matches)",
+        _flip(env, sa + 4 + 9), A, "NO_MATCHING_RECIPIENT")
+    add(T + "stanza_hpke_ct", "stanza A: HPKE ct bit", _flip(env, sa + 4 + 1568 + 3), A, "DECRYPT_FAILED")
+    add(T + "stanza_other_recipient_enc", "stanza B: HPKE enc bit, opened by A (header MAC)",
+        _flip(env, sb + 4 + 9), A, "DECRYPT_FAILED")
+    add(T + "stanza_from_other_envelope", "stanza A replaced by A's stanza of another envelope",
+        env[:sa] + other[sa: sa + St] + env[sa + St:], A, "DECRYPT_FAILED")
+    add(T + "stanza_dropped_nrecip_decremented", "an outsider drops stanza B and decrements NRECIP",
+        _set(env, 14, b"\x00\x01")[:sb] + env[sb + St:], A, "DECRYPT_FAILED")
+    add(T + "wrong_identity_forged_tag", "C's tag forged onto stanza A: C's HPKE open fails",
+        _set(env, sa, v._stanza_tag(pk("C").to_bytes(), encA)), C, "DECRYPT_FAILED")
+    add(T + "header_mac_first_byte", "header MAC: first byte", _flip(env, mac), A, "DECRYPT_FAILED")
+    add(T + "header_mac_last_byte", "header MAC: last byte", _flip(env, mac + 63), A, "DECRYPT_FAILED")
+    add(T + "ad_byte", "AD byte on the wire", _flip(env, ad), A, "DECRYPT_FAILED")
+    add(T + "wrong_expected_ad", "expected AD differs from the envelope's", env, A, "DECRYPT_FAILED",
+        ad=AD[:-1] + b"X")
+    add(T + "expected_ad_shorter", "expected AD is a prefix of the envelope's", env, A, "DECRYPT_FAILED",
+        ad=AD[:-1])
+    add(T + "payload_salt", "payload salt", _flip(env, salt), A, "DECRYPT_FAILED")
+    add(T + "payload_commitment", "payload commitment", _flip(env, com), A, "DECRYPT_FAILED")
+    add(T + "chunk0_body", "chunk 0 body", _flip(env, c0 + 10), A, "DECRYPT_FAILED")
+    add(T + "chunk0_tag", "chunk 0 tag", _flip(env, c0 + E - 1), A, "DECRYPT_FAILED")
+    add(T + "chunk1_body", "chunk 1 body", _flip(env, c0 + E + 10), A, "DECRYPT_FAILED", CHUNK)
+    add(T + "chunk2_tag", "chunk 2 tag", _flip(env, c0 + 3 * E - 1), A, "DECRYPT_FAILED", 2 * CHUNK)
+    add(T + "final_chunk_body", "final chunk body", _flip(env, len(env) - 20), A, "DECRYPT_FAILED", 3 * CHUNK)
+    add(T + "final_chunk_tag", "final chunk tag", _flip(env, len(env) - 1), A, "DECRYPT_FAILED", 3 * CHUNK)
+    add(T + "reorder_chunks_0_1", "chunks 0 and 1 swapped", env[:c0] + ch[1] + ch[0] + ch[2] + fin, A,
+        "DECRYPT_FAILED")
+    add(T + "duplicate_chunk_1", "chunk 1 duplicated", env[:c0] + ch[0] + ch[1] + ch[1] + ch[2] + fin, A,
+        "DECRYPT_FAILED", 2 * CHUNK)
+    add(T + "delete_chunk_1", "chunk 1 deleted", env[:c0] + ch[0] + ch[2] + fin, A, "DECRYPT_FAILED", CHUNK)
+    add(T + "splice_chunk_1", "chunk 1 spliced from another envelope",
+        env[:c0] + ch[0] + other[c0 + E: c0 + 2 * E] + ch[2] + fin, A, "DECRYPT_FAILED", CHUNK)
+    add(T + "truncate_drop_final_chunk", "the final (short) chunk dropped", env[:c0] + ch[0] + ch[1] + ch[2],
+        A, "DECRYPT_FAILED", 3 * CHUNK)
+    add(T + "truncate_inside_chunk2", "truncated inside chunk 2", env[: c0 + 2 * E + 100], A,
+        "DECRYPT_FAILED", 2 * CHUNK)
+    add(T + "truncate_after_header", "header only, no payload", env[:c0 - 56], A, "DECRYPT_FAILED")
+    add(T + "truncate_after_commitment", "salt and commitment, no chunk", env[:c0], A, "DECRYPT_FAILED")
+    add(T + "truncate_inside_commitment", "truncated inside the commitment", env[: com + 10], A,
+        "DECRYPT_FAILED")
+    add(T + "truncate_inside_stanza_B", "truncated inside stanza B", env[: sb + 100], A, "INVALID_FORMAT")
+    add(T + "truncate_inside_header_mac", "truncated inside the header MAC", env[: mac + 10], A,
+        "INVALID_FORMAT")
+    add(T + "truncate_inside_ad", "truncated inside the AD", env[: ad + 3], A, "INVALID_FORMAT")
+    add(T + "extension_trailing_bytes", "16 bytes appended", env + bytes(16), A, "DECRYPT_FAILED", 3 * CHUNK)
+    add(T + "extension_final_chunk_repeated", "the final chunk appended again", env + fin, A,
+        "DECRYPT_FAILED", 3 * CHUNK)
+    add(T + "extension_one_byte", "one byte appended", env + b"\x00", A, "DECRYPT_FAILED", 3 * CHUNK)
+
+    # --- structural and limit negatives -----------------------------------
+    small = v.seal(b"m", [pk("A")], AD, ts_ms=TS)
+    for n in (0, 5, 15):
+        add(f"structural_short_fixed_{n}", f"{n} bytes of FIXED", small[:n], A, "INVALID_FORMAT")
+    for b in (0x00, 0x04, 0x05, 0xFF):
+        add(f"structural_variant_{b:02x}", f"variant byte 0x{b:02x}", _set(small, 6, bytes([b])), A,
+            "INVALID_FORMAT")
+    for b in (0x00, 0x03, 0xFF):
+        add(f"structural_profile_{b:02x}", f"profile 0x{b:02x}", _set(small, 7, bytes([b])), A, "INVALID_FORMAT")
+    add("structural_ad_len_65537", "AD_LEN = 65 537", _set(small, 10, (65_537).to_bytes(4, "big")), A,
+        "INVALID_FORMAT")
+    add("structural_ad_len_max_u32", "AD_LEN = 2^32 - 1", _set(small, 10, b"\xff\xff\xff\xff"), A,
+        "INVALID_FORMAT")
+    add("structural_nrecip_0", "NRECIP = 0", _set(small, 14, b"\x00\x00"), A, "INVALID_FORMAT")
+    add("structural_nrecip_1025", "NRECIP = 1 025", _set(small, 14, (1025).to_bytes(2, "big")), A,
+        "INVALID_FORMAT")
+    add("structural_nrecip_65535", "NRECIP = 65 535", _set(small, 14, b"\xff\xff"), A, "INVALID_FORMAT")
+    add("structural_nrecip_2_one_stanza", "NRECIP = 2 with one stanza (truncated stanzas)",
+        _set(small, 14, b"\x00\x02"), A, "INVALID_FORMAT")
+    enva, _ = shared["anon3"]
+    add("structural_anonymous_bound_exceeded", "ANONYMOUS with three stanzas, max_anonymous_stanzas = 2",
+        enva, C, "INVALID_FORMAT", max_anonymous_stanzas=2)
+    add("structural_anonymous_nonzero_tag", "ANONYMOUS with a non-zero tag", _flip(enva, 16), A, "INVALID_FORMAT")
+    add("structural_precedence_variant_before_bad_key",
+        "variant byte wrong AND no identity of the profile: InvalidFormat wins",
+        _flip(small, 6), [], "INVALID_FORMAT")
+
+    # --- profile / key mismatch -------------------------------------------
+    envh = v.seal(b"hybrid", [keys.h.public_key], AD, v.PROFILE_MLKEM1024_P384, ts_ms=TS)
+    shared["profile2"] = envh
+    add("profile_mismatch_p2_envelope_p1_identity", "profile 0x02 envelope, only a profile 0x01 identity",
+        envh, A, "BAD_KEY")
+    add("profile_mismatch_no_identity", "no identity at all", small, [], "BAD_KEY")
+    add("profile2_variant_flip", "profile 0x02 envelope with the variant byte flipped", _flip(envh, 6), A,
+        "INVALID_FORMAT")
+    add("profile2_truncated_stanza", "profile 0x02 envelope truncated inside its 1 717-byte stanza",
+        envh[:16 + 1000], A, "INVALID_FORMAT")
+    add("wrong_identity_no_tag_matches", "C holds no stanza of a tagged envelope", small, C,
+        "NO_MATCHING_RECIPIENT")
+    add("wrong_identities_none_match", "identities [C, D], neither holds a stanza", small, [C, D],
+        "NO_MATCHING_RECIPIENT")
+    add("anonymous_wrong_identity", "ANONYMOUS envelope, D holds no stanza: every trial fails", enva, D,
+        "DECRYPT_FAILED")
+
+    # --- equivocating sender ----------------------------------------------
+    enve, _ = shared["equivocating"]
+    add("equivocating_sender_open_B", "different file keys per stanza: B's file key fails the header MAC "
+        "before any payload byte", enve, B, "DECRYPT_FAILED")
+    fixed = v._fixed(TS, 1, 0, len(AD), 1)
+    fk_hdr, fk_payload = os.urandom(32), os.urandom(32)
+    st = [v._make_stanza(fk_hdr, pk("B"), fixed, False)]
+    out = io.BytesIO()
+    out.write(fixed + st[0] + v._header_mac(fk_hdr, fixed, st, AD) + AD)
+    s_ = os.urandom(24)
+    key, base, c = v._cobblestone_keys(fk_payload, s_, v._payload_context(fixed[:14], AD))
+    out.write(s_ + c)
+    w = v._ChunkWriter(out, key, base)
+    w.write(b"secret")
+    w.finish()
+    add("equivocating_payload_under_other_key", "header MAC consistent for B, payload under another key: "
+        "the commitment fails", out.getvalue(), B, "DECRYPT_FAILED")
+
+    # --- padding framing (SPEC-v2.md 9.2) ---------------------------------
+    body = b"x" * 1000
+    cases = {
+        "short": b"\x00" * 7,
+        "len_too_big": (2000).to_bytes(8, "big") + body + bytes(v.padme(1008) - 1008),
+        "not_padme": padded_plaintext(body, total=v.padme(1008) + 1),
+        "nonzero_pad": padded_plaintext(body, pad_byte=1),
+        "empty_payload": b"",
+    }
+    for k, P2 in cases.items():
+        add(f"padding_{k}", f"PADDED with invalid framing: {k}",
+            raw_envelope(P2, [pk("A")], AD, flags=v.FLAG_PADDED), A, "DECRYPT_FAILED", len(P2))
+
+    # --- signer (SPEC-v2.md 9.3) ------------------------------------------
+    envs, ms = shared["signed"]
+    trusted = [S.public_key]
+    add("signer_require_untrusted", "SIGNED by S, nothing trusted, require_signer", envs, A, "SIGNER_ERROR",
+        len(ms), require_signer=True)
+    add("signer_require_other_trusted", "SIGNED by S, only S2 trusted, require_signer", envs, A, "SIGNER_ERROR",
+        len(ms), trusted_signers=[S2.public_key], require_signer=True)
+    unsigned = v.seal(ms, [pk("A")], AD, ts_ms=TS)
+    add("signer_stripped_resealed_unsigned", "stripped signature: a co-recipient re-seals the message "
+        "unsigned; require_signer rejects it", unsigned, A, "SIGNER_ERROR", len(ms), trusted_signers=trusted,
+        require_signer=True)
+    add("signer_flag_cleared", "SIGNED flag cleared on the wire (header MAC)", _flip(envs, 9, 0x01), A,
+        "DECRYPT_FAILED")
+    add("signer_swapped_message", "a co-recipient swaps the message under the original signature",
+        signed_raw(keys, b"forged", [keys.kid("A")], [pk("A")], sig_m=b"original"), A, "SIGNER_ERROR", 0,
+        trusted_signers=trusted)
+    fwd = signed_raw(keys, b"m", [keys.kid("B")], [pk("C")])
+    add("signer_forwarded_unlisted_trusted", "B forwards M and the trailer (listing only B) to C; S trusted",
+        fwd, C, "SIGNER_ERROR", 0, trusted_signers=trusted)
+    add("signer_forwarded_unlisted_untrusted", "forwarded to C, nothing trusted: still SignerError",
+        fwd, C, "SIGNER_ERROR", 0)
+    rewrapped = v.rewrap(envs, A, [pk("C")])
+    add("signer_rewrapped_without_recipient_kid", "SIGNED to A, B, re-wrapped to C; C opens without "
+        "recipient_kid", rewrapped, C, "SIGNER_ERROR", len(ms), trusted_signers=trusted)
+    add("signer_flag_without_trailer", "SIGNED set, payload authenticates, 10-byte body",
+        raw_envelope(msg(10, "nt"), [pk("A")], AD, flags=v.FLAG_SIGNED), A, "SIGNER_ERROR", 0)
+    kA, kB = keys.kid("A"), keys.kid("B")
+    hi, lo = max(kA, kB), min(kA, kB)
+    so = -v.MLDSA87_SIG_LEN
+    tweaks = {
+        "n0": lambda t: t[: so - 2] + b"\x00\x00" + t[so:],
+        "n1025": lambda t: t[: so - 2] + (1025).to_bytes(2, "big") + t[so:],
+        "kids_unsorted": lambda t: t[:48] + hi + lo + t[48 + 96:],
+        "sig_last_byte": lambda t: t[:-1] + bytes([t[-1] ^ 1]),
+        "signer_kid": lambda t: bytes([t[0] ^ 1]) + t[1:],
+    }
+    for k, tw in tweaks.items():
+        add(f"signer_trailer_{k}", f"malformed signer trailer: {k}",
+            signed_raw(keys, b"payload", [kA, kB], [pk("A")], tweak=tw), A, "SIGNER_ERROR", 0,
+            trusted_signers=trusted, require_signer=True)
+    add("signer_trailer_short", "SIGNED, body shorter than the minimal trailer",
+        raw_envelope(b"\x01" * 4700, [pk("A")], AD, flags=v.FLAG_SIGNED), A, "SIGNER_ERROR", 0,
+        trusted_signers=trusted)
+    add("signer_unsigned_require_signer", "unsigned envelope with require_signer", small, A, "SIGNER_ERROR", 1,
+        require_signer=True)
+    envhb = v.seal(msg(60_000, "hb"), [pk("A")], AD, signer=S, ts_ms=TS)
+    add("signer_final_chunk_tamper_holdback", "SIGNED 60 000-byte message, final chunk tag tampered: the "
+        "held-back tail (the last 53 829 payload bytes) is never released", _flip(envhb, len(envhb) - 1),
+        A, "DECRYPT_FAILED", 60_000 + v.TRAILER_MIN_LEN - v.TRAILER_MAX_LEN, trusted_signers=trusted)
+    return recs
+
+
+# ---------------------------------------------------------------------------
+# inspect.json
+# ---------------------------------------------------------------------------
+
+
+def inspect_record(name, desc, env, recipients) -> dict:
+    i = v.inspect(env, recipients)
+    return {"name": name, "op": "v2_inspect", "description": desc, "envelope_hex": env.hex(),
+            "recipients": [pkspec(r) for r in recipients],
+            "expected": {"ts_ms": i.ts_ms, "profile": i.profile, "flags": i.flags, "signed": i.signed,
+                         "anonymous": i.anonymous, "padded": i.padded, "nrecip": i.nrecip,
+                         "tags_hex": [t.hex() for t in i.tags], "ad_hex": i.ad.hex(),
+                         "header_length": i.header_length, "payload_length": i.payload_length,
+                         "matching_stanzas": [list(m) for m in i.matching_stanzas]}}
+
+
+def gen_inspect(keys: Keys, shared: dict) -> list:
+    pk = keys.pk
+    recs = []
+    small = v.seal(b"m", [pk("A")], b"", ts_ms=TS)
+    recs.append(inspect_record("single_match", "one stanza, recipients [A]: stanza 0 matches", small, [pk("A")]))
+    recs.append(inspect_record("single_no_match", "one stanza, recipients [B]: none", small, [pk("B")]))
+    env3, _ = shared["multi3"]
+    recs.append(inspect_record("multi_mixed", "three stanzas; recipients [B, D, H (profile 0x02)]", env3,
+                               [pk("B"), pk("D"), keys.h.public_key]))
+    enva, _ = shared["anon3"]
+    recs.append(inspect_record("anonymous", "ANONYMOUS: zero tags, no matching reported", enva, [pk("A")]))
+    envs, _ = shared["signed"]
+    recs.append(inspect_record("signed", "SIGNED flag", envs, []))
+    envp = v.seal(b"padded", [pk("A")], AD, pad=True, signer=keys.signers["S"], ts_ms=(1 << 48) - 1)
+    recs.append(inspect_record("signed_padded_ts_max", "SIGNED | PADDED, TS = 2^48 - 1", envp, [pk("A")]))
+    recs.append(inspect_record("profile2", "profile 0x02 envelope; recipients [H, A]", shared["profile2"],
+                               [keys.h.public_key, pk("A")]))
+    for name, desc, data in (
+        ("short_fixed", "10 bytes", small[:10]),
+        ("variant_04", "variant byte 0x04 (v1)", _set(small, 6, b"\x04")),
+        ("profile_00", "profile 0x00", _set(small, 7, b"\x00")),
+        ("reserved_flag", "reserved FLAGS bit 4", _flip(small, 9, 0x10)),
+        ("ad_len_65537", "AD_LEN = 65 537", _set(small, 10, (65_537).to_bytes(4, "big"))),
+        ("nrecip_0", "NRECIP = 0", _set(small, 14, b"\x00\x00")),
+        ("nrecip_1025", "NRECIP = 1 025", _set(small, 14, (1025).to_bytes(2, "big"))),
+        ("truncated_stanza", "truncated inside the stanza", small[:200]),
+        ("anonymous_nonzero_tag", "ANONYMOUS with a non-zero tag", _flip(enva, 16 + 1620)),
+    ):
+        try:
+            v.inspect(data)
+            raise SystemExit(f"generator bug: inspect {name} succeeded")
+        except v.InvalidFormat:
+            pass
+        recs.append({"name": f"fail_{name}", "op": "v2_inspect_should_fail", "description": desc,
+                     "envelope_hex": data.hex(), "error_kind": "INVALID_FORMAT"})
+    return recs
+
+
+# ---------------------------------------------------------------------------
+# rewrap.json
+# ---------------------------------------------------------------------------
+
+
+def gen_rewrap(keys: Keys, shared: dict) -> list:
+    A, B, C, D = (keys.ids[k] for k in "ABCD")
+    S = keys.signers["S"]
+    pk = keys.pk
+    recs = []
+
+    def ok(name, desc, env, opener, new_ids, m, dropped=(), dropped_kind=None, **open_kw):
+        new = v.rewrap(env, opener, [i.public_key for i in new_ids])
+        ho, hn = v.inspect(env), v.inspect(new)
+        assert env[ho.header_length:] == new[hn.header_length:] and env[:14] == new[:14]
+        for i in new_ids:
+            assert v.open_envelope(new, i, AD, **open_kw)[0] == m
+        for i in dropped:
+            assert open_ref(new, [i], AD)[0] == dropped_kind
+        rec = {"name": name, "op": "v2_rewrap_then_open", "description": desc, "envelope_hex": env.hex(),
+               "identities": [ident(opener)], "new_recipients": [ident(i) for i in new_ids],
+               "expected_ad_hex": AD.hex()}
+        if open_kw.get("trusted_signers"):
+            rec["trusted_signers_hex"] = [p.to_bytes().hex() for p in open_kw["trusted_signers"]]
+        if open_kw.get("recipient_kid"):
+            rec["recipient_kid_hex"] = open_kw["recipient_kid"].hex()
+        rec["dropped_identities"] = [ident(i) for i in dropped]
+        if dropped:
+            rec["dropped_error_kind"] = dropped_kind
+        rec["expected"] = {**expected_plaintext(m), "nrecip": len(new_ids)}
+        if open_kw.get("trusted_signers"):
+            rec["expected"]["signer"] = "verified"
+        recs.append(rec)
+
+    m = msg(CHUNK + 99, "rewrap")
+    env = v.seal(m, [pk("A"), pk("B")], AD, ts_ms=TS)
+    ok("tagged_A_B_to_A_C", "A re-wraps [A, B] to [A, C]; B is dropped", env, A, [A, C], m, [B],
+       "NO_MATCHING_RECIPIENT")
+    ok("tagged_to_three", "A re-wraps [A, B] to [B, C, D]", env, A, [B, C, D], m, [A], "NO_MATCHING_RECIPIENT")
+    enva = v.seal(m, [pk("A"), pk("B")], AD, anonymous=True, ts_ms=TS)
+    ok("anonymous_A_B_to_C", "ANONYMOUS kept: B re-wraps [A, B] to [C]", enva, B, [C], m, [A], "DECRYPT_FAILED")
+    envp = v.seal(m, [pk("A")], AD, pad=True, ts_ms=TS)
+    ok("padded_A_to_D", "PADDED: A re-wraps [A] to [D]", envp, A, [D], m, [A], "NO_MATCHING_RECIPIENT")
+    envs, ms = shared["signed"]
+    ok("signed_to_C_with_recipient_kid", "SIGNED to A, B; A re-wraps to C; C opens with recipient_kid = kid(A)",
+       envs, A, [C], ms, trusted_signers=[S.public_key], recipient_kid=keys.kid("A"))
+
+    def bad(name, desc, env_, opener, new_pks, kind):
+        try:
+            v.rewrap(env_, opener, new_pks)
+            raise SystemExit(f"generator bug: rewrap {name} succeeded")
+        except v.SealV2Error as e:
+            assert ERROR_KIND[type(e).__name__] == kind, (name, e)
+        recs.append({"name": name, "op": "v2_rewrap_should_fail", "description": desc,
+                     "envelope_hex": env_.hex(), "identities": [ident(opener)],
+                     "new_recipients": [pkspec(p) for p in new_pks], "error_kind": kind})
+
+    hl = v.inspect(env).header_length
+    bad("fail_commitment_flipped", "payload commitment flipped: checked before re-wrapping",
+        _flip(env, hl + 30), A, [pk("C")], "DECRYPT_FAILED")
+    bad("fail_header_mac_flipped", "header MAC flipped", _flip(env, hl - len(AD) - 1), A, [pk("C")],
+        "DECRYPT_FAILED")
+    bad("fail_wrong_identity", "C holds no stanza", env, C, [pk("D")], "NO_MATCHING_RECIPIENT")
+    bad("fail_new_recipient_other_profile", "new recipient of profile 0x02 under a profile 0x01 envelope",
+        env, A, [keys.h.public_key], "BAD_KEY")
+    bad("fail_duplicate_new_recipient", "the same new recipient twice", env, A, [pk("C"), pk("C")], "BAD_KEY")
+    bad("fail_no_new_recipient", "empty new recipient list", env, A, [], "INVALID_FORMAT")
+    enve, _ = shared["equivocating"]
+    bad("fail_equivocating_sender", "equivocating envelope re-wrapped by B (header MAC)", enve, B, [pk("C")],
+        "DECRYPT_FAILED")
+    bad("fail_profile2_envelope", "profile 0x02 envelope, profile 0x01 identity", shared["profile2"], A,
+        [pk("C")], "BAD_KEY")
+    bad("fail_variant", "variant byte flipped", _flip(env, 6), A, [pk("C")], "INVALID_FORMAT")
+    return recs
+
+
+# ---------------------------------------------------------------------------
+# seal.json
+# ---------------------------------------------------------------------------
+
+
+def gen_seal(keys: Keys) -> list:
+    pk = keys.pk
+    S = keys.signers["S"]
+    recs = []
+
+    def ok(name, desc, profile, recip_ids, recip_pks, m, ad=AD, ts=TS, pad=False, anonymous=False, signer=None):
+        env = v.seal(m, recip_pks, ad, profile, ts_ms=ts, pad=pad, anonymous=anonymous, signer=signer)
+        for i in recip_ids:
+            pt, r = v.open_envelope(env, i, ad, trusted_signers=[S.public_key] if signer else None)
+            assert pt == m
+        rec = {"name": name, "op": "v2_seal_open", "description": desc, "profile": profile,
+               "recipients": [pkspec(p) for p in recip_pks], "identities": [ident(i) for i in recip_ids],
+               "message_hex": m.hex(), "ad_hex": ad.hex(), "ts_ms": ts, "pad": pad, "anonymous": anonymous}
+        if signer is not None:
+            rec["signer_seed_hex"] = signer.seed().hex()
+        rec["expected"] = {"flags": v.inspect(env).flags, "nrecip": len(recip_pks),
+                           "signer": "verified" if signer else "unsigned"}
+        if not pad and signer is None:
+            rec["expected"]["envelope_length"] = v.envelope_size(profile, len(recip_pks), len(ad), len(m))
+        recs.append(rec)
+
+    A, B, C = (keys.ids[k] for k in "ABC")
+    ok("p1_single", "profile 0x01, one recipient", 1, [A], [pk("A")], msg(100, "s1"))
+    ok("p1_empty", "profile 0x01, empty message and AD", 1, [A], [pk("A")], b"", ad=b"", ts=0)
+    ok("p1_three", "profile 0x01, three recipients", 1, [A, B, C], [pk("A"), pk("B"), pk("C")],
+       msg(CHUNK + 1, "s3"))
+    ok("p1_anonymous", "profile 0x01, ANONYMOUS", 1, [A, B], [pk("A"), pk("B")], msg(10, "sa"), anonymous=True)
+    ok("p1_padded", "profile 0x01, PADDED", 1, [A], [pk("A")], msg(1000, "sp"), pad=True)
+    ok("p1_signed", "profile 0x01, SIGNED by S", 1, [A, B], [pk("A"), pk("B")], msg(500, "ss"), signer=S)
+    ok("p1_all_flags", "profile 0x01, SIGNED | ANONYMOUS | PADDED", 1, [B], [pk("A"), pk("B")],
+       msg(20_000, "sall"), pad=True, anonymous=True, signer=S)
+    ok("p2_seal_only", "profile 0x02 (no identity to open with: structure only)", 2, [],
+       [keys.h.public_key], msg(64, "p2"))
+
+    def bad(name, desc, kind, profile=1, recipients=None, ad=AD, ts=TS, signer=None, kids=None, raw=None):
+        rec = {"name": name, "op": "v2_seal_should_fail", "description": desc, "profile": profile}
+        if raw is not None:
+            rec["recipients"] = raw
+        else:
+            rec["recipients"] = [pkspec(p) for p in recipients]
+        if len(ad) > INLINE_PT and not any(ad):
+            rec["ad_zero_length"] = len(ad)        # an all-zero AD of this length
+        else:
+            rec["ad_hex"] = ad.hex()
+        rec["ts_ms"] = ts
+        if signer is not None:
+            rec["signer_seed_hex"] = signer.seed().hex()
+        if kids is not None:
+            rec["signer_recipient_kids_hex"] = [k.hex() for k in kids]
+        rec["error_kind"] = kind
+        recs.append(rec)
+
+    bad("unknown_profile_03", "profile 0x03", "INVALID_FORMAT", profile=3, recipients=[pk("A")])
+    bad("no_recipients", "empty recipient list", "INVALID_FORMAT", recipients=[])
+    bad("ad_65537", "AD of 65 537 bytes", "INVALID_FORMAT", recipients=[pk("A")], ad=bytes(65_537))
+    bad("ts_2_48", "TS = 2^48", "INVALID_FORMAT", recipients=[pk("A")], ts=1 << 48)
+    bad("duplicate_recipient", "the same recipient twice", "BAD_KEY", recipients=[pk("A"), pk("A")])
+    bad("profile2_key_under_profile1", "profile 0x02 key under profile 0x01", "BAD_KEY",
+        recipients=[keys.h.public_key])
+    bad("profile1_key_under_profile2", "profile 0x01 key under profile 0x02", "BAD_KEY", profile=2,
+        recipients=[pk("A")])
+    bad("profile1_key_bytes_as_profile2", "1 568-byte key bytes declared as a profile 0x02 key", "BAD_KEY",
+        profile=2, raw=[{"profile": 2, "public_key_hex": pk("A").to_bytes().hex()}])
+    bad("signer_kids_empty", "signer with an empty recipient-kid list", "INVALID_FORMAT", recipients=[pk("A")],
+        signer=S, kids=[])
+    bad("signer_kids_without_signer", "recipient kids without a signer", "INVALID_FORMAT",
+        recipients=[pk("A")], kids=[keys.kid("A")])
+    bad("signer_kids_duplicate", "duplicate recipient kid", "INVALID_FORMAT", recipients=[pk("A")], signer=S,
+        kids=[keys.kid("A"), keys.kid("A")])
+    bad("signer_kid_wrong_length", "a 47-byte recipient kid", "INVALID_FORMAT", recipients=[pk("A")], signer=S,
+        kids=[keys.kid("A")[:47]])
+    # Self-check every failure record against the reference.
+    for rec in recs:
+        if rec["op"] != "v2_seal_should_fail":
+            continue
+        try:
+            rs = [v.RecipientPublicKey.from_bytes(r["profile"], bytes.fromhex(r["public_key_hex"]))
+                  for r in rec["recipients"]]
+            sg = v.SignerKey.from_seed(bytes.fromhex(rec["signer_seed_hex"])) if "signer_seed_hex" in rec else None
+            kids = ([bytes.fromhex(k) for k in rec["signer_recipient_kids_hex"]]
+                    if "signer_recipient_kids_hex" in rec else None)
+            ad_ = bytes(rec["ad_zero_length"]) if "ad_zero_length" in rec else bytes.fromhex(rec["ad_hex"])
+            v.seal(b"m", rs, ad_, rec["profile"], ts_ms=rec["ts_ms"], signer=sg,
+                   signer_recipient_kids=kids)
+            raise SystemExit(f"generator bug: seal {rec['name']} succeeded")
+        except v.SealV2Error as e:
+            assert ERROR_KIND[type(e).__name__] == rec["error_kind"], (rec["name"], e)
+    return recs
+
+
+# ---------------------------------------------------------------------------
+# keys.json, padme.json, upstream_hpke.json
+# ---------------------------------------------------------------------------
+
+
+def gen_keys(keys: Keys) -> list:
+    recs = []
+    for k in "AB":
+        I = keys.ids[k]
+        recs.append({"name": f"identity_from_seed_{k}", "op": "v2_identity_from_seed", "profile": 1,
+                     "seed_hex": I.seed().hex(), "expected_public_key_hex": I.public_key.to_bytes().hex()})
+    for k in "AB":
+        p = keys.pk(k)
+        recs.append({"name": f"key_id_profile1_{k}", "op": "v2_key_id", "key_kind": "recipient", "profile": 1,
+                     "public_key_hex": p.to_bytes().hex(), "expected_hex": v.key_id(p).hex()})
+    hp = keys.h.public_key
+    recs.append({"name": "key_id_profile2_H", "op": "v2_key_id", "key_kind": "recipient", "profile": 2,
+                 "public_key_hex": hp.to_bytes().hex(), "expected_hex": v.key_id(hp).hex()})
+    for k, S in keys.signers.items():
+        recs.append({"name": f"signer_from_seed_{k}", "op": "v2_signer_from_seed",
+                     "seed_hex": S.seed().hex(), "expected_public_key_hex": S.public_key.to_bytes().hex(),
+                     "expected_key_id_hex": v.key_id(S.public_key).hex()})
+        recs.append({"name": f"key_id_signer_{k}", "op": "v2_key_id", "key_kind": "signer",
+                     "public_key_hex": S.public_key.to_bytes().hex(), "expected_hex": v.key_id(S.public_key).hex()})
+    for name, desc, seed in (
+        ("identity_expanded_3168", "a 3 168-byte expanded ML-KEM-1024 key is not a seed", bytes(3168)),
+        ("identity_seed_63", "63-byte seed", bytes(63)),
+        ("identity_seed_65", "65-byte seed", bytes(65)),
+    ):
+        recs.append({"name": name, "op": "v2_identity_should_fail", "description": desc, "profile": 1,
+                     "seed_hex": seed.hex(), "error_kind": "BAD_KEY"})
+    pa = keys.pk("A").to_bytes()
+    hb = hp.to_bytes()
+    for name, desc, prof, data in (
+        ("recipient_p1_short", "profile 0x01 key, 1 567 bytes", 1, pa[:-1]),
+        ("recipient_p1_long", "profile 0x01 key, 1 569 bytes", 1, pa + b"\x00"),
+        ("recipient_p2_short", "profile 0x02 key, 1 664 bytes", 2, hb[:-1]),
+        ("recipient_p2_off_curve", "profile 0x02 key, P-384 point off the curve", 2, hb[:-1] + bytes([hb[-1] ^ 1])),
+        ("recipient_p2_compressed", "profile 0x02 key, compressed point tag", 2, hb[:1568] + b"\x02" + hb[1569:]),
+        ("recipient_p2_identity_point", "profile 0x02 key, P-384 point all zero", 2, hb[:1568] + bytes(97)),
+    ):
+        try:
+            v.RecipientPublicKey.from_bytes(prof, data)
+            raise SystemExit(f"generator bug: {name} imported")
+        except v.BadKey:
+            pass
+        recs.append({"name": name, "op": "v2_recipient_key_should_fail", "description": desc, "profile": prof,
+                     "public_key_hex": data.hex(), "error_kind": "BAD_KEY"})
+    for name, prof in (("recipient_unknown_profile_03", 3),):
+        recs.append({"name": name, "op": "v2_recipient_key_should_fail", "description": "profile 0x03",
+                     "profile": prof, "public_key_hex": pa.hex(), "error_kind": "INVALID_FORMAT"})
+    return recs
+
+
+def gen_padme() -> list:
+    recs = []
+    for L in (0, 1, 2, 3, 4, 5, 9, 100, 1000, 1025, CHUNK, 65_537, 1 << 20, (1 << 32) + 1, (1 << 40) + 123,
+              (1 << 52) + 7):
+        recs.append({"name": f"padme_{L}", "op": "v2_padme", "length": L, "expected": v.padme(L)})
+    return recs
+
+
+def _upstream_rows(fname: str) -> list:
+    return [ln.split() for ln in (UPSTREAM / fname).read_text(encoding="ascii").splitlines()
+            if ln and not ln.startswith("#")]
+
+
+def gen_upstream_hpke() -> list:
+    recs = []
+    src = f"{WYCHEPROOF}:testvectors_v1/hpke_mlkem1024_encap_test.json"
+    for tc, result, flags, pkhex in _upstream_rows("wycheproof-hpke-mlkem1024-encap.txt"):
+        data = bytes.fromhex(pkhex) if pkhex != "-" else b""
+        base = {"name": f"wycheproof_hpke_encap_tc{tc}", "source": src, "tc_id": int(tc), "flags": flags,
+                "profile": 1, "public_key_hex": data.hex()}
+        if result == "valid":
+            p = v.RecipientPublicKey.from_bytes(1, data)
+            recs.append({**base, "op": "v2_recipient_key", "expected_key_id_hex": v.key_id(p).hex()})
+        else:
+            try:
+                v.RecipientPublicKey.from_bytes(1, data)
+                raise SystemExit(f"generator bug: invalid Wycheproof key tc{tc} imported")
+            except v.BadKey:
+                pass
+            recs.append({**base, "op": "v2_recipient_key_should_fail", "error_kind": "BAD_KEY"})
+    return recs
+
+
+# ---------------------------------------------------------------------------
+# unit/seal_kat.json (private seams; not harness input)
+# ---------------------------------------------------------------------------
+
+
+class _Seams:
+    """Swap the module-private randomness of ostrakon_seal_v2 for recorded
+    values (generator and unit suite only)."""
+
+    def __init__(self, file_key: bytes, salt: bytes, order, stanzas=None, signature=None) -> None:
+        self.file_key, self.salt, self.order = file_key, salt, list(order)
+        self.stanzas, self.signature = stanzas, signature
+        self.made: list = []
+        self.sigs: list = []
+
+    def __enter__(self):
+        self.saved = (v._random_file_key, v._random_salt, v._shuffle, v._make_stanza, v.SignerKey._sign)
+        v._random_file_key = lambda: self.file_key
+        v._random_salt = lambda: self.salt
+        order = self.order
+
+        def shuffle(lst):
+            lst[:] = [lst[i] for i in order]
+        v._shuffle = shuffle
+        real_make, real_sign = self.saved[3], self.saved[4]
+        if self.stanzas is None:
+            def make(fk, r, fixed, anon):
+                s = real_make(fk, r, fixed, anon)
+                self.made.append(s)
+                return s
+        else:
+            it = iter(self.stanzas)
+
+            def make(fk, r, fixed, anon):
+                return next(it)
+        v._make_stanza = make
+        if self.signature is None:
+            def sign(sk, m):
+                s = real_sign(sk, m)
+                self.sigs.append(s)
+                return s
+        else:
+            def sign(sk, m):
+                return self.signature
+        v.SignerKey._sign = sign
+        return self
+
+    def __exit__(self, *exc):
+        v._random_file_key, v._random_salt, v._shuffle, v._make_stanza, v.SignerKey._sign = self.saved
+
+
+class PatternSource(io.RawIOBase):
+    """Deterministic message: byte i is i mod 251. Constant memory."""
+
+    _BLOCK = bytes(i % 251 for i in range(251 * 4096))
+
+    def __init__(self, size: int) -> None:
+        self.left, self.pos = size, 0
+
+    def readable(self):
+        return True
+
+    def readinto(self, b):
+        n = min(len(b), self.left)
+        off, done = self.pos % 251, 0
+        while done < n:
+            k = min(n - done, len(self._BLOCK) - off)
+            b[done: done + k] = self._BLOCK[off: off + k]
+            done += k
+            off = 0
+        self.left -= n
+        self.pos += n
+        return n
+
+
+class HashSink(io.RawIOBase):
+    def __init__(self) -> None:
+        self.h, self.n = hashlib.sha512(), 0
+
+    def writable(self):
+        return True
+
+    def write(self, b):
+        self.h.update(b)
+        self.n += len(b)
+        return len(b)
+
+
+def synthetic_round_trip(rec: dict, identity: v.Identity, seams: _Seams):
+    """Seal the synthetic message through the seams into a pipe and open it
+    on the other end, hashing the envelope and the opened message. Constant
+    memory. Returns (envelope sha512, envelope length, message sha512,
+    message length)."""
+    r_fd, w_fd = os.pipe()
+    env_hash = HashSink()
+    err: list = []
+
+    class Tee(io.RawIOBase):
+        def __init__(self, f):
+            self.f = f
+
+        def writable(self):
+            return True
+
+        def write(self, b):
+            env_hash.write(b)
+            self.f.write(b)
+            return len(b)
+
+    def writer():
+        try:
+            with os.fdopen(w_fd, "wb", buffering=1 << 20) as w, seams:
+                v.seal_stream(PatternSource(rec["message_length"]), Tee(w),
+                              [identity.public_key], bytes.fromhex(rec["ad_hex"]), rec["profile"],
+                              length=rec["message_length"], ts_ms=rec["ts_ms"])
+        except BaseException as e:  # pragma: no cover - surfaced below
+            err.append(e)
+
+    t = threading.Thread(target=writer)
+    t.start()
+    out = HashSink()
+    with os.fdopen(r_fd, "rb", buffering=1 << 20) as r:
+        res = v.open_stream(r, out, identity, bytes.fromhex(rec["ad_hex"]))
+    t.join()
+    if err:
+        raise err[0]
+    return env_hash.h.hexdigest(), env_hash.n, out.h.hexdigest(), res.message_length
+
+
+def gen_seal_kat(keys: Keys, slow: bool, old: dict) -> list:
+    A, B, C = (keys.ids[k] for k in "ABC")
+    S = keys.signers["S"]
+    recs = []
+
+    def kat(name, desc, recip, m, ad=AD, ts=TS, pad=False, anonymous=False, signer=None, order=None):
+        fk, salt = _seed(f"kat file key {name}", 32), _seed(f"kat salt {name}", 24)
+        order = list(range(len(recip))) if order is None else order
+        with _Seams(fk, salt, order) as sm:
+            env = v.seal(m, [i.public_key for i in recip], ad, ts_ms=ts, pad=pad, anonymous=anonymous,
+                         signer=signer)
+        for i in recip:
+            assert v.open_envelope(env, i, ad)[0] == m
+        rec = {"name": name, "op": "v2_seal_kat", "description": desc, "profile": 1, "ts_ms": ts,
+               "ad_hex": ad.hex(), "pad": pad, "anonymous": anonymous,
+               "recipients": [ident(i) for i in recip], "order": order, "file_key_hex": fk.hex(),
+               "salt_hex": salt.hex(), "stanzas_hex": [s.hex() for s in sm.made]}
+        if signer is not None:
+            rec["signer_seed_hex"] = signer.seed().hex()
+            rec["signature_hex"] = sm.sigs[0].hex()
+        rec["message_hex"] = m.hex()
+        rec["expected_envelope_hex"] = env.hex()
+        recs.append(rec)
+
+    kat("single", "one recipient", [A], msg(100, "k1"))
+    kat("empty", "empty message, empty AD, TS = 0", [A], b"", ad=b"", ts=0)
+    kat("two_recipients_reordered", "recipients [A, B] written as [B, A]", [A, B], msg(CHUNK + 5, "k2"),
+        order=[1, 0])
+    kat("anonymous", "ANONYMOUS, three recipients", [A, B, C], msg(33, "k3"), anonymous=True)
+    kat("padded", "PADDED", [A], msg(1000, "k4"), pad=True)
+    kat("signed_padded", "SIGNED by S and PADDED", [A, B], msg(CHUNK + 5, "k5"), pad=True, signer=S)
+
+    name = "synthetic_4gib_plus_17"
+    prev = old.get(name)
+    if prev is not None and not slow:
+        recs.append(prev)         # keep: recomputing its hashes takes minutes
+        return recs
+    fk, salt = _seed(f"kat file key {name}", 32), _seed(f"kat salt {name}", 24)
+    rec = {"name": name, "op": "v2_seal_kat", "description":
+           "synthetic stream of 2^32 + 17 bytes (byte i = i mod 251), above the v1 4 GiB cap; the envelope "
+           "is pinned by length and SHA-512. Replayed only with OSTRAKON_SEAL_V2_SLOW=1.",
+           "profile": 1, "ts_ms": TS, "ad_hex": AD.hex(), "pad": False, "anonymous": False,
+           "recipients": [ident(A)], "order": [0], "file_key_hex": fk.hex(), "salt_hex": salt.hex(),
+           "message_generator": "i mod 251", "message_length": SYNTH_LEN}
+    if slow:
+        with _Seams(fk, salt, [0]) as sm:
+            v._make_stanza(fk, A.public_key, v._fixed(TS, 1, 0, len(AD), 1), False)
+        stanza = sm.made[0]
+        seams = _Seams(fk, salt, [0], stanzas=[stanza])
+        eh, en, mh, mn = synthetic_round_trip(rec, A, seams)
+        assert mn == SYNTH_LEN and en == v.envelope_size(1, 1, len(AD), SYNTH_LEN)
+        rec.update({"stanzas_hex": [stanza.hex()], "expected_message_sha512": mh,
+                    "expected_envelope_length": en, "expected_envelope_sha512": eh})
+        recs.append(rec)
+    else:
+        print(f"note: {name} needs --slow to (re)compute; not written", file=sys.stderr)
+    return recs
+
+
+# ---------------------------------------------------------------------------
+# Driver
+# ---------------------------------------------------------------------------
+
+FILES = ["open.json", "open_should_fail.json", "inspect.json", "rewrap.json", "seal.json", "keys.json",
+         "padme.json", "upstream_hpke.json", "unit/seal_kat.json"]
+
+
+def _doc(fname: str) -> dict:
+    return {"name": "doc", "doc": (
+        f"OstrakonSeal v2 DRAFT vectors ({fname}), generated by "
+        "ostrakon-seal/conformance/scripts/generate_v2_draft.py from python/ostrakon_seal_v2.py "
+        "(SPEC-v2.md draft-00). NOT FROZEN: outside conformance/vectors/, rewritten freely until "
+        "remediation task V2.12. Envelopes carry fresh HPKE randomness; regeneration changes their bytes.")}
+
+
+def generate(slow: bool) -> dict:
+    old = {}
+    p = OUT / "unit" / "seal_kat.json"
+    if p.exists():
+        old = {r["name"]: r for r in json.loads(p.read_text())}
+    keys = Keys()
+    shared: dict = {}
+    out = {
+        "open.json": gen_open(keys, shared),
+        "open_should_fail.json": gen_open_should_fail(keys, shared),
+        "inspect.json": gen_inspect(keys, shared),
+        "rewrap.json": gen_rewrap(keys, shared),
+        "seal.json": gen_seal(keys),
+        "keys.json": gen_keys(keys),
+        "padme.json": gen_padme(),
+        "upstream_hpke.json": gen_upstream_hpke(),
+        "unit/seal_kat.json": gen_seal_kat(keys, slow, old),
+    }
+    for f, recs in out.items():
+        names = [r["name"] for r in recs]
+        if len(names) != len(set(names)):
+            raise SystemExit(f"generator bug: duplicate record names in {f}")
+    return {f: [_doc(f)] + recs for f, recs in out.items()}
+
+
+def dump(recs: list) -> str:
+    return json.dumps(recs, indent=1) + "\n"
+
+
+def check(slow: bool) -> int:
+    bad = 0
+    want = generate(slow=False)
+    present = sorted(str(p.relative_to(OUT)) for p in OUT.rglob("*.json"))
+    if present != sorted(FILES):
+        print(f"FAIL file set: {present} != {sorted(FILES)}")
+        bad += 1
+    for f in FILES:
+        p = OUT / f
+        if not p.exists():
+            continue
+        shipped = json.loads(p.read_text())
+        sn, wn = [r["name"] for r in shipped], [r["name"] for r in want[f]]
+        if f == "unit/seal_kat.json":
+            wn = wn + [n for n in sn if n not in wn and n.startswith("synthetic")]
+        if sn != wn:
+            print(f"FAIL {f}: record names differ from the generator's "
+                  f"(missing {sorted(set(wn) - set(sn))}, extra {sorted(set(sn) - set(wn))})")
+            bad += 1
+            continue
+        if f.startswith("unit/"):
+            print(f"ok   {f}: {len(sn)} records (replayed by python/test_ostrakon_seal_v2.py)")
+            continue
+        r = subprocess.run([sys.executable, "-B", str(RUNNER), str(p)], capture_output=True, text=True)
+        lines = r.stdout.splitlines()
+        fails = [ln for ln in lines if not (ln.startswith("PASS ") or ln == "SKIP doc (doc pseudo-record)")]
+        if r.returncode or fails or len(lines) != len(shipped):
+            print(f"FAIL {f}: Python runner rc={r.returncode}; {fails[:5]} {r.stderr[-500:]}")
+            bad += 1
+        else:
+            print(f"ok   {f}: {len(sn)} records, Python runner all PASS")
+    if slow:
+        print("note: --slow regenerates nothing in --check; run the unit suite with OSTRAKON_SEAL_V2_SLOW=1")
+    return 1 if bad else 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--write", action="store_true", help="rewrite the draft vector files")
+    mode.add_argument("--check", action="store_true", help="verify the shipped draft vector files")
+    ap.add_argument("--slow", action="store_true",
+                    help="with --write: (re)compute the 2^32 + 17-byte synthetic KAT (minutes)")
+    args = ap.parse_args()
+    if args.check:
+        return check(args.slow)
+    files = generate(args.slow)
+    for f, recs in files.items():
+        p = OUT / f
+        text = dump(recs)
+        if args.write:
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(text)
+            print(f"wrote {p.relative_to(REPO)} ({len(recs) - 1} records, {len(text)} bytes)")
+        else:
+            state = "new" if not p.exists() else ("unchanged names" if [r["name"] for r in json.loads(
+                p.read_text())] == [r["name"] for r in recs] else "names differ")
+            print(f"dry run: {p.relative_to(REPO)} ({len(recs) - 1} records, {state})")
+    if not args.write:
+        print("dry run only; pass --write to rewrite (draft vectors: every envelope is re-sealed)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

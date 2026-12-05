@@ -123,6 +123,61 @@ Upstream key-import op (TESS-00053; Python, C, Go and Rust runners).
 Since TSEAL-00055 the Python reference's import is seed-only too, so the Python runner passes
 both `private_key_import_should_fail` records (`BadKey`) like every other seal runner.
 
+## v2 draft vectors (TSEAL-00070)
+
+[`vectors-v2-draft/`](vectors-v2-draft/) holds conformance vectors for the OstrakonSeal v2 **draft**
+([../SPEC-v2.md](../SPEC-v2.md), draft-00), generated from the Python draft reference
+[`../python/ostrakon_seal_v2.py`](../python/ostrakon_seal_v2.py) by
+[`scripts/generate_v2_draft.py`](scripts/generate_v2_draft.py) (remediation tasks V2.3 and V2.6).
+
+**Not frozen.** The directory is a sibling of `vectors/`, so the freeze check never reads it
+(`check_vector_freeze.py` matches `conformance/vectors/` exactly; self-test cases pin that an edit or a
+deletion there passes and that moving a frozen file into it fails). Its pins are in the `"_draft"`
+section of [`tools/conformance/expected.json`](../../tools/conformance/expected.json), which
+`check-expected-growth.sh` ignores. Records may be rewritten or removed until V2.12 freezes v2; the
+files then move under `vectors/` and become append-only.
+
+**Regeneration re-seals.** HPKE encapsulation randomness comes from `cryptography`, which has no
+derandomised entry, and ML-DSA-87 signing is hedged, so `--write` produces new envelope bytes every
+time; key material is deterministic (seeds derived from fixed labels) except the profile `0x02`
+identity, which `cryptography` 51 cannot import or export as a seed. `--check` (run by
+`validator:seal-v2-draft-vectors` in `tools/check/all.sh`) therefore does not compare bytes: it
+requires exactly the generator's file set and record names, and the Python runner to PASS every harness
+record. The byte-exact *open* direction is what every record pins.
+
+| File | Ops | Content |
+|------|-----|---------|
+| `open.json` | `v2_open` | Byte-exact opens (profile `0x01`): empty and short messages, sizes around the 16 KiB chunk boundary, the 65 536-byte AD limit, TS 0 and 2^48 − 1, three recipients opened by each, an identity list, ANONYMOUS (trial decapsulation, `max_anonymous_stanzas` at the bound), PADDED (incl. empty and anonymous), SIGNED (verified, `require_signer`, unverified, other signer trusted, padded, empty, short, re-encrypted to a listed recipient, after rewrap through `recipient_kid`), the equivocating envelope opened by the recipient whose key keys the payload |
+| `open_should_fail.json` | `v2_open_should_fail` (+ the two `v2_open` base envelopes of the tamper matrix) | Tamper matrix over a 3-chunk envelope to two recipients: every FIXED field, stanza tag / enc / ct, foreign stanza, dropped stanza, forged tag, header MAC, AD, wrong and shorter expected AD, salt, commitment, each chunk body and tag, reorder, duplicate, delete, splice, truncation (inside a stanza, the MAC, the AD, the commitment, a chunk; final chunk dropped), extension (1 byte, 16 bytes, final chunk repeated). Structural and limit negatives (short FIXED, variant `0x00`/`0x04`/`0x05`/`0xFF`, profile `0x00`/`0x03`/`0xFF`, AD_LEN > 65 536, NRECIP 0 / 1 025 / 65 535 / more than present, anonymous bound and non-zero anonymous tag, precedence). Profile/key mismatch (`BAD_KEY`), no tag matching (`NO_MATCHING_RECIPIENT`), equivocating sender (header MAC; payload under another key), padding framing, signer rejects (untrusted with `require_signer`, stripped signature = re-sealed unsigned, SIGNED flag cleared, swapped message, forwarded to an unlisted recipient, rewrap without `recipient_kid`, flag without trailer, malformed trailers, hold-back of the last 53 829 bytes) |
+| `inspect.json` | `v2_inspect`, `v2_inspect_should_fail` | Public header fields and matching stanzas (tagged, anonymous, signed / padded, profile `0x02`); structural `INVALID_FORMAT` |
+| `rewrap.json` | `v2_rewrap_then_open`, `v2_rewrap_should_fail` | Payload bytes and FIXED prefix unchanged, new recipients open, dropped ones do not (tagged, anonymous, padded, signed with `recipient_kid`); commitment / header MAC / equivocation (`DECRYPT_FAILED`), wrong identity, wrong-profile / duplicate / empty new recipients, profile `0x02` envelope, bad variant |
+| `seal.json` | `v2_seal_open`, `v2_seal_should_fail` | Seal twice through the public API (envelopes differ; header fields, stanza tags and exact length checked), then open with every identity; profile `0x02` structure only. Sealing errors: unknown profile, no recipients, AD 65 537, TS 2^48 (`INVALID_FORMAT`), duplicate or wrong-profile recipient (`BAD_KEY`), signer recipient-kid arguments |
+| `keys.json` | `v2_key_id`, `v2_identity_from_seed`, `v2_identity_should_fail`, `v2_signer_from_seed`, `v2_recipient_key_should_fail` | `kid = SHA-384("ostrakon key id v1" ‖ 0x06 ‖ ALG ‖ pk)` for profiles `0x01`, `0x02` and ML-DSA-87 (`ALG = 0x81`); seed → public key; expanded / wrong-length seeds; malformed profile `0x01` / `0x02` keys (length, off-curve, compressed, zero point) |
+| `padme.json` | `v2_padme` | Padmé lengths |
+| `upstream_hpke.json` | `v2_recipient_key`, `v2_recipient_key_should_fail` | Every Wycheproof `hpke_mlkem1024_encap` key (`source`, `tc_id`, `flags`): valid keys import (with their key id), ModulusOverflow and wrong-length keys are `BAD_KEY` |
+| `unit/seal_kat.json` | `v2_seal_kat` | **Not harness input.** Byte-exact sealing with a fixed file key, salt and stanza order, the recorded stanzas and the recorded ML-DSA-87 signature; replayed by `python/test_ostrakon_seal_v2.py::TestSealKAT` through the module-private seams `_random_file_key`, `_random_salt`, `_shuffle`, `_make_stanza`, `SignerKey._sign`. Includes a synthetic 2^32 + 17-byte stream (message generated, envelope pinned by length and SHA-512), replayed only with `OSTRAKON_SEAL_V2_SLOW=1` (about 40 s) and rewritten only with `generate_v2_draft.py --write --slow` |
+
+Common fields. `identities`: `[{"profile": 1, "seed_hex": <64 B>}]`; recipients and new recipients
+in should-fail records: `[{"profile", "public_key_hex"}]`; `expected_ad_hex`; optional
+`trusted_signers_hex` (ML-DSA-87 public keys), `require_signer`, `recipient_kid_hex`,
+`max_anonymous_stanzas`. Error kinds: `INVALID_FORMAT | BAD_KEY | NO_MATCHING_RECIPIENT |
+CUSTODY_ERROR | DECRYPT_FAILED | SIGNER_ERROR` (SPEC-v2.md §15). `v2_open` expects `profile`,
+`flags`, `ts_ms`, `nrecip`, `recipient_kid_hex`, `message_length`, `signer`
+(`unsigned | verified | unverified`), `signer_kid_hex`, and the plaintext as `plaintext_hex` (≤ 1 KiB)
+or `plaintext_sha512`. `v2_open_should_fail` adds `error_kind` and `max_released_bytes`: a streaming
+opener may have written at most that many plaintext bytes before failing (chunks are released only
+after their tag verifies; signed envelopes hold back the last 53 829), and a one-shot open must
+return nothing. An envelope is `envelope_hex` or `envelope_segments`, a list of
+`{"from": <record name in the same file>, "start", "end"}` slices of that record's `envelope_hex` and
+`{"hex"}` literals, concatenated (the tamper matrix uses it to stay small).
+
+Not covered yet (each waits for its reference code): opening profile `0x02` envelopes (no seed
+import for MLKEM1024-P384 in `cryptography` 51), epoch bundles (V2.8), decapsulator identities
+(V2.9), random access, and byte-exact sealing KATs with fixed HPKE encapsulation randomness (from the
+Go port's `crypto/mlkem/mlkemtest` seam, V2.4). Runners: Python only; Go and Rust join with V2.4 /
+V2.5 (flip `v2_draft_supported()` in `tools/conformance/run.sh`), and the cross-port matrix of V2.6
+(every Tier 1 port seals, every other opens) needs a second v2 port.
+
 ## Running
 
 ```bash

@@ -27,6 +27,11 @@ erratum by removing the old record under an exception and appending a corrected 
 Projects listed under ``[[unfrozen]]`` (``ostrakon-mark`` until T4.7) are compared and reported, but
 their differences do not fail the check.
 
+Draft vector directories are siblings of ``vectors/`` and therefore outside the freeze by construction:
+``VECTOR_RE`` matches ``conformance/vectors/`` exactly, so ``ostrakon-seal/conformance/vectors-v2-draft/``
+(OstrakonSeal v2, TSEAL-00070) is never read. It freezes when V2.12 moves its files under ``vectors/``.
+Moving a frozen file into a draft directory is a removal and fails (self-test cases cover both).
+
 Usage (see ``--help``)::
 
     check_vector_freeze.py                      # base = merge-base(HEAD, origin/main), target = worktree
