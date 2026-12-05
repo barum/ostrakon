@@ -56,6 +56,20 @@
       "commit": "c0cfeee0654850a5f407628a00381e6e685227cd",
       "path": "testvectors_v1/c2sp_chunked_encryption_aes_256_gcm_test.json",
       "sha256": "0f8e35568d59649fb55fb0e5602dc678dc8910d6822beef4945aee0b5994ef05"
+    },
+    {
+      "id": "wycheproof-hpke-mlkem1024-decrypt",
+      "repo": "C2SP/wycheproof",
+      "commit": "c0cfeee0654850a5f407628a00381e6e685227cd",
+      "path": "testvectors_v1/hpke_mlkem1024_decrypt_test.json",
+      "sha256": "877d98e4a567e0183b018d141120048c79bb90fdad331b4d9aa1eca2591cfef0"
+    },
+    {
+      "id": "wycheproof-hpke-mlkem1024-encap",
+      "repo": "C2SP/wycheproof",
+      "commit": "c0cfeee0654850a5f407628a00381e6e685227cd",
+      "path": "testvectors_v1/hpke_mlkem1024_encap_test.json",
+      "sha256": "d25b393ef1a1375cc141b5795d81a7639bf76eeaf25da7259c78c6ee24ec228d"
     }
   ],
   "outputs": [
@@ -130,6 +144,24 @@
       "format": "<tcId> <valid|invalid> <flags,|-> <key> <ctx> <msgLength|-> <msgSha512|-> <zlib(ct)>",
       "sha256": "9be730241f11096d9ce3f44addc9611dc3be2f799c6c44f09b74a51094503ac4",
       "records": 35
+    },
+    {
+      "file": "wycheproof-hpke-mlkem1024-decrypt.txt",
+      "source": "wycheproof-hpke-mlkem1024-decrypt",
+      "rule": "hpke_mlkem1024_decrypt",
+      "rule_text": "every single-shot base-mode Open record (KEM 0x0042, KDF 0x0002, AEAD 0x0002); ikmE and pkRm dropped",
+      "format": "<tcId> <valid|invalid|acceptable> <flags,|-> <skRm seed> <info> <aad> <enc> <ct> <pt>",
+      "sha256": "0b008a6a220927d633d4f46da8242b7d0b6fa2ee99f86c5df3467ea23e1082b7",
+      "records": 45
+    },
+    {
+      "file": "wycheproof-hpke-mlkem1024-encap.txt",
+      "source": "wycheproof-hpke-mlkem1024-encap",
+      "rule": "hpke_mlkem1024_encap",
+      "rule_text": "every encapsulation-key validation record; only pkRm kept",
+      "format": "<tcId> <valid|invalid> <flags,|-> <pkRm>",
+      "sha256": "b3c4057a600ad9b26d83a6eaa7927fd424f9f4ab2ad1a5bb2ccfb3806dd2e6b6",
+      "records": 22
     }
   ],
   "local": [

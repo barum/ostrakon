@@ -432,6 +432,23 @@ def _read_exact(src: BinaryIO, n: int) -> bytes:
     return b"".join(chunks)
 
 
+# Randomness of sealing and re-wrapping, behind module-private names so the
+# byte-exact KATs in conformance/vectors-v2-draft/unit/seal_kat.json can be
+# replayed by swapping them in the unit suite (TSEAL-00070). Not exported and
+# not reachable from the conformance runner: with a fixed file key and salt,
+# two messages would share the payload key and nonces.
+def _random_file_key() -> bytes:
+    return os.urandom(FILE_KEY_LEN)
+
+
+def _random_salt() -> bytes:
+    return os.urandom(SALT_LEN)
+
+
+def _shuffle(order: list) -> None:
+    secrets.SystemRandom().shuffle(order)
+
+
 def _fixed(ts_ms: int, profile: int, flags: int, ad_len: int, nrecip: int) -> bytes:
     return (ts_ms.to_bytes(6, "big") + bytes([VARIANT, profile]) + flags.to_bytes(2, "big")
             + ad_len.to_bytes(4, "big") + nrecip.to_bytes(2, "big"))
@@ -766,13 +783,13 @@ def seal_stream(src: BinaryIO, dst: BinaryIO, recipients, ad: bytes = b"",
     flags = ((FLAG_SIGNED if kids is not None else 0) | (FLAG_ANONYMOUS if anonymous else 0)
              | (FLAG_PADDED if pad else 0))
     fixed = _fixed(ts_ms, profile, flags, len(ad), len(recipients))         # step 3
-    file_key = os.urandom(FILE_KEY_LEN)                                    # step 2
+    file_key = _random_file_key()                                          # step 2
     order = list(recipients)
-    secrets.SystemRandom().shuffle(order)                                  # step 4
+    _shuffle(order)                                                        # step 4
     stanzas = [_make_stanza(file_key, r, fixed, anonymous) for r in order]
     dst.write(fixed + b"".join(stanzas) + _header_mac(file_key, fixed, stanzas, ad) + ad)  # step 5
 
-    salt = os.urandom(SALT_LEN)                                            # step 6
+    salt = _random_salt()                                                  # step 6
     key, base, commitment = _cobblestone_keys(file_key, salt, _payload_context(fixed[:PREFIX_LEN], ad))
     del file_key  # best effort only: Python cannot erase immutable bytes (step 8)
     dst.write(salt + commitment)
@@ -1043,7 +1060,7 @@ def rewrap_stream(src: BinaryIO, dst: BinaryIO, identities, new_recipients, *,
         raise DecryptionError()
     fixed2 = h.fixed[:PREFIX_LEN] + len(new_recipients).to_bytes(2, "big")
     order = list(new_recipients)
-    secrets.SystemRandom().shuffle(order)
+    _shuffle(order)
     anonymous = bool(h.flags & FLAG_ANONYMOUS)
     stanzas = [_make_stanza(file_key, r, fixed2, anonymous) for r in order]
     dst.write(fixed2 + b"".join(stanzas) + _header_mac(file_key, fixed2, stanzas, h.ad) + h.ad)

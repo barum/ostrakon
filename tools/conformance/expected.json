@@ -1,4 +1,64 @@
 {
+  "_draft": {
+    "python": {
+      "ostrakon-seal/conformance/vectors-v2-draft/inspect.json": {
+        "pass": 16,
+        "skip": 1,
+        "skip_ids": [
+          "doc"
+        ]
+      },
+      "ostrakon-seal/conformance/vectors-v2-draft/keys.json": {
+        "pass": 19,
+        "skip": 1,
+        "skip_ids": [
+          "doc"
+        ]
+      },
+      "ostrakon-seal/conformance/vectors-v2-draft/open.json": {
+        "pass": 28,
+        "skip": 1,
+        "skip_ids": [
+          "doc"
+        ]
+      },
+      "ostrakon-seal/conformance/vectors-v2-draft/open_should_fail.json": {
+        "pass": 97,
+        "skip": 1,
+        "skip_ids": [
+          "doc"
+        ]
+      },
+      "ostrakon-seal/conformance/vectors-v2-draft/padme.json": {
+        "pass": 16,
+        "skip": 1,
+        "skip_ids": [
+          "doc"
+        ]
+      },
+      "ostrakon-seal/conformance/vectors-v2-draft/rewrap.json": {
+        "pass": 14,
+        "skip": 1,
+        "skip_ids": [
+          "doc"
+        ]
+      },
+      "ostrakon-seal/conformance/vectors-v2-draft/seal.json": {
+        "pass": 20,
+        "skip": 1,
+        "skip_ids": [
+          "doc"
+        ]
+      },
+      "ostrakon-seal/conformance/vectors-v2-draft/upstream_hpke.json": {
+        "pass": 22,
+        "skip": 1,
+        "skip_ids": [
+          "doc"
+        ]
+      }
+    }
+  },
   "c": {
     "ostrakon-hash/conformance/vectors/tessera_hash_decode.json": {
       "pass": 15,

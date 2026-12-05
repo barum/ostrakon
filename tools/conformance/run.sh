@@ -3,7 +3,11 @@
 #
 # Builds every per-language runner and runs every vectors/*.json against
 # each. Vectors come from ostrakon-id/conformance/vectors/,
-# ostrakon-hash/conformance/vectors/, and ostrakon-seal/conformance/vectors/.
+# ostrakon-hash/conformance/vectors/, and ostrakon-seal/conformance/vectors/,
+# plus the OstrakonSeal v2 DRAFT vectors in
+# ostrakon-seal/conformance/vectors-v2-draft/ for the languages listed in
+# v2_draft_supported() (TSEAL-00070). The draft files are unfrozen and their
+# pins live in the "_draft" section of expected.json.
 #
 # Usage:
 #   bash tools/conformance/run.sh                            # all langs, all projects
@@ -41,7 +45,8 @@ set -u -o pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"             # tools/conformance/
 TOOLS="$(cd "$HERE/.." && pwd)"                   # tools/
 ROOT="$(cd "$TOOLS/.." && pwd)"                   # repo root
-VECTOR_DIRS="$ROOT/ostrakon-id/conformance/vectors $ROOT/ostrakon-hash/conformance/vectors $ROOT/ostrakon-seal/conformance/vectors"
+OSTRAKON_SEAL_V2_DRAFT_DIR="$ROOT/ostrakon-seal/conformance/vectors-v2-draft"
+VECTOR_DIRS="$ROOT/ostrakon-id/conformance/vectors $ROOT/ostrakon-hash/conformance/vectors $ROOT/ostrakon-seal/conformance/vectors $OSTRAKON_SEAL_V2_DRAFT_DIR"
 
 ALL_LANGS="python c cpp go rust typescript java cpython"
 
@@ -240,11 +245,23 @@ hybrid_supported() {
 # judge.py, which owns the expected values and the closed error enum and turns
 # each report into PASS/FAIL/SKIP. The other runners still judge themselves
 # until their port of the report protocol lands; seal runners keep their own
-# path (seal_encrypt_judge.py for `encrypt` records).
+# path (seal_encrypt_judge.py for `encrypt` records), and so do the v2 DRAFT
+# ops below (their runner prints PASS/FAIL itself; never piped to judge.py).
 judged_lang() {
     case "$1" in
         python|go|rust) return 0 ;;
         *)              return 1 ;;
+    esac
+}
+
+# Languages whose seal runner implements the OstrakonSeal v2 DRAFT ops (v2_*)
+# and so consumes vectors-v2-draft/*.json (TSEAL-00070, remediation V2.6).
+# v2 is Tier 1 only (Python, Go, Rust); Go and Rust join when their v2 ports
+# (V2.4, V2.5) land. The unit/ subdirectory is never harness input.
+v2_draft_supported() {
+    case "$1" in
+        python) return 0 ;;
+        *)      return 1 ;;
     esac
 }
 
@@ -255,7 +272,13 @@ for lang in $LANGS; do
     fail=0
     skip=0
     for vdir in $VECTOR_DIRS; do
-        if [ "$vdir" = "$OSTRAKON_SEAL_VEC_DIR" ]; then
+        if [ "$vdir" = "$OSTRAKON_SEAL_V2_DRAFT_DIR" ]; then
+            if [ -n "$seal_cmd" ] && v2_draft_supported "$lang"; then
+                this_cmd="$seal_cmd"
+            else
+                continue
+            fi
+        elif [ "$vdir" = "$OSTRAKON_SEAL_VEC_DIR" ]; then
             if [ -n "$seal_cmd" ]; then
                 this_cmd="$seal_cmd"
             else
@@ -279,7 +302,8 @@ for lang in $LANGS; do
             esac
             out=$($this_cmd "$v" 2>&1)
             rc=$?
-            if [ "$vdir" != "$OSTRAKON_SEAL_VEC_DIR" ] && judged_lang "$lang"; then
+            if [ "$vdir" != "$OSTRAKON_SEAL_VEC_DIR" ] && [ "$vdir" != "$OSTRAKON_SEAL_V2_DRAFT_DIR" ] \
+                    && judged_lang "$lang"; then
                 out=$(printf '%s\n' "$out" | python3 "$HERE/judge.py" records "$v" 2>&1)
                 jrc=$?
                 [ "$rc" -eq 0 ] && rc=$jrc

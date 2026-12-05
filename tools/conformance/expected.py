@@ -12,6 +12,15 @@ A green run must match it exactly: a file that vanished, a file nobody pinned,
 a PASS count that moved, or a SKIP whose record name is not on the allow-list
 all fail the harness. FAIL is pinned implicitly at zero.
 
+DRAFT vectors (TSEAL-00070): files under a `conformance/vectors-v2-draft/`
+directory (OstrakonSeal v2, unfrozen until remediation task V2.12) are pinned
+in a separate top-level section with the same shape,
+
+    {"_draft": {"<lang>": {"<repo-relative vector path>": {...}}}}
+
+`verify` treats them like any other pin; `update` writes them there; `grow`
+ignores the section, because draft records may still be rewritten or removed.
+
 Subcommands:
 
     verify EXPECTED RESULTS LANG...   compare a run's results against the pins
@@ -52,6 +61,14 @@ def load_results(path: Path) -> dict[str, dict[str, dict]]:
     return out
 
 
+DRAFT_KEY = "_draft"
+DRAFT_DIRS = ("/conformance/vectors-v2-draft/",)
+
+
+def is_draft(rel: str) -> bool:
+    return any(d in "/" + rel for d in DRAFT_DIRS)
+
+
 def load_expected(path: Path) -> dict:
     if not path.exists():
         return {}
@@ -71,6 +88,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
         if exp is None:
             errors.append(f"[{lang}] no pinned totals in expected.json")
             continue
+        exp = {**exp, **expected.get(DRAFT_KEY, {}).get(lang, {})}
         for rel in sorted(set(exp) - set(got)):
             errors.append(f"[{lang}] {rel}: pinned in expected.json but not run (file removed or skipped?)")
         for rel in sorted(set(got) - set(exp)):
@@ -108,10 +126,21 @@ def cmd_update(args: argparse.Namespace) -> int:
         if bad:
             print(f"refusing to pin {lang}: FAIL in {bad}", file=sys.stderr)
             return 1
-        expected[lang] = {
+        pins = {
             rel: {"pass": r["pass"], "skip": r["skip"], "skip_ids": r["skip_ids"]}
             for rel, r in sorted(got.items())
         }
+        expected[lang] = {rel: e for rel, e in pins.items() if not is_draft(rel)}
+        draft = {rel: e for rel, e in pins.items() if is_draft(rel)}
+        section = expected.setdefault(DRAFT_KEY, {})
+        if draft:
+            section[lang] = draft
+        else:
+            section.pop(lang, None)
+        if not section:
+            expected.pop(DRAFT_KEY)
+        else:
+            expected[DRAFT_KEY] = {k: section[k] for k in sorted(section)}
     ordered = {k: expected[k] for k in sorted(expected)}
     path.write_text(json.dumps(ordered, indent=2) + "\n")
     print(f"pinned totals rewritten for: {' '.join(args.langs)} -> {path}")
@@ -136,8 +165,9 @@ def moved(rel: str) -> str:
 
 
 def cmd_grow(args: argparse.Namespace) -> int:
-    base = {lang: {moved(rel): e for rel, e in files.items()}
-            for lang, files in load_expected(Path(args.base)).items()}
+    # The draft section is not held to growth (unfrozen vectors, see above).
+    base = {lang: {moved(rel): e for rel, e in files.items() if not is_draft(rel)}
+            for lang, files in load_expected(Path(args.base)).items() if lang != DRAFT_KEY}
     head = load_expected(Path(args.head))
     errors: list[str] = []
     for lang, files in sorted(base.items()):
