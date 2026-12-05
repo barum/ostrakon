@@ -27,6 +27,15 @@
 extern "C" {
 #endif
 
+/* Linkage of every function declared here: external by default. A library
+ * that compiles hkdf_sha3.c into its own translation unit may define this to
+ * `static` before including hkdf_sha3.c, so the primitives stay internal to
+ * that library instead of joining its exported symbols (OstrakonSeal C does
+ * this, TSEAL-00075). */
+#ifndef OSTRAKON_HKDF_SHA3_LINKAGE
+#define OSTRAKON_HKDF_SHA3_LINKAGE
+#endif
+
 /* SHA3-256 fixed-output hash. 32-byte digest. */
 #define OSTRAKON_SHA3_256_DIGEST_BYTES   32
 
@@ -50,16 +59,42 @@ extern "C" {
  * output buffers. */
 
 /* Compute SHA3-256(msg) into out[0..31]. */
-void ostrakon_sha3_256(const uint8_t *msg, size_t msg_len,
+OSTRAKON_HKDF_SHA3_LINKAGE void ostrakon_sha3_256(const uint8_t *msg, size_t msg_len,
                    uint8_t out[OSTRAKON_SHA3_256_DIGEST_BYTES]);
 
 /* HMAC-SHA3-256(key, msg) into out[0..31]. */
+OSTRAKON_HKDF_SHA3_LINKAGE
 void ostrakon_hmac_sha3_256(const uint8_t *key, size_t key_len,
                         const uint8_t *msg, size_t msg_len,
                         uint8_t out[OSTRAKON_SHA3_256_DIGEST_BYTES]);
 
+/* Streaming HMAC-SHA3-256 (TSEAL-00075): init, any number of updates, final.
+ * Equal to the one-shot form over the concatenation of the updates. Lets a
+ * caller MAC non-contiguous pieces in place, without copying them into one
+ * buffer. `final` writes the tag and wipes the whole context (it holds
+ * key-derived state); a context is not reusable after `final` without a new
+ * `init`. A context that is abandoned before `final` must be wiped by the
+ * caller. The struct layout is not an ABI promise. */
+typedef struct {
+    uint64_t st[25];                               /* inner sponge state */
+    uint8_t  buf[OSTRAKON_SHA3_256_BLOCK_BYTES];   /* buffered partial block */
+    size_t   pos;                                  /* bytes used in buf */
+    uint8_t  opad[OSTRAKON_SHA3_256_BLOCK_BYTES];  /* outer pad (key ^ 0x5c) */
+} ostrakon_hmac_sha3_256_ctx;
+
+OSTRAKON_HKDF_SHA3_LINKAGE
+void ostrakon_hmac_sha3_256_init(ostrakon_hmac_sha3_256_ctx *ctx,
+                                 const uint8_t *key, size_t key_len);
+OSTRAKON_HKDF_SHA3_LINKAGE
+void ostrakon_hmac_sha3_256_update(ostrakon_hmac_sha3_256_ctx *ctx,
+                                   const uint8_t *msg, size_t msg_len);
+OSTRAKON_HKDF_SHA3_LINKAGE
+void ostrakon_hmac_sha3_256_final(ostrakon_hmac_sha3_256_ctx *ctx,
+                                  uint8_t out[OSTRAKON_SHA3_256_DIGEST_BYTES]);
+
 /* HKDF-Extract (RFC 5869 §2.2). Output is 32 bytes (one SHA3-256 digest).
  * If `salt` is NULL or `salt_len == 0`, a 32-byte zero salt is used. */
+OSTRAKON_HKDF_SHA3_LINKAGE
 void ostrakon_hkdf_sha3_256_extract(const uint8_t *salt, size_t salt_len,
                                 const uint8_t *ikm,  size_t ikm_len,
                                 uint8_t prk[OSTRAKON_SHA3_256_DIGEST_BYTES]);
@@ -71,6 +106,7 @@ void ostrakon_hkdf_sha3_256_extract(const uint8_t *salt, size_t salt_len,
  * `info_len > OSTRAKON_HKDF_SHA3_256_MAX_INFO`, when `prk` is NULL, or when
  * `out` or `info` is NULL with a non-zero length. `out_len == 0` succeeds
  * and writes nothing. `info` may be NULL when `info_len == 0`. */
+OSTRAKON_HKDF_SHA3_LINKAGE
 int ostrakon_hkdf_sha3_256_expand(const uint8_t prk[OSTRAKON_SHA3_256_DIGEST_BYTES],
                               const uint8_t *info, size_t info_len,
                               uint8_t *out, size_t out_len);

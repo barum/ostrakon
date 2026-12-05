@@ -13,11 +13,11 @@ authority order in [`../CLAUDE.md`](../CLAUDE.md).
 
 ## Dependencies
 
-- **OpenSSL 3.5+** — provides ML-KEM-1024 (`EVP_PKEY_*` with `"ML-KEM-1024"`), AES-256-GCM (`EVP_aes_256_gcm`), ChaCha20-Poly1305 (`EVP_chacha20_poly1305`), and SHAKE-256 (`EVP_MD_fetch("SHAKE-256")`).
-- `../../common/c/hkdf_sha3.{h,c}` — HMAC-SHA3-256 and HKDF-SHA3-256 (validated against published NIST/FIPS 202 KATs in PQCK-00002).
+- **OpenSSL 3.5+** — provides ML-KEM-1024 (`EVP_PKEY_*` with `"ML-KEM-1024"`), AES-256-GCM (`EVP_aes_256_gcm`), ChaCha20-Poly1305 (`EVP_chacha20_poly1305`), SHAKE-256 (`EVP_shake256`) and X25519 (`EVP_PKEY_X25519`, hybrid `0x06`).
+- `../../common/c/hkdf_sha3.{h,c}` — HMAC-SHA3-256 (one-shot and streaming) and HKDF-SHA3-256 (validated against published NIST/FIPS 202 KATs in PQCK-00002). `ostrakon_seal.c` compiles `hkdf_sha3.c` into itself with internal linkage (TSEAL-00075), so `ostrakon_seal.o` is self-contained and exports only the `ostrakon_seal_*` API.
 - Variant- and suite-byte allocations are recorded in [../../REGISTRY.md](../../REGISTRY.md) (not in a C header).
 
-OpenSSL is discovered by the Makefile in this order: `OPENSSL_PREFIX` env var → `pkg-config openssl` → Homebrew `/opt/homebrew/opt/openssl@3` → Homebrew `/usr/local/opt/openssl@3` (Intel Mac) → system default. Linux distros with `libssl-dev` / `openssl-devel` installed need no flags.
+OpenSSL is discovered by the Makefile in this order: `OPENSSL_PREFIX` → `pkg-config openssl` → Homebrew `openssl@4`, then `openssl@3` (`/opt/homebrew/opt/…`, `/usr/local/opt/…`) → system default. Linux distros with `libssl-dev` / `openssl-devel` 3.5+ installed need no flags. OpenSSL headers older than 3.5 stop the build with an `#error`. The test, bench and fuzz binaries are linked with an rpath to the OpenSSL library directory found, so they start without `LD_LIBRARY_PATH` (TSEAL-00075; `make OPENSSL_RPATH=` drops it).
 
 ## Build
 
@@ -64,15 +64,45 @@ make install PREFIX=/opt/ostrakon      # custom prefix
 make install DESTDIR=/tmp/stage       # staged install (packaging)
 ```
 
-This installs `ostrakon_seal.h` into `$(PREFIX)/include/ostrakon/`, `libostrakon_seal.a`
-(ostrakon_seal.o + hkdf_sha3.o) into `$(PREFIX)/lib/`, and a pkg-config file (generated from
-[ostrakon-seal.pc.in](ostrakon-seal.pc.in)) into `$(PREFIX)/lib/pkgconfig/`. Consumers link OpenSSL 3.5+
-themselves (declared as `Libs.private: -lcrypto` in the .pc file). The `.pc` `Cflags` point inside
+This installs `ostrakon_seal.h` into `$(PREFIX)/include/ostrakon/`, `libostrakon_seal.a` (one object,
+`ostrakon_seal.o`, exporting only the `ostrakon_seal_*` API) into `$(PREFIX)/lib/`, and a pkg-config file
+(generated from [ostrakon-seal.pc.in](ostrakon-seal.pc.in)) into `$(PREFIX)/lib/pkgconfig/`. The `.pc` file
+declares `Requires: libcrypto >= 3.5`, so pkg-config adds OpenSSL's flags from OpenSSL's own `.pc` (its directory
+must be on `PKG_CONFIG_PATH` when OpenSSL is not in a default location). The `.pc` `Cflags` point inside
 `include/ostrakon/`, so include the header flat — `#include <ostrakon_seal.h>`:
 
 ```bash
-cc app.c $(pkg-config --cflags --libs ostrakon-seal) -lcrypto
+cc app.c $(pkg-config --cflags --libs ostrakon-seal)
 ```
+
+The version is in the header: `OSTRAKON_SEAL_VERSION_STRING`, `OSTRAKON_SEAL_VERSION_NUMBER` (`0xMMmmpp`), and
+`OSTRAKON_SEAL_HAS_DECRYPT_CTX` for the decryption context below.
+
+## Errors and decryption (TSEAL-00075)
+
+- `OSTRAKON_SEAL_E_DECRYPT_FAILED` means the envelope failed authentication, nothing else. Allocation and other
+  OpenSSL failures are `OSTRAKON_SEAL_E_INTERNAL` (retryable); `E_RNG` is a random-generator failure; `E_BAD_KEY` a
+  key OpenSSL refuses, a key that fails the FIPS 203 hash check, or a key whose suite tag does not fit the call
+  (a non-hybrid struct tagged `0x06` included). `make test` checks this by failing every OpenSSL allocation in turn.
+- Decrypt writes plaintext to `out` only after every check has passed: the AEAD tag is first checked through a
+  scratch buffer, then the authentic envelope is decrypted into `out`. On failure `out` is untouched and
+  `*out_len` is 0.
+- Encrypt and decrypt read the AAD and the commitment input in place: a call holds the plaintext and the envelope,
+  no third copy.
+
+**Decryption context.** `ostrakon_seal_decrypt()` imports the private key into OpenSSL on every call, which costs
+more than the decapsulation. To decrypt many envelopes with one key:
+
+```c
+ostrakon_seal_decrypt_ctx_t *ctx = NULL;
+if (ostrakon_seal_decrypt_ctx_new(&priv, &ctx) != OSTRAKON_SEAL_OK) { /* BAD_KEY or INTERNAL */ }
+ostrakon_seal_zeroize_priv(&priv);            /* the context holds its own copy inside OpenSSL */
+rc = ostrakon_seal_decrypt_with_ctx(ctx, env, env_len, ad, ad_len, out, out_cap, &out_len);
+ostrakon_seal_decrypt_ctx_free(ctx);          /* OpenSSL wipes the key */
+```
+
+`ostrakon_seal_decrypt_ctx_new_hybrid()` does the same for a `0x06` key. A context is read-only after creation and
+may be used from several threads at once. `make bench` prints the one-shot and cached-key decrypt rows side by side.
 
 ## Files
 
@@ -80,7 +110,7 @@ cc app.c $(pkg-config --cflags --libs ostrakon-seal) -lcrypto
 |------|---------|
 | `ostrakon_seal.h` | C port ABI: constants, error codes, function signatures, key types |
 | `ostrakon_seal.c` | Implementation: ML-KEM Encaps/Decaps via OpenSSL EVP, AEAD via `EVP_aes_256_gcm`/`EVP_chacha20_poly1305`, KDF via `common/c/hkdf_sha3`, deterministic nonce derivation, UtC commit, constant-time decrypt path |
-| `test_ostrakon_seal.c` | Self-contained tests + KAT consumption |
+| `test_ostrakon_seal.c` | Self-contained tests + KAT consumption (one-shot and through a decryption context) + allocation-failure injection |
 | `Makefile` | Build orchestration with OpenSSL auto-detection |
 
 ## Keys: the seed is the interchange form (TSEAL-00056)

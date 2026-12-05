@@ -7,6 +7,10 @@
 # OpenSSL discovery: Homebrew on macOS uses openssl@4 (newest), then openssl@3. Linux
 # distros usually have system OpenSSL with libssl/libcrypto on the default
 # search path. Override via OPENSSL_CFLAGS and OPENSSL_LDFLAGS if needed.
+# Executables built here (test, bench, fuzz) carry an rpath to the OpenSSL
+# library directory found, so they start without LD_LIBRARY_PATH when OpenSSL
+# lives outside the loader's default path (TSEAL-00075, seal-c-family-3).
+# Override with OPENSSL_RPATH= (empty) to drop it.
 
 CC      ?= cc
 AR      ?= ar
@@ -19,8 +23,10 @@ CFLAGS  += -I$(COMMON) -I.
 # Install layout (TESS-00014). Override PREFIX and/or DESTDIR as needed:
 #   make install PREFIX=/opt/ostrakon
 #   make install DESTDIR=/tmp/stage
-# Consumers link OpenSSL 3.5+ themselves (see Libs.private in the .pc file).
-VERSION    ?= 1.3.1
+# The .pc file names libcrypto >= 3.5 in Requires, so
+# `pkg-config --cflags --libs ostrakon-seal` links OpenSSL too (TSEAL-00075).
+# VERSION comes from OSTRAKON_SEAL_VERSION_STRING in ostrakon_seal.h.
+VERSION    ?= $(shell sed -n 's/^\#define OSTRAKON_SEAL_VERSION_STRING *"\(.*\)"/\1/p' ostrakon_seal.h)
 PREFIX     ?= /usr/local
 INCLUDEDIR  = $(PREFIX)/include/ostrakon
 LIBDIR      = $(PREFIX)/lib
@@ -32,41 +38,54 @@ PCDIR       = $(LIBDIR)/pkgconfig
 #   3. Homebrew default location on macOS
 #   4. plain -lcrypto (works if libssl-dev / openssl-devel is on the system path)
 PKG_CONFIG ?= pkg-config
+comma := ,
 
 ifdef OPENSSL_PREFIX
   OPENSSL_CFLAGS  ?= -I$(OPENSSL_PREFIX)/include
   OPENSSL_LDFLAGS ?= -L$(OPENSSL_PREFIX)/lib -lcrypto
+  OPENSSL_LIBDIR  ?= $(OPENSSL_PREFIX)/lib
 else ifeq ($(shell command -v $(PKG_CONFIG) >/dev/null 2>&1 && $(PKG_CONFIG) --exists openssl && echo yes),yes)
   OPENSSL_CFLAGS  ?= $(shell $(PKG_CONFIG) --cflags openssl)
   OPENSSL_LDFLAGS ?= $(shell $(PKG_CONFIG) --libs openssl)
+  OPENSSL_LIBDIR  ?= $(shell $(PKG_CONFIG) --variable=libdir openssl)
 else ifneq ($(wildcard /opt/homebrew/opt/openssl@4/include/openssl/evp.h),)
   OPENSSL_CFLAGS  ?= -I/opt/homebrew/opt/openssl@4/include
   OPENSSL_LDFLAGS ?= -L/opt/homebrew/opt/openssl@4/lib -lcrypto
+  OPENSSL_LIBDIR  ?= /opt/homebrew/opt/openssl@4/lib
 else ifneq ($(wildcard /usr/local/opt/openssl@4/include/openssl/evp.h),)
   OPENSSL_CFLAGS  ?= -I/usr/local/opt/openssl@4/include
   OPENSSL_LDFLAGS ?= -L/usr/local/opt/openssl@4/lib -lcrypto
+  OPENSSL_LIBDIR  ?= /usr/local/opt/openssl@4/lib
 else ifneq ($(wildcard /opt/homebrew/opt/openssl@3/include/openssl/evp.h),)
   OPENSSL_CFLAGS  ?= -I/opt/homebrew/opt/openssl@3/include
   OPENSSL_LDFLAGS ?= -L/opt/homebrew/opt/openssl@3/lib -lcrypto
+  OPENSSL_LIBDIR  ?= /opt/homebrew/opt/openssl@3/lib
 else ifneq ($(wildcard /usr/local/opt/openssl@3/include/openssl/evp.h),)
   OPENSSL_CFLAGS  ?= -I/usr/local/opt/openssl@3/include
   OPENSSL_LDFLAGS ?= -L/usr/local/opt/openssl@3/lib -lcrypto
+  OPENSSL_LIBDIR  ?= /usr/local/opt/openssl@3/lib
 else
   OPENSSL_CFLAGS  ?=
   OPENSSL_LDFLAGS ?= -lcrypto
+  OPENSSL_LIBDIR  ?=
 endif
+OPENSSL_RPATH ?= $(if $(strip $(OPENSSL_LIBDIR)),-Wl$(comma)-rpath$(comma)$(strip $(OPENSSL_LIBDIR)))
 
 CFLAGS  += $(OPENSSL_CFLAGS)
-LDFLAGS += $(OPENSSL_LDFLAGS)
+LDFLAGS += $(OPENSSL_LDFLAGS) $(OPENSSL_RPATH)
 
 # `all` builds the shipped library object too: the C++ binding and other
 # consumers link ostrakon_seal.o, and the test binary no longer pulls it in.
+# ostrakon_seal.c compiles ../../common/c/hkdf_sha3.c into itself with
+# internal linkage (TSEAL-00075), so ostrakon_seal.o is self-contained and
+# exports only the ostrakon_seal_* API. hkdf_sha3.o is still built for
+# callers that use the primitives directly (the conformance runner).
 all: ostrakon_seal.o hkdf_sha3.o test_ostrakon_seal
 
 hkdf_sha3.o: $(COMMON)/hkdf_sha3.c $(COMMON)/hkdf_sha3.h
 	$(CC) $(CFLAGS) -c $(COMMON)/hkdf_sha3.c -o hkdf_sha3.o
 
-ostrakon_seal.o: ostrakon_seal.c ostrakon_seal.h $(COMMON)/hkdf_sha3.h
+ostrakon_seal.o: ostrakon_seal.c ostrakon_seal.h $(COMMON)/hkdf_sha3.h $(COMMON)/hkdf_sha3.c
 	$(CC) $(CFLAGS) -c ostrakon_seal.c -o ostrakon_seal.o
 
 # The unit-test binary links a separate build of the library with
@@ -75,14 +94,14 @@ ostrakon_seal.o: ostrakon_seal.c ostrakon_seal.h $(COMMON)/hkdf_sha3.h
 # ostrakon_seal_set_now_ms_for_testing (TESS-00062). The library
 # (ostrakon_seal.o, libostrakon_seal.a), the bindings and the conformance
 # runner are always built without it, so nothing shipped can reach them.
-ostrakon_seal_testseams.o: ostrakon_seal.c ostrakon_seal.h $(COMMON)/hkdf_sha3.h
+ostrakon_seal_testseams.o: ostrakon_seal.c ostrakon_seal.h $(COMMON)/hkdf_sha3.h $(COMMON)/hkdf_sha3.c
 	$(CC) $(CFLAGS) -DOSTRAKON_SEAL_TEST_SEAMS -c ostrakon_seal.c -o ostrakon_seal_testseams.o
 
-test_ostrakon_seal: test_ostrakon_seal.c ostrakon_seal_testseams.o hkdf_sha3.o
-	$(CC) $(CFLAGS) -DOSTRAKON_SEAL_TEST_SEAMS test_ostrakon_seal.c ostrakon_seal_testseams.o hkdf_sha3.o -o test_ostrakon_seal $(LDFLAGS)
+test_ostrakon_seal: test_ostrakon_seal.c ostrakon_seal_testseams.o
+	$(CC) $(CFLAGS) -DOSTRAKON_SEAL_TEST_SEAMS test_ostrakon_seal.c ostrakon_seal_testseams.o -o test_ostrakon_seal $(LDFLAGS)
 
-bench_ostrakon_seal: bench_ostrakon_seal.c ostrakon_seal.o hkdf_sha3.o
-	$(CC) $(CFLAGS) bench_ostrakon_seal.c ostrakon_seal.o hkdf_sha3.o -o bench_ostrakon_seal $(LDFLAGS)
+bench_ostrakon_seal: bench_ostrakon_seal.c ostrakon_seal.o
+	$(CC) $(CFLAGS) bench_ostrakon_seal.c ostrakon_seal.o -o bench_ostrakon_seal $(LDFLAGS)
 
 test: test_ostrakon_seal
 	./test_ostrakon_seal
@@ -136,8 +155,8 @@ PYTHON      ?= python3
 
 fuzz_decrypt: fuzz_decrypt.c ostrakon_seal.c ostrakon_seal.h $(COMMON)/hkdf_sha3.c
 	$(FUZZ_CC) $(FUZZ_CFLAGS) -I$(COMMON) -I. $(OPENSSL_CFLAGS) \
-	    fuzz_decrypt.c ostrakon_seal.c $(COMMON)/hkdf_sha3.c \
-	    -o fuzz_decrypt $(OPENSSL_LDFLAGS)
+	    fuzz_decrypt.c ostrakon_seal.c \
+	    -o fuzz_decrypt $(OPENSSL_LDFLAGS) $(OPENSSL_RPATH)
 
 # Seeds the corpus from the frozen KAT records (record seed + envelope;
 # read-only, vectors are never modified), then runs a wall-clock budget AND
@@ -152,8 +171,10 @@ fuzz: fuzz_decrypt fuzz-seeds
 	UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 \
 	    ./fuzz_decrypt -runs=$(FUZZ_RUNS) fuzz_corpus
 
-libostrakon_seal.a: ostrakon_seal.o hkdf_sha3.o
-	$(AR) rcs libostrakon_seal.a ostrakon_seal.o hkdf_sha3.o
+# One object: the hash/KDF primitives are internal to it (TSEAL-00075).
+libostrakon_seal.a: ostrakon_seal.o
+	rm -f libostrakon_seal.a
+	$(AR) rcs libostrakon_seal.a ostrakon_seal.o
 
 ostrakon-seal.pc: ostrakon-seal.pc.in
 	sed -e 's|@PREFIX@|$(PREFIX)|g' -e 's|@VERSION@|$(VERSION)|g' ostrakon-seal.pc.in > ostrakon-seal.pc
