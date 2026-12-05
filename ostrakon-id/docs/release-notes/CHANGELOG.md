@@ -2,6 +2,7 @@
 
 Reverse-chronological. One entry per PR (or per logical change shipped together).
 
+- 2026-12-05 — [TID-00036 — Every published benchmark number has a capture: one methodology for every OstrakonID and OstrakonHash harness, `tools/bench/capture.sh` (host, toolchain, CPU time), new captures, ULID baseline draws the CSPRNG per ID, whitepaper quotes captured figures (fix)](2026-12-05-tid-00036-bench-captures.md)
 - 2026-12-05 — [TID-00035 — Documentation drift sweep and citations for OstrakonID and OstrakonHash: CSPRNG, locking, toolchain and Keccak-sharing statements match the code; bibliography checked against primary sources (docs)](2026-12-05-tid-00035-drift-and-citations.md)
 - 2026-12-05 — [TESS-00068 — CPython extension: `ostrakon_hash_*` functions raise `InvalidEncodingError` / `UnknownVariantError` instead of the bare `OstrakonIdError`; conformance runners report and `judge.py` decides (cross-project entry) (fix)](../../../docs/release-notes/2026-12-05-tess-00068-judge-rest.md)
 - 2026-12-05 — [TID-00034 — C++, TypeScript and Java Standard generators never stall: one clock read, `last_ts + 1` on exhaustion, `ClockRangeError`, `lead_ms()`/`leadMs()`; C++ pre-1970 clock no longer wraps (sec)](2026-12-05-tid-00034-never-stall-rest.md)

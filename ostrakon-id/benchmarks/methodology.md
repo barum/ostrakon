@@ -1,183 +1,194 @@
-# OstrakonID Benchmark Methodology
+# OstrakonID and OstrakonHash benchmark methodology
 
-This document describes how the per-language benchmarks under
-`ostrakon-id/benchmarks/` are run, what they measure, and how to reproduce them.
+This document is the one benchmark methodology for OstrakonID
+(`ostrakon-id/benchmarks/`) and OstrakonHash (`ostrakon-hash/benchmarks/`)
+(TID-00036, remediation task T11.1). It says how every harness measures, how a
+capture is produced, and which rules a published number must satisfy.
 
-## Hardware and provenance (current captures)
+## The rule
 
-The checked-in numbers in `bench_results.txt`, `python.txt`, `go.txt`,
-`rust.txt`, `c.txt`, `cpp.txt`, `cpython.txt`, `java.txt`, and
-`typescript.txt` were captured on **2026-06-10** on a physical
-**Apple M4 Max** (`sysctl -n machdep.cpu.brand_string`), **14 cores**
-(`sysctl -n hw.ncpu`), **macOS 26.5.1** (build 25F80, `sw_vers`).
-CPU governor: n/a — macOS performs its own frequency management; no core
-pinning or isolation was applied. Toolchains for these captures:
-Python 3.14.3, Go 1.26.1 (darwin/arm64), Rust/cargo 1.96.0, Node v25.8.2,
-Apple clang 21.0.0 (both `cc` and `c++`), OpenJDK 26.
+**Every published number has a capture.** A figure may appear in a whitepaper,
+README, release note or skill only if it is printed in a capture file checked in
+under `ostrakon-id/benchmarks/` or `ostrakon-hash/benchmarks/`, and the text names
+that file. A capture file is written by [`tools/bench/capture.sh`](../../tools/bench/capture.sh)
+and is never hand-edited: to change a number, re-run the harness and overwrite the
+whole file.
 
-Numbers from re-runs on other hardware will differ; what should be stable
-across machines is the **relative ordering** of formats within a single
-column.
+## Measurement protocol (every harness, every language)
 
-**Provenance rules:**
+| Step | Rule |
+|------|------|
+| Threads | One. No harness row is multi-threaded except section [2] of the aggregate `bench.py`, which says so. |
+| Warm-up | `N / 10` calls of the measured operation before timing (JIT, caches, branch predictors). |
+| Trials | 5 timed trials of `N` calls each, on the language's monotonic wall clock (`time.perf_counter`, `CLOCK_MONOTONIC`, `std::chrono::steady_clock`, `time.Now`, `std::time::Instant`, `process.hrtime.bigint`, `System.nanoTime`). |
+| Reported figure | The **median** trial, printed as `ops/sec` and `ns/op` in one line format: `  <label, 40 chars> <ops/sec> ops/sec  <ns/op> ns/op`. |
+| Inputs | Encode and decode rows use one fixed sample generated before timing, so the random tail does not vary between iterations. |
+| Results kept live | Harnesses fold each result into a sink (Go, Java, Rust `black_box`) or write it to an output buffer (C) so the optimiser cannot drop the work. |
+| Pinning | None. The OS schedules the process; the capture records the load average and the CPU time so contention is visible. |
 
-- **Captured outputs are verbatim tool output; never hand-edited.** If a
-  number needs to change, re-run the bench and overwrite the whole capture
-  file. Captures are stdout-only (build noise on stderr is not part of a
-  bench capture).
-- Every re-run on different hardware MUST update the hardware section
-  above in the same change.
+`N` is fixed per row in each harness source (typically 10⁶ for native generation,
+5×10⁶ for native codecs, 10⁵–5×10⁵ for Python and Node rows). The harnesses are:
 
-**Erratum (2026-06-10, TESS-00011):** the previous captures (May 2026)
-described here as "Linux x86_64 (Intel Xeon @ 2.10 GHz)" were in fact
-produced inside a **virtualized AI-agent sandbox** (generic KVM CPU
-string, 1 vCPU, `/home/claude` build paths leaked into `rust.txt`), and
-several files were subsequently hand-edited (the old `java.txt` carried a
-hand-assembled multi-run narrative that the `Bench` harness does not
-emit; `typescript.txt` claimed a Node version that did not match its
-sibling capture). Their provenance was false by omission. All captures
-were regenerated from scratch on the physical hardware above; the three
-stale, undocumented duplicate files `bench_go.txt`, `bench_rust.txt`, and
-`bench_ts.txt` were deleted.
+| Project | Language | Harness | Capture |
+|---------|----------|---------|---------|
+| OstrakonID | Python (canonical + `_fast`) | `ostrakon-id/python/bench.py` | `python.txt` |
+| OstrakonID | CPython extension | `ostrakon-id/cpython/bench_ostrakon_id_ext.py` | `cpython.txt` |
+| OstrakonID | C | `ostrakon-id/c/bench_ostrakon_id.c` | `c.txt` |
+| OstrakonID | C++ | `ostrakon-id/cpp/bench_ostrakon_id.cpp` | `cpp.txt` |
+| OstrakonID | Go | `ostrakon-id/go/cmd/bench` | `go.txt` |
+| OstrakonID | Rust | `ostrakon-id/rust/benches/bench_bin.rs` (`[[bin]] bench`) | `rust.txt` |
+| OstrakonID | TypeScript | `ostrakon-id/typescript/bench.ts` | `typescript.txt` |
+| OstrakonID | Java | `ostrakon-id/java/src/main/java/com/ostrakon/id/Bench.java` | `java.txt` |
+| OstrakonID | cross-format (Python) | `ostrakon-id/benchmarks/bench.py` | `bench_results.txt` |
+| OstrakonHash | Python | `ostrakon-hash/benchmarks/bench.py` | `ostrakon-hash/benchmarks/python.txt` |
 
-## What the benchmarks measure
+No other OstrakonHash port has a harness; no figure is published for one.
 
-Each per-language bench measures **single-threaded OstrakonID throughput**
-(ops/sec, ns/op): Standard and HLC generation plus Base64URL / Crockford
-encode-decode (the TypeScript bench additionally baselines against
-`crypto.randomUUID()`; the Python bench also runs the `_fast` variant).
+The Go `testing.B` benchmarks in `ostrakon-id/go/ostrakon_id_test.go` remain for
+development (`go test -bench=. -benchmem` also reports allocations: `New` is
+0 B/op, 0 allocs/op), but they do not follow this protocol and no published figure
+comes from them. `cargo bench` runs no benchmark in any crate; the Rust harness is
+the `bench` `[[bin]]` target.
 
-The **cross-format comparison** lives only in the aggregate Python
-`benchmarks/bench.py` (`bench_results.txt`), which measures:
+## What a capture contains
 
-  - UUIDv4 (stdlib)
-  - UUIDv7 (manual implementation; standard libraries vary widely on v7)
-  - ULID (manual implementation)
-  - KSUID (manual implementation)
-  - OstrakonID Standard, both the canonical and the fast variant
-  - OstrakonID HLC, both canonical and fast
+`tools/bench/capture.sh --out FILE [--tool 'CMD']... [--note TEXT] -- HARNESS...`
+writes, in order:
 
-Some language benches additionally measure:
+1. **Provenance** (`# ` lines): UTC date, git commit (marked `dirty tree` if the
+   working tree had uncommitted changes), OS and kernel, CPU model, logical CPU
+   count, virtualisation (`systemd-detect-virt` or the macOS hypervisor flag), load
+   average at the start, the first version line of every `--tool`, an optional
+   note (build flags), and the harness command.
+2. **The harness stdout**, verbatim.
+3. **CPU time** of the whole harness process: wall, user and sys seconds from the
+   shell's `time` keyword, and the ratio (user+sys)/wall.
 
-  - **Multi-threaded aggregate throughput** (the aggregate Python
-    `bench.py` does this with 8 threads × 50k IDs; Go's `BenchmarkNewParallel`
-    uses `b.RunParallel`; the Rust bench is single-threaded only).
-  - **Encoding throughput** (Base64URL and Crockford Base32, per ID).
-  - **Allocation counts per op** (Go only — `go test -benchmem` reports
-    `0 B/op, 0 allocs/op` for `BenchmarkNew`; no other language bench
-    measures allocations).
-  - **Decode + round-trip throughput**.
+How to read the CPU-time block:
 
-The intent is **not** to compute a single "OstrakonID is X times faster than Y"
-number. The intent is to confirm that OstrakonID's per-ID cost is in the same
-order of magnitude as ULID and UUIDv7, despite carrying ~3× the random
-bits.
+- A single-threaded harness that had a core to itself shows a ratio close to
+  **1.00**. A ratio well below 1 (the harness waited for a CPU) means the host was
+  contended: the wall-clock rows are pessimistic, and the capture should be re-run
+  before its numbers are compared with another capture.
+- Runtimes with helper threads (Go's garbage collector, the JVM's JIT compiler
+  threads) can exceed 1.00 slightly.
+- The **sys** share shows how much of the run was spent in the kernel. For ID
+  generation it is the CSPRNG path: a `getrandom(2)` system call per ID in C, C++,
+  Rust and the CPython extension, against the vDSO `getrandom` that Go's
+  `crypto/rand` uses on recent Linux kernels.
+
+## Build settings
+
+- **Rust**: the crates are members of the Cargo workspace at the repository root,
+  and cargo honours `[profile.*]` only there. The root `Cargo.toml` sets the release
+  profile used by every capture: `opt-level = 3`, `lto = true`, `codegen-units = 1`
+  (TESS-00014). The member crates declare no profile of their own. The Rust capture
+  states this in its `# note:` line.
+- **C / C++**: the project Makefiles (`-O3 -DNDEBUG`, C11 for C). The compiler is
+  the platform `cc` / `c++`; the capture records its version.
+- **Go**: `go build` defaults. **TypeScript**: `tsc`, then Node. **Java**: `javac`
+  from the Makefile, HotSpot defaults. **Python**: the interpreter on `PATH`.
 
 ## How to reproduce
 
-Per-language commands (all from repo root):
-
-```
-# Python
-cd ostrakon-id/python && python3 bench.py > ../benchmarks/python.txt
-
-# Go
-cd ostrakon-id/go && go test -bench=. -benchmem > ../benchmarks/go.txt
-
-# Rust (the bench is the `bench` [[bin]] target; `cargo bench` runs the
-# libtest harness with zero benchmarks and is NOT the right command)
-cd ostrakon-id/rust && cargo run --release --bin bench > ../benchmarks/rust.txt
-
-# TypeScript
-cd ostrakon-id/typescript && npm run bench --silent > ../benchmarks/typescript.txt
-
-# C (build, then run the binary so the capture is harness stdout only)
-cd ostrakon-id/c && make bench_ostrakon_id && ./bench_ostrakon_id > ../benchmarks/c.txt
-
-# C++
-cd ostrakon-id/cpp && make bench_ostrakon_id && ./bench_ostrakon_id > ../benchmarks/cpp.txt
-
-# Java
-cd ostrakon-id/java && make build && java -cp build com.ostrakon.id.Bench > ../benchmarks/java.txt
-
-# CPython extension
-cd ostrakon-id/cpython && python3 setup.py build_ext --inplace && \
-    python3 bench_ostrakon_id_ext.py > ../benchmarks/cpython.txt
-
-# Cross-format / cross-language aggregate (Python)
-cd ostrakon-id/benchmarks && python3 bench.py > bench_results.txt
+```bash
+# Every OstrakonID language (builds first; only the harness run is timed):
+bash ostrakon-id/benchmarks/capture-all.sh
+# A subset:
+bash ostrakon-id/benchmarks/capture-all.sh c go rust
+# OstrakonHash (Python only):
+cd ostrakon-hash/benchmarks && \
+    bash ../../tools/bench/capture.sh --out python.txt --tool 'python3 --version' -- python3 -B bench.py
 ```
 
-Each capture file holds the harness's stdout verbatim — build/compile
-chatter stays out of the capture (that is why the C/C++/Java lines build
-first and then run the binary directly instead of piping `make bench`).
+`capture-all.sh` takes the languages `python cpython c cpp go rust typescript java
+aggregate`. Commit the harness change before capturing so the capture's commit line
+names a clean tree.
 
-The aggregate `bench_results.txt` is produced by `bench.py` and includes
-context lines (Python version, platform, CPU, timestamp) at the top.
+## Current captures
+
+The files at the top of `ostrakon-id/benchmarks/` and `ostrakon-hash/benchmarks/`
+were captured on **2026-12-05** with the protocol above on a shared **AWS EC2**
+host (AMD EPYC 7R13, 16 logical CPUs, Linux 7.0, virtualisation `amazon`) that
+other jobs were using at the same time; each file records the load average and CPU
+time of its own run. Read them for the ordering and the order of magnitude, not as
+the best this hardware can do.
+
+## Archived captures
+
+[`archive/2026-06-10-apple-m4-max/`](archive/2026-06-10-apple-m4-max/) holds the
+captures that the 2026-06-10 revision of this document described (Apple M4 Max,
+14 cores, macOS 26.5.1; Python 3.14.3, Go 1.26.1, Rust 1.96.0, Node v25.8.2, Apple
+clang 21.0.0, OpenJDK 26), moved verbatim, and
+`ostrakon-hash/benchmarks/archive/2026-06-10-apple-m4-max/python.txt` likewise.
+They predate this protocol: no provenance block, no CPU time, and each harness used
+its own method (C, C++, Python and the CPython extension timed one trial, Rust and
+TypeScript reported the best of five, Go used `testing.B` defaults, Java timed one
+run). Earlier numbers quoted from them (for example C Standard generation 1,065,013
+ops/sec and Go `BenchmarkNew` 249.5 ns/op, about 4.0M ops/sec) are traceable to those
+files but are not comparable with the current captures.
+
+**Erratum (2026-06-10, TESS-00011)**, kept for the record: the May 2026 captures
+described as "Linux x86_64 (Intel Xeon @ 2.10 GHz)" were produced inside a
+virtualized sandbox, and several were hand-edited. They were deleted and replaced by
+the archived Apple M4 Max set.
+
+## What the benchmarks measure
+
+Each per-language harness measures single-threaded OstrakonID throughput: Standard
+and HLC generation and Base64URL / Crockford encode and decode (the TypeScript
+harness adds a `crypto.randomUUID()` row; the Python harness also runs the `_fast`
+variant).
+
+The **cross-format comparison** lives only in the aggregate Python
+`ostrakon-id/benchmarks/bench.py` (`bench_results.txt`):
+
+- UUIDv4 (stdlib `uuid.uuid4`)
+- UUIDv7 (manual: 48-bit ms timestamp, 74 random bits from `os.urandom`)
+- ULID (manual: 48-bit ms timestamp, a fresh 80-bit random field from
+  `os.urandom` for **every** ID — the ULID spec's basic algorithm. Before TID-00036
+  the baseline drew once per millisecond and incremented within it, so most ULIDs
+  skipped the CSPRNG and the ULID row was not like for like.)
+- KSUID (manual: 32-bit seconds, 128 random bits)
+- OstrakonID Standard and HLC, canonical and `_fast`
+
+It also prints an 8-thread aggregate (section [2], 8 threads × 50k IDs, median of 5
+runs), sortedness of consecutive IDs (section [4]; the ULID baseline is no longer
+monotonic within a millisecond, so it sorts like any random-tail format there) and a
+size table.
+
+The intent is **not** a single "OstrakonID is X times faster than Y" number. It is
+to confirm that OstrakonID's per-ID cost is the same order of magnitude as the
+other formats, despite carrying more random bits.
 
 ## Apples-to-apples caveats
 
-Read the numbers with these caveats in mind:
-
-  - **Python** timings include the interpreter overhead per call; on the
-    current captures the same wire format is roughly 2–9× faster in Go,
-    Rust, C, C++, and Java (the spread is real: generator cost is
-    CSPRNG-bound and the languages batch randomness differently).
-    Comparing OstrakonID vs. UUIDv4 within Python is meaningful; comparing
-    absolute ns/op across languages is not.
-  - **Go** and **Rust** must be benched in release mode. NOTE:
-    `ostrakon-id/rust/Cargo.toml` declares `opt-level = 3`, `lto = true`,
-    `codegen-units = 1`, but because the package sits inside a Cargo
-    workspace those package-level profile settings are **ignored** (cargo
-    warns "profiles for the non root package will be ignored") — the
-    current captures use the default `release` profile. The Go bench uses
-    the default optimizer.
-  - **C** and **C++** are built with `-O3 -DNDEBUG` (see Makefiles).
-    Pre-`make` clean builds avoid stale objects. The harness banners
-    hard-code "gcc -O3" / "g++ -O3"; the build actually uses the
-    platform's default `cc`/`c++` (Apple clang 21 for the current
-    captures) — banner fix is backlog, the flags are accurate.
-  - **TypeScript** runs under Node.js, with the JIT warmed by the
-    inner-loop pattern in `bench.ts`. Browser timings will differ
-    significantly; we do not characterize them.
-  - **Java** uses `System.nanoTime()` after a warm-up loop. JIT
-    quirks are real; report median of at least 5 runs if reporting
-    headline numbers externally.
-  - **CSPRNG cost** dominates the per-call timing for every language.
-    The 32-byte tail's `getrandom()` / `os.urandom()` cost is the
-    floor that every OstrakonID variant pays. UUIDv4 also pays this; ULID
-    pays 80 bits worth; KSUID pays 128 bits.
-  - **Allocation behavior** matters more than wall-clock ns/op for
-    services that produce IDs at high frequency. Go's `BenchmarkNew`
-    explicitly reports allocs/op (we currently aim for 0); the
-    canonical Python implementation allocates a small dataclass
-    per call (the `_fast.py` variant elides this).
+- **CSPRNG cost dominates generation** in every language: every OstrakonID variant
+  draws 32 random bytes per ID (the canonical Python reference makes two `os.urandom`
+  calls per Standard ID). UUIDv4 and the ULID and KSUID baselines also draw per ID.
+  How a language reaches the kernel's CSPRNG (system call, vDSO, userspace buffer)
+  moves the result more than anything in OstrakonID itself.
+- **Python** rows include interpreter overhead per call. Comparing formats within
+  Python is meaningful; comparing absolute ns/op with a native port is not.
+- **Java** and **TypeScript** run JIT-compiled after the warm-up; browser timings
+  are not characterised.
+- **Allocations** matter more than ns/op for high-rate services; only Go's
+  `testing.B` benchmarks report them.
 
 ## How not to use these numbers
 
-These benchmarks are **not**:
+- Not a claim that OstrakonID is faster than UUIDv4: the comparison is dominated by
+  the random-source path.
+- Not a format-selection argument: see the whitepaper's "When to Use What"
+  (`sec05_part4_when.tex`). Performance is second-tier.
+- Not portable across hosts: absolute numbers change with CPU, kernel, toolchain and
+  load; re-run before comparing.
 
-  - A claim that OstrakonID is faster than UUIDv4. It is roughly comparable
-    in our measurements but the comparison is dominated by RNG cost
-    and depends on the random-source path in the standard library.
-  - A justification for choosing a format. The format-choice decision
-    is informed by `sec05_part4_when.tex` (Part IV of the whitepaper,
-    "When to Use What") — security margin, distributed-systems support,
-    intra-ms ordering, byte cost. Performance is in the second tier.
-  - Reproducible across CPU families without re-running. Apple M-series,
-    AMD Zen, and Intel Xeon all produce different absolute numbers; ratios
-    within one column are roughly stable.
+## How to add a bench
 
-## How to add a new bench
-
-When adding a new language or a new bench to an existing language:
-
-  1. Write the bench inside the language's source tree (`ostrakon-id/<lang>/bench.*`).
-  2. Update the per-language Makefile / build script to expose a
-     `make bench` (or equivalent) target.
-  3. Run the bench at least once and commit the captured output to
-     `ostrakon-id/benchmarks/<lang>.txt`.
-  4. Update `bench_results.txt` if the cross-format aggregate table
-     changes.
-  5. Re-read this document and update it if the methodology has
-     changed (e.g., new warm-up policy, new CSPRNG path).
+1. Write the harness in the language's tree, following the protocol table above
+   (warm-up, 5 trials, median, the shared line format).
+2. Add the language to `capture-all.sh` (OstrakonID) or document its capture
+   command next to its harness (OstrakonHash).
+3. Capture it with `tools/bench/capture.sh` on a committed tree and check the file in.
+4. Update the harness table in this document.

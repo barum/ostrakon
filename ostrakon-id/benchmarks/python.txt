@@ -1,0 +1,26 @@
+# capture: tools/bench/capture.sh (methodology: ostrakon-id/benchmarks/methodology.md)
+# date-utc: 2026-12-05T07:42:09Z
+# commit: 4fa4455a76c2
+# os: Linux 7.0.0-1018-aws x86_64
+# cpu: AMD EPYC 7R13 Processor
+# logical-cpus: 16
+# virtualisation: amazon
+# load-average-at-start: 19.26 14.11 11.85
+# tool: python3 --version => Python 3.15.2
+# harness: python3 bench.py
+#
+OstrakonID Python benchmarks (single thread, median of 5 trials)
+------------------------------------------------------------------------------
+[canonical (ostrakon_id.py)]
+  Standard generation                              270739 ops/sec      3693.6 ns/op
+  HLC generation (no observe)                      381900 ops/sec      2618.5 ns/op
+  encode Base64URL                                1632334 ops/sec       612.6 ns/op
+  encode Crockford Base32                           46358 ops/sec     21571.4 ns/op
+  decode Base64URL                                 387221 ops/sec      2582.5 ns/op
+  decode Crockford Base32                           39852 ops/sec     25093.1 ns/op
+[fast (ostrakon_id_fast.py)]
+  Standard generation                              349853 ops/sec      2858.3 ns/op
+  HLC generation (no observe)                      321403 ops/sec      3111.4 ns/op
+#
+# cpu-time: wall 54.126 s, user 47.670 s, sys 4.490 s
+# cpu-time: (user+sys)/wall = 0.96

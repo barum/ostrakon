@@ -1,0 +1,26 @@
+# capture: tools/bench/capture.sh (methodology: ostrakon-id/benchmarks/methodology.md)
+# date-utc: 2026-12-05T07:44:48Z
+# commit: 4fa4455a76c2
+# os: Linux 7.0.0-1018-aws x86_64
+# cpu: AMD EPYC 7R13 Processor
+# logical-cpus: 16
+# virtualisation: amazon
+# load-average-at-start: 14.79 15.58 12.85
+# tool: node --version => v26.13.1
+# harness: node dist/bench.js
+#
+OstrakonID TypeScript benchmarks (single thread, median of 5 trials)
+Node v26.13.1
+------------------------------------------------------------------------------
+  crypto.randomUUID()                            10186995 ops/sec        98.2 ns/op
+  Standard generation (module default)             472834 ops/sec      2114.9 ns/op
+  Standard generation (raw generator)              506414 ops/sec      1974.7 ns/op
+  HLC generation (module default)                  313698 ops/sec      3187.8 ns/op
+  HLC generation (raw generator)                   252287 ops/sec      3963.7 ns/op
+  encode Base64URL                                2091478 ops/sec       478.1 ns/op
+  encode Crockford Base32                          313854 ops/sec      3186.2 ns/op
+  decode Base64URL                                 755158 ops/sec      1324.2 ns/op
+  decode Crockford Base32                         1786603 ops/sec       559.7 ns/op
+#
+# cpu-time: wall 31.653 s, user 27.520 s, sys 0.864 s
+# cpu-time: (user+sys)/wall = 0.90

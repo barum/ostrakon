@@ -52,7 +52,7 @@ rust/        Rust port (uses `std`), `cargo test --release`
 typescript/  Node 22+ / browser, tsc + node test runner
 java/        Plain make-driven build
 cpython/     CPython C extension wrapping the C reference; its surface follows the C ABI (TID-00020)
-benchmarks/  Checked-in bench output, one file per language (see benchmarks/methodology.md)
+benchmarks/  Bench captures, one file per language, with host, toolchain and CPU time (benchmarks/methodology.md)
 docs/        Non-normative notes (positioning, HLC interop) and release notes
 latex/       LaTeX source for the typeset whitepaper PDF
 ```
@@ -123,7 +123,7 @@ cd python && python bench.py
 ### Go
 ```bash
 cd go && go test ./...
-cd go && go test -bench=.
+cd go && go run ./cmd/bench   # published figures; `go test -bench=. -benchmem` also reports allocations
 ```
 
 ### Rust
@@ -160,6 +160,15 @@ cd java && make bench
 ```bash
 cd cpython && python3 setup.py build_ext --inplace && python test_ostrakon_id_ext.py
 cd cpython && python bench_ostrakon_id_ext.py
+```
+
+### Benchmark captures
+Every published figure comes from a capture file in [benchmarks/](benchmarks/), written by
+[tools/bench/capture.sh](../tools/bench/capture.sh) (host, toolchain, load and CPU time around the
+harness output). One protocol for every language: [benchmarks/methodology.md](benchmarks/methodology.md).
+```bash
+bash benchmarks/capture-all.sh            # every language
+bash benchmarks/capture-all.sh c go rust  # a subset
 ```
 
 ### Whitepaper (LaTeX)

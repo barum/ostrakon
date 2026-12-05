@@ -1,0 +1,23 @@
+# capture: tools/bench/capture.sh (methodology: ostrakon-id/benchmarks/methodology.md)
+# date-utc: 2026-12-05T07:43:35Z
+# commit: 4fa4455a76c2
+# os: Linux 7.0.0-1018-aws x86_64
+# cpu: AMD EPYC 7R13 Processor
+# logical-cpus: 16
+# virtualisation: amazon
+# load-average-at-start: 26.54 17.03 13.04
+# tool: cc --version => cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0
+# note: CFLAGS from ostrakon-id/c/Makefile (-O3 -std=c11 -DNDEBUG)
+# harness: ./bench_ostrakon_id
+#
+OstrakonID C benchmarks (-O3, single thread, median of 5 trials)
+------------------------------------------------------------------------------
+  Standard generation                              877179 ops/sec      1140.0 ns/op
+  HLC generation (no observe)                     1199914 ops/sec       833.4 ns/op
+  encode Base64URL                               29718098 ops/sec        33.6 ns/op
+  encode Crockford Base32                        23078771 ops/sec        43.3 ns/op
+  decode Base64URL                               10578236 ops/sec        94.5 ns/op
+  decode Crockford Base32                        10105250 ops/sec        99.0 ns/op
+#
+# cpu-time: wall 17.216 s, user 11.414 s, sys 5.487 s
+# cpu-time: (user+sys)/wall = 0.98

@@ -1,0 +1,84 @@
+# capture: tools/bench/capture.sh (methodology: ostrakon-id/benchmarks/methodology.md)
+# date-utc: 2026-12-05T07:45:58Z
+# commit: 4fa4455a76c2
+# os: Linux 7.0.0-1018-aws x86_64
+# cpu: AMD EPYC 7R13 Processor
+# logical-cpus: 16
+# virtualisation: amazon
+# load-average-at-start: 37.21 22.33 15.39
+# tool: python3 --version => Python 3.15.2
+# harness: python3 bench.py
+#
+OstrakonID Benchmarks
+(single thread unless stated; median of 5 trials; capture with tools/bench/capture.sh)
+==============================================================================
+Python 3.15.2
+Platform: linux
+CPU: x86_64
+Time: 2026-12-05 07:45:59
+==============================================================================
+
+[1] Single-threaded generation throughput (ops/sec)
+
+Format                                  ops/sec      rel       ± stdev
+------------------------------------------------------------------------------
+UUIDv4 (stdlib)                         191,654    1.00x   ±   7.5%
+UUIDv7 (manual)                          94,704    0.49x   ±  20.1%
+ULID (manual, per-ID CSPRNG)            346,710    1.81x   ±  17.3%
+KSUID (manual)                          364,550    1.90x   ±   4.9%
+OstrakonID Standard (canonical)         153,964    0.80x   ±  25.9%
+OstrakonID Standard (fast)              270,537    1.41x   ±   3.1%
+OstrakonID HLC (canonical)              240,102    1.25x   ±   6.3%
+OstrakonID HLC (fast)                   337,811    1.76x   ±   4.8%
+
+[2] Multi-threaded throughput, 8 threads × 50k IDs (aggregate ops/sec)
+
+Format                                  ops/sec
+------------------------------------------------------------------------------
+UUIDv4 (stdlib)                         159,707
+UUIDv7 (manual)                          77,603
+ULID (manual, per-ID CSPRNG)            260,261
+KSUID (manual)                          261,464
+OstrakonID Standard (locked)             81,304
+OstrakonID Standard fast (locked)         46,614
+OstrakonID HLC (canonical)              164,233
+OstrakonID HLC (fast)                   218,592
+
+[3] Encoding throughput (ops/sec)
+
+Operation                                       ops/sec
+------------------------------------------------------------------------------
+encode Base64URL                                965,728
+decode Base64URL                                302,998
+encode Crockford Base32                          28,440
+decode Crockford Base32                          30,224
+decode (binary → fields)                        301,649
+
+[4] Time-sortedness (% consecutive pairs in order, single-thread)
+
+Format                             sorted %
+------------------------------------------------------------------------------
+UUIDv4                               49.91%
+UUIDv7                               49.91%
+ULID                                 49.78%
+KSUID                                49.55%
+OstrakonID Standard                 100.00%
+OstrakonID Standard fast            100.00%
+OstrakonID HLC                      100.00%
+OstrakonID HLC fast                 100.00%
+
+[5] Size summary
+
+Format                    bytes   B64URL    B32   random bits   PQ bits
+------------------------------------------------------------------------------
+UUIDv4                       16       22     26           122        61
+UUIDv7                       16       22     26            74        37
+ULID                         16       22     26            80        40
+KSUID                        20       27     32           128        64
+OstrakonID                   41       55     66           256       128
+
+==============================================================================
+Done.
+#
+# cpu-time: wall 233.898 s, user 137.796 s, sys 112.598 s
+# cpu-time: (user+sys)/wall = 1.07

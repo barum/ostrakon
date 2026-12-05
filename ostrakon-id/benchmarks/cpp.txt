@@ -1,0 +1,23 @@
+# capture: tools/bench/capture.sh (methodology: ostrakon-id/benchmarks/methodology.md)
+# date-utc: 2026-12-05T07:43:52Z
+# commit: 4fa4455a76c2
+# os: Linux 7.0.0-1018-aws x86_64
+# cpu: AMD EPYC 7R13 Processor
+# logical-cpus: 16
+# virtualisation: amazon
+# load-average-at-start: 23.63 17.03 13.13
+# tool: c++ --version => c++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0
+# note: CXXFLAGS from ostrakon-id/cpp/Makefile (-O3 -DNDEBUG)
+# harness: ./bench_ostrakon_id
+#
+OstrakonID C++ benchmarks (-O3, single thread, median of 5 trials)
+------------------------------------------------------------------------------
+  Standard generation                             1255046 ops/sec       796.8 ns/op
+  HLC generation (no observe)                     1536135 ops/sec       651.0 ns/op
+  encode Base64URL                               23821270 ops/sec        42.0 ns/op
+  encode Crockford Base32                        20759637 ops/sec        48.2 ns/op
+  decode Base64URL                               37614477 ops/sec        26.6 ns/op
+  decode Crockford Base32                        28296352 ops/sec        35.3 ns/op
+#
+# cpu-time: wall 11.324 s, user 6.973 s, sys 4.345 s
+# cpu-time: (user+sys)/wall = 1.00

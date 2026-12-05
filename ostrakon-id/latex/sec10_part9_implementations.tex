@@ -9,12 +9,12 @@ Eight reference implementations accompany this specification: Python (canonical 
 \begin{calloutwarning}[On the optimization headroom in the measured numbers]
 The reference implementations prioritize \emph{specification fidelity and code clarity} over peak throughput. They are written so that a porter can compare them line-by-line against the pseudocode in Part \ref{sec:spec} and convince themselves the implementation is correct; they are not written to extract every available cycle. Production deployments that need more than the rates captured in \texttt{ostrakon-id/benchmarks/} have substantial headroom and several well-understood paths to it. None of these are taken in the reference code:
 \begin{itemize}
-  \item \textbf{Bulk CSPRNG buffering.} Every reference implementation calls \code{getrandom(2)} (or its equivalent) once per generation, including the Python ``fast'' variant; the readable Python reference calls it twice. A buffered version typically gains 1.5--3$\times$ on generation throughput, at the cost of a larger per-thread memory footprint and slightly more complex state management.
-  \item \textbf{SIMD-accelerated encoding.} The Base64URL and Crockford encoders in the reference code use scalar byte-at-a-time loops. Production-grade Base64 implementations (e.g., the ones inside major language runtimes) use SSE/AVX2/AVX-512 to process 12--24 bytes per instruction, achieving 5--10$\times$ the throughput of the scalar reference.
+  \item \textbf{Bulk CSPRNG buffering.} Every reference implementation calls \code{getrandom(2)} (or its equivalent) once per generation, including the Python ``fast'' variant; the readable Python reference calls it twice. A buffered version amortises the call over many IDs, at the cost of a larger per-thread memory footprint and slightly more complex state management; no harness in this repository measures the gain.
+  \item \textbf{SIMD-accelerated encoding.} The Base64URL and Crockford encoders in the reference code use scalar byte-at-a-time loops. Production-grade Base64 implementations (e.g., the ones inside major language runtimes) use SSE/AVX2/AVX-512 to process many bytes per instruction; no harness in this repository measures them against the scalar reference.
   \item \textbf{Thread-local generators.} Implementations using a shared mutex-guarded generator (the Python and Go module-level \code{new()}, the CPython extension's module generator, Java's \code{SynchronizedStandardGenerator} wrapper) pay contention cost under high concurrency. One generator per thread, or per request handler, eliminates that cost.
-  \item \textbf{Hardware RNG offload.} The bulk of generation cost is the kernel-mode CSPRNG syscall. \code{RDSEED}/\code{RDRAND} on x86-64, or a vectorized hardware RNG, can drive generation rates above the syscall floor for workloads where the CSPRNG syscall is genuinely the bottleneck.
+  \item \textbf{A cheaper path to the OS CSPRNG.} The bulk of generation cost is reaching the kernel CSPRNG. Where the platform offers a cheaper route to the same generator (the Linux vDSO \code{getrandom}, which Go's \code{crypto/rand} already uses), the cost per ID drops; the captures below show it. A userspace or hardware RNG that bypasses the OS CSPRNG is not an option: the random tail MUST come from the OS CSPRNG (\S\ref{sec:spec}).
 \end{itemize}
-We chose not to fold these into the reference because they obscure the spec-to-code mapping that the references exist to make legible. Treat the captured benchmark outputs as a reproducible floor on what the format can do, not a ceiling. A production deployment that wants 2--5$\times$ the throughput will not need to redesign anything.
+We chose not to fold these into the reference because they obscure the spec-to-code mapping that the references exist to make legible. Treat the captured benchmark outputs as a reproducible floor on what the format can do, not a ceiling. A production deployment that needs more throughput can apply these techniques without changing the wire format.
 \end{calloutwarning}
 
 \subsection{Implementation summaries}
@@ -52,28 +52,45 @@ The Java reference targets JDK 17 or later (\code{maven.compiler.release} is 17)
 The CPython extension wraps the C reference implementation as a Python module, exposing \code{new()}, \code{new\_hlc()}, \code{encode\_b64()}, \code{decode\_b64()}, \code{encode\_b32()}, \code{decode\_b32()}, \code{validate()}, and field accessors. \code{validate()} binds the C reference's \code{ostrakon\_id\_validate}, and both string decoders enforce the variant byte at decode time per §\ref{sec:decode-variant-contract} (TID-00020). Its module-level generators are process-wide and locked (TID-00032): the HLC generator by the C library's own lock, the Standard and \ostrakonhash{} generators by module mutexes, so the extension does not depend on the GIL for their safety. Built via \code{python3 setup.py build\_ext --inplace}. The extension exists to demonstrate the Python-interpreter-overhead contribution relative to the pure-Python variants; see \texttt{benchmarks/} for measured ratios.
 
 \subsection{Cross-implementation benchmark results}
+\label{sec:implementations-bench}
 
-Earlier revisions of this document embedded a point-in-time results table (per-language ops/sec for generation, encoding, and decoding). That table has been removed: embedded numbers go stale the moment any implementation changes, and a static table cannot carry its own provenance. The live source of record is the repository:
+Every figure in this section is printed in a capture file under \texttt{ostrakon-id/benchmarks/}, named next to the figure. The captures are written by \texttt{tools/bench/capture.sh}, never by hand: each records the host, the toolchain, the commit, the load average and the process CPU time beside the harness's verbatim output. Every harness follows one protocol (\texttt{ostrakon-id/benchmarks/methodology.md}): one thread, $N/10$ warm-up calls, five timed trials of $N$ calls, the median trial reported. Absolute figures belong to one host and one load; re-run the harnesses (\texttt{ostrakon-id/benchmarks/capture-all.sh}) before comparing hosts.
 
-\begin{itemize}
-  \item \texttt{ostrakon-id/benchmarks/methodology.md} --- the measurement environment, toolchain pins, warmup/iteration protocol, and the provenance rules every published number must satisfy.
-  \item \texttt{ostrakon-id/benchmarks/} --- one captured output file per language, regenerated (never hand-edited) by each language's own benchmark harness (see the per-language \texttt{bench} targets in \texttt{ostrakon-id/CLAUDE.md}).
-\end{itemize}
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{lrrl}
+\toprule
+Implementation & Standard (ops/s) & HLC (ops/s) & Capture \\
+\midrule
+C           & 877{,}179   & 1{,}199{,}914 & \texttt{c.txt} \\
+C++         & 1{,}255{,}046 & 1{,}536{,}135 & \texttt{cpp.txt} \\
+Rust (raw generator) & 1{,}192{,}685 & 1{,}443{,}798 & \texttt{rust.txt} \\
+Go (raw generator)   & 5{,}598{,}403 & 5{,}630{,}770 & \texttt{go.txt} \\
+Java        & 1{,}202{,}968 & 1{,}144{,}908 & \texttt{java.txt} \\
+CPython extension & 753{,}747 & 577{,}286 & \texttt{cpython.txt} \\
+TypeScript (raw generator) & 506{,}414 & 252{,}287 & \texttt{typescript.txt} \\
+Python canonical & 270{,}739 & 381{,}900 & \texttt{python.txt} \\
+\bottomrule
+\end{tabular}
+\caption{Single-thread generation throughput, captured 2026-12-05 on a shared AWS EC2 host (AMD EPYC 7R13, 16 logical CPUs, Linux 7.0) while other jobs were running. Each capture's CPU-time footer states how contended its run was.}
+\label{tab:bench-generation}
+\end{table}
 
-Readers who need current figures should consult those files or re-run the harnesses; the qualitative observations below are properties of the design and hold across the environments measured to date.
+The previous revision of this document cited C at 1{,}065{,}013 ops/s and Go at about 4.0 million ops/s (249.5 ns/op). Those figures come from the 2026-06-10 Apple M4 Max captures, kept verbatim in \texttt{ostrakon-id/benchmarks/archive/2026-06-10-apple-m4-max/} (\texttt{c.txt}, \texttt{go.txt}); they were measured with per-language methods that predate the shared protocol and are not comparable with Table~\ref{tab:bench-generation}. An earlier figure of 2.3 million ops/s for C and 4.6 million for Go had no capture at all and is withdrawn.
 
 \subsection{Observations}
 
-\textbf{Generation is CSPRNG-bound.} Across the native implementations (C, C++, Rust, Go, Java), Standard generation lands within a small factor of each other. The differences come down to syscall wrapper thinness; the work outside the syscall is essentially identical and well below the syscall cost. Go's edge over the others is its lighter-weight \code{getrandom} integration in the runtime.
+\textbf{Generation is bound by the path to the OS CSPRNG.} C, C++, Rust and Java land within a factor of about 1.5 of each other (Table~\ref{tab:bench-generation}). Each draws 32 bytes per ID through a \code{getrandom(2)} system call, and the CPU-time footers show it: \texttt{c.txt} spends 5.5 of 17.2 wall seconds in the kernel and \texttt{rust.txt} 8.8 of 25.0. Go is several times faster on this host because its \code{crypto/rand} reads the kernel CSPRNG through the vDSO \code{getrandom} on recent Linux kernels, without a system call: \texttt{go.txt} spends 0.9 of 18.7 wall seconds in the kernel. The ranking is a property of each language's route to the CSPRNG and of the host, not of OstrakonID.
 
-\textbf{HLC is faster than Standard.} Counterintuitively, HLC generation measures consistently \emph{faster} than Standard generation in the native implementations. The reason is that the Standard generator does an extra random-byte derivation for the counter step (\code{1 + (rnd[0] \& 0x0F)}) on every same-millisecond call, which adds a few CPU cycles compared to HLC's simpler increment. The CSPRNG fetch is the same size in both cases.
+\textbf{HLC versus Standard has no fixed order.} On the current host HLC generation is faster than Standard in C, C++ and Rust, and slower in Java, the CPython extension and TypeScript (Table~\ref{tab:bench-generation}); in the archived M4 Max captures HLC was slightly slower than Standard in C (949 vs 939 ns/op) and C++ (929 vs 923 ns/op). The two generators fetch the same 32 random bytes per ID and differ only in a few arithmetic operations on the counter, so the difference is within run-to-run and host-to-host variation. Earlier revisions claimed HLC was consistently faster; the captures do not support that.
 
-\textbf{Java tracks the native pack.} HotSpot's JIT brings Java generation close to C/Rust on Standard generation. The encoder is slower than C or Rust but faster than Node's TypeScript --- the JIT-compiled scalar loop holds up well against hand-written native scalar code.
+\textbf{Java is with the native pack on generation, not on encoding.} Java Standard generation (1{,}202{,}968 ops/s, \texttt{java.txt}) is level with C++ and Rust. Its encoders are several times slower than the C, C++ and Rust ones (Base64URL encode 5{,}937{,}491 ops/s in Java, 29{,}718{,}098 in C, 23{,}328{,}590 in Rust) and faster than Node's (2{,}091{,}478 ops/s, \texttt{typescript.txt}).
 
-\textbf{Encoding is essentially free in native code.} The C scalar encoders run at tens of nanoseconds per call --- so fast that for any practical use the encoder is never the bottleneck; whatever consumes the encoded string (network I/O, JSON serialization, log writes) dominates by orders of magnitude. As noted in the optimization caveat above, a SIMD-accelerated encoder would push these rates another 5--10$\times$ higher, but the reference uses the scalar version for clarity.
+\textbf{Encoding is essentially free in native code.} The C scalar encoders take 33.6 ns (Base64URL) and 43.3 ns (Crockford) per call (\texttt{c.txt}) --- far below the cost of whatever consumes the encoded string (network I/O, JSON serialization, log writes). The reference keeps the scalar version for clarity.
 
-\textbf{Python's pure-Python overhead is real but predictable.} The canonical Python implementation runs several times slower than C; the CPython extension closes most of that gap, demonstrating that the Python-language overhead --- attribute lookups, integer boxing, function call frames --- is the dominant cost when the implementation is in pure Python.
+\textbf{Python's pure-Python overhead is real but predictable.} The canonical Python implementation generates 270{,}739 Standard IDs per second (\texttt{python.txt}) against 877{,}179 for C; the CPython extension, which calls the C reference, reaches 753{,}747 (\texttt{cpython.txt}), demonstrating that the Python-language overhead --- attribute lookups, integer boxing, function call frames --- is the dominant cost when the implementation is in pure Python.
 
 \textbf{TypeScript hits a JavaScript-runtime floor.} The Node.js Web Crypto \code{getRandomValues} call is the floor; TypeScript's syntactic overhead on top is small. For TS workloads where that floor is insufficient, calling out to a native module is the standard remedy.
 
-\textbf{No implementation is the bottleneck for any realistic workload.} A web service that issues OstrakonIDs as part of every request can comfortably handle hundreds of thousands of requests per second on a single core; the rest of the request handling (JSON parsing, database I/O, business logic) will dominate by orders of magnitude before OstrakonID generation does.
+\textbf{No implementation is the bottleneck for any realistic workload.} Even the slowest captured generator (canonical Python, Table~\ref{tab:bench-generation}) costs a few microseconds per ID; the rest of the request handling (JSON parsing, database I/O, business logic) will dominate by orders of magnitude before OstrakonID generation does.

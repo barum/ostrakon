@@ -1,0 +1,25 @@
+# capture: tools/bench/capture.sh (methodology: ostrakon-id/benchmarks/methodology.md)
+# date-utc: 2026-12-05T07:44:22Z
+# commit: 4fa4455a76c2
+# os: Linux 7.0.0-1018-aws x86_64
+# cpu: AMD EPYC 7R13 Processor
+# logical-cpus: 16
+# virtualisation: amazon
+# load-average-at-start: 17.07 16.05 12.92
+# tool: rustc --version => rustc 1.99.1 (58cf8f9c3 2026-10-13) (Homebrew)
+# note: workspace-root [profile.release]: opt-level 3, lto = true, codegen-units 1
+# harness: /cache/tmp/claude-2000/s/627135506631/scratchpad/audit/agents5/tid36/target/release/bench
+#
+OstrakonID Rust benchmarks (release build, single thread, median of 5 trials)
+------------------------------------------------------------------------------
+  Standard generator (raw)                        1192685 ops/sec       838.4 ns/op
+  Standard via OstrakonId::new()                  1175732 ops/sec       850.5 ns/op
+  HLC generator (raw)                             1443798 ops/sec       692.6 ns/op
+  HLC via OstrakonId::new_hlc()                   1422987 ops/sec       702.7 ns/op
+  encode Base64URL                               23328590 ops/sec        42.9 ns/op
+  encode Crockford Base32                        11551102 ops/sec        86.6 ns/op
+  decode Base64URL                               23167480 ops/sec        43.2 ns/op
+  decode Crockford Base32                         5279503 ops/sec       189.4 ns/op
+#
+# cpu-time: wall 25.038 s, user 16.125 s, sys 8.833 s
+# cpu-time: (user+sys)/wall = 1.00

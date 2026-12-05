@@ -85,7 +85,7 @@ java/        Plain make-driven build; Keccak from ../common/java/
 cpython/     README only: the CPython bindings ship inside ostrakon-id/cpython (ostrakon_id_ext)
 examples/    Runnable use-as-a-library examples (Python + Go + interop pipe)
 conformance/ Cross-language KAT vectors + generator script (see conformance/README.md)
-benchmarks/  Python bench harness (bench.py) + checked-in output; no other language has a bench yet
+benchmarks/  Python bench harness (bench.py) + capture with host, toolchain and CPU time; no other language has a bench
 latex/       LaTeX source for the typeset whitepaper PDF
 ```
 
