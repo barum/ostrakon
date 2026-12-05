@@ -1,7 +1,8 @@
 # tools/conformance — Cross-language KAT harness
 
 Single entrypoint: [`run.sh`](run.sh). It builds every per-language runner and feeds every
-`*/conformance/vectors/*.json` file (ostrakon-id, ostrakon-hash, ostrakon-seal) to each language,
+`*/conformance/vectors/*.json` file (ostrakon-id, ostrakon-hash, ostrakon-seal; ostrakon-mark to the
+languages with a mark runner, see [OstrakonMark](#ostrakonmark-tmark-00015)) to each language,
 enforcing exit codes AND a per-file record-count reconciliation (`PASS+FAIL+SKIP == record count`,
 TESS-00007 / TP-020) so a crashed or undercounting runner can never contribute a silent `0/0`.
 
@@ -182,6 +183,48 @@ verify/update; `expected.py grow` stays the pin-growth check). `test_judge.py`
 FAILs. Still on the self-judging path: the C, C++, TypeScript, Java and CPython runners, and every
 OstrakonSeal runner (which already compares `error_kind`; `encrypt` records go through
 `seal_encrypt_judge.py`).
+
+## OstrakonMark (TMARK-00015)
+
+`run.sh` feeds `ostrakon-mark/conformance/vectors/*.json` (spec v0.2, experimental, pre-1.0) to the
+languages listed in `mark_runner_cmd()`: **Python** (the reference,
+[`python/mark_runner.py`](python/mark_runner.py)), **Rust** (Tier 1,
+[`rust/src/bin/ostrakon_mark_runner.rs`](rust/src/bin/ostrakon_mark_runner.rs)) and **TypeScript**
+(conformance-only, [`typescript/mark_runner.ts`](typescript/mark_runner.ts)). Go joins with its port
+(T4.10); C, C++, Java and the CPython extension have no OstrakonMark port and skip the directory.
+The mark runners follow the report protocol above, and `run.sh` always pipes them through
+[`judge.py mark-records <vectors.json>`](judge.py), whose rules live in
+[`mark_judge.py`](mark_judge.py):
+
+- the closed error enum is the 13 SPEC §10 codes (taken from the Python reference); a record with
+  `error` must be refused with exactly that code, any `ok` for it FAILs, and `err UNMAPPED` /
+  `err HARNESS` always FAIL;
+- `ok` values are fixed per op (see the `mark_judge.py` docstring): an `allocate` record also reports
+  the round trip through `index_of`, the record, both record strings, the text form,
+  `mark_for_record`, and `verify_binding` on the right tag and on a tag with one bit flipped; a
+  `pattern` record reports the range call and one `pattern_bit` call per segment; every §5.3 bound
+  is reported as the exact fraction plus the 16 hex digits of its IEEE 754 binary64 encoding, so no
+  port's float formatting is involved;
+- records name no key: each runner derives the asset key with its own `derive_asset_key` from the
+  `asset_key` record of the sibling `context.json`, and `invalid.json` records default to profile
+  MS40, MODE `0x01`, epoch 1, as `gen_vectors.apply_op` does.
+
+The Rust runner reports `unsupported` for the three `invalid.json` records whose input the Rust API
+types cannot hold (`pattern_segment_2_64`, `score_segment_2_64`: a segment of `2^64` for `u64`;
+`score_negative_variant`: a variant of `-1` for `u8`); `expected.json` allow-lists exactly those
+names. A decoded or scored mark is still not evidence (SPEC §5.5 is suspended).
+
+The OstrakonMark vectors are **unfrozen** until spec v0.2 is accepted (T4.11): the freeze check
+reports their differences without failing (`[[unfrozen]]` in `freeze-exceptions.toml`), and
+`expected.py grow` ignores the pins of every `[[unfrozen]]` project, so a rewrite of the mark vectors
+only needs a re-pin. Deleting the `[[unfrozen]]` entry at the freeze turns both checks on.
+
+Run one file by hand:
+
+```bash
+python3 tools/conformance/python/mark_runner.py ostrakon-mark/conformance/vectors/invalid.json |
+    python3 tools/conformance/judge.py mark-records ostrakon-mark/conformance/vectors/invalid.json
+```
 
 ## Coverage added by TESS-00009 (2026-06-10)
 

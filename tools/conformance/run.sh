@@ -3,8 +3,10 @@
 #
 # Builds every per-language runner and runs every vectors/*.json against
 # each. Vectors come from ostrakon-id/conformance/vectors/,
-# ostrakon-hash/conformance/vectors/, and ostrakon-seal/conformance/vectors/,
-# plus the OstrakonSeal v2 DRAFT vectors in
+# ostrakon-hash/conformance/vectors/, ostrakon-seal/conformance/vectors/ and
+# ostrakon-mark/conformance/vectors/ (OstrakonMark, pre-1.0, TMARK-00015: fed
+# only to the languages listed in mark_runner_cmd()), plus the OstrakonSeal v2
+# DRAFT vectors in
 # ostrakon-seal/conformance/vectors-v2-draft/ for the languages listed in
 # v2_draft_supported() (TSEAL-00070). The draft files are unfrozen and their
 # pins live in the "_draft" section of expected.json.
@@ -46,7 +48,8 @@ HERE="$(cd "$(dirname "$0")" && pwd)"             # tools/conformance/
 TOOLS="$(cd "$HERE/.." && pwd)"                   # tools/
 ROOT="$(cd "$TOOLS/.." && pwd)"                   # repo root
 OSTRAKON_SEAL_V2_DRAFT_DIR="$ROOT/ostrakon-seal/conformance/vectors-v2-draft"
-VECTOR_DIRS="$ROOT/ostrakon-id/conformance/vectors $ROOT/ostrakon-hash/conformance/vectors $ROOT/ostrakon-seal/conformance/vectors $OSTRAKON_SEAL_V2_DRAFT_DIR"
+OSTRAKON_MARK_VEC_DIR="$ROOT/ostrakon-mark/conformance/vectors"
+VECTOR_DIRS="$ROOT/ostrakon-id/conformance/vectors $ROOT/ostrakon-hash/conformance/vectors $ROOT/ostrakon-seal/conformance/vectors $OSTRAKON_SEAL_V2_DRAFT_DIR $OSTRAKON_MARK_VEC_DIR"
 
 ALL_LANGS="python c cpp go rust typescript java cpython"
 
@@ -95,6 +98,21 @@ ostrakon_seal_runner_cmd() {
     esac
 }
 
+# Per-language OstrakonMark runner (TMARK-00015, remediation T4.8). OstrakonMark
+# ports exist in Python (reference), Rust (Tier 1) and TypeScript
+# (conformance-only); Go joins after T4.10. Every other language skips the mark
+# vector directory. Mark runners only REPORT (judge protocol, TESS-00061) and
+# their output always goes through `judge.py mark-records` (rules and value
+# formats: mark_judge.py).
+mark_runner_cmd() {
+    case "$1" in
+        python)     echo "python3 $HERE/python/mark_runner.py" ;;
+        rust)       echo "$BIN/rust_ostrakon_mark_runner" ;;
+        typescript) echo "node $HERE/typescript/dist/mark_runner.js" ;;
+        *)          return 1 ;;
+    esac
+}
+
 # Cargo's target directory honours CARGO_TARGET_DIR, CARGO_BUILD_TARGET_DIR and
 # .cargo/config; ask cargo rather than assume $ROOT/target, so the harness never
 # runs a stale binary from a directory this build did not write.
@@ -120,14 +138,18 @@ build_lang() {
                       cd "$HERE/go/ostrakon_seal_runner" &&
                       go build -o "$BIN/go_ostrakon_seal_runner" . ) ;;
         rust)       ( tdir="$(cargo_target_dir)" && [ -n "$tdir" ] &&
-                      rm -f "$tdir/release/conformance_runner" "$tdir/release/ostrakon_seal_runner" &&
+                      rm -f "$tdir/release/conformance_runner" "$tdir/release/ostrakon_seal_runner" \
+                            "$tdir/release/ostrakon_mark_runner" &&
                       cd "$HERE/rust" &&
-                      cargo build --release --bin conformance_runner --bin ostrakon_seal_runner --quiet &&
+                      cargo build --release --bin conformance_runner --bin ostrakon_seal_runner \
+                            --bin ostrakon_mark_runner --quiet &&
                       cp "$tdir/release/conformance_runner" "$BIN/rust_conformance_runner" &&
-                      cp "$tdir/release/ostrakon_seal_runner" "$BIN/rust_ostrakon_seal_runner" ) ;;
+                      cp "$tdir/release/ostrakon_seal_runner" "$BIN/rust_ostrakon_seal_runner" &&
+                      cp "$tdir/release/ostrakon_mark_runner" "$BIN/rust_ostrakon_mark_runner" ) ;;
         typescript) (
                         cd "$ROOT/ostrakon-id/typescript" && { [ -d node_modules ] || npm install --silent; } && npx tsc &&
                         cd "$ROOT/ostrakon-hash/typescript" && { [ -d node_modules ] || npm install --silent; } && npx tsc &&
+                        cd "$ROOT/ostrakon-mark/typescript" && { [ -d node_modules ] || npm install --silent; } && npx tsc &&
                         cd "$HERE/typescript" && { [ -d node_modules ] || npm install --silent; } && npx tsc
                     ) ;;
         java)       ( cd "$HERE/java" && make -s build ) ;;
@@ -271,11 +293,19 @@ v2_draft_supported() {
 for lang in $LANGS; do
     cmd=$(runner_cmd "$lang")
     seal_cmd=$(ostrakon_seal_runner_cmd "$lang" 2>/dev/null || echo "")
+    mark_cmd=$(mark_runner_cmd "$lang" 2>/dev/null || echo "")
     pass=0
     fail=0
     skip=0
     for vdir in $VECTOR_DIRS; do
-        if [ "$vdir" = "$OSTRAKON_SEAL_V2_DRAFT_DIR" ]; then
+        if [ "$vdir" = "$OSTRAKON_MARK_VEC_DIR" ]; then
+            # OstrakonMark: only languages with a mark runner (TMARK-00015).
+            if [ -n "$mark_cmd" ]; then
+                this_cmd="$mark_cmd"
+            else
+                continue
+            fi
+        elif [ "$vdir" = "$OSTRAKON_SEAL_V2_DRAFT_DIR" ]; then
             if [ -n "$seal_cmd" ] && v2_draft_supported "$lang"; then
                 this_cmd="$seal_cmd"
             else
@@ -305,7 +335,12 @@ for lang in $LANGS; do
             esac
             out=$($this_cmd "$v" 2>&1)
             rc=$?
-            if [ "$vdir" != "$OSTRAKON_SEAL_VEC_DIR" ] && [ "$vdir" != "$OSTRAKON_SEAL_V2_DRAFT_DIR" ] \
+            if [ "$vdir" = "$OSTRAKON_MARK_VEC_DIR" ]; then
+                # Every mark runner reports; the mark judge decides (TMARK-00015).
+                out=$(printf '%s\n' "$out" | python3 "$HERE/judge.py" mark-records "$v" 2>&1)
+                jrc=$?
+                [ "$rc" -eq 0 ] && rc=$jrc
+            elif [ "$vdir" != "$OSTRAKON_SEAL_VEC_DIR" ] && [ "$vdir" != "$OSTRAKON_SEAL_V2_DRAFT_DIR" ] \
                     && judged_lang "$lang"; then
                 out=$(printf '%s\n' "$out" | python3 "$HERE/judge.py" records "$v" 2>&1)
                 jrc=$?

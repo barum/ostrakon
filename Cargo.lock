@@ -135,6 +135,7 @@ dependencies = [
  "hmac",
  "ostrakon-hash",
  "ostrakon-id",
+ "ostrakon-mark",
  "ostrakon-seal",
  "serde",
  "serde_json",

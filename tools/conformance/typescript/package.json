@@ -10,11 +10,13 @@
   },
   "scripts": {
     "build": "tsc",
-    "run": "node dist/conformance_runner.js"
+    "run": "node dist/conformance_runner.js",
+    "run-mark": "node dist/mark_runner.js"
   },
   "dependencies": {
     "ostrakon-id":   "file:../../../ostrakon-id/typescript",
-    "ostrakon-hash": "file:../../../ostrakon-hash/typescript"
+    "ostrakon-hash": "file:../../../ostrakon-hash/typescript",
+    "ostrakon-mark": "file:../../../ostrakon-mark/typescript"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",

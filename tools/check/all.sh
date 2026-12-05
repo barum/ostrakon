@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # tools/check/all.sh — the one merge verdict for the monorepo (TESS-00040 / T1.3).
 #
-# Runs every check the `verdict` status check stands for, in seven stages:
+# Runs every check the `verdict` status check stands for, in eight stages:
 #
 #   lint        actionlint (which runs ShellCheck over every workflow `run:` block),
 #               then ShellCheck at -S warning over every tracked *.sh file
@@ -23,6 +23,8 @@
 #   matrix      OstrakonSeal v2 draft cross-port matrix (TSEAL-00073 / V2.6): Python,
 #               Go and Rust each seal and all three open (seal_v2_matrix.py), plus
 #               the Go <-> Python interop test with OSTRAKON_SEAL_V2_INTEROP=require
+#   slow        the statistical OstrakonMark Python tests (marked `slow` in
+#               ostrakon-mark/python/conftest.py) that `unit` deselects (TMARK-00015)
 #
 # Usage:
 #   bash tools/check/all.sh                        # every stage, every language
@@ -51,10 +53,10 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 KNOWN_RED="$HERE/known_red.txt"
 
-ALL_STAGES="lint validators unit harness canaries advisories matrix"
+ALL_STAGES="lint validators unit harness canaries advisories matrix slow"
 ALL_LANGS="python c cpp go rust typescript java cpython"
 
-usage() { sed -n '2,43p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,45p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 STAGES=""
 LANGS="${CHECK_LANGS:-$ALL_LANGS}"
@@ -66,7 +68,7 @@ while [ $# -gt 0 ]; do
     --base)   [ $# -ge 2 ] || { usage >&2; exit 2; }; BASE="$2"; shift 2 ;;
     --list)   LIST_ONLY=1; shift ;;
     -h|--help) usage; exit 0 ;;
-    lint|validators|unit|harness|canaries|advisories|matrix) STAGES="$STAGES $1"; shift ;;
+    lint|validators|unit|harness|canaries|advisories|matrix|slow) STAGES="$STAGES $1"; shift ;;
     *) echo "all.sh: unknown argument '$1'" >&2; usage >&2; exit 2 ;;
   esac
 done
@@ -126,7 +128,7 @@ validators - validator:pins python3 -B tools/scripts/check_latest.py --check-pin
 unit python unit:python:ostrakon-id cd ostrakon-id/python && python3 -m pytest -q -p no:cacheprovider test_ostrakon_id.py test_properties.py
 unit python unit:python:ostrakon-hash cd ostrakon-hash/python && python3 -m pytest -q -p no:cacheprovider test_ostrakon_hash.py test_properties.py
 unit python unit:python:ostrakon-seal cd ostrakon-seal/python && python3 -m pytest -q -p no:cacheprovider test_ostrakon_seal.py test_properties.py test_ostrakon_seal_v2.py test_ostrakon_seal_migrate.py
-unit python unit:python:ostrakon-mark cd ostrakon-mark/python && python3 -m pytest -q -p no:cacheprovider test_ostrakon_mark.py test_v0_flaws.py
+unit python unit:python:ostrakon-mark cd ostrakon-mark/python && python3 -m pytest -q -p no:cacheprovider -m "not slow" test_ostrakon_mark.py test_v0_flaws.py
 unit c unit:c:common make -s -C common/c test
 unit c unit:c:ostrakon-id make -s -C ostrakon-id/c test
 unit c unit:c:ostrakon-hash make -s -C ostrakon-hash/c test
@@ -159,6 +161,7 @@ advisories - advisories:go bash tools/scripts/check-advisories.sh go
 advisories - advisories:npm bash tools/scripts/check-advisories.sh npm
 matrix - matrix:seal-v2 python3 -B tools/conformance/seal_v2_matrix.py
 matrix - matrix:seal-v2-go-interop cd ostrakon-seal/go/v2 && OSTRAKON_PYTHON="$(command -v python3)" OSTRAKON_SEAL_V2_INTEROP=require go test -count=1 -run '^TestInteropPython$' .
+slow python slow:python:ostrakon-mark cd ostrakon-mark/python && python3 -m pytest -q -p no:cacheprovider -m slow test_ostrakon_mark.py test_v0_flaws.py
 EOF
 }
 
