@@ -53,6 +53,8 @@ Reference numbers under `../benchmarks/python.txt` (refreshed for the `cryptogra
 | `test_ostrakon_seal.py` | pytest suite (run it for the current test count) |
 | `ostrakon_seal_v2.py` | **Draft** OstrakonSeal v2 reference (TSEAL-00065), see below; not packaged |
 | `test_ostrakon_seal_v2.py` | pytest suite for the v2 draft (tamper matrix, equivocating sender, rewrap, 256 MiB constant-memory round trip, Wycheproof Cobblestone-256 and `hpke_mlkem1024_*`, byte-exact sealing KATs from `conformance/vectors-v2-draft/unit/seal_kat.json`; `OSTRAKON_SEAL_V2_SLOW=1` adds the 2^32 + 17-byte KAT) |
+| `ostrakon_seal_migrate.py` | v1 → v2 draft re-seal helper `reseal_v1_to_v2` (TSEAL-00074); not packaged |
+| `test_ostrakon_seal_migrate.py` | pytest suite for the re-seal helper |
 | `bench.py` | Micro-bench |
 | `requirements.txt` | Runtime dependency floor (`cryptography >= 51`) |
 | `requirements-generator.txt` | Vector-generator dependencies (runtime + kyber-py + pycryptodome) |
@@ -94,3 +96,12 @@ Keys: `Identity.generate(profile)` / `Identity.from_seed(0x01, seed64)`, `Signer
 ## Authority
 
 Whitepaper at `../latex/OstrakonSeal_Whitepaper.pdf` is normative. This file follows the whitepaper. The other Tier 1 ports (Go, Rust) port byte-identical to this Python reference; the conformance-only ports (C, C++, TypeScript, Java, CPython ext) must keep passing the frozen vectors. The C header (`../c/ostrakon_seal.h`) defines only the C port's own ABI.
+
+## Migrating v1 envelopes to v2 (TSEAL-00074)
+
+`ostrakon_seal_migrate.reseal_v1_to_v2(env_v1, priv_v1, recipients_v2, *, expected_ad, ad=None, profile=None, v1_suite=None, signer=None, pad=False, anonymous=False, ts_ms=None, verify_with=None)`
+decrypts a v1 envelope (with a `PrivateKey`, or a decapsulator plus `v1_suite`) and seals the plaintext
+as a v2 **draft** envelope; `reseal_v1_to_v2_stream(env_v1, dst, ...)` writes to a file object. Nothing
+is written unless the v1 envelope authenticates. Suites `0x01`/`0x02` map to profile `0x01`, suite
+`0x06` to profile `0x02`. Keep every v1 original until v2 is frozen (V2.12): see
+[../docs/migration-v1-to-v2.md](../docs/migration-v1-to-v2.md).

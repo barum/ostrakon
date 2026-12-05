@@ -117,7 +117,7 @@ validators - validator:conformance-judge python3 -B tools/conformance/test_judge
 validators - validator:csprng-apis python3 -B tools/invariants/check_csprng_apis.py --self-test && python3 -B tools/invariants/check_csprng_apis.py
 unit python unit:python:ostrakon-id cd ostrakon-id/python && python3 -m pytest -q -p no:cacheprovider test_ostrakon_id.py test_properties.py
 unit python unit:python:ostrakon-hash cd ostrakon-hash/python && python3 -m pytest -q -p no:cacheprovider test_ostrakon_hash.py test_properties.py
-unit python unit:python:ostrakon-seal cd ostrakon-seal/python && python3 -m pytest -q -p no:cacheprovider test_ostrakon_seal.py test_properties.py test_ostrakon_seal_v2.py
+unit python unit:python:ostrakon-seal cd ostrakon-seal/python && python3 -m pytest -q -p no:cacheprovider test_ostrakon_seal.py test_properties.py test_ostrakon_seal_v2.py test_ostrakon_seal_migrate.py
 unit python unit:python:ostrakon-mark cd ostrakon-mark/python && python3 -m pytest -q -p no:cacheprovider test_ostrakon_mark.py test_v0_flaws.py
 unit c unit:c:common make -s -C common/c test
 unit c unit:c:ostrakon-id make -s -C ostrakon-id/c test
