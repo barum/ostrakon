@@ -7,10 +7,16 @@
 //!   Seal` (`hpke_mlkem1024_decrypt` / `_encap`), the RFC 9180 key schedule
 //!   this port writes over `ml-kem`, `hkdf`, `sha2` and `aes-gcm`;
 //! * c2sp.org/chunked-encryption@v1 Cobblestone-256 (open, and re-encryption
-//!   of every valid record with the derived key and base nonce).
+//!   of every valid record with the derived key and base nonce);
+//! * HPKE KEM 0x0051 MLKEM1024-P384 (profile `0x02`, TSEAL-00097): the
+//!   draft-ietf-hpke-pq test vector that Go's `crypto/hpke` tests consume
+//!   (`../../tests/data/hpke_pq_mlkem1024_p384.json`): seed import, `SealBase`
+//!   with the vector's `ikmE` and `OpenBase`, byte for byte. No Wycheproof
+//!   file covers KEM 0x0051 at the pinned commit.
 //!
-//! The data files are pinned subsets under `tools/upstream-vectors/data/`
-//! (see that directory's README and manifest.json).
+//! The Wycheproof data files are pinned subsets under
+//! `tools/upstream-vectors/data/` (see that directory's README and
+//! manifest.json).
 
 use std::path::PathBuf;
 
@@ -43,7 +49,7 @@ fn hpke_mlkem1024_decrypt() {
         let (tc, result) = (&r[0], r[1].as_str());
         let id = Identity::from_seed(PROFILE_MLKEM1024, &unhx(&r[3])).expect("64-byte seed");
         let (info, aad, enc, ct, pt) = (unhx(&r[4]), unhx(&r[5]), unhx(&r[6]), unhx(&r[7]), unhx(&r[8]));
-        let got = hpke::open_base(&id.dk, &enc, &info, &aad, &ct).expect("no internal error");
+        let got = hpke::open_base(&id, &enc, &info, &aad, &ct).expect("no internal error");
         match result {
             "valid" => {
                 assert_eq!(got.as_deref(), Some(&pt[..]), "tc{tc}: valid record must open");
@@ -71,8 +77,9 @@ fn hpke_mlkem1024_encap() {
         match result {
             "valid" => {
                 let pk = pk.unwrap_or_else(|e| panic!("tc{tc}: valid key refused: {e}"));
-                let m: [u8; 32] = unhx(&r[4]).try_into().expect("32-byte ikmE");
-                let out = hpke::seal_base_derand(&pk.ek, &unhx(&r[5]), &unhx(&r[6]), &unhx(&r[7]), &m).unwrap();
+                let m = unhx(&r[4]);
+                assert_eq!(m.len(), 32, "tc{tc}: 32-byte ikmE");
+                let out = hpke::seal_base_derand(&pk, &unhx(&r[5]), &unhx(&r[6]), &unhx(&r[7]), &m).unwrap();
                 let mut want = unhx(&r[8]);
                 want.extend_from_slice(&unhx(&r[9]));
                 assert_eq!(out, want, "tc{tc}: enc || ct");
@@ -81,6 +88,49 @@ fn hpke_mlkem1024_encap() {
             other => panic!("tc{tc}: result {other}"),
         }
     }
+}
+
+/// draft-ietf-hpke-pq MLKEM1024-P384 (KEM 0x0051), the vector Go's
+/// `crypto/hpke` tests use: the 32-byte seed `skRm` derives `pkRm` (SHAKE-256
+/// expansion, P-384 rejection sampling), `SealBase` with `ikmE` (ML-KEM `m`
+/// || P-384 ephemeral scalar) gives `enc || ct`, and `OpenBase` recovers the
+/// plaintext; a tampered P-384 half of `enc` fails.
+#[test]
+fn hpke_mlkem1024_p384_draft_vector() {
+    use super::{PROFILE_MLKEM1024_P384, hpke::{KEM_ID_MLKEM1024_P384, hybrid_combine, NENC}};
+    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data/hpke_pq_mlkem1024_p384.json");
+    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+    let f = |k: &str| hex::decode(v[k].as_str().unwrap()).unwrap();
+    assert_eq!(v["kem_id"].as_u64(), Some(u64::from(KEM_ID_MLKEM1024_P384)));
+    let id = Identity::from_seed(PROFILE_MLKEM1024_P384, &f("skRm")).unwrap();
+    assert_eq!(id.public_key().to_bytes(), &f("pkRm")[..], "seed import");
+    let pk = RecipientPublicKey::from_bytes(PROFILE_MLKEM1024_P384, &f("pkRm")).unwrap();
+    let (info, aad, pt) = (f("info"), f("aad"), f("pt"));
+    let out = hpke::seal_base_derand(&pk, &info, &aad, &pt, &f("ikmE")).unwrap();
+    let (enc, ct) = (f("enc"), f("ct"));
+    assert_eq!(&out[..enc.len()], &enc[..], "enc");
+    assert_eq!(&out[enc.len()..], &ct[..], "ct");
+    assert_eq!(hpke::open_base(&id, &enc, &info, &aad, &ct).unwrap().as_deref(), Some(&pt[..]));
+    // The combiner alone, from the vector's shared secret: recompute ss_T
+    // from the ephemeral scalar and check SHA3-256(ss_PQ || ss_T || ct_T ||
+    // ek_T || label) against `shared_secret` through a local decapsulation.
+    {
+        use ml_kem::kem::Decapsulate;
+        use super::IdentityKey;
+        let IdentityKey::Local { dk, t: Some(sk) } = &id.key else { panic!("local 0x02 identity") };
+        let ct_arr = ml_kem::array::Array::<u8, _>::try_from(&enc[..NENC]).unwrap();
+        let ss_pq = dk.decapsulate(&ct_arr);
+        let peer = hpke::parse_p384_point(&enc[NENC..]).unwrap();
+        let ss_t = sk.diffie_hellman(&peer);
+        let ss = hybrid_combine(&ss_pq, ss_t.raw_secret_bytes(), &enc[NENC..], &f("pkRm")[NENC..]);
+        assert_eq!(&ss[..], &f("shared_secret")[..], "shared secret");
+    }
+    let mut bad = enc.clone();
+    bad[NENC + 10] ^= 1;
+    assert_eq!(hpke::open_base(&id, &bad, &info, &aad, &ct).unwrap(), None);
+    let mut bad = enc.clone();
+    bad[10] ^= 1;
+    assert_eq!(hpke::open_base(&id, &bad, &info, &aad, &ct).unwrap(), None);
 }
 
 struct Chunked {

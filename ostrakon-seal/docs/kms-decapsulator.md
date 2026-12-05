@@ -143,7 +143,7 @@ the KEM step and runs the key schedule and the AEAD open locally.
 |------|------------------------------|---------------------------------|
 | Python (`ostrakon_seal_v2`) | `Identity.from_decapsulator(public_key, decapsulate)` | `Identity.from_decapsulator(public_key, decapsulate, exchange)` |
 | Go (`sealv2`) | `NewDecapsulatorIdentity(crypto.Decapsulator)` | `NewHybridDecapsulatorIdentity(crypto.Decapsulator, ecdh.KeyExchanger)` |
-| Rust (`ostrakon_seal::v2`) | not yet | not yet (profile `0x02` is deferred in Rust) |
+| Rust (`ostrakon_seal::v2`) | `Identity::from_decapsulator(&pk, Box<dyn Decapsulator>, None)` (TSEAL-00097) | `Identity::from_decapsulator(&pk, Box<dyn Decapsulator>, Some(Box<dyn P384KeyExchange>))` (TSEAL-00097) |
 
 - **Profile `0x01`: a v1 custodian serves it unchanged.** draft-ietf-hpke-pq
   uses the ML-KEM-1024 shared secret as the HPKE KEM shared secret, so the

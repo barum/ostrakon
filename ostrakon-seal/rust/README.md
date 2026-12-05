@@ -43,6 +43,12 @@ Cargo workspace; the shared `[profile.release]` lives in the root `Cargo.toml`.
 - `zeroize = "1"`, `subtle = "2.6"` — secret wiping and constant-time comparison (TSEAL-00085).
 - `ml-dsa = "=0.1.2"` — ML-DSA-87 for the v2 draft signer trailer only (exact pin, no default features,
   TSEAL-00069). `sha2` also serves the v2 HKDF-SHA-384/512 and HMAC-SHA-512.
+- `p384 = "=0.14.0"` — the P-384 half of v2 draft profile `0x02` (MLKEM1024-P384) only (exact pin,
+  `default-features = false`, features `arithmetic` + `ecdh`: no signature scheme, no PEM/PKCS#8, no
+  `getrandom`; TSEAL-00097). It brings `elliptic-curve` 0.14, `primeorder`, `primefield`, `ff`, `group`,
+  `wnaf`, `base16ct`, `crypto-bigint` 0.7 and `sec1` 0.8 (the SEC 1 point parser) into the graph; `der`, `rand_core` and
+  `hybrid-array` were already in it. `sha3` also serves the profile-`0x02` SHA3-256 combiner and the
+  SHAKE-256 seed expansion.
 - Dev only: `miniz_oxide = "=0.9.1"` inflates Wycheproof's zlib-compressed chunked-encryption ciphertexts
   in the v2 Wycheproof tests.
 
@@ -102,15 +108,21 @@ The Rust port consumes the 64-byte FIPS 203 seed (d || z) from KAT vectors via `
 **Draft — do not seal data you need to keep.** `ostrakon_seal::v2` ports [../SPEC-v2.md](../SPEC-v2.md)
 (variant `0x06`, registry status *draft*) and mirrors the Python reference
 [../python/ostrakon_seal_v2.py](../python/ostrakon_seal_v2.py): `seal_stream` / `seal`, `open_stream` /
-`open` / `open_file`, `rewrap_stream` / `rewrap`, `inspect`, `RecipientPublicKey`, `Identity` (64-byte
-seed only), `SignerKey` / `SignerPublicKey` (ML-DSA-87), `SealOptions`, `OpenOptions`, and the epoch
+`open` / `open_file`, `rewrap_stream` / `rewrap`, `inspect`, `RecipientPublicKey`, `Identity` (seed
+only: 64 bytes for profile `0x01`, 32 bytes for `0x02`; or a custodian), `SignerKey` / `SignerPublicKey` (ML-DSA-87), `SealOptions`, `OpenOptions`, and the epoch
 recipient keys of SPEC-v2 section 13 (`issue_epoch_key`, `epoch_recipient`, `verify_epoch_bundle`,
 `EpochBundle`, `EpochPolicy`, `Identity::from_epoch_seed`).
 
-- Profile `0x01` only: HPKE KEM `0x0042` ML-KEM-1024 + HKDF-SHA384 + AES-256-GCM, with the RFC 9180 key
-  schedule written over `ml-kem`, `hkdf`, `sha2` and `aes-gcm` ([src/v2/hpke.rs](src/v2/hpke.rs)).
-  **Profile `0x02` (MLKEM1024-P384) is deferred in Rust**: such envelopes parse and `inspect` works,
-  sealing is `Error::Unsupported`, opening is `Error::BadKey`.
+- Both profiles, HKDF-SHA384 + AES-256-GCM, with the RFC 9180 key schedule written over `ml-kem`,
+  `hkdf`, `sha2` and `aes-gcm` ([src/v2/hpke.rs](src/v2/hpke.rs)): profile `0x01` is HPKE KEM `0x0042`
+  ML-KEM-1024; profile `0x02` (TSEAL-00097) is KEM `0x0051` MLKEM1024-P384, the P-384 half from the
+  pinned RustCrypto `p384` =0.14.0 (`arithmetic` + `ecdh` only), the SHA3-256 combiner
+  `SHA3-256(ss_PQ || ss_T || ct_T || ek_T || "MLKEM1024-P384")` and the 32-byte seed expanded with
+  SHAKE-256 exactly as Go's `crypto/hpke` does. A profile-`0x02` public key is 1 665 bytes (the P-384
+  point SEC 1 uncompressed and on the curve, else `Error::BadKey`); the peer P-384 point of a stanza
+  is validated before any KEM step, so an invalid point is a failed candidate (issue I2). Checked
+  byte for byte against the draft-ietf-hpke-pq MLKEM1024-P384 vector Go's tests use
+  (`tests/data/hpke_pq_mlkem1024_p384.json`) and against the Go port in both directions (below).
 - Epoch recipient keys (V2.8, TSEAL-00082, [src/v2/epoch.rs](src/v2/epoch.rs)): `issue_epoch_key`
   draws every epoch seed from `getrandom` and signs its bundle with the ML-DSA-87 identity key; no
   public call takes an epoch seed to issue a bundle (issue I1). `epoch_recipient` verifies a bundle
@@ -120,10 +132,25 @@ recipient keys of SPEC-v2 section 13 (`issue_epoch_key`, `epoch_recipient`, `ver
   binds the epoch seed to its verified bundle; such an identity's `recipient_kid()` is the
   IDENTITY_KID and `OpenOptions::recipient_kid` is refused with it (`Error::InvalidFormat`, issue I7).
   After re-wrapping to an archive key, record `recipient_kid()` and pass it when opening the archive
-  copy. A profile-`0x02` bundle is `Error::Unsupported`. Tests: `tests/v2_epoch.rs`; the Rust runner
+  copy. Both profiles (a profile-`0x02` epoch seed is 32 bytes). Tests: `tests/v2_epoch.rs`; the Rust runner
   consumes `conformance/vectors-v2-draft/epoch.json`. Operator text:
   [../docs/forward-secrecy.md](../docs/forward-secrecy.md) section 3.
-- Not yet: decapsulator identities (V2.9), random-access opening.
+- Decapsulator identities (V2.9, TSEAL-00097): `Identity::from_decapsulator(&public_key, decapsulate,
+  exchange)` takes the v1 `Decapsulator` (re-exported as `v2::Decapsulator`; a v1 custodian serves
+  profile `0x01` unchanged) and, for profile `0x02`, a `P384KeyExchange` (97-byte peer point in, 48-byte
+  x-coordinate out; closures implement both). At most one call of each per candidate stanza; the
+  point is checked before any custodian call; a custodian error or a reply of the wrong length is
+  the new `Error::CustodyFailed`, distinct from `Error::DecryptionError`. Such an identity has no seed
+  (`seed()` is empty, `is_decapsulator()` is true). `Error::Unsupported` is gone (nothing is
+  unsupported any more); exhaustive `match`es on `v2::Error` must replace that arm with
+  `CustodyFailed`.
+- Not yet: random-access opening.
+- Interop with Go, profile `0x02`: `tests/v2_go_p384.rs` imports the seeds of the Go-made
+  `tests/data/v2_interop_go_p384.json` (labelled and random), requires Go's public keys and kids byte
+  for byte and opens Go's envelopes; Go's `TestRustP384Interop` does the same with
+  `tests/data/v2_interop_rust_p384.json` (written by `examples/v2_p384_interop.rs`).
+  `tests/v2_go_interop.sh` runs both directions live with fresh seeds (`--update` refreshes the
+  fixtures); `all.sh matrix` runs it as `matrix:seal-v2-go-rust-p384`.
 - Wycheproof: `src/v2/wycheproof_tests.rs` replays `hpke_mlkem1024_decrypt` / `_encap` and the
   Cobblestone-256 file from [../../tools/upstream-vectors/](../../tools/upstream-vectors/).
 - Interop with Python: `tests/v2_interop.rs` opens `tests/data/v2_interop_python.json` (including a

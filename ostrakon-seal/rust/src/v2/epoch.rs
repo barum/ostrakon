@@ -14,9 +14,9 @@
 //!                       EPOCH_BUNDLE[0 : len - 4 627], ctx = "")
 //! ```
 //!
-//! Every bundle failure is [`Error::BadKey`]. Profile `0x02` bundles parse
-//! structurally but their EPOCH_PK cannot be built in this port, so they are
-//! [`Error::Unsupported`] like every other profile-`0x02` key here.
+//! Every bundle failure is [`Error::BadKey`]. Both profiles are supported
+//! (profile `0x02` since TSEAL-00097); an epoch seed is 64 bytes for `0x01`
+//! and 32 bytes for `0x02`.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -96,8 +96,7 @@ impl EpochBundle {
 
     /// Structural parse. Every failure is `BadKey` (SPEC-v2.md 13: any
     /// bundle failure is BadKey), including an EPOCH_PK that fails the
-    /// profile's public-key checks; a profile-`0x02` EPOCH_PK is
-    /// `Unsupported` in this port.
+    /// profile's public-key checks.
     pub fn from_bytes(data: &[u8]) -> Result<Self, Error> {
         if data.len() < EPOCH_HEAD_LEN + MLDSA87_SIG_LEN {
             return Err(bad("epoch bundle too short"));
@@ -119,7 +118,6 @@ impl EpochBundle {
         let o = EPOCH_HEAD_LEN;
         let epoch_public_key = match RecipientPublicKey::from_bytes(profile, &data[o..o + npk]) {
             Ok(k) => k,
-            Err(Error::Unsupported(s)) => return Err(Error::Unsupported(s)),
             Err(e) => return Err(Error::BadKey(format!("epoch bundle public key: {e}"))),
         };
         Ok(Self {

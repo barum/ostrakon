@@ -7,10 +7,11 @@ Every Tier 1 v2 port seals, every Tier 1 v2 port opens: Python, Go and Rust.
 
 1. The cases are the `v2_seal_open` records of
    ostrakon-seal/conformance/vectors-v2-draft/seal.json that name at least one
-   opening identity and use profile 0x01. Profile 0x02 is left out: Rust
-   defers it (TSEAL-00069) and the Python reference cannot import a 0x02 seed,
-   so only Go could open it (the Go <-> Python interop test,
-   ostrakon-seal/go/v2/interop_test.go, covers 0x02 between those two).
+   opening identity and use profile 0x01. Profile 0x02 is left out: the
+   Python reference cannot import a 0x02 seed, so it can neither derive the
+   expectations nor open. Go and Rust cover 0x02 between themselves
+   (ostrakon-seal/rust/tests/v2_go_interop.sh, TSEAL-00097), and Go and
+   Python through ostrakon-seal/go/v2/interop_test.go.
 2. Each port's seal runner seals every case once through its public API
    (`<runner> --v2-seal <cases.json>`, printing `SEALED <name> <hex>`).
 3. For every (sealer, opener) pair, including a port opening its own

@@ -52,10 +52,10 @@ harness input) to the seal runners of the languages listed in `v2_draft_supporte
 (TSEAL-00070), Go and Rust (TSEAL-00073). The Go handlers are in
 [`go/ostrakon_seal_runner/v2.go`](go/ostrakon_seal_runner/v2.go), the Rust ones in
 [`rust/src/seal_v2.rs`](rust/src/seal_v2.rs); both use the public v2 API only and keep their own
-PASS/FAIL path (never piped to `judge.py`). The Rust v2 port defers profile `0x02`, so its runner
-reports every record that needs `0x02` as SKIP (the library returns `Unsupported`), plus one record
-whose recipient kid is not 48 bytes (the Rust API types a kid `[u8; 48]`); `expected.json` allow-lists
-those names. The ops are prefixed `v2_`
+PASS/FAIL path (never piped to `judge.py`). Both ports implement profiles `0x01` and `0x02`
+(Rust `0x02` since TSEAL-00097). Apart from the `doc` pseudo-records, the Rust runner's only SKIP is
+`signer_kid_wrong_length` in `seal.json`, whose recipient kid is not 48 bytes (the Rust API types a kid
+`[u8; 48]`, so the input cannot be built); `expected.json` allow-lists that name. The ops are prefixed `v2_`
 (`v2_open`, `v2_open_should_fail`, `v2_inspect`, `v2_inspect_should_fail`, `v2_rewrap_then_open`,
 `v2_rewrap_should_fail`, `v2_seal_open`, `v2_seal_should_fail`, `v2_key_id`, `v2_identity_from_seed`,
 `v2_identity_should_fail`, `v2_signer_from_seed`, `v2_recipient_key`, `v2_recipient_key_should_fail`,
@@ -74,9 +74,12 @@ seal and every one of them open: each seal runner seals the profile `0x01` `v2_s
 `seal.json` that name an identity (`<runner> --v2-seal <cases.json>` prints `SEALED <name> <hex>`), and
 the driver feeds each port's envelopes to every port's ordinary runner as `v2_open` records whose
 expected results (recipient kid, signer kid, header fields) it computes with the Python reference.
-Profile `0x02` is out of the matrix (Rust defers it); the Go ↔
-Python interop test covers it between those two. `bash tools/check/all.sh matrix` runs the matrix and
-that interop test with `OSTRAKON_SEAL_V2_INTEROP=require`; CI job `seal-v2-matrix` (in `verdict`) runs
+Profile `0x02` is not in the matrix yet: the matrix predates Python's `0x02` seed import (TSEAL-00098)
+and Rust's `0x02` (TSEAL-00097). Two pairwise checks cover `0x02` instead: Go ↔ Rust in
+[`ostrakon-seal/rust/tests/v2_go_interop.sh`](../../ostrakon-seal/rust/tests/v2_go_interop.sh) (check
+`matrix:seal-v2-go-rust-p384`, TSEAL-00097) and Go ↔ Python in the Go interop test
+(`matrix:seal-v2-go-interop`, which swaps seeds of both profiles). `bash tools/check/all.sh matrix` runs the matrix and both checks, the Go ↔
+Python one with `OSTRAKON_SEAL_V2_INTEROP=require`; CI job `seal-v2-matrix` (in `verdict`) runs
 it on every dispatch of the gate (all workflows are manual-only, TESS-00081).
 
 ### Scratch state

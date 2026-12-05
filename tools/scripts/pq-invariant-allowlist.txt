@@ -73,14 +73,23 @@ pk  ostrakon-seal/go/v2/decapsulator_test.go           p-?384|ecdh   # TSEAL-000
 pk  ostrakon-seal/go/v2/interop_test.go                p-?384        # TSEAL-00068: Go<->Python interop for v2 profile 0x02 MLKEM1024-P384
 pk  ostrakon-seal/go/v2/testdata/seedpk/main.go        p-?384        # TSEAL-00098: test-only helper for the Python profile 0x02 seed cross-check (Go MLKEM1024-P384 public key from a seed)
 pk  ostrakon-seal/conformance/scripts/generate_v2_draft.py  p-?384   # TSEAL-00070: v2 draft vector generator emits profile 0x02 MLKEM1024-P384 records beside ML-KEM-1024
-# TSEAL-00069: the Rust v2 port names profile 0x02 (constant, parse, refuse as Unsupported/BadKey) but has
-# no P-384 code; the interop helpers seal and inspect a Python-made 0x02 envelope. P-384 tokens only.
-pk  ostrakon-seal/rust/src/v2/mod.rs                    p-?384   # TSEAL-00069: v2 profile 0x02 MLKEM1024-P384 named beside ML-KEM-1024 (not implemented in Rust)
-pk  ostrakon-seal/rust/src/v2/tests.rs                  p-?384   # TSEAL-00069: tests that profile 0x02 MLKEM1024-P384 is refused
-pk  ostrakon-seal/rust/tests/v2_interop.rs              p-?384   # TSEAL-00069: Python-made profile 0x02 MLKEM1024-P384 envelope parses, opens as BadKey
+# TSEAL-00069 named profile 0x02 in the Rust v2 port; TSEAL-00097 implements it: the P-384 half of KEM 0x0051
+# MLKEM1024-P384 from the pinned RustCrypto `p384` (arithmetic + key agreement only, CLAUDE.md invariant 7),
+# always combined with ML-KEM-1024 through the draft-ietf-hpke-pq SHA3-256 combiner, and the profile 0x02
+# custodian (P384KeyExchange beside the ML-KEM-1024 Decapsulator). P-384 / ECDH tokens only.
+pk  ostrakon-seal/rust/Cargo.toml                       p-?384|ecdh   # TSEAL-00097: the pinned p384 crate (P-384 half of v2 profile 0x02 beside ML-KEM-1024)
+pk  ostrakon-seal/rust/src/v2/hpke.rs                   p-?384|ecdh|diffie_hellman|elliptic_curve   # TSEAL-00097: KEM 0x0051 MLKEM1024-P384 (P-384 ECDH beside ML-KEM-1024, SHA3-256 combiner)
+pk  ostrakon-seal/rust/src/v2/mod.rs                    p-?384   # TSEAL-00069/00097: v2 profile 0x02 MLKEM1024-P384 keys and custodian beside ML-KEM-1024
+pk  ostrakon-seal/rust/src/v2/tests.rs                  p-?384|diffie_hellman   # TSEAL-00097: profile 0x02 MLKEM1024-P384 and P-384 custodian tests beside ML-KEM-1024
+pk  ostrakon-seal/rust/src/v2/wycheproof_tests.rs       p-?384|diffie_hellman   # TSEAL-00097: draft-ietf-hpke-pq MLKEM1024-P384 vector (combiner recomputed from the P-384 half)
+pk  ostrakon-seal/rust/tests/v2_interop.rs              p-?384   # TSEAL-00069: Python-made profile 0x02 MLKEM1024-P384 envelope parses, opens as BadKey with a 0x01 identity
 pk  ostrakon-seal/rust/tests/v2_interop.py              p-?384   # TSEAL-00069: Python seals one profile 0x02 MLKEM1024-P384 envelope for the Rust check
-pk  ostrakon-seal/rust/src/v2/epoch.rs                  p-?384   # TSEAL-00082: v2 epoch keys name profile 0x02 MLKEM1024-P384 (its npk length; refused as BadKey/Unsupported in Rust)
-pk  ostrakon-seal/rust/tests/v2_epoch.rs                p-?384   # TSEAL-00082: tests that a profile 0x02 MLKEM1024-P384 epoch key is refused
+pk  ostrakon-seal/rust/tests/v2_go_p384.rs              p-?384   # TSEAL-00097: Go-made profile 0x02 MLKEM1024-P384 keys and envelopes checked in Rust
+pk  ostrakon-seal/rust/examples/v2_p384_interop.rs      p-?384   # TSEAL-00097: Rust seals profile 0x02 MLKEM1024-P384 envelopes for the Go check
+pk  ostrakon-seal/go/v2/rust_p384_interop_test.go       p-?384   # TSEAL-00097: Go<->Rust interop for v2 profile 0x02 MLKEM1024-P384
+pk  ostrakon-seal/rust/src/v2/epoch.rs                  p-?384   # TSEAL-00082/00097: v2 epoch keys of profile 0x02 MLKEM1024-P384
+pk  ostrakon-seal/rust/tests/v2_epoch.rs                p-?384   # TSEAL-00082/00097: profile 0x02 MLKEM1024-P384 epoch key tests
+pk  tools/conformance/rust/src/seal_v2.rs               p-?384   # TSEAL-00097: Rust runner names profile 0x02 MLKEM1024-P384 (KEM 0x0051)
 pk  ostrakon-seal/java/src/v2/java/com/ostrakon/seal/OstrakonSealV2.java   p-?384   # TSEAL-00096: Java v2 names profile 0x02 MLKEM1024-P384 beside ML-KEM-1024 (keys parse; sealing and identities Unsupported)
 pk  ostrakon-seal/java/src/v2/java/com/ostrakon/seal/SealV2Primitives.java p-?384   # TSEAL-00096: public on-curve check of the P-384 half of a profile 0x02 MLKEM1024-P384 key (no P-384 key agreement in Java)
 # TSEAL-00081 (V2.9): decapsulator identities. The P-384 half of profile 0x02 MLKEM1024-P384 held by a custodian

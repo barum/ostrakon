@@ -9,11 +9,12 @@
 //! `ostrakon_seal::v2` only; no private seam is reachable from here.
 //! These records keep their own PASS/FAIL path (never piped to judge.py).
 //!
-//! Profile `0x02` (HPKE KEM `0x0051`) is deferred in the Rust port
-//! (TSEAL-00069): any record that needs it gets `Error::Unsupported` from the
-//! library and is reported as SKIP. Those SKIPs are allow-listed by name in
-//! `tools/conformance/expected.json` (`_draft` section), so a new one fails
-//! the harness.
+//! Both profiles are covered: profile `0x02` (HPKE KEM `0x0051`
+//! MLKEM1024-P384) landed in the Rust port with TSEAL-00097, which removed
+//! the profile-`0x02` SKIPs. The only remaining SKIP is a record the Rust API
+//! cannot express (a signer recipient kid that is not 48 bytes), allow-listed
+//! by name in `tools/conformance/expected.json` (`_draft` section), so a new
+//! one fails the harness.
 //!
 //! `--v2-seal <cases.json>` is the sealing side of the cross-port matrix
 //! (`tools/conformance/seal_v2_matrix.py`): one envelope per `v2_seal_open`
@@ -35,19 +36,15 @@ pub enum V2Outcome {
     Skip(String),
 }
 
-const P2_DEFERRED: &str = "profile 0x02 deferred in the Rust v2 port, TSEAL-00069";
-
-/// A record-level failure: either a real failure or the profile 0x02 skip.
+/// A record-level failure.
 enum Stop {
     Fail(String),
-    Skip,
 }
 
 impl From<Stop> for V2Outcome {
     fn from(s: Stop) -> Self {
         match s {
             Stop::Fail(d) => V2Outcome::Fail(d),
-            Stop::Skip => V2Outcome::Skip(P2_DEFERRED.into()),
         }
     }
 }
@@ -61,24 +58,21 @@ fn kind(e: &Error) -> String {
         Error::NoMatchingRecipient => "NO_MATCHING_RECIPIENT".into(),
         Error::DecryptionError => "DECRYPT_FAILED".into(),
         Error::SignerError(_) => "SIGNER_ERROR".into(),
+        Error::CustodyFailed(_) => "CUSTODY_ERROR".into(),
         other => format!("UNEXPECTED({other})"),
     }
 }
 
 /// Library error while setting up or running an operation that must succeed.
 fn lib(what: &str) -> impl Fn(Error) -> Stop + '_ {
-    move |e| match e {
-        Error::Unsupported(_) => Stop::Skip,
-        e => Stop::Fail(format!("{what}: {}", kind(&e))),
-    }
+    move |e| Stop::Fail(format!("{what}: {}", kind(&e)))
 }
 
-/// Compare an expected error class; `Unsupported` is the profile 0x02 skip.
+/// Compare an expected error class.
 fn want_kind<T>(r: &Value, res: Result<T, Error>, verb: &str) -> V2Outcome {
     let want = s(r, "error_kind");
     match res {
         Ok(_) => V2Outcome::Fail(format!("expected {want}, {verb}")),
-        Err(Error::Unsupported(_)) => Stop::Skip.into(),
         Err(e) if kind(&e) == want => V2Outcome::Pass,
         Err(e) => V2Outcome::Fail(format!("got={} want={want}", kind(&e))),
     }
@@ -251,7 +245,6 @@ fn run_open_should_fail(r: &Value) -> R<()> {
                 out.len()
             )));
         }
-        Err(Error::Unsupported(_)) => return Err(Stop::Skip),
         Err(e) if kind(&e) != want => {
             return Err(Stop::Fail(format!("got={} want={want}", kind(&e))));
         }
@@ -591,7 +584,7 @@ fn dispatch(r: &Value) -> V2Outcome {
 // rules as tools/conformance/python/seal_v2_epoch_ops.py, through the public
 // API (epoch_recipient, EpochBundle::from_bytes, Identity::from_epoch_seed,
 // open, rewrap). Epoch-specific inputs sit under each record's "epoch"
-// object. A profile 0x02 bundle is Unsupported here: the P2_DEFERRED skip.
+// object. Both profiles (profile 0x02 since TSEAL-00097).
 // ---------------------------------------------------------------------------
 
 fn epoch_pinned(ep: &Value) -> Result<Vec<SignerPublicKey>, Error> {

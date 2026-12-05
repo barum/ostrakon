@@ -161,7 +161,17 @@ fn issue_argument_checks() {
     let ik = signer(1);
     assert!(matches!(v2::issue_epoch_key(&ik, PROFILE_MLKEM1024, Some(NB), Some(0), 1), Err(Error::InvalidFormat(_))));
     assert!(matches!(v2::issue_epoch_key(&ik, PROFILE_MLKEM1024, Some(u64::MAX), Some(2), 1), Err(Error::InvalidFormat(_))));
-    assert!(matches!(v2::issue_epoch_key(&ik, PROFILE_MLKEM1024_P384, Some(NB), None, 1), Err(Error::Unsupported(_))));
+    // Profile 0x02 (TSEAL-00097): a 32-byte epoch seed, full round trip.
+    let (e2, b2) = v2::issue_epoch_key(&ik, PROFILE_MLKEM1024_P384, Some(NB), None, 1).unwrap();
+    assert_eq!(e2.seed().len(), 32);
+    let pinned2 = [ik.public_key()];
+    let r2 = v2::epoch_recipient(&b2.to_bytes(), PROFILE_MLKEM1024_P384, &policy(&pinned2, NB)).unwrap();
+    assert!(is_bad_key(v2::epoch_recipient(&b2.to_bytes(), PROFILE_MLKEM1024, &policy(&pinned2, NB))));
+    let env2 = v2::seal(b"p2 epoch", &[&r2], AD, PROFILE_MLKEM1024_P384, &SealOptions::default()).unwrap();
+    let id2 = Identity::from_epoch_seed(e2.seed(), &b2.to_bytes(), &pinned2).unwrap();
+    let (pt2, res2) = v2::open(&env2, &[&id2], AD, &OpenOptions::default()).unwrap();
+    assert_eq!(pt2, b"p2 epoch");
+    assert_eq!(res2.recipient_kid, ik.key_id());
     assert!(matches!(v2::issue_epoch_key(&ik, 0x03, Some(NB), None, 1), Err(Error::InvalidFormat(_))));
     // Default not_before is the current time, so the default policy accepts it.
     let (_, b) = v2::issue_epoch_key(&ik, PROFILE_MLKEM1024, None, None, 1).unwrap();
