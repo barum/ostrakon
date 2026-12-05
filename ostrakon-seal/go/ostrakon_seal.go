@@ -18,6 +18,7 @@ import (
 	"crypto/hmac"
 	"crypto/mlkem"
 	"crypto/rand"
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"hash"
@@ -116,7 +117,8 @@ var (
 	ErrInvalidLength = errors.New("ostrakon_seal: invalid envelope length")
 	// ErrDecrypt covers EVERY authentication-class failure (bad AEAD tag, bad commit
 	// tag, bad KEM ciphertext, AD mismatch, derived-nonce mismatch). The decrypt
-	// path is constant-time across these — see whitepaper sec09.
+	// path follows the whitepaper §9 constant-time rule (every check feeds one
+	// bitwise verdict); this port's timing is not measured.
 	ErrDecrypt = errors.New("ostrakon_seal: envelope failed authentication")
 	// ErrBadKey indicates a key of the wrong size was provided.
 	ErrBadKey = errors.New("ostrakon_seal: bad key")
@@ -173,9 +175,16 @@ func nowMs() uint64 {
 
 // PublicKey wraps an ML-KEM-1024 encapsulation key (1568 bytes), plus an
 // optional X25519 public key when Suite == SuiteHybridX25519MLKEM1024AESGCM.
+//
+// Build one only with GenerateKeypair, GenerateKeypairFromSeed or
+// PublicKeyFromBytes. A composite literal such as PublicKey{Suite: 1} holds
+// the all-zero ML-KEM-1024 key, which is a valid encoding whose shared secret
+// anyone can compute; Encrypt and KeyID refuse it with ErrBadKey
+// (TSEAL-00080, review finding GO-2).
 type PublicKey struct {
 	pk    [MLKem1024PKBytes]byte
 	xPub  []byte // 32 bytes for hybrid; nil otherwise
+	valid bool   // set only by the constructors above
 	Suite uint8
 }
 
@@ -224,7 +233,7 @@ func GenerateKeypair(suite uint8) (*PrivateKey, *PublicKey, error) {
 		return nil, nil, fmt.Errorf("ostrakon_seal: unexpected seed length %d", len(mlkemSeed))
 	}
 	priv := &PrivateKey{Suite: suite, dk: dk}
-	pub := &PublicKey{Suite: suite}
+	pub := &PublicKey{Suite: suite, valid: true}
 	copy(pub.pk[:], dk.EncapsulationKey().Bytes())
 
 	if isHybrid(suite) {
@@ -267,7 +276,7 @@ func GenerateKeypairFromSeed(seed []byte, suite uint8) (*PrivateKey, *PublicKey,
 			return nil, nil, fmt.Errorf("ostrakon_seal: x25519 rebuild: %w", err)
 		}
 		priv := &PrivateKey{Suite: suite, dk: dk, xPriv: xPriv, seed: append([]byte(nil), seed...)}
-		pub := &PublicKey{Suite: suite}
+		pub := &PublicKey{Suite: suite, valid: true}
 		copy(pub.pk[:], dk.EncapsulationKey().Bytes())
 		pub.xPub = xPriv.PublicKey().Bytes()
 		return priv, pub, nil
@@ -280,7 +289,7 @@ func GenerateKeypairFromSeed(seed []byte, suite uint8) (*PrivateKey, *PublicKey,
 		return nil, nil, fmt.Errorf("ostrakon_seal: mlkem rebuild: %w", err)
 	}
 	priv := &PrivateKey{Suite: suite, dk: dk, seed: append([]byte(nil), seed...)}
-	pub := &PublicKey{Suite: suite}
+	pub := &PublicKey{Suite: suite, valid: true}
 	copy(pub.pk[:], dk.EncapsulationKey().Bytes())
 	return priv, pub, nil
 }
@@ -296,7 +305,7 @@ func PublicKeyFromBytes(pk []byte, suite uint8) (*PublicKey, error) {
 		if len(pk) != HybridPKBytes {
 			return nil, fmt.Errorf("%w: hybrid pk must be %d bytes", ErrBadKey, HybridPKBytes)
 		}
-		out := &PublicKey{Suite: suite}
+		out := &PublicKey{Suite: suite, valid: true}
 		copy(out.pk[:], pk[:MLKem1024PKBytes])
 		out.xPub = append([]byte(nil), pk[MLKem1024PKBytes:]...)
 		// crypto/ecdh's NewPublicKey checks only the length; it accepts
@@ -311,7 +320,7 @@ func PublicKeyFromBytes(pk []byte, suite uint8) (*PublicKey, error) {
 	if len(pk) != MLKem1024PKBytes {
 		return nil, fmt.Errorf("%w: pk must be %d bytes", ErrBadKey, MLKem1024PKBytes)
 	}
-	out := &PublicKey{Suite: suite}
+	out := &PublicKey{Suite: suite, valid: true}
 	copy(out.pk[:], pk)
 	return out, nil
 }
@@ -671,7 +680,8 @@ func newAEAD(suite uint8, key []byte) (cipher.AEAD, error) {
 		if err != nil {
 			return nil, err
 		}
-		return cipher.NewGCMWithNonceSize(blk, AEADNonceBytes)
+		// Standard 12-byte nonce, 16-byte tag (TSEAL-00080, GO-11).
+		return cipher.NewGCM(blk)
 	}
 	if suite == SuiteMLKEM1024ChaCha {
 		return chacha20poly1305.New(key)
@@ -714,8 +724,8 @@ func encrypt(pt []byte, pub *PublicKey, suite uint8, ad []byte, tsMs uint64, cou
 	if !suiteAllowed(suite) {
 		return nil, fmt.Errorf("%w: 0x%02x", ErrUnknownSuite, suite)
 	}
-	if pub == nil {
-		return nil, ErrBadKey
+	if pub == nil || !pub.valid {
+		return nil, fmt.Errorf("%w: nil or zero-value public key", ErrBadKey)
 	}
 	if pub.Suite != suite {
 		return nil, fmt.Errorf("%w: recipient key suite mismatch", ErrBadKey)
@@ -818,6 +828,15 @@ func Decrypt(env []byte, priv *PrivateKey, expectedAD []byte) ([]byte, error) {
 	}, expectedAD)
 }
 
+// boolToInt maps a check result to 1 (pass) or 0 (fail) for the bitwise
+// decrypt verdict.
+func boolToInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
 // errCustodyAbort marks a decaps-callback failure that must surface as
 // ErrCustody instead of taking the uniform ErrDecrypt path.
 type errCustodyAbort struct{ err error }
@@ -857,27 +876,29 @@ func openEnvelope(env []byte, h DecodedHeader, decaps func([]byte) ([]byte, erro
 	if errors.As(decapsErr, &custody) {
 		return nil, custody.err
 	}
-	ssOK := decapsErr == nil
-	if !ssOK {
+	// Every flag below is an int, 1 for pass and 0 for fail, so the verdict
+	// is one bitwise AND with no short-circuit (whitepaper §9; TSEAL-00080,
+	// review finding GO-1: the old `&&` chain branched once per flag).
+	ssOK := boolToInt(decapsErr == nil)
+	if decapsErr != nil {
 		ssSession = make([]byte, MLKem1024SSBytes)
 	}
 
 	sk, kdfErr := deriveSessionKeys(headerBytes, ssSession)
-	kdfOK := kdfErr == nil
-
-	nonceMatch := hmac.Equal(nonceWire, sk.nonce)
-	adLenMatch := uint32(len(expectedAD)) == h.ADLen
-	var adMatch bool
-	if adLenMatch {
-		adMatch = hmac.Equal(ad, expectedAD)
-	} else {
-		// Run an equal-length compare to keep timing flat.
-		_ = hmac.Equal(ad, ad)
-		adMatch = false
+	if kdfErr != nil {
+		// HKDF-Expand of 32 or 12 bytes cannot fail; keep going on fixed
+		// keys so the shape of the work does not change.
+		sk = deriveSyntheticKeys(headerBytes)
 	}
+	kdfOK := boolToInt(kdfErr == nil)
+
+	nonceMatch := subtle.ConstantTimeCompare(nonceWire, sk.nonce)
+	// ConstantTimeCompare returns 0 at once for different lengths; the
+	// lengths (h.ADLen, len(expectedAD)) are public.
+	adMatch := subtle.ConstantTimeCompare(ad, expectedAD)
 
 	expectedCommit := utcCommit(sk.kCommit, headerBytes, kemCT, ad, aeadCT)
-	commitMatch := hmac.Equal(commitWire, expectedCommit)
+	commitMatch := subtle.ConstantTimeCompare(commitWire, expectedCommit)
 
 	// AEAD verify+decrypt. AEAD AAD = header || kem_ct || ad.
 	aad := make([]byte, 0, HeaderBytes+int(h.KEMCTLen)+int(h.ADLen))
@@ -886,22 +907,21 @@ func openEnvelope(env []byte, h DecodedHeader, decaps func([]byte) ([]byte, erro
 	aad = append(aad, ad...)
 
 	aead, aeadErr := newAEAD(h.Suite, sk.kAEAD)
-	aeadOK := aeadErr == nil
 	var pt []byte
-	if aeadOK {
+	if aeadErr == nil {
 		// Concat ct || tag for Open.
 		ctTag := make([]byte, len(aeadCT)+AEADTagBytes)
 		copy(ctTag, aeadCT)
 		copy(ctTag[len(aeadCT):], aeadTag)
 		pt, aeadErr = aead.Open(nil, nonceWire, ctTag, aad)
-		aeadOK = aeadErr == nil
 	}
+	aeadOK := boolToInt(aeadErr == nil)
 
 	// TSEAL-00064 (whitepaper §9): every flag above is computed before this
 	// verdict. The stdlib AEADs verify the tag before decrypting, so a bad
 	// AEAD tag skips the keystream pass; that depends only on which bytes the
 	// sender changed, never on a secret. Not measured for this port.
-	if ssOK && kdfOK && nonceMatch && adMatch && commitMatch && aeadOK {
+	if ssOK&kdfOK&nonceMatch&adMatch&commitMatch&aeadOK == 1 {
 		return pt, nil
 	}
 	// Synthetic-key schedule: non-normative since TSEAL-00064; it changes no
