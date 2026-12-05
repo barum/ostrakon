@@ -18,6 +18,11 @@ variants). The whitepaper at [../latex/](../latex/) is normative; the Python ref
   else is rejected.
 - `OstrakonId` never exposes its internal array: `toBytes()` returns a copy.
 - Generators always use a fresh platform `SecureRandom`; there is no constructor taking a caller's RNG.
+- `StandardGenerator` never stalls (TESS-00054, TID-00034): one clock read per call; at or behind `lastTs`
+  it stays on `lastTs`; counter exhaustion emits at `lastTs + 1` without waiting. A reading outside
+  `[0, OstrakonId.MAX_TIMESTAMP_MS]` (e.g. pre-1970), or exhaustion at that maximum, throws
+  `StandardGenerator.ClockRangeError` (a `RuntimeException`, like `HLCDriftError`) with state unchanged.
+  `leadMs()` reports how far the generator runs ahead of the clock.
 
 ## Build / test / bench
 

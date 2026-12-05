@@ -39,7 +39,10 @@ public class OstrakonIdTest {
         run("b64_decode_rejects_unknown_variant",      OstrakonIdTest::testB64DecodeRejectsUnknownVariant);
         run("crockford_decode_rejects_unknown_variant", OstrakonIdTest::testCrockfordDecodeRejectsUnknownVariant);
         run("standard_clock_regression_clamps",     OstrakonIdTest::testStandardClockRegressionClamps);
-        run("standard_regression_exhaust_monotonic", OstrakonIdTest::testStandardRegressionExhaustMonotonic);
+        run("standard_regression_exhaust_borrows", OstrakonIdTest::testStandardRegressionExhaustBorrows);
+        run("standard_frozen_clock_never_stalls",  OstrakonIdTest::testStandardFrozenClockNeverStalls);
+        run("standard_clock_range_error",          OstrakonIdTest::testStandardClockRangeError);
+        run("standard_max_timestamp_exhaustion",   OstrakonIdTest::testStandardMaxTimestampExhaustion);
         run("locking_contract",           OstrakonIdTest::testLockingContract);
         run("synchronized_wrapper_concurrent",    OstrakonIdTest::testSynchronizedWrapperConcurrent);
         run("decoder_rejects_short",      OstrakonIdTest::testDecoderRejectsShort);
@@ -388,56 +391,105 @@ public class OstrakonIdTest {
     }
 
     /**
-     * TP-025 contract: when the counter exhausts while the wall clock has
-     * regressed, the generator must spin on {@code now <= last_ts} (spec §3) —
-     * never emit an ID with a regressed timestamp. A buggy {@code now == ts}
-     * spin would exit immediately during regression and break monotonicity.
+     * Never-stall contract (TESS-00054, TID-00034): when the counter exhausts
+     * while the wall clock has stepped back, the generator borrows
+     * {@code lastTs + 1} without waiting for the clock, reading it exactly
+     * once per call, and never emits a regressed timestamp.
      */
-    private static void testStandardRegressionExhaustMonotonic() {
+    private static void testStandardRegressionExhaustBorrows() {
         final long t0 = 1_750_000_000_000L;
-        Thread releaser = null;
+        final long[] clock = {t0};
+        final long[] reads = {0};
         try {
-            StandardGenerator.setNowMsForTesting(t0);
+            StandardGenerator.setClockForTesting(() -> { reads[0]++; return clock[0]; });
             StandardGenerator g = new StandardGenerator();
             OstrakonId prev = g.next();
             assertTrue(prev.timestampMs() == t0, "ts != t0");
 
-            // Regress the test clock 5 s and drive the counter to exhaustion.
-            StandardGenerator.setNowMsForTesting(t0 - 5_000L);
-            boolean advanced = false;
+            clock[0] = t0 - 5_000L;
+            reads[0] = 0;
+            long calls = 0;
+            boolean borrowed = false;
             for (int i = 0; i < 80_000; i++) {
                 OstrakonId cur = g.next();
-                assertTrue(cur.compareTo(prev) > 0, "non-monotonic at i=" + i
-                    + " prevTs=" + prev.timestampMs() + " curTs=" + cur.timestampMs());
-                if (cur.timestampMs() > t0) {
-                    // Exhaust path taken: the spin only exits once the clock
-                    // moves strictly past lastTs, never on the regressed value.
+                calls++;
+                assertTrue(cur.compareTo(prev) > 0, "non-monotonic at i=" + i);
+                prev = cur;
+                if (cur.timestampMs() != t0) {
                     assertTrue(cur.timestampMs() == t0 + 1,
-                        "unexpected post-spin timestamp " + cur.timestampMs());
-                    advanced = true;
+                        "unexpected borrowed timestamp " + cur.timestampMs());
+                    borrowed = true;
                     break;
                 }
-                assertTrue(cur.timestampMs() == t0, "timestamp regressed at i=" + i);
+            }
+            assertTrue(borrowed, "counter never exhausted within 80k iterations");
+            assertTrue(reads[0] == calls, "clock read " + reads[0] + " times for " + calls + " calls");
+            assertTrue(g.leadMs() == 5_001L, "leadMs " + g.leadMs() + " != 5001");
+        } finally {
+            StandardGenerator.setClockForTesting(null);
+        }
+    }
+
+    private static void testStandardFrozenClockNeverStalls() {
+        final long t0 = 1_750_000_000_000L;
+        try {
+            StandardGenerator.setNowMsForTesting(t0);
+            StandardGenerator g = new StandardGenerator();
+            OstrakonId prev = g.next();
+            for (int i = 0; i < 200_000; i++) {
+                OstrakonId cur = g.next();
+                assertTrue(cur.compareTo(prev) > 0, "non-monotonic at i=" + i);
                 prev = cur;
-                if (releaser == null && cur.counter() >= 0xFFF0) {
-                    // Exhaustion is at most 16 calls away (step is 1..16).
-                    // Arm a watcher that advances the clock so a spec-correct
-                    // spin can exit; a buggy '==' spin exits immediately with
-                    // the regressed timestamp and fails the asserts above
-                    // long before this watcher fires.
-                    releaser = new Thread(() -> {
-                        try { Thread.sleep(250); } catch (InterruptedException ignored) { }
-                        StandardGenerator.setNowMsForTesting(t0 + 1);
-                    });
-                    releaser.setDaemon(true);
-                    releaser.start();
+            }
+            assertTrue(prev.timestampMs() > t0, "generator did not borrow ahead");
+            assertTrue(g.leadMs() == prev.timestampMs() - t0, "leadMs mismatch");
+        } finally {
+            StandardGenerator.setNowMsForTesting(Long.MIN_VALUE);
+        }
+    }
+
+    private static void testStandardClockRangeError() {
+        final long t0 = 1_750_000_000_000L;
+        try {
+            StandardGenerator.setNowMsForTesting(t0);
+            StandardGenerator g = new StandardGenerator();
+            OstrakonId first = g.next();
+            for (long bad : new long[] {-1L, -1_000_000L, OstrakonId.MAX_TIMESTAMP_MS + 1, Long.MAX_VALUE}) {
+                StandardGenerator.setNowMsForTesting(bad);
+                boolean threw = false;
+                try { g.next(); } catch (StandardGenerator.ClockRangeError expected) { threw = true; }
+                assertTrue(threw, "no ClockRangeError for reading " + bad);
+            }
+            StandardGenerator.setNowMsForTesting(-5L);
+            assertTrue(g.leadMs() == t0 + 5, "leadMs with a pre-1970 reading");
+            StandardGenerator.setNowMsForTesting(t0);
+            OstrakonId second = g.next();
+            assertTrue(second.timestampMs() == t0 && second.compareTo(first) > 0,
+                "state changed by a rejected reading");
+        } finally {
+            StandardGenerator.setNowMsForTesting(Long.MIN_VALUE);
+        }
+    }
+
+    private static void testStandardMaxTimestampExhaustion() {
+        try {
+            StandardGenerator.setNowMsForTesting(OstrakonId.MAX_TIMESTAMP_MS);
+            StandardGenerator g = new StandardGenerator();
+            OstrakonId prev = g.next();
+            assertTrue(prev.timestampMs() == OstrakonId.MAX_TIMESTAMP_MS, "not emitted at 2^48-1");
+            boolean threw = false;
+            for (int i = 0; i < 80_000; i++) {
+                try {
+                    OstrakonId cur = g.next();
+                    assertTrue(cur.compareTo(prev) > 0, "non-monotonic at i=" + i);
+                    prev = cur;
+                } catch (StandardGenerator.ClockRangeError expected) {
+                    threw = true;
+                    break;
                 }
             }
-            assertTrue(advanced, "counter never exhausted within 80k iterations");
+            assertTrue(threw, "exhaustion at 2^48-1 did not throw ClockRangeError");
         } finally {
-            if (releaser != null) {
-                try { releaser.join(2_000); } catch (InterruptedException ignored) { }
-            }
             StandardGenerator.setNowMsForTesting(Long.MIN_VALUE);
         }
     }

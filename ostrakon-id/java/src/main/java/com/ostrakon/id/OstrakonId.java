@@ -24,6 +24,13 @@ public final class OstrakonId implements Comparable<OstrakonId> {
      *  true only for OstrakonIDs at or after this. */
     public static final long MIN_TIMESTAMP_MS = 1_700_000_000_000L;
 
+    /**
+     * Largest timestamp the 48-bit field holds. {@link StandardGenerator}
+     * throws {@link StandardGenerator.ClockRangeError} for a clock reading
+     * above it (TESS-00054, TID-00034).
+     */
+    public static final long MAX_TIMESTAMP_MS = (1L << 48) - 1;
+
     /** Non-normative defensive check: timestampMs() &gt;= MIN_TIMESTAMP_MS. */
     public boolean validateMinTimestamp() {
         return timestampMs() >= MIN_TIMESTAMP_MS;

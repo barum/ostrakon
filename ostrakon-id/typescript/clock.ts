@@ -5,9 +5,9 @@
 // conformance runner import setNowMsForTesting from this file by path to pin
 // the clock. Never call it from production code.
 
-// Accepts either a fixed value or a function so tests can drive multi-read
-// paths (e.g. the counter-exhaust spin) deterministically. Pass null to
-// restore the wall clock.
+// Accepts either a fixed value or a function so tests can count clock reads
+// and drive step-backs deterministically. Pass null to restore the wall
+// clock.
 let nowMsOverride: number | (() => number) | null = null;
 export function setNowMsForTesting(value: number | (() => number) | null): void {
   nowMsOverride = value;

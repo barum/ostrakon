@@ -39,6 +39,10 @@ export const HLC_MAX_DRIFT_MS = 60_000 as const;
  *  only for OstrakonIDs at or after this. */
 export const MIN_TIMESTAMP_MS = 1_700_000_000_000 as const;
 
+/** Largest timestamp the 48-bit field holds. The Standard generator throws
+ *  ClockRangeError for a clock reading above it (TESS-00054, TID-00034). */
+export const MAX_TIMESTAMP_MS = 0xffff_ffff_ffff as const;
+
 export const ENCODED_LEN_B64 = 55 as const;
 export const ENCODED_LEN_B32 = 66 as const;
 
@@ -88,6 +92,12 @@ export class HLCDriftError extends OstrakonIDError {
     super(`ostrakon_id: observed HLC ${driftMs} ms ahead of physical clock`);
     this.name = "HLCDriftError";
   }
+}
+/** Standard generator: the clock reading is outside [0, MAX_TIMESTAMP_MS]
+ *  (for example a pre-1970 clock), or the counter is exhausted at
+ *  MAX_TIMESTAMP_MS. Generator state is left unchanged (TESS-00054). */
+export class ClockRangeError extends OstrakonIDError {
+  constructor(msg: string) { super(`ostrakon_id: ${msg}`); this.name = "ClockRangeError"; }
 }
 export class InvalidEncodingError extends OstrakonIDError {
   constructor(msg: string) { super(`ostrakon_id: ${msg}`); this.name = "InvalidEncodingError"; }
@@ -142,6 +152,15 @@ function readTimestamp(b: Uint8Array): number {
 // Standard generator
 // ---------------------------------------------------------------------------
 
+/**
+ * Standard (0x01) generator. Never stalls (TESS-00054, whitepaper sec03
+ * "Clock rules"; TID-00034): the clock is read exactly once per call; a
+ * reading at or behind lastTs stays on lastTs (timestamps never move
+ * backward); counter exhaustion emits at lastTs + 1 with a fresh random
+ * counter offset, without consulting the clock. A reading outside
+ * [0, MAX_TIMESTAMP_MS], or exhaustion at MAX_TIMESTAMP_MS, throws
+ * ClockRangeError with the state unchanged.
+ */
 export class StandardGenerator {
   private lastTs = 0;
   private counter = 0;
@@ -155,36 +174,54 @@ export class StandardGenerator {
 
   newId(): Uint8Array {
     const out = new Uint8Array(SIZE_BYTES);
-    // Single random fill: 1 byte counter step + 32-byte tail.
-    const rnd = new Uint8Array(RANDOM_FIELD_BYTES + 1);
+    // Single random fill: rnd[0] counter step, rnd[1] counter offset for a
+    // new millisecond or an exhaustion, rnd[2..33] the 256-bit tail.
+    const rnd = new Uint8Array(RANDOM_FIELD_BYTES + 2);
     fillRandom(rnd);
 
-    let ts = nowMs();
-    if (ts < this.lastTs) ts = this.lastTs;
+    const now = Math.floor(nowMs()); // read once per call
+    // Written as a negated range test so NaN is rejected too.
+    if (!(now >= 0 && now <= MAX_TIMESTAMP_MS)) {
+      throw new ClockRangeError(
+        `clock reading ${now} ms outside [0, ${MAX_TIMESTAMP_MS}]`,
+      );
+    }
 
-    if (ts === this.lastTs) {
-      const step = 1 + (rnd[0] & 0x0f);
-      const next = this.counter + step;
-      if (next > MAX_COUNTER) {
-        // Counter exhausted in this ms — spin until the clock passes
-        // lastTs (spec sec03: `while now <= last_ts`; matches the C
-        // reference). The <= bound also covers a clock regression
-        // observed mid-exhaust: with `===` the loop would exit
-        // immediately on a regressed clock and lastTs would move
-        // backward, breaking strict monotonicity.
-        do { ts = nowMs(); } while (ts <= this.lastTs);
-        this.counter = rnd[0];
-      } else {
-        this.counter = next;
-      }
+    let ts: number;
+    let counter: number;
+    if (now > this.lastTs) {
+      // New ms: randomized starting offset (0..255).
+      ts = now;
+      counter = rnd[1];
     } else {
-      this.counter = rnd[0];
+      // Same ms, or the clock is behind lastTs: stay on lastTs.
+      ts = this.lastTs;
+      counter = this.counter + 1 + (rnd[0] & 0x0f);
+      if (counter > MAX_COUNTER) {
+        // Exhausted: borrow the next millisecond, no spin, no second clock
+        // read. leadMs() reports how far the generator runs ahead.
+        if (this.lastTs >= MAX_TIMESTAMP_MS) {
+          throw new ClockRangeError(
+            "counter exhausted at the maximum 48-bit timestamp",
+          );
+        }
+        ts = this.lastTs + 1;
+        counter = rnd[1];
+      }
     }
     this.lastTs = ts;
+    this.counter = counter;
 
-    writeHeader(out, ts, VARIANT_STANDARD, this.counter);
-    out.set(rnd.subarray(1), 9);
+    writeHeader(out, ts, VARIANT_STANDARD, counter);
+    out.set(rnd.subarray(2), 9);
     return out;
+  }
+
+  /** Milliseconds by which the last emitted timestamp is ahead of the clock
+   *  now: max(0, lastTs - now). Non-zero after a backward clock step or
+   *  sustained counter exhaustion; callers may alarm on it. */
+  leadMs(): number {
+    return Math.max(0, this.lastTs - Math.floor(nowMs()));
   }
 }
 
@@ -270,6 +307,8 @@ const defaultStandard = new StandardGenerator();
 const defaultHLC = new HLCGenerator();
 
 export const newOstrakonId = (): Uint8Array => defaultStandard.newId();
+/** leadMs() of the module-level Standard generator used by newOstrakonId(). */
+export const standardLeadMs = (): number => defaultStandard.leadMs();
 export const newHlcOstrakonId = (observe?: Uint8Array): Uint8Array =>
   defaultHLC.newId(observe);
 

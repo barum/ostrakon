@@ -3,7 +3,7 @@ import {
   encodeCrockford, decodeCrockford, StandardGenerator, HLCGenerator,
   HLCDriftError, UnknownVariantError, SIZE_BYTES,
   VARIANT_STANDARD, VARIANT_HLC, ENCODED_LEN_B64, ENCODED_LEN_B32,
-  HLC_MAX_DRIFT_MS,
+  HLC_MAX_DRIFT_MS, MAX_TIMESTAMP_MS, ClockRangeError, OstrakonIDError,
 } from "./ostrakon_id.js";
 // Clock hook from the internal module, not the public entry (TESS-00062).
 import { setNowMsForTesting } from "./clock.js";
@@ -100,27 +100,94 @@ ok(newHlcOstrakonId()[6] === VARIANT_HLC, "HLC variant byte");
   ok(threw, "unknown variant rejected on decode");
 }
 
-// --- counter exhaust under clock regression ---
-// The spec (sec03) requires the exhaust spin to run `while now <= last_ts`:
-// the emitted ID must carry a timestamp strictly greater than lastTs, never
-// a regressed one (which would sort before its predecessor).
+// --- Standard generator never stalls (TESS-00054, TID-00034) ---
+// One clock read per call; a step-back stays on lastTs; exhaustion borrows
+// lastTs + 1 without waiting; out-of-range readings throw ClockRangeError
+// with state unchanged; exhaustion at 2^48 - 1 throws the same error.
 {
   const T0 = 1_750_000_000_000;
-  let calls = 0;
-  setNowMsForTesting(() => {
-    calls++;
-    // First reads: regressed clock; then the clock finally passes lastTs.
-    return calls < 5 ? T0 - 5_000 : T0 + 1;
-  });
-  const g = new StandardGenerator();
-  setStateForTesting(g, T0, 0xffff); // any step exhausts the counter
-  const id = g.newId();
-  setNowMsForTesting(null);
-  const d = decode(id);
-  ok(
-    d.timestampMs > T0,
-    "counter exhaust under clock regression advances past lastTs",
-  );
+  let clock = T0;
+  let reads = 0;
+  setNowMsForTesting(() => { reads++; return clock; });
+  try {
+    const g = new StandardGenerator();
+    const a = g.newId();
+    clock = T0 - 30_000;
+    const b = g.newId();
+    ok(decode(a).timestampMs === T0 && decode(b).timestampMs === T0,
+      "clock step-back stays on lastTs");
+    ok(Buffer.compare(a, b) < 0, "step-back output strictly increasing");
+    ok(g.leadMs() === 30_000, "leadMs reports the 30 s lead");
+
+    // Exhaustion during the step-back: borrow T0 + 1, one read per call.
+    reads = 0;
+    let calls = 0;
+    let borrowed = false;
+    let mono = true;
+    let prev = b;
+    for (let i = 0; i < 70_000; i++) {
+      const cur = g.newId();
+      calls++;
+      if (Buffer.compare(prev, cur) >= 0) mono = false;
+      prev = cur;
+      const ts = decode(cur).timestampMs;
+      if (ts !== T0) { borrowed = ts === T0 + 1; break; }
+    }
+    ok(borrowed, "counter exhaustion during step-back emits lastTs + 1");
+    ok(mono, "strictly increasing through exhaustion");
+    ok(reads === calls, "clock read exactly once per call");
+    ok(g.leadMs() === 30_001, "leadMs after borrowing is 30001");
+
+    // Exhaustion forced via the state setter (no clock wait).
+    const e = new StandardGenerator();
+    clock = T0 - 5_000;
+    setStateForTesting(e, T0, 0xffff);
+    reads = 0;
+    const eid = e.newId();
+    ok(decode(eid).timestampMs === T0 + 1 && reads === 1,
+      "forced exhaustion emits lastTs + 1 after a single clock read");
+
+    // Frozen clock: many calls, no stall, strictly increasing.
+    clock = T0 + 100;
+    const f = new StandardGenerator();
+    let fprev = f.newId();
+    let fmono = true;
+    for (let i = 0; i < 100_000; i++) {
+      const cur = f.newId();
+      if (Buffer.compare(fprev, cur) >= 0) { fmono = false; break; }
+      fprev = cur;
+    }
+    ok(fmono, "frozen clock: 100k IDs strictly increasing, no stall");
+    ok(decode(fprev).timestampMs > T0 + 100, "frozen clock: generator ran ahead");
+
+    // Out-of-range readings.
+    const r = new StandardGenerator();
+    clock = T0;
+    const r0 = r.newId();
+    for (const bad of [-1, -1_000_000, MAX_TIMESTAMP_MS + 1, Number.NaN]) {
+      clock = bad;
+      let threw = false;
+      try { r.newId(); } catch (err) { threw = err instanceof ClockRangeError; }
+      ok(threw, `clock reading ${bad} throws ClockRangeError`);
+    }
+    clock = T0;
+    const r1 = r.newId();
+    ok(decode(r1).timestampMs === T0 && Buffer.compare(r0, r1) < 0,
+      "state unchanged after ClockRangeError");
+    ok(new ClockRangeError("x") instanceof OstrakonIDError,
+      "ClockRangeError derives from OstrakonIDError");
+
+    // 2^48 - 1 edge.
+    const m = new StandardGenerator();
+    clock = MAX_TIMESTAMP_MS;
+    ok(decode(m.newId()).timestampMs === MAX_TIMESTAMP_MS, "emits at 2^48 - 1");
+    setStateForTesting(m, MAX_TIMESTAMP_MS, 0xffff);
+    let maxThrew = false;
+    try { m.newId(); } catch (err) { maxThrew = err instanceof ClockRangeError; }
+    ok(maxThrew, "exhaustion at 2^48 - 1 throws ClockRangeError");
+  } finally {
+    setNowMsForTesting(null);
+  }
 }
 
 // --- string decoders reject unknown variants (both text forms) ---

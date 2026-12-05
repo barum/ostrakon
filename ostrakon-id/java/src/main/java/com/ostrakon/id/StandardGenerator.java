@@ -15,14 +15,18 @@ import java.security.SecureRandom;
  * break per-generator monotonicity; it never weakens the 256-bit random tail
  * ({@link SecureRandom} is itself thread-safe).
  *
- * <p>Behavior matches the reference algorithm in the spec:
+ * <p>Behavior matches the reference algorithm in the spec. The generator
+ * never stalls (TESS-00054, whitepaper sec03 "Clock rules"; TID-00034):
  * <ul>
- *   <li>Clamp on regression: if wall clock moves backward, reuse last_ts.
- *   <li>Within a single ms, counter steps by a random amount in [1, 16].
- *   <li>Counter exhaustion (rare) spins on the wall clock until it advances
- *       strictly past last_ts ({@code while now <= last_ts}, per spec §3) —
- *       strict monotonicity holds even when exhaustion coincides with a
- *       backward clock jump.
+ *   <li>The clock is read exactly once per call.
+ *   <li>A reading at or behind last_ts stays on last_ts (timestamps never
+ *       move backward); the counter steps by a random amount in [1, 16].
+ *   <li>Counter exhaustion emits at last_ts + 1 with a fresh random counter
+ *       offset, without consulting the clock — no spin, no wait.
+ *       {@link #leadMs()} reports how far the generator runs ahead.
+ *   <li>A reading outside [0, {@link OstrakonId#MAX_TIMESTAMP_MS}], or
+ *       exhaustion at that maximum, throws {@link ClockRangeError} with the
+ *       generator state unchanged.
  * </ul>
  */
 public class StandardGenerator {
@@ -35,11 +39,24 @@ public class StandardGenerator {
      */
     private static volatile long nowMsOverride = Long.MIN_VALUE;
 
+    /**
+     * Test-only clock function (TID-00034), so tests can count clock reads
+     * and drive step-backs. {@code null} means "not set". Takes precedence
+     * over {@link #nowMsOverride}. Package-private like the fixed override.
+     */
+    private static volatile java.util.function.LongSupplier clockOverride = null;
+
     static void setNowMsForTesting(long valueMs) {
         nowMsOverride = valueMs;
     }
 
+    static void setClockForTesting(java.util.function.LongSupplier clock) {
+        clockOverride = clock;
+    }
+
     private static long currentMillis() {
+        java.util.function.LongSupplier c = clockOverride;
+        if (c != null) return c.getAsLong();
         long o = nowMsOverride;
         return o != Long.MIN_VALUE ? o : System.currentTimeMillis();
     }
@@ -72,33 +89,43 @@ public class StandardGenerator {
     /**
      * Generates the next Standard OstrakonID. <b>Not synchronized</b> — see the
      * class javadoc for the thread-safety contract.
+     *
+     * @throws ClockRangeError if the clock reading is outside
+     *         [0, {@link OstrakonId#MAX_TIMESTAMP_MS}] (for example a pre-1970
+     *         clock) or the counter is exhausted at that maximum; the
+     *         generator state is left unchanged.
      */
     public OstrakonId next() {
-        byte[] rnd = new byte[33];
+        // rnd[0]: counter step; rnd[1]: counter offset for a new millisecond
+        // or an exhaustion; rnd[2..33]: the 256-bit tail.
+        byte[] rnd = new byte[34];
         rng.nextBytes(rnd);
 
-        long ts = currentMillis();
-        if (ts < lastTs) {
-            ts = lastTs;          // clamp on regression
+        long now = currentMillis();   // read once per call
+        if (now < 0 || now > OstrakonId.MAX_TIMESTAMP_MS) {
+            throw new ClockRangeError("clock reading " + now
+                + " ms outside [0, " + OstrakonId.MAX_TIMESTAMP_MS + "]");
         }
 
+        long ts;
         int newCounter;
-        if (ts == lastTs) {
-            int step = 1 + (rnd[0] & 0x0F);
-            int next = counter + step;
-            if (next > 0xFFFF) {
-                // Counter exhausted: spin until the wall clock advances
-                // strictly past lastTs (spec §3: while now <= last_ts).
-                do {
-                    Thread.onSpinWait();
-                    ts = currentMillis();
-                } while (ts <= lastTs);
-                newCounter = rnd[0] & 0xFF;   // reseed at small value
-            } else {
-                newCounter = next;
-            }
+        if (now > lastTs) {
+            ts = now;
+            newCounter = rnd[1] & 0xFF;       // randomized initial offset
         } else {
-            newCounter = rnd[0] & 0xFF;       // randomized initial offset
+            // Same ms, or the clock is behind lastTs: stay on lastTs.
+            ts = lastTs;
+            newCounter = counter + 1 + (rnd[0] & 0x0F);
+            if (newCounter > 0xFFFF) {
+                // Counter exhausted: borrow the next millisecond instead of
+                // waiting for the clock.
+                if (lastTs >= OstrakonId.MAX_TIMESTAMP_MS) {
+                    throw new ClockRangeError(
+                        "counter exhausted at the maximum 48-bit timestamp");
+                }
+                ts = lastTs + 1;
+                newCounter = rnd[1] & 0xFF;
+            }
         }
 
         lastTs = ts;
@@ -118,8 +145,33 @@ public class StandardGenerator {
         out[7] = (byte)((newCounter >>> 8) & 0xFF);
         out[8] = (byte)( newCounter        & 0xFF);
         // 32 bytes of random tail at offsets 9..40
-        System.arraycopy(rnd, 1, out, 9, 32);
+        System.arraycopy(rnd, 2, out, 9, 32);
 
         return new OstrakonId(out);
+    }
+
+    /**
+     * Milliseconds by which the last emitted timestamp is ahead of the clock
+     * now: {@code max(0, lastTs - now)}, saturating at {@code Long.MAX_VALUE}.
+     * Non-zero after a backward clock step or sustained counter exhaustion;
+     * callers may alarm on it.
+     */
+    public long leadMs() {
+        long now = currentMillis();
+        if (now >= lastTs) return 0L;
+        long lead = lastTs - now;
+        return lead < 0 ? Long.MAX_VALUE : lead;   // overflow for huge negative now
+    }
+
+    /**
+     * The clock reading is outside [0, {@link OstrakonId#MAX_TIMESTAMP_MS}],
+     * or the counter is exhausted at that maximum (TESS-00054; Python
+     * {@code ClockRangeError}, Go {@code ErrClockRange}). Like
+     * {@link HLCGenerator.HLCDriftError} it extends {@link RuntimeException},
+     * not {@link OstrakonId.OstrakonIdError}: a clock fault is not a bad
+     * argument.
+     */
+    public static final class ClockRangeError extends RuntimeException {
+        public ClockRangeError(String msg) { super(msg); }
     }
 }
