@@ -10,6 +10,7 @@
 | File | Purpose |
 |------|---------|
 | [positioning.md](positioning.md) | When to choose OstrakonID over UUIDv7, the 41-vs-16-byte cost, and when *not* to use it |
+| [capability-threat-model.md](capability-threat-model.md) | An ID as a public key versus an ID as a credential: threat model, the storage rule (binary key; how a credential is stored as `SHA-256(id)`) and schemas (TID-00037) |
 | [hlc-interop.md](hlc-interop.md) | Field-level mappings from the HLC variant to other HLC implementations |
 | [release-notes/](release-notes/) | OstrakonID project release notes + `CHANGELOG.md` index |
 

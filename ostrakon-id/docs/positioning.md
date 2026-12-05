@@ -5,8 +5,16 @@
 
 OstrakonID's strongest claim is not "post-quantum ID" — Grover's algorithm is largely irrelevant to online identifier
 guessing. The defensible position is **sortable capability ID**: a time-sortable identifier whose random tail is
-strong enough that mere possession can safely grant access. This page states that position, the honest costs, and
+strong enough that possession *could* grant access. This page states that position, the honest costs, and
 when you should *not* use OstrakonID.
+
+> **Reconciled 2026-12-05 (TID-00037, T8.9).** By default an OstrakonID is a **key**: a public name that can be
+> logged, indexed, sorted and used as associated data — the role the umbrella documents mean when they call it
+> "a public identifier anyone can mint" ([composition patterns](../../docs/composition-patterns.md)) and "not a
+> credential" ([SECURITY.md](../../SECURITY.md)). Using one as a **credential** is an opt-in exception with
+> opposite handling: never stored (store `SHA-256(id)` under a unique index and key the row with a native
+> UUIDv7), never logged, never used as associated data or as a sorted key. An ID that is handled as a key is not
+> a credential. Threat model and both storage rules: [capability-threat-model.md](capability-threat-model.md).
 
 ## The gap RFC 9562 documents itself
 
@@ -18,7 +26,8 @@ The arithmetic behind that disclaimer for UUIDv7: the layout is a 48-bit ms time
 (`rand_a` 12 + `rand_b` 62, RFC 9562 §5.7, <https://www.rfc-editor.org/rfc/rfc9562#section-5.7>) — and the optional
 monotonic-counter methods of §6.2 spend some of those 74 bits on a counter. A creation timestamp is routinely
 observable or guessable to the millisecond, so the effective secret is at most 2^74 — far below the ~128-bit floor
-expected of bearer secrets. OstrakonID's tail is **256 random bits** from the OS CSPRNG: capability-grade with margin.
+expected of bearer secrets. OstrakonID's tail is **256 random bits** from the OS CSPRNG: capability-grade with margin,
+provided the ID is handled as a credential ([capability-threat-model.md](capability-threat-model.md) §2).
 (Earlier whitepaper revisions also quoted a "~128-bit post-quantum" figure; TID-00025 withdrew it — Grover
 has no oracle against a random ID, so quantum computers change none of these numbers.)
 
@@ -50,7 +59,8 @@ index (key column only — arithmetic, **not** a measured benchmark):
 Per-entry estimates with engine overhead (still arithmetic):
 
 - **PostgreSQL B-tree leaf entry**: 4 B line pointer + 8 B index-tuple header + key. `uuid` (fixed 16 B) ≈
-  4 + 8 + 16 = **28 B/entry**. OstrakonID as `bytea` (1-B short varlena header + 41 B, MAXALIGNed to 48) ≈
+  4 + 8 + 16 = **28 B/entry**. OstrakonID as `bytea` with `CHECK (octet_length(id) = 41)` (there is no
+  `BYTEA(41)` type; 1-B short varlena header + 41 B, MAXALIGNed to 48) ≈
   4 + 8 + 48 = **60 B/entry** — about **2.1×**, i.e. roughly 28 GB vs 60 GB of leaf entries at 10^9 rows, before
   page overhead and fillfactor. Postgres secondary indexes point at heap tuples via 6-byte TIDs, **not** via the PK,
   so the inflation hits the PK index and any foreign-key columns (each referencing row + its indexes), not every
@@ -73,16 +83,22 @@ Use UUIDv7 for ordinary primary keys. Specifically, prefer UUIDv7 when:
 - your ecosystem assumes 128-bit IDs (schema registries, existing uuid-typed APIs).
 
 Use OstrakonID when the identifier **is** the credential surface (unguessable object keys, share links, API resource
-handles served to untrusted parties), when you need sortable IDs plus capability strength in one value instead of an
-ID + token pair, or when you need the HLC variant's cross-node causality with a hard drift bound.
+handles served to untrusted parties) and you follow the credential rules (stored only as `SHA-256(id)`, never logged,
+never sorted; [capability-threat-model.md](capability-threat-model.md)), when you need a long-lived unguessable key of
+record, or when you need the HLC variant's cross-node causality with a hard drift bound. One value cannot be both a
+sortable, logged key and a credential: a design that needs both uses two values (a key and a token; the split
+locator/token format is remediation task T12.7).
 
 ## OstrakonID for UUIDv7 users — migration sketch
 
 Coexistence beats migration. The pattern that avoids almost all of the cost table above:
 
-1. **Keep the uuid PK internal.** Joins, FKs, and secondary indexes stay 16-byte. Add a `BYTEA` / `BINARY(41)`
-   unique column (or a 55-char Base64URL text column) holding an OstrakonID only for resources whose identifiers are
-   exposed across a trust boundary.
+1. **Keep the uuid PK internal.** Joins, FKs, and secondary indexes stay 16-byte. For resources whose identifiers
+   are exposed across a trust boundary, add a unique column holding the OstrakonID's 41-byte binary value
+   (PostgreSQL `bytea` with `CHECK (octet_length(id) = 41)`, MySQL `BINARY(41)`) — never a Base64URL text column,
+   which does not sort in generation order (whitepaper § "Storage and ordered keys"). If that exposed ID grants
+   access on possession, store `SHA-256(id)` in the unique column instead and never the ID itself
+   ([capability-threat-model.md](capability-threat-model.md)).
 2. **Dual-write going forward; backfill lazily.** There is no deterministic UUIDv7 → OstrakonID function — the
    256-bit tail is random by construction — so the mapping is a column, not a formula.
 3. **Pagination keeps working.** Both formats lead with a 48-bit ms timestamp; keyset pagination on
@@ -92,6 +108,7 @@ Coexistence beats migration. The pattern that avoids almost all of the cost tabl
 5. **Planned, not shipped**: a lossy OstrakonID → UUIDv8 down-mapping profile (remediation item TP-134) for
    uuid-typed views over OstrakonID-keyed data. Until it lands, the dual-column pattern above is the supported route.
 
-For the capability-ID threat model in depth (why 74 bits with a public timestamp fails as a bearer secret, CSPRNG
-sourcing rules, encoding malleability guards), see the whitepaper's security sections — and for the encryption-side
+For the capability-ID threat model and the storage rule, see [capability-threat-model.md](capability-threat-model.md);
+for why 74 bits with a public timestamp fails as a bearer secret, CSPRNG sourcing rules and encoding malleability
+guards, see the whitepaper's security sections — and for the encryption-side
 sibling of this positioning argument, OstrakonSeal's [policy profiles](../../ostrakon-seal/docs/policy-profiles.md).

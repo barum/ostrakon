@@ -8,6 +8,19 @@ See [../README.md](../README.md) for the format and [../CLAUDE.md](../CLAUDE.md)
 
 SHAKE-256 is sourced from `node:crypto` (OpenSSL-backed) — Node 22+, Node-only (no browser build).
 
+## Use from another project
+
+Install the npm tarball, never a git URL (the repository root has no `package.json`):
+
+```bash
+cd ostrakon-hash/typescript && npm ci && npm pack     # prepare compiles dist/; writes ostrakon-hash-X.Y.Z.tgz
+cd /your/project && npm install /path/to/ostrakon-hash-X.Y.Z.tgz
+```
+
+A draft GitHub release carries the same tarball. CI installs it from a clean directory
+(`packaging:artifacts`); details in the
+[distribution posture](../../docs/decisions/2026-06-10-distribution-posture.md#how-to-consume-today-each-path-checked-from-a-clean-directory).
+
 ## Build and test
 
 ```bash

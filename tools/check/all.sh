@@ -17,7 +17,9 @@
 #               the action SHA-pin and Python lock agreement check (check_latest.py --check-pins),
 #               the one version story and LICENSE/NOTICE copies (tools/release/versions.py --check),
 #               the SPDX licence header on every tracked source file (check_spdx_headers.py),
-#               whitepaper \ref labels and \cite keys against references.bib (check-latex-refs.py)
+#               whitepaper \ref labels and \cite keys against references.bib (check-latex-refs.py),
+#               the OstrakonID storage rule (check_id_ordering.py: binary and byte-collated
+#               Crockford keys sort in generation order, Base64URL text does not; TID-00037)
 #   unit       every port's unit suite (python c cpp go rust typescript java cpython)
 #               (rust also runs `cargo clippy -D warnings` over ostrakon-seal, TSEAL-00085)
 #   harness     the full cross-language conformance harness (tools/conformance/run.sh),
@@ -39,7 +41,10 @@
 #               npm tarballs, jars with their tests run, sdists and wheels, the vector kit), lint
 #               them and smoke-test them in clean environments (tools/release/lint_artifacts.py),
 #               TESS-00069 / T10.2; needs cargo, npm, mvn, a JDK and the CI Python lock; cargo
-#               package refuses uncommitted changes unless ALLOW_DIRTY=1
+#               package refuses uncommitted changes unless ALLOW_DIRTY=1. Also the documented Go
+#               consumption path from a clean directory (tools/release/check_go_consumption.py:
+#               `go get` of each module from a throwaway file:// proxy, tidy, build, run, vet;
+#               TID-00037 / T8.11); needs go
 #
 # Usage:
 #   bash tools/check/all.sh                        # every stage, every language
@@ -74,7 +79,7 @@ KNOWN_RED="$HERE/known_red.txt"
 ALL_STAGES="lint validators unit harness canaries advisories matrix slow packaging"
 ALL_LANGS="python c cpp go rust typescript java cpython"
 
-usage() { sed -n '4,63p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '4,68p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 STAGES=""
 LANGS="${CHECK_LANGS:-$ALL_LANGS}"
@@ -148,6 +153,7 @@ validators - validator:pins python3 -B tools/scripts/check_latest.py --check-pin
 validators - validator:release-metadata python3 -B tools/release/versions.py --check
 validators - validator:spdx-headers python3 -B tools/scripts/check_spdx_headers.py --self-test && python3 -B tools/scripts/check_spdx_headers.py
 validators - validator:latex-refs python3 -B tools/scripts/check-latex-refs.py
+validators - validator:id-ordering python3 -B tools/scripts/check_id_ordering.py
 unit python unit:python:ostrakon-id cd ostrakon-id/python && python3 -m pytest -q -p no:cacheprovider test_ostrakon_id.py test_properties.py
 unit python unit:python:ostrakon-hash cd ostrakon-hash/python && python3 -m pytest -q -p no:cacheprovider test_ostrakon_hash.py test_properties.py
 unit python unit:python:ostrakon-seal cd ostrakon-seal/python && python3 -m pytest -q -p no:cacheprovider test_ostrakon_seal.py test_properties.py test_ostrakon_seal_v2.py test_ostrakon_seal_v2_epoch.py test_ostrakon_seal_v2_decapsulator.py test_ostrakon_seal_migrate.py
@@ -189,6 +195,7 @@ advisories - advisories:npm bash tools/scripts/check-advisories.sh npm
 matrix - matrix:seal-v2 python3 -B tools/conformance/seal_v2_matrix.py
 matrix - matrix:seal-v2-go-interop cd ostrakon-seal/go/v2 && OSTRAKON_PYTHON="$(command -v python3)" OSTRAKON_SEAL_V2_INTEROP=require go test -count=1 -run '^TestInteropPython$' .
 packaging - packaging:artifacts d="$(mktemp -d "${TMPDIR:-/tmp}/ostrakon_pkg.XXXXXX")"; trap 'rm -rf "$d"' EXIT; bash tools/release/build-artifacts.sh "$d/out" && python3 -B tools/release/lint_artifacts.py "$d/out"
+packaging - packaging:go-consumption python3 -B tools/release/check_go_consumption.py
 slow python slow:python:ostrakon-mark cd ostrakon-mark/python && python3 -m pytest -q -p no:cacheprovider -m slow test_ostrakon_mark.py test_v0_flaws.py
 EOF
 }

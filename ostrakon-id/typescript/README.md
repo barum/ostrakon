@@ -6,6 +6,19 @@ See [../README.md](../README.md) for the format and [../CLAUDE.md](../CLAUDE.md)
 **Support status:** **Conformance-only** port for OstrakonID. Tier, checked platforms, minimum toolchain and review status are in the
 [support table](../../SECURITY.md#support-table) (the single source of truth).
 
+## Use from another project
+
+Install the npm tarball, never a git URL (the repository root has no `package.json`):
+
+```bash
+cd ostrakon-id/typescript && npm ci && npm pack     # prepare compiles dist/; writes ostrakon-id-X.Y.Z.tgz
+cd /your/project && npm install /path/to/ostrakon-id-X.Y.Z.tgz
+```
+
+A draft GitHub release carries the same tarball. CI installs it from a clean directory
+(`packaging:artifacts`); details in the
+[distribution posture](../../docs/decisions/2026-06-10-distribution-posture.md#how-to-consume-today-each-path-checked-from-a-clean-directory).
+
 ## Build and test
 
 ```bash

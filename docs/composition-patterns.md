@@ -100,6 +100,9 @@ independent witnesses (Rekor v2, Sigsum, SCITT, any C2SP tlog-tiles log).
 - Using a hash of the plaintext as AEAD AD (see Pattern 2).
 - Taking the expected AD or the expected hash from the object being checked.
 - Using an OstrakonID as a key or a credential of origin: it is a public identifier anyone can mint.
+  (An OstrakonID can serve as an access-granting bearer token only under the separate credential
+  rules — stored as `SHA-256(id)`, never logged, never used as AD — in
+  [ostrakon-id/docs/capability-threat-model.md](../ostrakon-id/docs/capability-threat-model.md).)
 - Using OstrakonHash as a password hash: it is fast and unsalted; use Argon2id or scrypt.
 - Truncating any format below its fixed size, or editing a variant byte to "convert" one format to
   another: every decoder rejects bytes it does not own.

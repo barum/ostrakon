@@ -162,6 +162,12 @@ cd python && python3 -m pytest test_ostrakon_hash.py -v
 cd go && go test ./...
 ```
 
+From another module: `go get github.com/barum/ostrakon/ostrakon-hash/go@<commit>` (a `ostrakon-hash/go/vX.Y.Z`
+tag once one exists), or a `replace` directive pointing at a checkout. The module has no requirement
+on any sibling Ostrakon module, so its tests and a consumer's `go mod tidy` resolve without `go.work`
+(TID-00037); `packaging:go-consumption` checks it from a clean directory
+([distribution posture](../docs/decisions/2026-06-10-distribution-posture.md#how-to-consume-today-each-path-checked-from-a-clean-directory)).
+
 ### Rust
 ```bash
 cd rust && cargo test --release

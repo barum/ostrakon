@@ -16,6 +16,19 @@ ChaCha20-Poly1305, `@noble/hashes` for SHAKE-256 / HMAC-SHA3-256 / HKDF-SHA3-256
 pinned exactly in `package.json` at their latest releases (`@noble/post-quantum` 0.7.1, the others
 2.4.0), past the upstream fixes that the 0.5.4 / 2.0.1 pins held back.
 
+## Use from another project
+
+Install the npm tarball, never a git URL (the repository root has no `package.json`):
+
+```bash
+cd ostrakon-seal/typescript && npm ci && npm pack     # prepare compiles dist/; writes ostrakon-seal-X.Y.Z.tgz
+cd /your/project && npm install /path/to/ostrakon-seal-X.Y.Z.tgz
+```
+
+A draft GitHub release carries the same tarball. CI installs it from a clean directory
+(`packaging:artifacts`); details in the
+[distribution posture](../../docs/decisions/2026-06-10-distribution-posture.md#how-to-consume-today-each-path-checked-from-a-clean-directory).
+
 ## Build and test
 
 ```bash
