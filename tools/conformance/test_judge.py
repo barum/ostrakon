@@ -341,6 +341,42 @@ class DraftShrinkTest(unittest.TestCase):
         errs = self.errors(self.base, self.base, {("java", "x.json")})
         self.assertEqual(len(errs), 1, errs)
 
+    # Entries are judged against the base ref's freeze-exceptions.toml: only new ones count.
+
+    ENTRY = ('[[draft_shrink]]\nlang = "go"\nfile = "a.json"\n'
+             'decision = "docs/x.md"\nreason = "test"\n')
+
+    def entries(self, head_text, base_text):
+        import expected
+        with tempfile.TemporaryDirectory() as d:
+            h, b = Path(d) / "head.toml", Path(d) / "base.toml"
+            h.write_text(head_text)
+            b.write_text(base_text)
+            return expected.new_draft_shrink_entries(h, b)
+
+    def test_entry_present_at_base_unchanged_warns_only(self):
+        # main compared with itself: the entry exists at the base and nothing shrinks.
+        new, old = self.entries(self.ENTRY, self.ENTRY)
+        self.assertEqual((new, old), (set(), {("go", "a.json")}))
+        self.assertEqual(self.errors(self.base, self.base, new), [])
+
+    def test_new_entry_that_did_not_shrink_fails(self):
+        new, old = self.entries(self.ENTRY, "")
+        self.assertEqual((new, old), ({("go", "a.json")}, set()))
+        errs = self.errors(self.base, self.base, new)
+        self.assertEqual(len(errs), 1, errs)
+        self.assertIn("stale entry", errs[0])
+
+    def test_new_entry_that_shrank_passes(self):
+        new, _ = self.entries(self.ENTRY, "")
+        h = self.head(go={"a.json": {"pass": 9, "skip": 1, "skip_ids": ["doc"]}})
+        self.assertEqual(self.errors(self.base, h, new), [])
+
+    def test_old_entry_excuses_nothing(self):
+        new, _ = self.entries(self.ENTRY, self.ENTRY)
+        h = self.head(go={"a.json": {"pass": 9, "skip": 1, "skip_ids": ["doc"]}})
+        self.assertEqual(len(self.errors(self.base, h, new)), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

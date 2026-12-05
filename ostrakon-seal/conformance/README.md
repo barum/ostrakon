@@ -135,7 +135,8 @@ both `private_key_import_should_fail` records (`BadKey`) like every other seal r
 deletion there passes and that moving a frozen file into it fails). Its pins are in the `"_draft"`
 section of [`tools/conformance/expected.json`](../../tools/conformance/expected.json), which
 `check-expected-growth.sh` holds to the same no-shrink rule as every other pin since TSEAL-00103, except
-for a (language, file) listed under `[[draft_shrink]]` in `tools/conformance/freeze-exceptions.toml`.
+for a (language, file) listed under `[[draft_shrink]]` in `tools/conformance/freeze-exceptions.toml`
+(only an entry that is new against the base ref's `freeze-exceptions.toml` excuses a shrink, and a new entry whose pin did not shrink fails as stale; an entry already present at the base excuses nothing and only warns, so `main` compared with itself stays green).
 Records may be rewritten or removed until V2.12 freezes v2, but never silently; the files then move
 under `vectors/` and become append-only.
 

@@ -71,7 +71,8 @@ reads only `conformance/vectors/`), and their pins live in a separate `"_draft"`
 `expected.json`, `{"_draft": {"<lang>": {"<path>": {...}}}}`, which `verify` checks like any pin,
 `update` writes, and `grow` (`check-expected-growth.sh`) holds to the no-shrink rule since TSEAL-00103:
 records may still be rewritten or removed, but a draft pin that shrinks needs a `[[draft_shrink]]` entry
-(language, file, decision, reason) in [`freeze-exceptions.toml`](freeze-exceptions.toml).
+(language, file, decision, reason) in [`freeze-exceptions.toml`](freeze-exceptions.toml). A language may
+drop out only if all its files are listed; only an entry that is new against the base ref's `freeze-exceptions.toml` excuses a shrink, and a new entry whose pin did not shrink fails as stale; an entry already present at the base excuses nothing and only warns, so `main` compared with itself stays green.
 
 **Cross-port matrix (TSEAL-00073).** [`seal_v2_matrix.py`](seal_v2_matrix.py) has every v2 port
 (Python, Go, Rust, and C since TSEAL-00094) seal and every one of them open: each seal runner seals the `v2_seal_open` cases of

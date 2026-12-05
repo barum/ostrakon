@@ -24,4 +24,12 @@ fi
 tmp="$(mktemp "${TMPDIR:-/tmp}/ostrakon_expected_base.XXXXXX")"
 trap 'rm -f "$tmp"' EXIT
 git show "$REF:$PIN" >"$tmp"
-python3 tools/conformance/expected.py grow "$tmp" "$PIN"
+# [[draft_shrink]] entries already present at the base ref only warn (TSEAL-00103).
+EXC="tools/conformance/freeze-exceptions.toml"
+exc_tmp="$(mktemp "${TMPDIR:-/tmp}/ostrakon_freeze_exc_base.XXXXXX")"
+trap 'rm -f "$tmp" "$exc_tmp"' EXIT
+base_exc=()
+if git show "$REF:$EXC" >"$exc_tmp" 2>/dev/null; then
+  base_exc=(--base-exceptions "$exc_tmp")
+fi
+python3 tools/conformance/expected.py grow "$tmp" "$PIN" ${base_exc[@]+"${base_exc[@]}"}

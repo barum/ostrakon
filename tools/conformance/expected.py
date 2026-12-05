@@ -25,7 +25,11 @@ holds them to the same no-shrink rule as every other pin (TSEAL-00103): draft
 records may still be rewritten or removed until V2.12, but a draft pin that
 shrinks (a dropped language or file, a lower PASS count, fewer executed plus
 skipped records) needs a `[[draft_shrink]]` entry in freeze-exceptions.toml
-naming the language, the file, a decision record and a reason.
+naming the language, the file, a decision record and a reason. Only entries
+that are new against the base ref's freeze-exceptions.toml (`--base-exceptions`)
+excuse a shrink, and a new entry that did not shrink fails as stale; an entry
+already present at the base only warns, so `main` compared with itself stays
+green.
 
 Subcommands:
 
@@ -200,10 +204,24 @@ def draft_shrink_allowed(path: Path = FREEZE_CONFIG) -> set[tuple[str, str]]:
     freeze check validates the entries (decision link, reason)."""
     import tomllib
 
-    if not path.exists():
+    if path is None or not path.exists():
         return set()
     with path.open("rb") as f:
         return {(e["lang"], e["file"]) for e in tomllib.load(f).get("draft_shrink", [])}
+
+
+def new_draft_shrink_entries(head_path: Path = FREEZE_CONFIG, base_path: Path | None = None
+                             ) -> tuple[set[tuple[str, str]], set[tuple[str, str]]]:
+    """([[draft_shrink]] entries new against the base ref, entries already present there).
+
+    Only a new entry excuses a shrink, and only a new entry can be stale (TSEAL-00103 re-review): the
+    growth check compares against the merge base, so after the PR that adds an entry merges, a run on
+    `main` compares main with itself, nothing shrinks, and an error there would turn `verdict` red on
+    `main` and on every open PR. An entry already present at the base therefore only warns ("remove
+    me") and excuses nothing."""
+    head = draft_shrink_allowed(head_path)
+    base = draft_shrink_allowed(base_path)
+    return head - base, head & base
 
 
 def _shrink_reason(e: dict, h) -> str | None:
@@ -261,8 +279,12 @@ def cmd_grow(args: argparse.Namespace) -> int:
     head_all = load_expected(Path(args.head))
     head = {lang: files for lang, files in head_all.items() if lang != DRAFT_KEY}
     errors = shrink_errors(base, head)
-    errors += shrink_errors(base_all.get(DRAFT_KEY, {}), head_all.get(DRAFT_KEY, {}),
-                            draft_shrink_allowed(), tag="_draft ")
+    new, old = new_draft_shrink_entries(
+        FREEZE_CONFIG, Path(args.base_exceptions) if args.base_exceptions else None)
+    errors += shrink_errors(base_all.get(DRAFT_KEY, {}), head_all.get(DRAFT_KEY, {}), new, tag="_draft ")
+    for lang, rel in sorted(old):
+        print(f"WARNING [[draft_shrink]] {lang} {rel}: already present at the base ref; it excuses nothing "
+              "now, remove it from tools/conformance/freeze-exceptions.toml")
     for e in errors:
         print(f"PIN SHRANK {e}")
     if not errors:
@@ -281,6 +303,9 @@ def main() -> int:
     sp = sub.add_parser("grow")
     sp.add_argument("base")
     sp.add_argument("head")
+    sp.add_argument("--base-exceptions", default=None,
+                    help="freeze-exceptions.toml at the base ref ([[draft_shrink]] entries present there "
+                         "only warn)")
     args = ap.parse_args()
     return {"verify": cmd_verify, "update": cmd_update, "grow": cmd_grow}[args.cmd](args)
 
