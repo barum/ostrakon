@@ -9,9 +9,11 @@ import { Ff1, MarkError, MarkRecord, Mark, PROFILES, type Profile, assetTag, der
 
 const here = dirname(fileURLToPath(import.meta.url));
 const vecDir = join(here, "..", "..", "conformance", "vectors");
+// This port still implements v0 (docs/spec-v0.md). The Python reference moved to spec v0.2 in
+// TMARK-00009, which kept the last v0 vectors as `<name>_v0.json`; the v0.2 port drops the suffix.
 // Integers above 2^53 are quoted before parsing so they survive as exact bigint strings.
 const load = (n: string): any =>
-  JSON.parse(readFileSync(join(vecDir, `${n}.json`), "utf8").replace(/:\s*(\d{16,})/g, ': "$1"'));
+  JSON.parse(readFileSync(join(vecDir, `${n}_v0.json`), "utf8").replace(/:\s*(\d{16,})/g, ': "$1"'));
 const hex = (s: string) => Uint8Array.from(Buffer.from(s, "hex"));
 const toHex = (b: Uint8Array) => Buffer.from(b).toString("hex");
 const te = new TextEncoder();

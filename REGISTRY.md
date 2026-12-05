@@ -75,7 +75,8 @@ These are listed so the registry is complete; the owning spec defines them.
 
 | Namespace | Offset | Values | Owner |
 |-----------|--------|--------|-------|
-| OstrakonMark PROFILE | 7 (variant `0x05`) | `0x01`–`0x05` assigned (TM24, TM32, TM40, TM48, TM64); `0x06`–`0x0F` reserved for coded profiles; `0x00`, `0xFF` permanently reserved; rest reserved-future (shipped v0 wire). The spec v0.2 draft retires `0x01`–`0x05` and assigns `0x06` to MS40; this row changes when v0.2 is implemented | [ostrakon-mark/docs/spec-v0.md](ostrakon-mark/docs/spec-v0.md) §2 (shipped v0); [ostrakon-mark/SPEC.md](ostrakon-mark/SPEC.md) §2 (v0.2 draft) |
+| OstrakonMark PROFILE | 7 (variant `0x05`) | Spec v0.2 (Python reference, TMARK-00009): `0x06` MS40 assigned; `0x07`–`0x0F` reserved for Tardos-family profiles; `0x01`–`0x05` (v0 TM24, TM32, TM40, TM48, TM64) **retired**, never reissued, rejected by v0.2 decoders; `0x00`, `0xFF` permanently reserved; rest reserved-future. The Rust and TypeScript ports still implement the v0 assignments (`0x01`–`0x05`) until they are ported | [ostrakon-mark/SPEC.md](ostrakon-mark/SPEC.md) §2 (v0.2); [ostrakon-mark/docs/spec-v0.md](ostrakon-mark/docs/spec-v0.md) §2 (v0) |
+| OstrakonMark MODE | 8 (variant `0x05`, spec v0.2) | `0x01` KMAC256 Feistel, `0x02` FF1-AES-256 (Python reference, TMARK-00009); `0x00`, `0xFF` permanently reserved; `0x03`–`0xFE` reserved-future | [ostrakon-mark/SPEC.md](ostrakon-mark/SPEC.md) §2 |
 | OstrakonSeal v2 PROFILE | 7 (variant `0x06`) | `0x01` (ML-KEM-1024, HKDF-SHA-384, AES-256-GCM) and `0x02` (MLKEM1024-P384, same KDF/AEAD) **draft**; frozen per owner decision D15 | [ostrakon-seal/SPEC-v2.md](ostrakon-seal/SPEC-v2.md) §3.1 |
 
 ## What is shared, and what is not
@@ -88,13 +89,14 @@ header beyond it:
 | OstrakonID | TS (48-bit ms) | VARIANT | CTR (bytes 7–8) | 32-byte random tail |
 | OstrakonHash | TS (48-bit ms) | VARIANT | CTR (bytes 7–8) | 64-byte digest |
 | OstrakonSeal v1 | TS (48-bit ms) | VARIANT | SUITE | CTR (8–9), KEM_CT_LEN, AD_LEN, body |
-| OstrakonMark record | ATAG (asset tag, not a time) | VARIANT | PROFILE | CODE (8 bytes) |
+| OstrakonMark record (v0.2) | ATAG (asset tag, not a time) | VARIANT | PROFILE | MODE (8), EPOCH (9–10), CODE (11–15) |
 
-The OstrakonMark rows above (PROFILE values and the record layout) describe the shipped v0 wire
-([ostrakon-mark/docs/spec-v0.md](ostrakon-mark/docs/spec-v0.md)). Spec v0.2
-([ostrakon-mark/SPEC.md](ostrakon-mark/SPEC.md), draft, TMARK-00004) changes them when it is
-implemented: the record becomes `ATAG(6) ‖ VARIANT ‖ PROFILE ‖ MODE ‖ EPOCH(2) ‖ CODE(5)`, profile
-`0x06` is MS40 and `0x01`–`0x05` are retired, never reused. Until then the rows stay as they are.
+The OstrakonMark record row describes spec v0.2 ([ostrakon-mark/SPEC.md](ostrakon-mark/SPEC.md)
+§6), implemented by the Python reference (TMARK-00009). The Rust and TypeScript ports still
+implement the v0 record `ATAG(6) ‖ VARIANT ‖ PROFILE ‖ CODE(8)`
+([ostrakon-mark/docs/spec-v0.md](ostrakon-mark/docs/spec-v0.md) §6) until they are ported; a v0
+record carries a retired PROFILE byte, so a v0.2 decoder rejects it as `UNKNOWN_PROFILE` and never
+misreads it.
 
 OstrakonID and OstrakonHash happen to share the 9-byte `TS ‖ VARIANT ‖ CTR` prefix; OstrakonSeal
 puts its counter at offset 8, and OstrakonMark has no timestamp or counter at all. Code that reads a

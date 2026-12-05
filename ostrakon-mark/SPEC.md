@@ -9,10 +9,12 @@
 > [python/test_v0_flaws.py](python/test_v0_flaws.py): the v0 accusation bound counted repeated
 > cycles as independent evidence (`mark-design-0`), and the v0 whitening let anyone who observed
 > one cycle of a victim's stream stamp the victim's mark (`mark-design-1`). v0.2 is a **draft for
-> review**. The shipped Python, Rust and TypeScript code and `conformance/vectors/` still implement
-> v0, whose text is kept in [docs/spec-v0.md](docs/spec-v0.md). This banner stays until v0.2 is
-> implemented, the reproduction tests pass against the implementation, and one external reviewer
-> has read §5 (the Phase 4 exit, T4.11, in
+> review**. The Python reference implements v0.2 (TMARK-00009), its vectors are
+> `conformance/vectors/*.json`, and the reproduction tests pass against it. The Rust and TypeScript
+> ports still implement v0, whose text is kept in [docs/spec-v0.md](docs/spec-v0.md), and read the
+> last v0 vectors (`conformance/vectors/*_v0.json`) until they are ported. This banner stays until
+> every Tier 1 port implements v0.2 and one external reviewer has read §5 (the Phase 4 exit, T4.11,
+> in
 > [docs/decisions/2026-12-04-tesseramark-admission.md](../docs/decisions/2026-12-04-tesseramark-admission.md)).
 > Nothing is published or tagged before then. The `"TesseraMark v1 …"` customization strings are
 > frozen wire labels, not a version claim.
@@ -417,7 +419,12 @@ allocation capacity `2^40 ≈ 1.1 × 10¹²` sessions.
 `BAD_COUNT` (13). v0's `BAD_PROFILE`, `TOO_MANY_ERASURES`, `CHECK_FAILED` and `AMBIGUOUS` are
 removed with the direct decode. Errors MUST NOT reveal which check failed beyond these codes.
 
-## 11. API sketch (Python reference names; ports mirror them)
+## 11. API (Python reference names; ports mirror them)
+
+The Python reference also exposes `context`, `subkey`, `asset_tag`, `Mark.pattern_block`,
+`Mark.pattern(code, start, count)`, `observation_set` (§5.1), `false_match_fraction` (the exact
+§5.3 value), `accusation_threshold` (`j*`), `mark_for_record(raw, asset_keys)` (`UNKNOWN_EPOCH`)
+and the §6 record strings. `Mark.score` also rejects a duplicated candidate as `BAD_COUNT`.
 
 ```python
 derive_asset_key(master, tenant, asset_id, asset_hash=b"") -> bytes          # SHORT_KEY
@@ -439,16 +446,20 @@ Rust and Go use the same names in their idiom; codes are `u64` (TypeScript `bigi
 40 bits. The v0 `channel_word`, `split_word`, `check`, `whiten`, `segment_bit`,
 `decode_observations` and `score_candidates` are removed.
 
-## 12. Conformance vectors (planned, T4.7)
+## 12. Conformance vectors (generated, pre-1.0; frozen at T4.7)
 
-v0.2 vectors are generated from the Python reference once it implements this spec: `context.json`
-(keys, `ctx`, subkeys, ATAG), `allocate.json` (per mode: index → code, record, text, binding),
-`pattern.json` (pattern bits across a block boundary), `score.json` (observations, candidates, `N`
-→ agreements, `L_cov`, bounds, accusable), `false_match.json` (the §5.3 function, values as
-decimal strings), `ff1.json`, and `invalid.json` with one record per error code. 64-bit values are
-decimal strings or hex, never bare JSON numbers. The KMAC primitive is pinned to the NIST
-SP 800-185 KMAC samples. The current files implement v0 and are replaced, not appended to, at
-T4.7 (pre-1.0); from then on the directory is append-only.
+The v0.2 vectors are generated from the Python reference by `python/gen_vectors.py` (TMARK-00009):
+`context.json` (named records: asset key, ATAG, then `ctx` and subkeys per context), `kmac.json`
+(NIST SP 800-185 KMAC256 samples #4, #5 and #6; #5 and #6 span two rate blocks), `allocate.json` (per mode and epoch: index → code,
+record, record strings, text, binding), `pattern.json` (pattern bits across block boundaries and at
+the top of the segment range), `score.json` (observations, candidates, `N` → agreements, `L_cov`,
+bounds, accusable), `false_match.json` (the §5.3 function; the bound as a float `repr` and as an
+exact numerator/denominator), `ff1.json` (NIST SP 800-38G samples 7–9 and the radix-2 call of
+MODE `0x02`), and `invalid.json` with at least one record for every §10 error code. Values that can
+exceed 2^53 (segment indices, `N`, exact bounds) are decimal strings; codes, indices and epochs are
+JSON numbers (below 2^40); bytes are hex. The last v0 vectors are kept as `*_v0.json` only for the ports that still
+implement v0 and are removed when those ports move to v0.2. Until T4.7 the directory may still be
+rewritten (pre-1.0); from then on it is append-only.
 
 ## 13. Versioning
 

@@ -1,14 +1,24 @@
-"""OstrakonMark v0 reference (see ../docs/spec-v0.md; ../SPEC.md is the unimplemented v0.2 draft).
+"""OstrakonMark spec v0.2 reference (../SPEC.md; TMARK-00009). Experimental, pre-1.0.
 
-An OstrakonMark is a short keyed code (24-64 bits) embedded in a forensic watermark. It is a
-keyed permutation of a per-asset allocation index, so codes are unique per asset, look random,
-reveal nothing about order or session counts, and invert back to the index without a search.
+A decoded or scored mark MUST NOT be used as the basis of an accusation (SPEC banner, §5.5): the
+accusation policy is suspended until the Phase 4 exit (T4.11).
 
-Input contract (T4.5, TMARK-00008): every code, channel word, index and segment is range-checked
-before use and never truncated (``CODE_RANGE`` / ``INDEX_RANGE``; segments are u64). A ``Profile``
-that is not field for field one of the registered profiles is ``BAD_PROFILE``. Arguments of the
-wrong Python type raise ``TypeError``; conditions without a spec-v0 §10 code raise ``ValueError``.
-The keyed check tag and binding tag are compared in constant time (``hmac.compare_digest``).
+v0.2 in one paragraph: each session is allocated a 40-bit code, a keyed permutation of a per-asset
+allocation index (MODE 0x01 KMAC256 Feistel, MODE 0x02 FF1-AES-256). The code seeds a per-session
+KMAC256 pattern (profile MS40, 0x06) that chooses variant A or B of every segment. A leaked copy is
+attributed only by scoring a fixed candidate set against the observed segments, with the
+false-match bound ``min(1, N * P[Bin(L_cov, 1/2) >= j])`` over distinct segments (SPEC §5.3). There
+is no keyless direct decode, no channel word, no check tag and no whitening. The 16-byte record is
+``ATAG(6) || VARIANT || PROFILE || MODE || EPOCH(2) || CODE(5)``.
+
+The v0 codec (docs/spec-v0.md) is gone from this module: SPEC v0.2 §11 removes its API and §6
+makes v0.2 decoders reject the retired v0 profile bytes ``0x01``-``0x05``.
+
+Input contract: every code, index, segment, epoch and count is range-checked before use and never
+truncated. Arguments of the wrong Python type raise ``TypeError``; conditions without a SPEC §10
+code raise ``ValueError``; every SPEC §10 condition raises ``MarkError`` with ``.code`` set. The
+binding tag is compared in constant time (``hmac.compare_digest``). Python cannot wipe memory, so
+this module makes no zeroisation claim.
 """
 import base64
 import hmac
@@ -22,52 +32,51 @@ from kmac import kmac256, shake256, left_encode, encode_string
 
 VARIANT = 0x05
 RECORD_LEN = 16
-FEISTEL_ROUNDS = 12
 MIN_KEY_LEN = 32
 BINDING_LEN = 32
-RECORD_B64_LEN = 22  # spec-v0 §6: Base64URL, no padding
-RECORD_B32_LEN = 26  # spec-v0 §6: Crockford Base32, 128 bits + 2 zero pad bits
-SEGMENT_MAX = (1 << 64) - 1  # segments are I2OSP(s, 8)
+CODE_BITS = 40
+CODE_BYTES = 5
+CODE_LIMIT = 1 << CODE_BITS
+FEISTEL_ROUNDS = 12
+FEISTEL_HALF = CODE_BITS // 2            # h = 20
+FEISTEL_HALF_BYTES = 3                   # B = 3
+EPOCH_LIMIT = 1 << 16
+SEGMENT_MAX = (1 << 64) - 1              # segments are I2OSP(s, 8)
+PATTERN_BLOCK_BITS = 4096                # SPEC §4.3: one KMAC call covers 4096 segments
+PATTERN_BLOCK_BYTES = PATTERN_BLOCK_BITS // 8
+ALPHA = Fraction(1, 10**9)               # SPEC §5.5 accusation threshold (exact)
+RECORD_B64_LEN = 22                      # SPEC §6: Base64URL, no padding
+RECORD_B32_LEN = 26                      # SPEC §6: Crockford Base32, 128 bits + 2 zero pad bits
+TEXT_BODY_LEN = 13                       # SPEC §7: 64 bits + 1 zero pad bit
+
+MS40 = 0x06
+PROFILES = {MS40: "MS40"}                # SPEC §2; 0x01-0x05 are retired v0 profiles
+BY_NAME = {name: pid for pid, name in PROFILES.items()}
+MODE_KMAC = 0x01
+MODE_FF1 = 0x02
+MODES = {MODE_KMAC: "kmac", MODE_FF1: "ff1"}
+
+ERROR_CODES = frozenset((
+    "SHORT_KEY", "INDEX_RANGE", "CODE_RANGE", "INVALID_LEN", "UNKNOWN_VARIANT", "UNKNOWN_PROFILE",
+    "UNKNOWN_MODE", "UNKNOWN_EPOCH", "NONCANONICAL", "BAD_TEXT", "BAD_CHECK", "BAD_OBSERVATION",
+    "BAD_COUNT",
+))  # SPEC §10 (13)
+
 _CUSTOM = b"TesseraMark v1"  # frozen wire label (pre-rename name kept on purpose)
 _CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ*~$=U"
 
 
 class MarkError(ValueError):
-    """Every decode failure; .code names the reason (mirrors ostrakon error-enum style)."""
+    """Every SPEC §10 failure; ``.code`` is one of ``ERROR_CODES`` and nothing more specific."""
 
     def __init__(self, code: str, msg: str = ""):
+        if code not in ERROR_CODES:
+            raise AssertionError(f"not a SPEC §10 error code: {code}")
         super().__init__(f"{code}: {msg}" if msg else code)
         self.code = code
 
 
-@dataclass(frozen=True)
-class Profile:
-    name: str
-    pid: int
-    code_bits: int
-    check_bits: int
-
-    @property
-    def channel_bits(self) -> int:
-        return self.code_bits + self.check_bits
-
-    @property
-    def max_erasures(self) -> int:
-        """Erased positions the decoder may brute-force while keeping >= 12 check bits of margin."""
-        return max(0, self.check_bits - 12)
-
-
-PROFILES = {p.pid: p for p in (
-    Profile("TM24", 0x01, 24, 12),
-    Profile("TM32", 0x02, 32, 16),
-    Profile("TM40", 0x03, 40, 16),
-    Profile("TM48", 0x04, 48, 16),
-    Profile("TM64", 0x05, 64, 16),
-)}
-BY_NAME = {p.name: p for p in PROFILES.values()}
-
-
-# ---- input validation (T4.5: no silent truncation, no bare OverflowError) ----
+# ---- input validation ----
 def _need_int(x, what: str) -> int:
     if not isinstance(x, int) or isinstance(x, bool):
         raise TypeError(f"{what} must be an int")
@@ -80,85 +89,100 @@ def _need_bytes(x, what: str) -> bytes:
     return bytes(x)
 
 
-def _resolve_profile(p) -> Profile:
-    """The registered profile equal to ``p`` field for field, else ``BAD_PROFILE``.
-
-    An odd code length, an unregistered PROFILE byte, or fields that disagree with the registry
-    would break the balanced Feistel or the record layout (same rule as the TypeScript port).
-    """
-    if not isinstance(p, Profile):
-        raise TypeError("profile must be a Profile (use PROFILES or BY_NAME)")
-    if PROFILES.get(p.pid) != p:
-        raise MarkError("BAD_PROFILE", "not a registered profile")
-    return PROFILES[p.pid]
+def _check_profile(profile) -> int:
+    if _need_int(profile, "profile") not in PROFILES:
+        raise MarkError("UNKNOWN_PROFILE", f"0x{profile & 0xFF:02x}" if 0 <= profile < 256 else "")
+    return profile
 
 
-def _check_code(p: Profile, code) -> int:
-    _need_int(code, "code")
-    if not 0 <= code < (1 << p.code_bits):
-        raise MarkError("CODE_RANGE", f"code must be in [0, 2^{p.code_bits})")
+def _check_mode(mode) -> int:
+    if _need_int(mode, "mode") not in MODES:
+        raise MarkError("UNKNOWN_MODE", f"0x{mode & 0xFF:02x}" if 0 <= mode < 256 else "")
+    return mode
+
+
+def _check_epoch(epoch) -> int:
+    if not 0 <= _need_int(epoch, "epoch") < EPOCH_LIMIT:
+        raise ValueError("epoch must be in [0, 2^16)")
+    return epoch
+
+
+def _check_code(code) -> int:
+    if not 0 <= _need_int(code, "code") < CODE_LIMIT:
+        raise MarkError("CODE_RANGE", "code must be in [0, 2^40)")
     return code
 
 
+def _check_index(index) -> int:
+    if not 0 <= _need_int(index, "index") < CODE_LIMIT:
+        raise MarkError("INDEX_RANGE", "index must be in [0, 2^40)")
+    return index
+
+
 def _check_segment(segment) -> int:
-    _need_int(segment, "segment")
-    if not 0 <= segment <= SEGMENT_MAX:
+    if not 0 <= _need_int(segment, "segment") <= SEGMENT_MAX:
         raise MarkError("INDEX_RANGE", "segment must be in [0, 2^64)")
     return segment
 
 
-def _check_observations(observed):
-    """Materialises and validates observations before any keyed work: u64 segments, variants 0/1."""
-    obs = list(observed)
-    for o in obs:
-        if not isinstance(o, (tuple, list)) or len(o) != 2:
-            raise TypeError("observation must be a (segment, variant) pair")
-        _check_segment(o[0])
-        if _need_int(o[1], "variant") not in (0, 1):
-            raise ValueError("variant must be 0 (A) or 1 (B)")
-    return obs
+def context(profile: int, mode: int, epoch: int) -> bytes:
+    """SPEC §3: ``ctx = PROFILE || MODE || I2OSP(epoch, 2)`` (4 bytes)."""
+    return bytes([_check_profile(profile), _check_mode(mode)]) + _check_epoch(epoch).to_bytes(2, "big")
 
 
-def _sub(asset_key: bytes, label: bytes, n: int = 32) -> bytes:
-    return kmac256(asset_key, label, n, _CUSTOM + b" subkey")
-
-
+# ---- keys (SPEC §3) ----
 def derive_asset_key(master: bytes, tenant: bytes, asset_id: bytes, asset_hash: bytes = b"") -> bytes:
-    """K_asset = KMAC256(K_master, encode(tenant)||encode(asset OstrakonID)||encode(OstrakonHash), 256).
-
-    Every field is length-prefixed (SP 800-185 encode_string) so contexts cannot be confused.
-    """
+    """K_asset = KMAC256(K_master[e], encode_string(tenant) || encode_string(asset OstrakonID)
+    || encode_string(asset OstrakonHash or ""), 256, "TesseraMark v1 asset key"). ``SHORT_KEY``
+    below 32 bytes. The caller picks ``master`` for the epoch."""
     master = _need_bytes(master, "master key")
     tenant = _need_bytes(tenant, "tenant")
     asset_id = _need_bytes(asset_id, "asset id")
     asset_hash = _need_bytes(asset_hash, "asset hash")
     if len(master) < MIN_KEY_LEN:
         raise MarkError("SHORT_KEY", "master key must be >= 32 bytes")
-    ctx = encode_string(tenant) + encode_string(asset_id) + encode_string(asset_hash)
-    return kmac256(master, ctx, 32, _CUSTOM + b" asset key")
+    data = encode_string(tenant) + encode_string(asset_id) + encode_string(asset_hash)
+    return kmac256(master, data, 32, _CUSTOM + b" asset key")
+
+
+def subkey(asset_key: bytes, label: bytes, ctx: bytes) -> bytes:
+    """SPEC §3: ``K_x = KMAC256(K_asset, x || ctx, 256, "TesseraMark v1 subkey")``."""
+    return kmac256(asset_key, label + ctx, 32, _CUSTOM + b" subkey")
 
 
 def asset_tag(asset_id: bytes) -> bytes:
-    """6-byte public routing tag of the asset (not secret; lets a record name its asset)."""
+    """6-byte public routing tag of the asset (SPEC §6; not secret)."""
     asset_id = _need_bytes(asset_id, "asset id")
     return shake256(b"TesseraMark v1 asset tag" + encode_string(asset_id), 6)  # frozen wire label (pre-rename name kept on purpose)
 
 
+# ---- FF1 (SPEC §4.2) ----
 class Ff1:
-    """FF1 format-preserving encryption, NIST SP 800-38G section 5.1 (Algorithms 7 and 8), AES-256.
+    """FF1 format-preserving encryption, NIST SP 800-38G §5.1 (Algorithms 7 and 8), AES-256.
 
-    Used only by the optional FIPS PRP mode (spec-v0 §4.1.1). The block cipher is AES-256 from the
-    pinned ``cryptography`` package; everything else follows the SP 800-38G pseudocode step by step
-    with Python integers, so any radix in [2, 2^16] and any length with radix^len >= 100 works.
+    Used by PRP MODE 0x02. No FIPS claim (SPEC §2). The block cipher is AES-256 from the pinned
+    ``cryptography`` package; the rest follows the SP 800-38G pseudocode with Python integers.
+
+    Limits enforced (SPEC §4.2; SP 800-38G Rev. 1 2nd public draft): ``2 <= radix <= 2^16``,
+    ``radix^minlen >= 1 000 000``, ``2 <= minlen <= len <= maxlen < 2^32``, every numeral below
+    ``radix``, tweak length ``<= MAX_TWEAK_LEN``. A violation on ``encrypt`` input is
+    ``INDEX_RANGE``, on ``decrypt`` input ``CODE_RANGE``; a bad radix is ``INDEX_RANGE``.
     """
 
+    MAX_TWEAK_LEN = 256   # maxTlen stated by this implementation (bytes)
+    MAX_LEN = (1 << 32) - 1
+    MIN_DOMAIN = 1_000_000
+
     def __init__(self, key: bytes, radix: int):
+        key = _need_bytes(key, "FF1 key")
         if len(key) != 32:
             raise ValueError("FF1 key must be 32 bytes (AES-256)")
-        if not 2 <= radix <= 1 << 16:
-            raise ValueError("FF1 radix must be in [2, 2^16]")
+        if not 2 <= _need_int(radix, "radix") <= 1 << 16:
+            raise MarkError("INDEX_RANGE", "FF1 radix must be in [2, 2^16]")
         self._aes = Cipher(algorithms.AES(key), modes.ECB()).encryptor()
         self.radix = radix
+        # minlen: the smallest len with radix^len >= 10^6 (and >= 2).
+        self.minlen = max(2, next(n for n in range(1, 21) if radix ** n >= self.MIN_DOMAIN))
 
     def _ciph(self, block: bytes) -> bytes:
         return self._aes.update(block)
@@ -181,15 +205,23 @@ class Ff1:
             x, out[i] = divmod(x, self.radix)
         return out
 
-    def _setup(self, n: int, t: int):
-        if n < 2 or self.radix ** n < 100:
-            raise ValueError("FF1 requires len >= 2 and radix^len >= 100")
+    def _setup(self, tweak, x, err: str):
+        tweak = _need_bytes(tweak, "tweak")
+        x = list(x)
+        n = len(x)
+        if not self.minlen <= n <= self.MAX_LEN:
+            raise MarkError(err, f"FF1 length must be in [{self.minlen}, 2^32)")
+        if len(tweak) > self.MAX_TWEAK_LEN:
+            raise MarkError(err, f"FF1 tweak longer than {self.MAX_TWEAK_LEN} bytes")
+        for d in x:
+            if not 0 <= _need_int(d, "numeral") < self.radix:
+                raise MarkError(err, "FF1 numeral outside [0, radix)")
         u, v = n // 2, n - n // 2
         b = ((self.radix ** v - 1).bit_length() + 7) // 8
         d = 4 * ((b + 3) // 4) + 4
         p = (bytes([1, 2, 1]) + self.radix.to_bytes(3, "big") + bytes([10, u % 256])
-             + n.to_bytes(4, "big") + t.to_bytes(4, "big"))
-        return u, v, b, d, p
+             + n.to_bytes(4, "big") + len(tweak).to_bytes(4, "big"))
+        return tweak, x, u, v, b, d, p
 
     def _y(self, p: bytes, tweak: bytes, i: int, x, b: int, d: int) -> int:
         q = tweak + bytes((-len(tweak) - b - 1) % 16) + bytes([i]) + self._num(x).to_bytes(b, "big")
@@ -202,8 +234,8 @@ class Ff1:
         return int.from_bytes(s[:d], "big")
 
     def encrypt(self, tweak: bytes, x):
-        u, v, b, d, p = self._setup(len(x), len(tweak))
-        a, bb = list(x[:u]), list(x[u:])
+        tweak, x, u, v, b, d, p = self._setup(tweak, x, "INDEX_RANGE")
+        a, bb = x[:u], x[u:]
         for i in range(10):
             m = u if i % 2 == 0 else v
             c = (self._num(a) + self._y(p, tweak, i, bb, b, d)) % self.radix ** m
@@ -211,8 +243,8 @@ class Ff1:
         return a + bb
 
     def decrypt(self, tweak: bytes, x):
-        u, v, b, d, p = self._setup(len(x), len(tweak))
-        a, bb = list(x[:u]), list(x[u:])
+        tweak, x, u, v, b, d, p = self._setup(tweak, x, "CODE_RANGE")
+        a, bb = x[:u], x[u:]
         for i in reversed(range(10)):
             m = u if i % 2 == 0 else v
             c = (self._num(bb) - self._y(p, tweak, i, a, b, d)) % self.radix ** m
@@ -220,258 +252,249 @@ class Ff1:
         return a + bb
 
 
-PRP_MODES = ("kmac", "ff1")
+def _to_bits(v: int):
+    return [(v >> (CODE_BITS - 1 - i)) & 1 for i in range(CODE_BITS)]
 
 
+def _from_bits(bits) -> int:
+    v = 0
+    for b in bits:
+        v = (v << 1) | b
+    return v
+
+
+# ---- scoring results (SPEC §5) ----
+@dataclass(frozen=True)
+class Score:
+    """One scored candidate (SPEC §11). ``bound`` is the §5.3 value rounded once to a float;
+    ``accusable`` is decided exactly (bound < 1e-9 in rational arithmetic). Being accusable is NOT
+    an accusation: §5.5 is suspended until the Phase 4 exit and needs further conditions."""
+
+    code: int
+    agreements: int
+    l_cov: int
+    bound: float
+    accusable: bool
+
+
+def observation_set(observations):
+    """SPEC §5.1: one observation per distinct segment, sorted by segment.
+
+    Repeated readings with the same variant count once; conflicting readings drop the segment.
+    ``BAD_OBSERVATION`` for a variant other than 0/1 or a segment outside [0, 2^64). The set is a
+    function of the capture alone; nothing here looks at a candidate.
+    """
+    seen = {}
+    for o in observations:
+        if not isinstance(o, (tuple, list)) or len(o) != 2:
+            raise TypeError("observation must be a (segment, variant) pair")
+        s, v = _need_int(o[0], "segment"), _need_int(o[1], "variant")
+        if not 0 <= s <= SEGMENT_MAX or v not in (0, 1):
+            raise MarkError("BAD_OBSERVATION", "segment must be in [0, 2^64) and variant 0 or 1")
+        seen[s] = v if seen.get(s, v) == v else None
+    return sorted((s, v) for s, v in seen.items() if v is not None)
+
+
+def _check_counts(n_total, l_cov, agreements):
+    for name, v in (("n_total", n_total), ("l_cov", l_cov), ("agreements", agreements)):
+        _need_int(v, name)
+    if n_total < 1 or l_cov < 0 or not 0 <= agreements <= l_cov:
+        raise MarkError("BAD_COUNT", "need N >= 1, L_cov >= 0 and 0 <= j <= L_cov")
+
+
+def false_match_fraction(n_total: int, l_cov: int, agreements: int) -> Fraction:
+    """SPEC §5.3 exactly: ``min(1, N * P[Bin(L_cov, 1/2) >= j])`` as a Fraction (floor N/2^L_cov)."""
+    _check_counts(n_total, l_cov, agreements)
+    tail = sum(comb(l_cov, k) for k in range(agreements, l_cov + 1))
+    return min(Fraction(1), Fraction(n_total * tail, 1 << l_cov))
+
+
+def false_match_probability(n_total: int, l_cov: int, agreements: int) -> float:
+    """SPEC §5.3 bound rounded once to the nearest float. ``BAD_COUNT`` for N < 1, L_cov < 0,
+    j < 0 or j > L_cov. NOT evidence before the Phase 4 exit (§5.5)."""
+    return float(false_match_fraction(n_total, l_cov, agreements))
+
+
+def accusation_threshold(n_total: int, l_cov: int):
+    """``j*(N, L_cov)``: the smallest j whose §5.3 bound is below ``ALPHA``, or ``None`` when even
+    ``j = L_cov`` cannot reach it. Exact integer arithmetic."""
+    _check_counts(n_total, l_cov, 0)
+    count, best = 0, None
+    for j in range(l_cov, -1, -1):
+        count += comb(l_cov, j)
+        if n_total * count * ALPHA.denominator < ALPHA.numerator << l_cov:
+            best = j
+        else:
+            break
+    return best
+
+
+# ---- the codec ----
 class Mark:
-    """Per-(asset, profile) codec. Holds subkeys derived from the asset key.
+    """Per-(asset, PROFILE, MODE, epoch) codec holding the subkeys of SPEC §3.
 
-    ``mode`` selects the PRP (spec-v0 §4.1): ``"kmac"`` (default, 12-round KMAC256 Feistel) or
-    ``"ff1"`` (FIPS mode, SP 800-38G FF1 on AES-256, radix 2, tweak = profile id byte).
-
-    ``profile`` must be one of ``PROFILES`` (``BAD_PROFILE`` otherwise). Python cannot wipe memory:
-    the asset key and subkeys stay in garbage-collected ``bytes`` objects (no zeroisation claim).
+    ``Mark(asset_key, profile, mode, epoch)``: ``SHORT_KEY`` below 32 bytes, ``UNKNOWN_PROFILE`` /
+    ``UNKNOWN_MODE`` for bytes this implementation does not implement, ``ValueError`` for an epoch
+    outside [0, 2^16). The caller supplies the asset key of that epoch (mapping an epoch to a key is
+    the key service's job; see ``mark_for_record``).
     """
 
-    def __init__(self, asset_key: bytes, profile: Profile, mode: str = "kmac"):
+    def __init__(self, asset_key: bytes, profile: int, mode: int, epoch: int):
         asset_key = _need_bytes(asset_key, "asset key")
         if len(asset_key) < MIN_KEY_LEN:
             raise MarkError("SHORT_KEY", "asset key must be >= 32 bytes")
-        profile = _resolve_profile(profile)
-        if mode not in PRP_MODES:
-            raise ValueError(f"mode must be one of {PRP_MODES}")
-        self._setup(asset_key, profile, mode)
+        self.ctx = context(profile, mode, epoch)
+        self.profile, self.mode, self.epoch = profile, mode, epoch
+        self._k_prp = subkey(asset_key, b"prp", self.ctx)
+        self._k_pattern = subkey(asset_key, b"pattern", self.ctx)
+        self._k_bind = subkey(asset_key, b"bind", self.ctx)
+        self._ff1 = Ff1(subkey(asset_key, b"ff1", self.ctx), 2) if mode == MODE_FF1 else None
 
-    def _setup(self, asset_key: bytes, profile: Profile, mode: str):
-        """Derives the subkeys. No validation: ``__init__`` validates first. The unit tests call it
-        directly to build a toy even-width profile for an exhaustive bijectivity check."""
-        self.p = profile
-        self.mode = mode
-        pb = bytes([profile.pid])
-        self._ff1 = Ff1(_sub(asset_key, b"ff1" + pb), 2) if mode == "ff1" else None
-        self._k_prp = _sub(asset_key, b"prp" + pb)
-        self._k_chk = _sub(asset_key, b"check" + pb)
-        self._k_wht = _sub(asset_key, b"whiten" + pb)
-        self._k_bnd = _sub(asset_key, b"bind" + pb)
-
-    # ---- keyed permutation of the index (balanced Feistel, KMAC256 round function) ----
+    # ---- §4.1 / §4.2 allocation permutation ----
     def _round(self, r: int, half: int) -> int:
-        h = self.p.code_bits // 2
-        nbytes = (h + 7) // 8
-        out = kmac256(self._k_prp, left_encode(r) + half.to_bytes(nbytes, "big"), nbytes, b"prp")
-        return int.from_bytes(out, "big") & ((1 << h) - 1)
+        out = kmac256(self._k_prp, left_encode(r) + half.to_bytes(FEISTEL_HALF_BYTES, "big"),
+                      FEISTEL_HALF_BYTES, b"prp")
+        return int.from_bytes(out, "big") & ((1 << FEISTEL_HALF) - 1)
 
-    def _to_bits(self, v: int):
-        n = self.p.code_bits
-        return [(v >> (n - 1 - i)) & 1 for i in range(n)]
-
-    @staticmethod
-    def _from_bits(bits) -> int:
-        v = 0
-        for b in bits:
-            v = (v << 1) | b
-        return v
-
-    def encode_index(self, index: int) -> int:
-        n, h = self.p.code_bits, self.p.code_bits // 2
-        _need_int(index, "index")
-        if not 0 <= index < (1 << n):
-            raise MarkError("INDEX_RANGE", f"index must be in [0, 2^{n})")
+    def allocate(self, index: int) -> int:
+        """Code of allocation ``index`` (``INDEX_RANGE`` outside [0, 2^40))."""
+        _check_index(index)
         if self._ff1 is not None:
-            return self._from_bits(self._ff1.encrypt(bytes([self.p.pid]), self._to_bits(index)))
+            return _from_bits(self._ff1.encrypt(self.ctx, _to_bits(index)))
+        h = FEISTEL_HALF
         left, right = index >> h, index & ((1 << h) - 1)
         for r in range(FEISTEL_ROUNDS):
             left, right = right, left ^ self._round(r, right)
         return (left << h) | right
 
-    def decode_code(self, code: int) -> int:
-        h = self.p.code_bits // 2
-        _check_code(self.p, code)
+    def index_of(self, code: int) -> int:
+        """Allocation index of ``code`` (``CODE_RANGE`` outside [0, 2^40))."""
+        _check_code(code)
         if self._ff1 is not None:
-            return self._from_bits(self._ff1.decrypt(bytes([self.p.pid]), self._to_bits(code)))
+            return _from_bits(self._ff1.decrypt(self.ctx, _to_bits(code)))
+        h = FEISTEL_HALF
         left, right = code >> h, code & ((1 << h) - 1)
         for r in reversed(range(FEISTEL_ROUNDS)):
             left, right = right ^ self._round(r, left), left
         return (left << h) | right
 
-    # ---- check tag and channel word ----
-    def _check_bytes(self, code: int) -> bytes:
-        """Check tag as ceil(c/8) bytes: the KMAC output with its low pad bits cleared."""
-        nb = (self.p.code_bits + 7) // 8
-        c = self.p.check_bits
-        tag = bytearray(kmac256(self._k_chk, code.to_bytes(nb, "big"), (c + 7) // 8, b"check"))
-        tag[-1] &= (0xFF << ((-c) % 8)) & 0xFF
-        return bytes(tag)
+    # ---- §4.3 per-session pattern ----
+    def pattern_block(self, code: int, block: int) -> bytes:
+        """``X_b(code)``: 512 bytes = the variants of segments ``4096 b .. 4096 b + 4095``."""
+        _check_code(code)
+        if not 0 <= _need_int(block, "block") <= SEGMENT_MAX >> 12:
+            raise MarkError("INDEX_RANGE", "block must be in [0, 2^52)")
+        return kmac256(self._k_pattern, code.to_bytes(CODE_BYTES, "big") + block.to_bytes(8, "big"),
+                       PATTERN_BLOCK_BYTES, b"pattern")
 
-    def _tag_bytes(self, tag: int) -> bytes:
-        """A c-bit tag (already range-checked) laid out like ``_check_bytes``."""
-        c = self.p.check_bits
-        return (tag << ((-c) % 8)).to_bytes((c + 7) // 8, "big")
+    @staticmethod
+    def _bit(block_bytes: bytes, segment: int) -> int:
+        o = segment & (PATTERN_BLOCK_BITS - 1)
+        return (block_bytes[o >> 3] >> (7 - (o & 7))) & 1
 
-    def check(self, code: int) -> int:
-        """Keyed c-bit check tag of ``code``. ``CODE_RANGE`` if ``code`` is not in [0, 2^n)."""
-        _check_code(self.p, code)
-        return int.from_bytes(self._check_bytes(code), "big") >> ((-self.p.check_bits) % 8)
+    def pattern_bit(self, code: int, segment: int) -> int:
+        """Variant (0 = A, 1 = B) of ``segment`` for the session holding ``code``."""
+        _check_segment(segment)
+        return self._bit(self.pattern_block(code, segment >> 12), segment)
 
-    def verify_check(self, code: int, tag: int) -> bool:
-        """Constant-time verification of a received c-bit check tag (same as the Rust ``verify_check``).
+    def pattern(self, code: int, start: int, count: int):
+        """Variants of segments ``start .. start + count - 1`` (one KMAC call per block touched)."""
+        _check_code(code)
+        _check_segment(start)
+        if _need_int(count, "count") < 0 or start + count - 1 > SEGMENT_MAX:
+            raise MarkError("INDEX_RANGE", "segment range must stay within [0, 2^64)")
+        out, cur, blk = [], None, None
+        for s in range(start, start + count):
+            if s >> 12 != blk:
+                blk = s >> 12
+                cur = self.pattern_block(code, blk)
+            out.append(self._bit(cur, s))
+        return out
 
-        ``CODE_RANGE`` if ``code`` is not in [0, 2^n); a tag outside [0, 2^c) never verifies.
-        """
-        expected = self._check_bytes(_check_code(self.p, code))
-        _need_int(tag, "tag")
-        if not 0 <= tag < (1 << self.p.check_bits):
-            return False  # depends only on the public input, never on the key
-        return hmac.compare_digest(self._tag_bytes(tag), expected)
-
-    def channel_word(self, code: int) -> int:
-        return (_check_code(self.p, code) << self.p.check_bits) | self.check(code)
-
-    def split_word(self, word: int):
-        """(code, ok) for an L-bit channel word; the check tag is compared in constant time.
-
-        ``CODE_RANGE`` if ``word`` is not in [0, 2^L).
-        """
-        _need_int(word, "word")
-        c = self.p.check_bits
-        if not 0 <= word < (1 << self.p.channel_bits):
-            raise MarkError("CODE_RANGE", f"word must be in [0, 2^{self.p.channel_bits})")
-        code = word >> c
-        got = self._tag_bytes(word & ((1 << c) - 1))
-        return code, hmac.compare_digest(got, self._check_bytes(code))
-
+    # ---- §4.5 binding tag ----
     def binding(self, code: int, session_id: bytes) -> bytes:
-        """32-byte evidence tag binding a code to a full session OstrakonID (kept in the DB)."""
-        _check_code(self.p, code)
+        """32-byte server-side binding tag of ``code`` to the full session OstrakonID."""
+        _check_code(code)
         session_id = _need_bytes(session_id, "session id")
-        nb = (self.p.code_bits + 7) // 8
-        return kmac256(self._k_bnd, code.to_bytes(nb, "big") + encode_string(session_id),
-                       BINDING_LEN, b"bind")
+        return kmac256(self._k_bind, self.ctx + code.to_bytes(CODE_BYTES, "big")
+                       + encode_string(session_id), BINDING_LEN, b"bind")
 
     def verify_binding(self, code: int, session_id: bytes, tag: bytes) -> bool:
-        """Recomputes the binding tag and compares it with ``tag`` in constant time (spec-v0 §11).
-
-        A tag of the wrong length returns False (the length is public). ``CODE_RANGE`` if ``code``
-        is not in [0, 2^n). Callers MUST use this instead of comparing binding tags themselves.
-        """
+        """Recomputes the binding tag and compares it in constant time. A tag of the wrong length
+        is False (the length is public). Callers MUST NOT compare binding tags themselves."""
         tag = _need_bytes(tag, "binding tag")
         return hmac.compare_digest(self.binding(code, session_id), tag)
 
-    # ---- A/B segment channel ----
-    def whiten(self, segment: int) -> int:
-        _check_segment(segment)
-        return kmac256(self._k_wht, segment.to_bytes(8, "big"), 1, b"whiten")[0] & 1
+    # ---- §5 scoring (the only decode) ----
+    def score(self, observations, candidates, n_total: int):
+        """Scores every candidate code against the §5.1 observation set (SPEC §5.3).
 
-    def _variant_of(self, word: int, segment: int) -> int:
-        L = self.p.channel_bits
-        return ((word >> (L - 1 - segment % L)) & 1) ^ self.whiten(segment)
-
-    def segment_bit(self, code: int, segment: int) -> int:
-        """Variant (0 = A, 1 = B) of `segment` for the session holding `code`."""
-        return self._variant_of(self.channel_word(code), _check_segment(segment))
-
-    def sequence(self, code: int, count: int, start: int = 0):
-        """Variants of segments ``start .. start + count - 1``; the last one must still be a u64."""
-        word = self.channel_word(code)
-        _check_segment(start)
-        _need_int(count, "count")
-        if count < 0 or start + count - 1 > SEGMENT_MAX:
-            raise MarkError("INDEX_RANGE", "segment range must stay within [0, 2^64)")
-        return [self._variant_of(word, s) for s in range(start, start + count)]
-
-    def decode_observations(self, observed):
-        """observed: iterable of (segment, bit). Returns (code, index, agreement, erasures).
-
-        Majority vote per channel position; uncovered or tied positions are erasures, resolved by
-        trying every fill and keeping the unique one whose keyed check tag verifies.
+        ``n_total`` is N of §5.2: every hypothesis tested for the incident, fixed before the
+        scores are seen. ``BAD_COUNT`` for an empty or duplicated candidate list or ``N`` below the
+        number of candidates; ``BAD_OBSERVATION`` per ``observation_set``; ``CODE_RANGE`` for a
+        candidate outside [0, 2^40). Returns ``Score`` records sorted by bound (ascending), then by
+        agreements (descending), then by code. Nothing returned is an accusation (§5.5).
         """
-        L = self.p.channel_bits
-        votes = [[0, 0] for _ in range(L)]
-        obs = _check_observations(observed)
-        for seg, bit in obs:
-            votes[seg % L][bit ^ self.whiten(seg)] += 1
-        word, erased = 0, []
-        for pos, (z, o) in enumerate(votes):
-            word <<= 1
-            if z == o:
-                erased.append(pos)
-            elif o > z:
-                word |= 1
-        if len(erased) > self.p.max_erasures:
-            raise MarkError("TOO_MANY_ERASURES", f"{len(erased)} > {self.p.max_erasures}")
-        hits = []
-        for fill in range(1 << len(erased)):
-            w = word
-            for i, pos in enumerate(erased):
-                if (fill >> i) & 1:
-                    w |= 1 << (L - 1 - pos)
-            code, ok = self.split_word(w)
-            if ok:
-                hits.append(code)
-        if len(hits) != 1:
-            raise MarkError("CHECK_FAILED" if not hits else "AMBIGUOUS", f"{len(hits)} candidates")
-        code = hits[0]
-        cw = self.channel_word(code)
-        agree = sum(1 for s, b in obs if self._variant_of(cw, s) == b) / max(1, len(obs))
-        return code, self.decode_code(code), agree, len(erased)
-
-    def score_candidates(self, observed, codes):
-        """Maximum-likelihood mode: agreement count of each allocated code with the observations."""
-        obs = _check_observations(observed)
-        codes = list(codes)
-        words = [self.channel_word(c) for c in codes]
-        return sorted(((sum(1 for s, b in obs if self._variant_of(w, s) == b), c)
-                       for c, w in zip(codes, words)), reverse=True)
+        obs = observation_set(observations)
+        codes = [_check_code(c) for c in candidates]
+        _need_int(n_total, "n_total")
+        if not codes or len(set(codes)) != len(codes) or n_total < len(codes):
+            raise MarkError("BAD_COUNT", "need distinct candidates and N >= candidates scored")
+        l_cov = len(obs)
+        by_block = {}
+        for s, v in obs:
+            by_block.setdefault(s >> 12, []).append((s, v))
+        tails = [0] * (l_cov + 2)
+        for j in range(l_cov, -1, -1):
+            tails[j] = tails[j + 1] + comb(l_cov, j)
+        out = []
+        for code in codes:
+            j = 0
+            for blk, items in by_block.items():
+                x = self.pattern_block(code, blk)
+                j += sum(1 for s, v in items if self._bit(x, s) == v)
+            bound = min(Fraction(1), Fraction(n_total * tails[j], 1 << l_cov))
+            out.append(Score(code, j, l_cov, float(bound), bound < ALPHA))
+        out.sort(key=lambda sc: (Fraction(n_total * tails[sc.agreements], 1 << l_cov),
+                                 -sc.agreements, sc.code))
+        return out
 
 
-# ---- accusation arithmetic ----
-def false_match_probability(candidates: int, observations: int, agreements: int) -> float:
-    """Union-bound false-match probability for maximum-likelihood scoring (spec-v0 §5.2).
-
-    ``min(1, candidates * P[Bin(observations, 1/2) >= agreements])``, computed exactly with
-    integers and rounded once to the nearest float. Same signature and order as the Rust
-    ``false_match_probability`` and the TypeScript ``falseMatchProbability``.
-
-    WARNING: spec-v0 §5.2 is invalid in v0 (``mark-design-0``): it treats repeated cycles of the same
-    word as independent observations. The value is NOT evidence; spec v0.2 (T4.3) replaces it with
-    the bound over independent segments.
-    """
-    for name, v in (("candidates", candidates), ("observations", observations),
-                    ("agreements", agreements)):
-        if not isinstance(v, int) or isinstance(v, bool) or v < 0:
-            raise ValueError(f"{name} must be a non-negative integer")
-    if agreements > observations:
-        raise ValueError("agreements must not exceed observations")
-    if agreements == 0:
-        return 1.0
-    tail = sum(comb(observations, k) for k in range(agreements, observations + 1))
-    return float(min(Fraction(1), Fraction(candidates * tail, 1 << observations)))
-
-
-# ---- 16-byte record: ASSET_TAG(6) || VARIANT(1) || PROFILE(1) || CODE(8) ----
-def encode_record(asset_id: bytes, profile: Profile, code: int) -> bytes:
-    profile = _resolve_profile(profile)
-    _check_code(profile, code)
-    return asset_tag(asset_id) + bytes([VARIANT, profile.pid]) + code.to_bytes(8, "big")
+# ---- §6 record: ATAG(6) || VARIANT || PROFILE || MODE || EPOCH(2) || CODE(5) ----
+def encode_record(asset_id: bytes, profile: int, mode: int, epoch: int, code: int) -> bytes:
+    ctx = context(profile, mode, epoch)
+    _check_code(code)
+    return asset_tag(asset_id) + bytes([VARIANT]) + ctx + code.to_bytes(CODE_BYTES, "big")
 
 
 def decode_record(raw: bytes):
-    """Returns (asset_tag, profile, code). Structural validation only (no key needed)."""
+    """Returns ``(atag, profile, mode, epoch, code)``. Structural checks only (no key):
+    ``INVALID_LEN``, ``UNKNOWN_VARIANT``, ``UNKNOWN_PROFILE`` (including retired v0 bytes
+    ``0x01``-``0x05``), ``UNKNOWN_MODE``, in that order."""
     raw = _need_bytes(raw, "record")
     if len(raw) != RECORD_LEN:
         raise MarkError("INVALID_LEN", f"{len(raw)} != {RECORD_LEN}")
     if raw[6] != VARIANT:
         raise MarkError("UNKNOWN_VARIANT", f"0x{raw[6]:02x}")
-    p = PROFILES.get(raw[7])
-    if p is None:
+    if raw[7] not in PROFILES:
         raise MarkError("UNKNOWN_PROFILE", f"0x{raw[7]:02x}")
-    code = int.from_bytes(raw[8:], "big")
-    if code >> p.code_bits:
-        raise MarkError("NONCANONICAL", "bits above code_bits must be zero")
-    return raw[:6], p, code
+    if raw[8] not in MODES:
+        raise MarkError("UNKNOWN_MODE", f"0x{raw[8]:02x}")
+    return raw[:6], raw[7], raw[8], int.from_bytes(raw[9:11], "big"), int.from_bytes(raw[11:], "big")
 
 
-# ---- spec-v0 §6 record strings: Base64URL (22 chars) and Crockford Base32 (26 chars) ----
+def mark_for_record(raw: bytes, asset_keys):
+    """Opens a record with the key service's view of the asset: ``asset_keys`` maps epoch ->
+    K_asset. Returns ``(Mark, code)``; ``UNKNOWN_EPOCH`` when the epoch has no key (SPEC §3, §6).
+    Checking that the record's ATAG names the intended asset is the caller's job."""
+    _, profile, mode, epoch, code = decode_record(raw)
+    key = asset_keys.get(epoch)
+    if key is None:
+        raise MarkError("UNKNOWN_EPOCH", f"epoch {epoch}")
+    return Mark(key, profile, mode, epoch), code
+
+
+# ---- §6 record strings: Base64URL (22 chars) and Crockford Base32 (26 chars) ----
 _B64URL = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
 _B32_DECODE = {ch: i for i, ch in enumerate(_CROCKFORD[:32])}
 _B32_DECODE.update({ch.lower(): i for ch, i in list(_B32_DECODE.items()) if ch.isalpha()})
@@ -490,12 +513,8 @@ def record_to_base64url(raw: bytes) -> str:
 
 
 def record_from_base64url(s: str) -> bytes:
-    """Strict spec-v0 §6 Base64URL decode. Returns the 16 record bytes.
-
-    Exactly 22 symbols of the URL-safe alphabet (no padding, no whitespace) or ``BAD_TEXT``; the 4
-    pad bits of the last symbol must be zero (``NONCANONICAL``); then the ``decode_record`` checks
-    (``UNKNOWN_VARIANT``, ``UNKNOWN_PROFILE``, ``NONCANONICAL``).
-    """
+    """Strict SPEC §6 Base64URL decode: exactly 22 URL-safe symbols or ``BAD_TEXT``; the 4 pad bits
+    must be zero (``NONCANONICAL``); then the ``decode_record`` checks."""
     if not isinstance(s, str):
         raise TypeError("record string must be a str")
     if len(s) != RECORD_B64_LEN or not set(s) <= _B64URL:
@@ -513,12 +532,9 @@ def record_to_crockford(raw: bytes) -> str:
 
 
 def record_from_crockford(s: str) -> bytes:
-    """Strict spec-v0 §6 Crockford decode. Returns the 16 record bytes.
-
-    Exactly 26 data symbols (case-insensitive, ``I``/``L`` read as 1, ``O`` as 0; no whitespace or
-    hyphens) or ``BAD_TEXT``; the low 2 pad bits must be zero (``NONCANONICAL``); then the
-    ``decode_record`` checks.
-    """
+    """Strict SPEC §6 Crockford decode: exactly 26 data symbols (case-insensitive, ``I``/``L`` = 1,
+    ``O`` = 0; no whitespace or hyphens) or ``BAD_TEXT``; the low 2 pad bits must be zero
+    (``NONCANONICAL``); then the ``decode_record`` checks."""
     if not isinstance(s, str):
         raise TypeError("record string must be a str")
     if len(s) != RECORD_B32_LEN:
@@ -534,38 +550,37 @@ def record_from_crockford(s: str) -> bytes:
     return _valid_record((v >> 2).to_bytes(RECORD_LEN, "big"))
 
 
-# ---- human text form: TM32-<crockford code>-<mod-37 check> ----
-def _b32(value: int, nbits: int) -> str:
-    nch = (nbits + 4) // 5
-    value <<= nch * 5 - nbits
-    return "".join(_CROCKFORD[(value >> (5 * (nch - 1 - i))) & 31] for i in range(nch))
+# ---- §7 human text form: MS40-<13 Crockford chars>-<mod-37 check> ----
+def _text_body(mode: int, epoch: int, code: int) -> int:
+    return (mode << 56) | (epoch << 40) | code
 
 
-def _text_check(p: Profile, code: int) -> str:
-    return _CROCKFORD[((p.pid << p.code_bits) | code) % 37]
+def _text_check(profile: int, body: int) -> str:
+    return _CROCKFORD[((profile << 64) | body) % 37]
 
 
-def to_text(profile: Profile, code: int) -> str:
-    """spec-v0 §7 text form. ``CODE_RANGE`` if ``code`` is not in [0, 2^n) (``mark-impl-3``)."""
-    profile = _resolve_profile(profile)
-    _check_code(profile, code)
-    return f"{profile.name}-{_b32(code, profile.code_bits)}-{_text_check(profile, code)}"
+def to_text(profile: int, mode: int, epoch: int, code: int) -> str:
+    """SPEC §7 text form of (PROFILE, MODE, epoch, code)."""
+    context(profile, mode, epoch)
+    _check_code(code)
+    body = _text_body(mode, epoch, code)
+    v = body << 1  # one zero pad bit: 65 bits = 13 symbols
+    chars = "".join(_CROCKFORD[(v >> (5 * (TEXT_BODY_LEN - 1 - i))) & 31] for i in range(TEXT_BODY_LEN))
+    return f"{PROFILES[profile]}-{chars}-{_text_check(profile, body)}"
 
 
 _TEXT_TRIM = " \t\n\r"
 
 
 def from_text(text: str):
-    """Parses the text form with the spec-v0 §7 decoding grammar, one error code per input.
+    """Parses the SPEC §7 text form; returns ``(profile, mode, epoch, code)``.
 
-    1. Any non-ASCII character -> ``BAD_TEXT`` (no Unicode case mapping, whitespace or BOM).
-    2. Strip leading and trailing SP, HT, LF and CR, and nothing else.
-    3. Upper-case ASCII letters, then read ``O`` as 0 and ``I``/``L`` as 1.
-    4. Exactly three ``-``-separated fields: a registered profile name, exactly ceil(n/5) of the
-       32 Crockford data symbols, and exactly one check character. Anything else -> ``BAD_TEXT``.
-    5. Non-zero body pad bits -> ``NONCANONICAL``.
-    6. A check character other than the expected mod-37 symbol -> ``BAD_CHECK`` (also when it is
-       not one of the 37 check symbols at all, as in the Rust port).
+    Grammar (the v0 §7 decoding grammar, carried over): non-ASCII -> ``BAD_TEXT``; strip leading and
+    trailing SP/HT/LF/CR only; upper-case, then ``O`` -> 0 and ``I``/``L`` -> 1; exactly three
+    ``-``-separated fields (a registered profile name, 13 of the 32 Crockford data symbols, one
+    check character) or ``BAD_TEXT``; a non-zero pad bit -> ``NONCANONICAL``; a check character
+    other than the expected mod-37 symbol -> ``BAD_CHECK``; a MODE byte this implementation does
+    not implement -> ``UNKNOWN_MODE`` (checked after the check symbol).
     """
     if not isinstance(text, str):
         raise TypeError("text must be a str")
@@ -574,21 +589,22 @@ def from_text(text: str):
     t = text.strip(_TEXT_TRIM).upper().replace("O", "0").replace("I", "1").replace("L", "1")
     parts = t.split("-")
     if len(parts) != 3:
-        raise MarkError("BAD_TEXT", "expected PROFILE-CODE-CHECK")
-    name, body, check = parts
-    p = BY_NAME.get(name)
-    if p is None or len(body) != (p.code_bits + 4) // 5 or len(check) != 1:
+        raise MarkError("BAD_TEXT", "expected PROFILE-BODY-CHECK")
+    name, chars, check = parts
+    profile = BY_NAME.get(name)
+    if profile is None or len(chars) != TEXT_BODY_LEN or len(check) != 1:
         raise MarkError("BAD_TEXT", "unknown profile or wrong field length")
     value = 0
-    for ch in body:
+    for ch in chars:
         d = _CROCKFORD.find(ch)
         if not 0 <= d < 32:
             raise MarkError("BAD_TEXT", "body symbol outside the 32 Crockford data symbols")
         value = (value << 5) | d
-    pad = len(body) * 5 - p.code_bits
-    if value & ((1 << pad) - 1):
-        raise MarkError("NONCANONICAL", "non-zero pad bits")
-    code = value >> pad
-    if _text_check(p, code) != check:
+    if value & 1:
+        raise MarkError("NONCANONICAL", "non-zero pad bit")
+    body = value >> 1
+    if _text_check(profile, body) != check:
         raise MarkError("BAD_CHECK", "text check symbol mismatch")
-    return p, code
+    mode, epoch, code = body >> 56, (body >> 40) & 0xFFFF, body & (CODE_LIMIT - 1)
+    _check_mode(mode)
+    return profile, mode, epoch, code
