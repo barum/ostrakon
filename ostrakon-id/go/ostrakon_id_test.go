@@ -3,6 +3,7 @@ package ostrakonid
 import (
 	"bytes"
 	"errors"
+	"math"
 	"sync"
 	"testing"
 )
@@ -123,40 +124,183 @@ func TestDecode(t *testing.T) {
 	}
 }
 
-// TestCounterExhaustClockRegression drives the rare counter-exhaust path
-// while the clock has regressed below the generator's lastTS. The spec
-// (sec03) requires the exhaust spin to run `while now <= last_ts`: the
-// emitted ID must carry a timestamp strictly greater than lastTS, never a
-// regressed one (which would sort before its predecessor).
-func TestCounterExhaustClockRegression(t *testing.T) {
-	const t0 int64 = 1_750_000_000_000
+func tsOf(id [SizeBytes]byte) int64 { return readTimestamp(id[:]) }
 
-	calls := 0
-	prev := SetNowMSForTesting(func() int64 {
-		calls++
-		if calls < 5 {
-			return t0 - 5_000 // regressed clock
-		}
-		return t0 + 1 // clock finally passes lastTS
-	})
+// TestCounterExhaustClockRegression (TESS-00054): counter exhaustion while
+// the clock has regressed below lastTS borrows lastTS + 1 without waiting for
+// the clock. The old spin rule would wait forever on this frozen clock.
+func TestCounterExhaustClockRegression(t *testing.T) {
+	const t0 int64 = 1_800_000_000_000
+	now := t0
+	prev := SetNowMSForTesting(func() int64 { return now })
 	defer SetNowMSForTesting(prev)
 
-	g := StandardGenerator{lastTS: t0, counter: maxCounter} // any step exhausts
+	var g StandardGenerator
+	a, err := g.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tsOf(a) != t0 {
+		t.Fatalf("first ts = %d; want %d", tsOf(a), t0)
+	}
+	now = t0 - 500 // the clock steps back and stays there
+	g.counter = maxCounter
+	b, err := g.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tsOf(b) != t0+1 {
+		t.Fatalf("ts = %d; want borrowed %d", tsOf(b), t0+1)
+	}
+	if bytes.Compare(b[:], a[:]) <= 0 {
+		t.Fatal("strict monotonic byte order violated")
+	}
+	if g.lastTS != t0+1 {
+		t.Fatalf("lastTS = %d; want %d", g.lastTS, t0+1)
+	}
+	if lead := g.LeadMS(); lead != 501 {
+		t.Fatalf("LeadMS = %d; want 501", lead)
+	}
+}
 
-	id, err := g.New()
+// TestClockStepBackStaysOnLastTS: a backward clock step without exhaustion
+// keeps the timestamp on lastTS and steps the counter (TESS-00054).
+func TestClockStepBackStaysOnLastTS(t *testing.T) {
+	const t0 int64 = 1_800_000_000_000
+	now := t0
+	prev := SetNowMSForTesting(func() int64 { return now })
+	defer SetNowMSForTesting(prev)
+
+	var g StandardGenerator
+	a, err := g.New()
 	if err != nil {
 		t.Fatal(err)
 	}
-	d, err := Decode(id[:])
+	now = t0 - 10_000
+	b, err := g.New()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.TimestampMS <= t0 {
-		t.Fatalf("timestamp = %d; want > lastTS %d (exhaust spin must not exit on a regressed clock)",
-			d.TimestampMS, t0)
+	if tsOf(b) != t0 || bytes.Compare(b[:], a[:]) <= 0 {
+		t.Fatalf("step-back: ts %d (want %d), order ok=%v", tsOf(b), t0, bytes.Compare(b[:], a[:]) > 0)
 	}
-	if g.lastTS != d.TimestampMS {
-		t.Fatalf("lastTS = %d; want %d (must track emitted timestamp)", g.lastTS, d.TimestampMS)
+	if lead := g.LeadMS(); lead != 10_000 {
+		t.Fatalf("LeadMS = %d; want 10000", lead)
+	}
+	now = t0 + 3 // clock catches up: the reading is used, lead is 0
+	c, err := g.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tsOf(c) != t0+3 || g.LeadMS() != 0 {
+		t.Fatalf("catch-up: ts %d lead %d", tsOf(c), g.LeadMS())
+	}
+}
+
+// TestGeneratorNeverStalls: a frozen clock never stalls the generator, the
+// clock is read exactly once per call, and order stays strict (TESS-00054).
+func TestGeneratorNeverStalls(t *testing.T) {
+	const t0 int64 = 1_800_000_000_000
+	reads := 0
+	prev := SetNowMSForTesting(func() int64 { reads++; return t0 })
+	defer SetNowMSForTesting(prev)
+
+	var g StandardGenerator
+	last, err := g.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const n = 20_000 // > 65536/16: at least one exhaustion guaranteed
+	for i := 0; i < n; i++ {
+		cur, err := g.New()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Compare(cur[:], last[:]) <= 0 {
+			t.Fatalf("not strictly increasing at i=%d", i)
+		}
+		if tsOf(cur) < t0 {
+			t.Fatalf("timestamp moved below the clock at i=%d", i)
+		}
+		last = cur
+	}
+	if reads != n+1 {
+		t.Fatalf("clock read %d times for %d calls; want once per call", reads, n+1)
+	}
+	if g.lastTS <= t0 {
+		t.Fatal("never borrowed a millisecond")
+	}
+	if lead := g.LeadMS(); lead != g.lastTS-t0 {
+		t.Fatalf("LeadMS = %d; want %d", lead, g.lastTS-t0)
+	}
+}
+
+// TestClockRangeError: readings outside [0, 2^48-1] return ErrClockRange and
+// leave state unchanged; a pre-1970 reading does not poison a fresh
+// generator; exhaustion at 2^48-1 returns ErrClockRange (TESS-00054).
+func TestClockRangeError(t *testing.T) {
+	const t0 int64 = 1_800_000_000_000
+	now := t0
+	prev := SetNowMSForTesting(func() int64 { return now })
+	defer SetNowMSForTesting(prev)
+
+	if MaxTimestampMS != 1<<48-1 {
+		t.Fatalf("MaxTimestampMS = %d", MaxTimestampMS)
+	}
+
+	var g StandardGenerator
+	if _, err := g.New(); err != nil {
+		t.Fatal(err)
+	}
+	lastTS, counter := g.lastTS, g.counter
+	for _, bad := range []int64{-1, -1_000_000, 1 << 48, 1<<49 + 7, math.MinInt64, math.MaxInt64} {
+		now = bad
+		if _, err := g.New(); !errors.Is(err, ErrClockRange) {
+			t.Fatalf("clock %d: err = %v; want ErrClockRange", bad, err)
+		}
+		if g.lastTS != lastTS || g.counter != counter {
+			t.Fatalf("clock %d: state changed on error", bad)
+		}
+	}
+	now = math.MinInt64 // LeadMS saturates instead of overflowing
+	if lead := g.LeadMS(); lead != math.MaxInt64 {
+		t.Fatalf("LeadMS with MinInt64 clock = %d", lead)
+	}
+
+	// A fresh generator is not poisoned by a pre-1970 reading.
+	var g2 StandardGenerator
+	now = -5
+	if _, err := g2.New(); !errors.Is(err, ErrClockRange) {
+		t.Fatalf("pre-1970: err = %v", err)
+	}
+	now = t0
+	id, err := g2.New()
+	if err != nil || tsOf(id) != t0 {
+		t.Fatalf("after pre-1970 reading: ts %d err %v", tsOf(id), err)
+	}
+
+	// The 2^48-1 edge: emits at the maximum, then refuses to borrow.
+	var g3 StandardGenerator
+	now = MaxTimestampMS
+	id, err = g3.New()
+	if err != nil || tsOf(id) != MaxTimestampMS {
+		t.Fatalf("at 2^48-1: ts %d err %v", tsOf(id), err)
+	}
+	if d, err := Decode(id[:]); err != nil || d.TimestampMS != MaxTimestampMS {
+		t.Fatalf("decode at 2^48-1: %+v %v", d, err)
+	}
+	g3.counter = maxCounter
+	lastTS, counter = g3.lastTS, g3.counter
+	if _, err := g3.New(); !errors.Is(err, ErrClockRange) {
+		t.Fatalf("exhaustion at 2^48-1: err = %v; want ErrClockRange", err)
+	}
+	if g3.lastTS != lastTS || g3.counter != counter {
+		t.Fatal("state changed on exhaustion error")
+	}
+	// Without exhaustion, the maximum timestamp keeps working.
+	g3.counter = 0
+	if id, err = g3.New(); err != nil || tsOf(id) != MaxTimestampMS {
+		t.Fatalf("at 2^48-1 without exhaustion: ts %d err %v", tsOf(id), err)
 	}
 }
 
