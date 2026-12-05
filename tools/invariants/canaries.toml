@@ -235,11 +235,11 @@ port = "rust"
 invariant = "csprng-not-constant"
 file = "ostrakon-id/rust/src/lib.rs"
 anchor = '''
-        let mut rnd = [0u8; RANDOM_FIELD_BYTES + 1];
+        let mut rnd = [0u8; RANDOM_FIELD_BYTES + 2];
         getrandom::fill(&mut rnd)?;
 '''
 mutant = '''
-        let mut rnd = [0u8; RANDOM_FIELD_BYTES + 1];
+        let mut rnd = [0u8; RANDOM_FIELD_BYTES + 2];
         getrandom::fill(&mut rnd[..0])?;
 '''
 build = "rust-id"

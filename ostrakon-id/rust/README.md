@@ -40,5 +40,14 @@ cargo run --release --bin bench
 round-trips), `validate_min_timestamp`, the HLC overflow/drift/merge lattice through the test clock hook, and
 the error class of invalid inputs. An unknown op, `input_kind` or error class fails the test (TID-00028).
 
+## Standard generator clock rules (TID-00030)
+
+`StandardGenerator::new_id` never blocks: it reads the clock once per call, stays on the last timestamp
+when the clock steps backward, and on counter exhaustion emits at `last_ts + 1` instead of waiting for the
+clock. A clock reading outside `[0, 2^48 - 1]` (for example a pre-1970 clock) returns
+`Error::ClockRange { now_ms }` and leaves the generator unchanged; so does exhaustion at `2^48 - 1`.
+`StandardGenerator::lead_ms()` returns `max(0, last_ts - now)` so callers can alarm when the generator runs
+ahead of the clock. `OstrakonId::new()` panics on either error; use `OstrakonId::try_new()` to handle them.
+
 This crate is a member of the repo-root Cargo workspace; the shared `[profile.release]` lives in the root
 `Cargo.toml`.
