@@ -153,7 +153,8 @@ check-ilp32:
 
 build-ilp32: check-ilp32
 	$(CC) -m32 -std=c11 -Wall -Wextra -Wpedantic -Werror -I$(COMMON) -I. $(OPENSSL_CFLAGS) -fsyntax-only ostrakon_seal.c
-	$(CC) -m32 -std=c11 -Wall -Wextra -Wpedantic -Werror -I$(COMMON) -I. $(OPENSSL_CFLAGS) -fsyntax-only test_ostrakon_seal.c
+	$(CC) -m32 -std=c11 -Wall -Wextra -Wpedantic -Werror -I$(COMMON) -I. $(OPENSSL_CFLAGS) -DOSTRAKON_SEAL_TEST_SEAMS -fsyntax-only ostrakon_seal.c
+	$(CC) -m32 -std=c11 -Wall -Wextra -Wpedantic -Werror -I$(COMMON) -I. $(OPENSSL_CFLAGS) -DOSTRAKON_SEAL_TEST_SEAMS -fsyntax-only test_ostrakon_seal.c
 
 # --- Fuzzing (TESS-00016 / TP-096; known-key seeds TSEAL-00060) ------------
 # libFuzzer + AddressSanitizer + UndefinedBehaviorSanitizer harness over

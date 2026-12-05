@@ -73,7 +73,10 @@ by path from a checkout (`ostrakon-seal/typescript/dist/ostrakon_seal_v2.js`).
     cross-checked against the one-shot opener: 283 PASS, 1 SKIP (`p2_seal_only`, profile `0x02`
     sealing, the only allow-listed SKIP) — epoch 31, inspect 16, keys 19, open 28,
     open_should_fail 97, padme 16, rewrap 14, seal 19 + 1 SKIP, signed_kat 21, upstream_hpke 22
-    (the Rust runner SKIPs 14 records in these files);
+    (the Rust runner SKIPs 14 records in these files). Correction (TSEAL-00101): when this PR was
+    rebased onto #142 the suite also gained `range.json`, whose `v2_open_range` and
+    `v2_open_range_should_fail` records it SKIPs by op (`ALLOWED_SKIP_OPS`), because this port has
+    no random-access opening; `p2_seal_only` is no longer the only SKIP;
   - `unit/seal_kat.json` byte-exact envelopes opened verify-only by every recipient;
   - Wycheproof `hpke_mlkem1024_decrypt` (45 records) through the hand-written key schedule, and
     `c2sp_chunked_encryption_aes_256_gcm` (35 records) opened and re-encrypted byte for byte, with the
