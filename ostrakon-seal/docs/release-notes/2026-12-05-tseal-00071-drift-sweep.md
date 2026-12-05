@@ -36,7 +36,10 @@ vector or wire change.
   WebCrypto; the Rust bench command is the `[[bin]]` target, not `cargo bench`; the timing histogram is described
   as the informational job it is; `c/README.md` paths say `ostrakon-seal/c`; CPython `UnknownSuite` covers `0x06`;
   TypeScript and Java READMEs say which runtime errors escape `OstrakonSealError`; `encrypt.json` has 18 records;
-  `policy-profiles.md` lists the hybrid-capable ports; `hpke-pq-comparison.md` and `xwing-divergence.md` stop
+  `policy-profiles.md` lists the hybrid-capable ports; the normative `side-channel-disclaimer.md` names
+  `x25519-dalek` 3 (not 2) and lists the X25519 source of every hybrid-capable port (Python `cryptography`, C
+  OpenSSL `EVP_PKEY_X25519`, Go `crypto/ecdh`, Rust `x25519-dalek`, TypeScript `@noble/curves`, C++ and CPython ext
+  via the C library), where it listed only Rust, Go and Python; `hpke-pq-comparison.md` and `xwing-divergence.md` stop
   calling the tag Bellare–Hoang UtC and the combiner "more conservative" (a fourth X-Wing difference is listed).
 - **History.** `docs/security-audit-v1.2.md` gets a superseded banner listing the rows later work made untrue;
   its body is unchanged. The stray blank line in `CHANGELOG.md` is removed.
