@@ -174,9 +174,12 @@ return nothing. An envelope is `envelope_hex` or `envelope_segments`, a list of
 Not covered yet (each waits for its reference code): opening profile `0x02` envelopes (no seed
 import for MLKEM1024-P384 in `cryptography` 51), epoch bundles (V2.8), decapsulator identities
 (V2.9), random access, and byte-exact sealing KATs with fixed HPKE encapsulation randomness (from the
-Go port's `crypto/mlkem/mlkemtest` seam, V2.4). Runners: Python only; Go and Rust join with V2.4 /
-V2.5 (flip `v2_draft_supported()` in `tools/conformance/run.sh`), and the cross-port matrix of V2.6
-(every Tier 1 port seals, every other opens) needs a second v2 port.
+Go port's `crypto/mlkem/mlkemtest` seam, V2.4). Runners: Python (TSEAL-00070), Go and Rust
+(TSEAL-00073), listed in `v2_draft_supported()` in `tools/conformance/run.sh`; the Rust runner SKIPs
+the profile `0x02` records (deferred in the Rust port) and the one wrong-length signer-kid record (not
+expressible in its API), allow-listed in `expected.json`. The cross-port matrix of V2.6 (every Tier 1
+port seals, every port opens, profile `0x01`) is `tools/conformance/seal_v2_matrix.py`, run by
+`tools/check/all.sh matrix` and the CI job `seal-v2-matrix`.
 
 ## Running
 

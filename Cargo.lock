@@ -138,6 +138,7 @@ dependencies = [
  "ostrakon-seal",
  "serde",
  "serde_json",
+ "sha2",
  "sha3 0.11.0",
 ]
 

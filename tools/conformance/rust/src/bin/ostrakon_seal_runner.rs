@@ -1,5 +1,9 @@
 //! Rust conformance runner for OstrakonSeal KAT vectors.
 //! Usage: ostrakon_seal_runner <vectors.json>
+//!        ostrakon_seal_runner --v2-seal <cases.json>   (cross-port matrix)
+
+#[path = "../seal_v2.rs"]
+mod v2;
 
 use std::env;
 use std::fs;
@@ -400,17 +404,31 @@ fn dispatch(r: &Record) -> Outcome {
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().collect();
-    if args.len() != 2 {
-        eprintln!("usage: ostrakon_seal_runner <vectors.json>");
+    let seal_matrix = args.len() == 3 && args[1] == "--v2-seal";
+    if args.len() != 2 && !seal_matrix {
+        eprintln!("usage: ostrakon_seal_runner <vectors.json> | --v2-seal <cases.json>");
         return ExitCode::from(2);
     }
-    let raw = match fs::read_to_string(&args[1]) {
+    let raw = match fs::read_to_string(&args[args.len() - 1]) {
         Ok(s) => s,
         Err(e) => {
             eprintln!("read: {}", e);
             return ExitCode::from(2);
         }
     };
+    // OstrakonSeal v2 DRAFT files (vectors-v2-draft/) and the sealing side of
+    // the cross-port matrix (TSEAL-00073); see src/seal_v2.rs.
+    let generic: Vec<Value> = match serde_json::from_str(&raw) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("parse: {}", e);
+            return ExitCode::from(2);
+        }
+    };
+    if seal_matrix || v2::is_v2(&generic) {
+        let fails = if seal_matrix { v2::seal_matrix(&generic) } else { v2::run_file(generic) };
+        return if fails > 0 { ExitCode::from(1) } else { ExitCode::SUCCESS };
+    }
     let recs: Vec<Record> = match serde_json::from_str(&raw) {
         Ok(v) => v,
         Err(e) => {

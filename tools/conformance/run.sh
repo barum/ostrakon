@@ -256,12 +256,15 @@ judged_lang() {
 
 # Languages whose seal runner implements the OstrakonSeal v2 DRAFT ops (v2_*)
 # and so consumes vectors-v2-draft/*.json (TSEAL-00070, remediation V2.6).
-# v2 is Tier 1 only (Python, Go, Rust); Go and Rust join when their v2 ports
-# (V2.4, V2.5) land. The unit/ subdirectory is never harness input.
+# v2 is Tier 1 only: Python (TSEAL-00070), Go and Rust (TSEAL-00073; the Rust
+# runner SKIPs the profile 0x02 records, allow-listed by name in expected.json,
+# because the Rust port defers 0x02). The cross-port seal/open matrix is
+# tools/conformance/seal_v2_matrix.py. The unit/ subdirectory is never harness
+# input.
 v2_draft_supported() {
     case "$1" in
-        python) return 0 ;;
-        *)      return 1 ;;
+        python|go|rust) return 0 ;;
+        *)              return 1 ;;
     esac
 }
 
