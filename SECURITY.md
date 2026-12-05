@@ -46,7 +46,7 @@ it here.
   fixes are applied when practical, after the Tier 1 ports.
 
 Tier 1 sets: **OstrakonID and OstrakonHash** — Python, Go, Rust, C. **OstrakonSeal** — Python, Go,
-Rust (v2 is being built in exactly these three, Phase 3A). **OstrakonMark** — Python (reference), Rust,
+Rust (v2 is being built in exactly these three, Phase 3A: draft code exists in all three, see below). **OstrakonMark** — Python (reference), Rust,
 Go (port not yet written, T4.10). Every other port is conformance-only.
 
 **Column key.** *Platforms*: where the port is actually checked, and whether that check gates merges.
@@ -105,20 +105,30 @@ Rust seal ports is task T9.8.
 | CPython ext | Conformance-only — **wraps the C library** (compiles `../c/ostrakon_seal.c`) | Linux gate (in-suite tests only); macOS | CPython 3.11 + C11 compiler + OpenSSL 3.5 | no | yes (in-suite KAT only) | none |
 
 OstrakonSeal v2 (draft, Phase 3A) is built only in the three Tier 1 ports; conformance-only ports keep
-rejecting variant byte `0x06` until a decision record says otherwise.
+rejecting variant byte `0x06` until a decision record says otherwise. v2 status, none of it supported
+for production use (no level is claimed until the V2.12 freeze):
+
+| v2 port | Code | Scope today | Primitives | Checked by |
+|---------|------|-------------|------------|------------|
+| Python | [ostrakon-seal/python/ostrakon_seal_v2.py](ostrakon-seal/python/ostrakon_seal_v2.py) (TSEAL-00065), not packaged | profiles `0x01`/`0x02`; no `0x02` seed import/export, no epoch bundles, no decapsulator identities, no random-access opening | `cryptography` ≥ 51 + stdlib | unit tests; draft vectors through the harness (the only runner with `v2_*` ops, TSEAL-00070) |
+| Go | [ostrakon-seal/go/v2/](ostrakon-seal/go/v2/) (TSEAL-00068) | profiles `0x01`/`0x02` incl. `0x02` seed import and decapsulator identities (P-384 point validated before any custodian call, issue I2); no epoch bundles, no random-access opening | Go stdlib only (`crypto/hpke`, `crypto/mlkem`, `crypto/ecdh`, `crypto/mldsa`, `crypto/hkdf`, …) | unit tests, Wycheproof chunked subset, interop test against Python; no runner ops yet |
+| Rust | `ostrakon_seal::v2`, [ostrakon-seal/rust/src/v2/](ostrakon-seal/rust/src/v2/) (TSEAL-00069), not published | profile `0x01` only (`0x02` sealing `Unsupported`, opening `BadKey`); no epoch bundles, no decapsulator identities, no random-access opening | pinned `ml-kem`, `hkdf`, `hmac`, `sha2`, `aes-gcm`, `ml-dsa` =0.1.2, `getrandom`; dev-only `miniz_oxide` =0.9.1 | unit tests, Wycheproof HPKE and chunked subsets, Python ↔ Rust interop fixtures; no runner ops yet |
+
+None of the three is verified constant-time ([v2-security-argument.md](ostrakon-seal/docs/v2-security-argument.md)).
 
 ### OstrakonMark (variant byte `0x05`, experimental)
 
 | Language | Tier | Platforms | Minimum toolchain | Seal runner | Hybrid | Last line-by-line review |
 |----------|------|-----------|-------------------|-------------|--------|--------------------------|
 | Python | **Tier 1** (reference) | Linux gate (unit suite only; not in the harness yet, T4.8) | CPython 3.11 (repo floor; no `pyproject.toml`) | n/a | n/a | none |
-| Rust | **Tier 1** | Linux gate (unit suite only; not in the harness yet, T4.8) | Rust 1.85 (edition 2024 floor); `sha3` 0.10 | n/a | n/a | none |
+| Rust | **Tier 1** (spec v0.2, TMARK-00010) | Linux gate (unit suite only; not in the harness yet, T4.8) | Rust 1.85 (edition 2024 floor); `sha3` 0.10 | n/a | n/a | none |
 | Go | **Tier 1** — port not yet written (T4.10) | — | — | n/a | n/a | — |
-| TypeScript | Conformance-only | Linux gate (unit suite only; not in the harness yet, T4.8) | Node.js 22 | n/a | n/a | none |
+| TypeScript | Conformance-only (spec v0.2, TMARK-00011) | Linux gate (unit suite only; not in the harness yet, T4.8) | Node.js 22 | n/a | n/a | none |
 
-OstrakonMark is **experimental, pre-1.0**: the v0 accusation math that the Rust and TypeScript ports
-still implement is known invalid (`mark-design-0`, `mark-design-1`, remediation Phase 4); the Python
-reference implements the v0.2 draft (TMARK-00009), which is not yet externally reviewed. Reports are welcome, but no advisories are issued for the known
+OstrakonMark is **experimental, pre-1.0**: the v0 accusation math is known invalid (`mark-design-0`,
+`mark-design-1`, remediation Phase 4) and no port implements it any more; the Python reference
+(TMARK-00009), the Rust port (TMARK-00010) and the TypeScript port (TMARK-00011) implement the v0.2
+draft, which is not yet externally reviewed. Reports are welcome, but no advisories are issued for the known
 Phase 4 issues, and a decoded mark MUST NOT be used as evidence.
 
 ### Non-normative surfaces
@@ -159,8 +169,10 @@ security-report-worthy, not just classic memory-safety or crypto breaks:
 - **HLC monotonicity break** — accepting peer HLC values beyond the 60 s drift bound, or
   clamping instead of erroring.
 - **Supply-chain issues** — vulnerable or unpinned versions of the pinned crypto dependencies
-  (`cryptography`, RustCrypto `ml-kem`, OpenSSL, `@noble/post-quantum`, the generator-only
-  `kyber-py`, etc.).
+  (`cryptography`, RustCrypto `ml-kem`, `ml-dsa` (v2 draft signer, exact pin), `sha2`, `hkdf`,
+  `aes-gcm`, `x25519-dalek`, `sha3`, `aes`, OpenSSL, `@noble/post-quantum`, the Go standard library's
+  `crypto/mlkem`, `crypto/ecdh`, `crypto/hpke` and `crypto/mldsa`, the generator-only `kyber-py`,
+  etc.; the authoritative list is security invariant 7 in [CLAUDE.md](CLAUDE.md)).
 - **Post-quantum invariant breaks** — any classical-only public-key primitive outside an
   allow-listed hybrid path, any symmetric key shorter than 32 bytes, or any property in the
   [post-quantum statement](#post-quantum-statement-per-feature) below that the code does not
@@ -196,7 +208,10 @@ scans every tracked source file and dependency manifest. Classical public-key AP
 ECDH, ECDSA, EdDSA, RSA, DSA, finite-field DH, NIST/SEC curves) fail the check unless the file and
 the exact token are listed in
 [`tools/scripts/pq-invariant-allowlist.txt`](tools/scripts/pq-invariant-allowlist.txt); today the
-only allow-listed path is OstrakonSeal hybrid suite `0x06`, where X25519 sits beside ML-KEM-1024.
+allow-listed paths are OstrakonSeal hybrid suite `0x06`, where X25519 sits beside ML-KEM-1024, and
+the P-384 half of the OstrakonSeal v2 draft profile `0x02` (MLKEM1024-P384, P-384 beside ML-KEM-1024)
+in the Python v2 reference, the Go v2 port, the v2 draft vector generator and, as name tokens only,
+the Rust v2 port, which refuses `0x02`.
 Named key-length constants below 32 bytes, byte-typed key buffers shorter than 32 bytes and
 128/192-bit or legacy symmetric primitives (AES-128/192, KMAC128, 3DES, RC4, Blowfish) also fail;
 the one exception is a published HMAC known-answer test. The scan is lexical: it catches the normal
@@ -222,10 +237,10 @@ nothing to run on.
 | OstrakonSeal, all suites | Key commitment (32-byte HMAC-SHA3-256 UtC tag) | Collision search on a 256-bit output | 128-bit classical collision resistance: **category 2**, below the KEM's category 5 (remediation TPQ.6; v2 uses a 64-byte MAC) | HMAC-SHA3-256 behaves as a collision-resistant function of its key | `commitment.json`; invariant 8 |
 | OstrakonSeal, all suites | Harvest-now, decrypt-later resistance | Store ciphertext now, decrypt with a future quantum computer | Conditional: holds only while ML-KEM-1024 is unbroken **and** the recipient key is never exposed | No forward secrecy in v1 | [forward-secrecy.md](ostrakon-seal/docs/forward-secrecy.md) |
 | OstrakonSeal | Sender authentication | — | **Not provided.** Anyone with the public key can seal. Sign with ML-DSA outside the envelope (remediation TPQ.5); classical-only signatures do not meet rule 2 | — | Invariant 8, stated non-properties |
-| OstrakonSeal v2 (variant byte `0x06`, **draft**; Python draft reference only) | None yet: [ostrakon-seal/SPEC-v2.md](ostrakon-seal/SPEC-v2.md) (draft-00) designs for HPKE file-key wrapping under ML-KEM-1024 (profile `0x01`) or the MLKEM1024-P384 hybrid (profile `0x02`), a 64-byte HMAC-SHA-512 header MAC, chunked AES-256-GCM, optional ML-DSA-87 signatures and epoch keys for forward secrecy | — | **No level is claimed.** The only code is the unpackaged Python draft reference `ostrakon-seal/python/ostrakon_seal_v2.py` (TSEAL-00065, on `cryptography` ≥ 51; not verified constant-time); no v2 vectors exist; every released decoder rejects `0x06` | The V2.12 freeze gates (external review, closed findings) | [REGISTRY.md](REGISTRY.md) (`0x06` draft); [decision record](docs/decisions/2026-12-04-ostrakon-seal-v2.md); composition argument for external review [ostrakon-seal/docs/v2-security-argument.md](ostrakon-seal/docs/v2-security-argument.md) (TSEAL-00066, non-normative) |
+| OstrakonSeal v2 (variant byte `0x06`, **draft**; Python, Go and Rust draft code) | None yet: [ostrakon-seal/SPEC-v2.md](ostrakon-seal/SPEC-v2.md) (draft-00) designs for HPKE file-key wrapping under ML-KEM-1024 (profile `0x01`) or the MLKEM1024-P384 hybrid (profile `0x02`), a 64-byte HMAC-SHA-512 header MAC, chunked AES-256-GCM, optional ML-DSA-87 signatures and epoch keys for forward secrecy | — | **No level is claimed.** Draft code only: the unpackaged Python reference `ostrakon-seal/python/ostrakon_seal_v2.py` (TSEAL-00065, `cryptography` ≥ 51), the Go port `ostrakon-seal/go/v2/` (TSEAL-00068, stdlib) and the Rust port `ostrakon_seal::v2` (TSEAL-00069, profile `0x01` only), none verified constant-time and none implementing epoch keys or random-access opening; draft, unfrozen vectors in `ostrakon-seal/conformance/vectors-v2-draft/` (TSEAL-00070); every released decoder rejects `0x06` | The V2.12 freeze gates (external review, closed findings) | [REGISTRY.md](REGISTRY.md) (`0x06` draft); [decision record](docs/decisions/2026-12-04-ostrakon-seal-v2.md); composition argument for external review [ostrakon-seal/docs/v2-security-argument.md](ostrakon-seal/docs/v2-security-argument.md) (TSEAL-00066, non-normative) |
 | OstrakonMark (`0x05`, experimental) | Secrecy of the asset key; unlinkable codes (KMAC256, optional AES-256 FF1; keys at least 32 bytes) | Grover key search | About 128-bit quantum (category 5 reference) | Keys stay on the key service; never embedded | [ostrakon-mark/SPEC.md](ostrakon-mark/SPEC.md) §3, `SHORT_KEY` rejection; KMAC256 and FF1 pinned to NIST samples |
-| OstrakonMark | Forgery resistance of an embedded code word | Grover needs an offline check; checking a word needs the key, so forgery is online | v0 (Rust, TypeScript): limited classically by the short code and check tag (24–64-bit codes; a 12- or 16-bit check tag, so a random word passes with probability 2^-12 or 2^-16), not by quantum attacks. v0.2 (Python reference, TMARK-00009) embeds only the per-session pattern and has no check tag | Key secrecy as above | [ostrakon-mark/docs/spec-v0.md](ostrakon-mark/docs/spec-v0.md) §4.2 (shipped v0). Spec v0.2 ([ostrakon-mark/SPEC.md](ostrakon-mark/SPEC.md), draft) drops the check tag and the direct decode (remediation T4.3); implemented in the Python reference (TMARK-00009) |
-| OstrakonMark | Server-side binding tag (256-bit KMAC256) | Grover key search | Category 5 | Key secrecy | [ostrakon-mark/docs/spec-v0.md](ostrakon-mark/docs/spec-v0.md) §4.3 (shipped v0); [ostrakon-mark/SPEC.md](ostrakon-mark/SPEC.md) §4.5 (v0.2 draft) |
+| OstrakonMark | Forgery resistance of an embedded code word | Grover needs an offline check; checking a word needs the key, so forgery is online | v0.2 (every port: Python TMARK-00009, Rust TMARK-00010, TypeScript TMARK-00011) embeds only the per-session KMAC256 pattern and has no check tag; attribution is by scoring candidates with the §5.3 bound, not by a forgeable word. (The retired v0, no longer implemented, was limited classically by a 12- or 16-bit check tag.) | Key secrecy as above | Spec v0.2 ([ostrakon-mark/SPEC.md](ostrakon-mark/SPEC.md), draft) §4.3, §5 (remediation T4.3); [ostrakon-mark/docs/spec-v0.md](ostrakon-mark/docs/spec-v0.md) §4.2 (history) |
+| OstrakonMark | Server-side binding tag (256-bit KMAC256) | Grover key search | Category 5 | Key secrecy | [ostrakon-mark/SPEC.md](ostrakon-mark/SPEC.md) §4.5 (v0.2 draft, every port; compared in constant time by `verify_binding`) |
 | Release provenance (outside the formats) | Authenticity of release artifacts and tags | Shor forges ECDSA/Ed25519 signatures | **Not post-quantum today**: GitHub attestations and git signatures are classical | — | Remediation TPQ.4 adds ML-DSA-87 manifest signatures |
 | Key custody channel (outside the formats) | Secrecy of a key fetched from a KMS or HSM | Harvest the TLS session now, break its classical key exchange later | **Not guaranteed today**: depends on the client negotiating a hybrid ML-KEM TLS group | — | Remediation TPQ.3 makes the decapsulator examples fail closed without one |
 

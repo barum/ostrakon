@@ -98,8 +98,9 @@ OstrakonHash makes no post-quantum claim.
 ### [ostrakon-mark/](ostrakon-mark/) — Keyed Compact Forensic Mark
 
 > **Experimental, pre-1.0.** A decoded or scored mark **MUST NOT** be used as the basis of an
-> accusation. The Python reference implements the spec v0.2 draft; the Rust and TypeScript ports
-> still implement v0, whose accusation probability (§5.2) is invalid. The wire may still change,
+> accusation. The Python reference, the Rust port and the TypeScript port implement the spec v0.2
+> draft (no port implements v0, whose accusation probability, §5.2, is invalid); v0.2 is not yet
+> externally reviewed. The wire may still change,
 > the packages are unpublishable, and the project is not yet in the conformance harness (its unit
 > suites run in CI). It is being redesigned under remediation Phase 4
 > ([admission record](docs/decisions/2026-12-04-tesseramark-admission.md)).
