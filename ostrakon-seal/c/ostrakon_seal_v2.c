@@ -75,10 +75,10 @@
 #define P1_ENC         OSTRAKON_SEAL_V2_P1_ENC_BYTES
 #define P2_PK          1665          /* profile 0x02 public key / enc (parsing only) */
 #define SS_LEN         OSTRAKON_SEAL_V2_KEM_SS_BYTES
-#define DSA_SEED       OSTRAKON_SEAL_V2_MLDSA87_SEED_BYTES
-#define DSA_PK         OSTRAKON_SEAL_V2_MLDSA87_PK_BYTES
-#define DSA_SIG        OSTRAKON_SEAL_V2_MLDSA87_SIG_BYTES
-#define TRAILER_FIXED  (KID_LEN + 2 + DSA_SIG)               /* 4 677 */
+#define MLDSA_SEED     OSTRAKON_SEAL_V2_MLDSA87_SEED_BYTES
+#define MLDSA_PK       OSTRAKON_SEAL_V2_MLDSA87_PK_BYTES
+#define MLDSA_SIG      OSTRAKON_SEAL_V2_MLDSA87_SIG_BYTES
+#define TRAILER_FIXED  (KID_LEN + 2 + MLDSA_SIG)             /* 4 677 */
 #define TRAILER_MIN    (TRAILER_FIXED + KID_LEN)             /* 4 725 */
 #define TRAILER_MAX    OSTRAKON_SEAL_V2_TRAILER_MAX_BYTES    /* 53 829 */
 #define EPOCH_HEAD     74                                    /* BVER PROFILE KID NB NA SEQ */
@@ -414,14 +414,14 @@ static int mlkem_decaps(EVP_PKEY *priv, const uint8_t ct[P1_ENC], uint8_t ss[SS_
  * ML-DSA-87 (pure, empty context string, hedged by default)
  * ------------------------------------------------------------------------- */
 
-static int mldsa_sign(EVP_PKEY *k, const uint8_t *msg, size_t len, uint8_t sig[DSA_SIG]) {
+static int mldsa_sign(EVP_PKEY *k, const uint8_t *msg, size_t len, uint8_t sig[MLDSA_SIG]) {
     EVP_SIGNATURE *alg = EVP_SIGNATURE_fetch(NULL, "ML-DSA-87", NULL);
     EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_from_pkey(NULL, k, NULL);
     int rc = OSTRAKON_SEAL_V2_E_INTERNAL;
     if (alg && ctx && EVP_PKEY_sign_message_init(ctx, alg, NULL) > 0) {
-        size_t sig_len = DSA_SIG;
+        size_t sig_len = MLDSA_SIG;
         if (EVP_PKEY_sign(ctx, sig, &sig_len, msg, len) <= 0) rc = rng_or_internal();
-        else if (sig_len == DSA_SIG) rc = OSTRAKON_SEAL_V2_OK;
+        else if (sig_len == MLDSA_SIG) rc = OSTRAKON_SEAL_V2_OK;
     }
     EVP_PKEY_CTX_free(ctx);
     EVP_SIGNATURE_free(alg);
@@ -467,13 +467,13 @@ struct ostrakon_seal_v2_identity_st {
 };
 
 struct ostrakon_seal_v2_signer_public_st {
-    uint8_t pk[DSA_PK];
+    uint8_t pk[MLDSA_PK];
     uint8_t kid[KID_LEN];
     EVP_PKEY *pkey;
 };
 
 struct ostrakon_seal_v2_signer_key_st {
-    uint8_t seed[DSA_SEED];
+    uint8_t seed[MLDSA_SEED];
     EVP_PKEY *pkey;
     struct ostrakon_seal_v2_signer_public_st pub;
 };
@@ -658,11 +658,11 @@ void ostrakon_seal_v2_identity_recipient_kid(const ostrakon_seal_v2_identity *id
 
 int ostrakon_seal_v2_identity_is_epoch(const ostrakon_seal_v2_identity *id) { return id && id->has_epoch_kid; }
 
-static int signer_public_init(struct ostrakon_seal_v2_signer_public_st *p, const uint8_t pk[DSA_PK]) {
-    memcpy(p->pk, pk, DSA_PK);
-    int rc = pkey_import("ML-DSA-87", OSSL_PKEY_PARAM_PUB_KEY, pk, DSA_PK, EVP_PKEY_PUBLIC_KEY, &p->pkey);
+static int signer_public_init(struct ostrakon_seal_v2_signer_public_st *p, const uint8_t pk[MLDSA_PK]) {
+    memcpy(p->pk, pk, MLDSA_PK);
+    int rc = pkey_import("ML-DSA-87", OSSL_PKEY_PARAM_PUB_KEY, pk, MLDSA_PK, EVP_PKEY_PUBLIC_KEY, &p->pkey);
     if (rc != OSTRAKON_SEAL_V2_OK) return rc;
-    if (!key_id(ALG_MLDSA87, pk, DSA_PK, p->kid)) {
+    if (!key_id(ALG_MLDSA87, pk, MLDSA_PK, p->kid)) {
         EVP_PKEY_free(p->pkey);
         p->pkey = NULL;
         return OSTRAKON_SEAL_V2_E_INTERNAL;
@@ -673,7 +673,7 @@ static int signer_public_init(struct ostrakon_seal_v2_signer_public_st *p, const
 int ostrakon_seal_v2_signer_public_from_bytes(const uint8_t *data, size_t len, ostrakon_seal_v2_signer_public **out) {
     if (!out) return OSTRAKON_SEAL_V2_E_INVALID_ARG;
     *out = NULL;
-    if (!data || len != DSA_PK) return OSTRAKON_SEAL_V2_E_BAD_KEY;
+    if (!data || len != MLDSA_PK) return OSTRAKON_SEAL_V2_E_BAD_KEY;
     ostrakon_seal_v2_signer_public *p = OPENSSL_zalloc(sizeof(*p));
     if (!p) return OSTRAKON_SEAL_V2_E_INTERNAL;
     int rc = signer_public_init(p, data);
@@ -704,13 +704,13 @@ static void signer_key_wipe_free(ostrakon_seal_v2_signer_key *k) {
 int ostrakon_seal_v2_signer_key_from_seed(const uint8_t *seed, size_t seed_len, ostrakon_seal_v2_signer_key **out) {
     if (!out) return OSTRAKON_SEAL_V2_E_INVALID_ARG;
     *out = NULL;
-    if (!seed || seed_len != DSA_SEED) return OSTRAKON_SEAL_V2_E_BAD_KEY;
+    if (!seed || seed_len != MLDSA_SEED) return OSTRAKON_SEAL_V2_E_BAD_KEY;
     ostrakon_seal_v2_signer_key *k = OPENSSL_zalloc(sizeof(*k));
     if (!k) return OSTRAKON_SEAL_V2_E_INTERNAL;
-    memcpy(k->seed, seed, DSA_SEED);
-    uint8_t pk[DSA_PK];
-    int rc = pkey_import("ML-DSA-87", OSSL_PKEY_PARAM_ML_DSA_SEED, seed, DSA_SEED, EVP_PKEY_KEYPAIR, &k->pkey);
-    if (rc != OSTRAKON_SEAL_V2_OK || !pkey_get_pub(k->pkey, pk, DSA_PK)
+    memcpy(k->seed, seed, MLDSA_SEED);
+    uint8_t pk[MLDSA_PK];
+    int rc = pkey_import("ML-DSA-87", OSSL_PKEY_PARAM_ML_DSA_SEED, seed, MLDSA_SEED, EVP_PKEY_KEYPAIR, &k->pkey);
+    if (rc != OSTRAKON_SEAL_V2_OK || !pkey_get_pub(k->pkey, pk, MLDSA_PK)
         || signer_public_init(&k->pub, pk) != OSTRAKON_SEAL_V2_OK) {
         signer_key_wipe_free(k);
         return OSTRAKON_SEAL_V2_E_INTERNAL;
@@ -721,7 +721,7 @@ int ostrakon_seal_v2_signer_key_from_seed(const uint8_t *seed, size_t seed_len, 
 
 int ostrakon_seal_v2_signer_key_generate(ostrakon_seal_v2_signer_key **out) {
     if (!out) return OSTRAKON_SEAL_V2_E_INVALID_ARG;
-    uint8_t seed[DSA_SEED];
+    uint8_t seed[MLDSA_SEED];
     int rc = rng_priv(seed, sizeof(seed));
     if (rc == OSTRAKON_SEAL_V2_OK) rc = ostrakon_seal_v2_signer_key_from_seed(seed, sizeof(seed), out);
     OPENSSL_cleanse(seed, sizeof(seed));
@@ -730,9 +730,9 @@ int ostrakon_seal_v2_signer_key_generate(ostrakon_seal_v2_signer_key **out) {
 
 void ostrakon_seal_v2_signer_key_free(ostrakon_seal_v2_signer_key *k) { signer_key_wipe_free(k); }
 
-int ostrakon_seal_v2_signer_key_seed(const ostrakon_seal_v2_signer_key *k, uint8_t out[DSA_SEED]) {
+int ostrakon_seal_v2_signer_key_seed(const ostrakon_seal_v2_signer_key *k, uint8_t out[MLDSA_SEED]) {
     if (!k || !out) return OSTRAKON_SEAL_V2_E_INVALID_ARG;
-    memcpy(out, k->seed, DSA_SEED);
+    memcpy(out, k->seed, MLDSA_SEED);
     return OSTRAKON_SEAL_V2_OK;
 }
 
@@ -1285,8 +1285,8 @@ static int finish_trailer(framer_t *f, const header_t *h, const trusted_t *trust
     const uint8_t *hold = f->hold;
     size_t hl = f->hold_len;
     if (hl < TRAILER_MIN) return OSTRAKON_SEAL_V2_E_SIGNER;
-    const uint8_t *sig = hold + hl - DSA_SIG;
-    size_t n = (size_t)get_be(hold + hl - DSA_SIG - 2, 2);
+    const uint8_t *sig = hold + hl - MLDSA_SIG;
+    size_t n = (size_t)get_be(hold + hl - MLDSA_SIG - 2, 2);
     if (n < 1 || n > MAX_RECIP) return OSTRAKON_SEAL_V2_E_SIGNER;
     size_t tlen = TRAILER_FIXED + KID_LEN * n;
     if (hl < tlen) return OSTRAKON_SEAL_V2_E_SIGNER;
@@ -1312,7 +1312,7 @@ static int finish_trailer(framer_t *f, const header_t *h, const trusted_t *trust
         int rc = sigmsg_build(h->profile, signer_kid, h->ad, h->ad_len, kids, n, m_sha, f->m_len + rest,
                               &msg, &msg_len);
         if (rc) return rc;
-        int good = mldsa_verify(pk->pkey, sig, DSA_SIG, msg, msg_len);
+        int good = mldsa_verify(pk->pkey, sig, MLDSA_SIG, msg, msg_len);
         OPENSSL_free(msg);
         if (!good) return OSTRAKON_SEAL_V2_E_SIGNER;
     }
@@ -1753,11 +1753,11 @@ static int seal_impl(src_t *s, dst_t *d, const ostrakon_seal_v2_recipient *const
     }
     if (length != OSTRAKON_SEAL_V2_LENGTH_UNKNOWN && m_len != length) { rc = OSTRAKON_SEAL_V2_E_INVALID_FORMAT; goto done; }
     if (kids) {
-        uint8_t m_sha[64], sig[DSA_SIG];
+        uint8_t m_sha[64], sig[MLDSA_SIG];
         const uint8_t *signer_kid = o->signer->pub.kid;
         if (EVP_DigestFinal_ex(m_hash, m_sha, NULL) != 1) { rc = OSTRAKON_SEAL_V2_E_INTERNAL; goto done; }
         if (seam && seam->signature) {
-            memcpy(sig, seam->signature, DSA_SIG);
+            memcpy(sig, seam->signature, MLDSA_SIG);
         } else {
             uint8_t *msg = NULL;
             size_t msg_len = 0;
@@ -1770,7 +1770,7 @@ static int seal_impl(src_t *s, dst_t *d, const ostrakon_seal_v2_recipient *const
         uint8_t nb[2];
         put_be(nb, n_kids, 2);
         if ((rc = chunkw_write(&w, signer_kid, KID_LEN)) || (rc = chunkw_write(&w, kids, KID_LEN * n_kids))
-            || (rc = chunkw_write(&w, nb, 2)) || (rc = chunkw_write(&w, sig, DSA_SIG))) goto done;
+            || (rc = chunkw_write(&w, nb, 2)) || (rc = chunkw_write(&w, sig, MLDSA_SIG))) goto done;
     }
     if (o->pad) {
         uint64_t plen = 8 + length + trailer_len, padded = ostrakon_seal_v2_padme(plen);
@@ -1995,9 +1995,9 @@ void ostrakon_seal_v2_epoch_policy_init(ostrakon_seal_v2_epoch_policy *p) {
 int ostrakon_seal_v2_epoch_bundle_parse(const uint8_t *b, size_t len, ostrakon_seal_v2_epoch_bundle_info *out) {
     if (!out || (!b && len)) return OSTRAKON_SEAL_V2_E_INVALID_ARG;
     memset(out, 0, sizeof(*out));
-    if (len < EPOCH_HEAD + DSA_SIG) return OSTRAKON_SEAL_V2_E_BAD_KEY;
+    if (len < EPOCH_HEAD + MLDSA_SIG) return OSTRAKON_SEAL_V2_E_BAD_KEY;
     if (b[0] != OSTRAKON_SEAL_V2_EPOCH_BUNDLE_VERSION) return OSTRAKON_SEAL_V2_E_BAD_KEY;
-    if (b[1] == 0x02) return len == EPOCH_HEAD + P2_PK + DSA_SIG ? OSTRAKON_SEAL_V2_E_UNSUPPORTED : OSTRAKON_SEAL_V2_E_BAD_KEY;
+    if (b[1] == 0x02) return len == EPOCH_HEAD + P2_PK + MLDSA_SIG ? OSTRAKON_SEAL_V2_E_UNSUPPORTED : OSTRAKON_SEAL_V2_E_BAD_KEY;
     if (b[1] != OSTRAKON_SEAL_V2_PROFILE_MLKEM1024) return OSTRAKON_SEAL_V2_E_BAD_KEY;
     if (len != OSTRAKON_SEAL_V2_P1_EPOCH_BUNDLE_BYTES) return OSTRAKON_SEAL_V2_E_BAD_KEY;
     out->version = b[0];
@@ -2029,12 +2029,12 @@ static int verify_bundle(const uint8_t *b, size_t len, const ostrakon_seal_v2_si
         if (memcmp(pinned[i]->kid, info->identity_kid, KID_LEN) == 0) { pk = pinned[i]; break; }
     }
     if (!pk) return OSTRAKON_SEAL_V2_E_BAD_KEY;
-    size_t signed_len = len - DSA_SIG;
+    size_t signed_len = len - MLDSA_SIG;
     uint8_t *msg = OPENSSL_malloc(sizeof(EPOCH_LABEL) + signed_len);
     if (!msg) return OSTRAKON_SEAL_V2_E_INTERNAL;
     memcpy(msg, EPOCH_LABEL, sizeof(EPOCH_LABEL));
     memcpy(msg + sizeof(EPOCH_LABEL), b, signed_len);
-    int good = mldsa_verify(pk->pkey, b + signed_len, DSA_SIG, msg, sizeof(EPOCH_LABEL) + signed_len);
+    int good = mldsa_verify(pk->pkey, b + signed_len, MLDSA_SIG, msg, sizeof(EPOCH_LABEL) + signed_len);
     OPENSSL_free(msg);
     if (!good) return OSTRAKON_SEAL_V2_E_BAD_KEY;
     if (check_window) {
@@ -2106,7 +2106,7 @@ int ostrakon_seal_v2_issue_epoch_key(const ostrakon_seal_v2_signer_key *identity
     rc = ostrakon_seal_v2_identity_generate(profile, &id);          /* fresh RAND_priv_bytes seed (I1) */
     if (rc) return rc;
     size_t len = OSTRAKON_SEAL_V2_P1_EPOCH_BUNDLE_BYTES;
-    uint8_t *b = OPENSSL_malloc(len), *msg = OPENSSL_malloc(sizeof(EPOCH_LABEL) + len - DSA_SIG);
+    uint8_t *b = OPENSSL_malloc(len), *msg = OPENSSL_malloc(sizeof(EPOCH_LABEL) + len - MLDSA_SIG);
     if (!b || !msg) { rc = OSTRAKON_SEAL_V2_E_INTERNAL; goto fail; }
     b[0] = OSTRAKON_SEAL_V2_EPOCH_BUNDLE_VERSION;
     b[1] = profile;
@@ -2116,8 +2116,8 @@ int ostrakon_seal_v2_issue_epoch_key(const ostrakon_seal_v2_signer_key *identity
     put_be(b + 66, seq, 8);
     memcpy(b + EPOCH_HEAD, id->pub.pk, P1_PK);
     memcpy(msg, EPOCH_LABEL, sizeof(EPOCH_LABEL));
-    memcpy(msg + sizeof(EPOCH_LABEL), b, len - DSA_SIG);
-    rc = mldsa_sign(identity_key->pkey, msg, sizeof(EPOCH_LABEL) + len - DSA_SIG, b + len - DSA_SIG);
+    memcpy(msg + sizeof(EPOCH_LABEL), b, len - MLDSA_SIG);
+    rc = mldsa_sign(identity_key->pkey, msg, sizeof(EPOCH_LABEL) + len - MLDSA_SIG, b + len - MLDSA_SIG);
     if (rc) goto fail;
     OPENSSL_free(msg);
     id->has_epoch_kid = 1;
