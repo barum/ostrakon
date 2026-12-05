@@ -256,6 +256,15 @@ public final class OstrakonSeal {
         }
     }
 
+    /**
+     * The SunJCE key object behind a private key. Package-private, not
+     * public API: the v2 draft port in this package ({@code OstrakonSealV2},
+     * TSEAL-00096) decapsulates its profile-0x01 stanzas with it.
+     */
+    static java.security.PrivateKey jdkKeyOf(PrivateKey k) {
+        return k.jdkKey;
+    }
+
     private static void checkSuite(byte suite) {
         if (suite != SUITE_MLKEM1024_AESGCM && suite != SUITE_MLKEM1024_CHACHA) {
             throw new UnknownSuite(suite & 0xff);
@@ -445,13 +454,15 @@ public final class OstrakonSeal {
     /**
      * One-shot {@link SecureRandom} serving exactly the bytes it was built
      * with. Used only to hand a caller-supplied seed to the ML-KEM key-pair
-     * generator; any request past the end (or for seed material) throws, so it
+     * generator (and, in the v2 draft port in this package, the ML-DSA-87 one,
+     * TSEAL-00096); any request past the end (or for seed material) throws, so it
      * can never silently produce predictable bytes for anything else.
+     * Package-private, not public API.
      */
-    private static final class OneShotRandom extends SecureRandom {
+    static final class OneShotRandom extends SecureRandom {
         private static final long serialVersionUID = 1L;
         private final Spi spi;
-        private OneShotRandom(byte[] material) { this(new Spi(material)); }
+        OneShotRandom(byte[] material) { this(new Spi(material)); }
         private OneShotRandom(Spi spi) { super(spi, null); this.spi = spi; }
         boolean fullyConsumed() { return spi.off == spi.len; }
         void wipe() { spi.wipe(); }
@@ -653,7 +664,7 @@ public final class OstrakonSeal {
         }
     }
 
-    private static java.security.PublicKey x509ToPublicKey(byte[] rawPk) throws GeneralSecurityException {
+    static java.security.PublicKey x509ToPublicKey(byte[] rawPk) throws GeneralSecurityException {
         byte[] enc = new byte[X509_HEADER_LEN + MLKEM1024_PK_BYTES];
         System.arraycopy(X509_HEADER_BYTES, 0, enc, 0, X509_HEADER_LEN);
         System.arraycopy(rawPk, 0, enc, X509_HEADER_LEN, MLKEM1024_PK_BYTES);

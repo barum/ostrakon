@@ -183,7 +183,10 @@ the one wrong-length signer-kid record (not expressible in its API), allow-liste
 `expected.json`; it runs every other `epoch.json` record since TSEAL-00082. `generate_v2_draft.py --write --only epoch.json`
 rewrites one file without re-sealing the others. The cross-port matrix of V2.6 (every Tier 1
 port seals, every port opens, profile `0x01`) is `tools/conformance/seal_v2_matrix.py`, run by
-`tools/check/all.sh matrix` and the CI job `seal-v2-matrix`.
+`tools/check/all.sh matrix` and the CI job `seal-v2-matrix`. The Java v2 draft port (TSEAL-00096)
+has no seal runner: its unit suite (`make -C ostrakon-seal/java test-v2`) reads every file here with
+the Python runner's record semantics, SKIPs only `seal.json` `p2_seal_only` (allow-listed in the
+test), and replays `unit/seal_kat.json` through package-private seams.
 
 ## Running
 

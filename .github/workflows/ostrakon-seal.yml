@@ -291,15 +291,20 @@ jobs:
         # Floor (JDK 24: first SunJCE ML-KEM, expanded-form PKCS#8, no SHAKE256
         # MessageDigest) and latest GA (JDK 27: seed-form PKCS#8 by default).
         # No JVM flags: TSEAL-00052 accepts every PKCS#8 form (seed / expanded / both).
-        java: ["24", "27"]
+        # The v2 draft (OstrakonSealV2, TSEAL-00096) needs JDK 25+ (decision
+        # TSEAL-00093): JDK 25 is its floor, 24 runs v1 only.
+        java: ["24", "25", "27"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: ${{ matrix.java }}
-      - name: OstrakonSeal Java build and tests
-        run: cd ostrakon-seal/java && make build && make test
+      - name: OstrakonSeal Java v1 build and tests
+        run: cd ostrakon-seal/java && make build && make test-v1
+      - name: OstrakonSeal Java v2 draft tests (JDK 25+)
+        if: matrix.java != '24'
+        run: cd ostrakon-seal/java && make test-v2
 
   cpython-ext:
     runs-on: ${{ matrix.os }}
