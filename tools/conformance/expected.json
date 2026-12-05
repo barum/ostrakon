@@ -31,16 +31,27 @@
       },
       "ostrakon-seal/conformance/vectors-v2-draft/open.json": {
         "pass": 30,
-        "skip": 1,
+        "skip": 6,
         "skip_ids": [
-          "doc"
+          "doc",
+          "p1_identity_list_H_A",
+          "p2_anonymous_invalid_point_first_then_valid",
+          "p2_identity_list_A_H",
+          "p2_invalid_point_first_then_valid",
+          "p2_single_open_H"
         ]
       },
       "ostrakon-seal/conformance/vectors-v2-draft/open_should_fail.json": {
-        "pass": 100,
-        "skip": 1,
+        "pass": 116,
+        "skip": 7,
         "skip_ids": [
-          "doc"
+          "doc",
+          "p2_enc_mlkem_half_flip",
+          "p2_enc_p384_half_flip",
+          "p2_enc_p384_half_other_point",
+          "p2_identity_p1_envelope",
+          "p2_invalid_point_anonymous",
+          "p2_invalid_point_tagged"
         ]
       },
       "ostrakon-seal/conformance/vectors-v2-draft/padme.json": {
@@ -52,7 +63,7 @@
       },
       "ostrakon-seal/conformance/vectors-v2-draft/range.json": {
         "pass": 0,
-        "skip": 25,
+        "skip": 35,
         "skip_ids": [
           "ad_mismatch",
           "anonymous_second_recipient",
@@ -69,14 +80,24 @@
           "no_chunks",
           "no_matching_recipient",
           "padded",
+          "padded_len_2_53_plus_1",
+          "padded_len_2_63",
+          "padded_len_2_64_minus_1",
+          "padded_len_2_64_minus_8",
           "padded_length_too_big",
           "padded_nonzero_final_padding",
           "padded_not_padme",
+          "read_offset_int64_max",
+          "reorder_chunks_0_1",
           "signed",
           "signed_body_too_short",
           "signed_count_zero",
           "signed_not_listed",
           "signed_padded",
+          "structure_no_identity",
+          "structure_nrecip_0",
+          "structure_truncated_stanza",
+          "structure_variant_04",
           "truncated_one_byte",
           "unsigned_4_chunks"
         ]
@@ -91,10 +112,12 @@
       },
       "ostrakon-seal/conformance/vectors-v2-draft/seal.json": {
         "pass": 18,
-        "skip": 3,
+        "skip": 5,
         "skip_ids": [
           "doc",
+          "p2_all_flags",
           "p2_seal_only",
+          "p2_single_open",
           "profile2_key_under_profile1"
         ]
       },
@@ -136,14 +159,14 @@
         ]
       },
       "ostrakon-seal/conformance/vectors-v2-draft/open.json": {
-        "pass": 30,
+        "pass": 35,
         "skip": 1,
         "skip_ids": [
           "doc"
         ]
       },
       "ostrakon-seal/conformance/vectors-v2-draft/open_should_fail.json": {
-        "pass": 100,
+        "pass": 122,
         "skip": 1,
         "skip_ids": [
           "doc"
@@ -157,7 +180,7 @@
         ]
       },
       "ostrakon-seal/conformance/vectors-v2-draft/range.json": {
-        "pass": 24,
+        "pass": 34,
         "skip": 1,
         "skip_ids": [
           "doc"
@@ -171,7 +194,7 @@
         ]
       },
       "ostrakon-seal/conformance/vectors-v2-draft/seal.json": {
-        "pass": 20,
+        "pass": 22,
         "skip": 1,
         "skip_ids": [
           "doc"
@@ -215,14 +238,14 @@
         ]
       },
       "ostrakon-seal/conformance/vectors-v2-draft/open.json": {
-        "pass": 30,
+        "pass": 35,
         "skip": 1,
         "skip_ids": [
           "doc"
         ]
       },
       "ostrakon-seal/conformance/vectors-v2-draft/open_should_fail.json": {
-        "pass": 100,
+        "pass": 122,
         "skip": 1,
         "skip_ids": [
           "doc"
@@ -236,7 +259,7 @@
         ]
       },
       "ostrakon-seal/conformance/vectors-v2-draft/range.json": {
-        "pass": 24,
+        "pass": 34,
         "skip": 1,
         "skip_ids": [
           "doc"
@@ -250,7 +273,7 @@
         ]
       },
       "ostrakon-seal/conformance/vectors-v2-draft/seal.json": {
-        "pass": 20,
+        "pass": 22,
         "skip": 1,
         "skip_ids": [
           "doc"
@@ -294,14 +317,14 @@
         ]
       },
       "ostrakon-seal/conformance/vectors-v2-draft/open.json": {
-        "pass": 30,
+        "pass": 35,
         "skip": 1,
         "skip_ids": [
           "doc"
         ]
       },
       "ostrakon-seal/conformance/vectors-v2-draft/open_should_fail.json": {
-        "pass": 100,
+        "pass": 122,
         "skip": 1,
         "skip_ids": [
           "doc"
@@ -315,7 +338,7 @@
         ]
       },
       "ostrakon-seal/conformance/vectors-v2-draft/range.json": {
-        "pass": 24,
+        "pass": 34,
         "skip": 1,
         "skip_ids": [
           "doc"
@@ -329,7 +352,7 @@
         ]
       },
       "ostrakon-seal/conformance/vectors-v2-draft/seal.json": {
-        "pass": 19,
+        "pass": 21,
         "skip": 2,
         "skip_ids": [
           "doc",
@@ -498,7 +521,7 @@
       "skip_ids": []
     },
     "ostrakon-seal/conformance/vectors/invalid.json": {
-      "pass": 45,
+      "pass": 48,
       "skip": 0,
       "skip_ids": []
     },
@@ -942,7 +965,7 @@
       "skip_ids": []
     },
     "ostrakon-seal/conformance/vectors/invalid.json": {
-      "pass": 45,
+      "pass": 48,
       "skip": 0,
       "skip_ids": []
     },
@@ -1274,7 +1297,7 @@
       "skip_ids": []
     },
     "ostrakon-seal/conformance/vectors/invalid.json": {
-      "pass": 45,
+      "pass": 48,
       "skip": 0,
       "skip_ids": []
     },
@@ -1504,7 +1527,7 @@
       "skip_ids": []
     },
     "ostrakon-seal/conformance/vectors/invalid.json": {
-      "pass": 45,
+      "pass": 48,
       "skip": 0,
       "skip_ids": []
     },

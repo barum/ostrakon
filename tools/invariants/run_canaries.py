@@ -51,9 +51,13 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 MANIFEST = HERE / "canaries.toml"
 
-MAX_ENTRIES = 40
+# Plan T7.6 capped the file at about 40 entries for the v1 cells (29 today). TSEAL-00103 (gap 3 of
+# the v2 internal AI review) adds 47 OstrakonSeal v2 draft canaries (12 invariants x Python, Go,
+# Rust, C, less v2-p384-point for C, which has no profile 0x02), so the cap is 80: still a cap,
+# so a manifest that keeps growing has to be argued for again, not merely appended to.
+MAX_ENTRIES = 80
 PORTS = ("python", "go", "rust", "c")
-INVARIANTS = (
+V1_INVARIANTS = (
     "variant-rejection",
     "full-digest-verify",
     "csprng-not-constant",
@@ -61,6 +65,22 @@ INVARIANTS = (
     "encrypt-suite-key",
     "single-error-class",
 )
+# OstrakonSeal v2 draft (SPEC-v2.md; TSEAL-00103). Meanings in tools/invariants/README.md.
+V2_INVARIANTS = (
+    "v2-header-mac",
+    "v2-commitment",
+    "v2-final-chunk",
+    "v2-trailing-data",
+    "v2-expected-ad",
+    "v2-padding-zero",
+    "v2-signer-binding",
+    "v2-epoch-pinned",
+    "v2-p384-point",
+    "v2-mac-failure-stop",
+    "v2-tagged-bound",
+    "v2-seal-epoch-window",
+)
+INVARIANTS = V1_INVARIANTS + V2_INVARIANTS
 
 # Coverage the manifest must keep (remediation plan T7.6 + Appendix B): one canary per cell.
 # Tier 1 sets per owner decision D4: OstrakonID/OstrakonHash = Python, Go, Rust, C;
@@ -82,6 +102,11 @@ for _p in ("python", "go", "rust"):
         ("ostrakon-seal", _p, "single-error-class"),
     ]
 REQUIRED += [("ostrakon-seal", "c", "commitment-check")]
+# OstrakonSeal v2 draft (TSEAL-00103): every v2 invariant in each port the canaries job runs.
+# Profile 0x02 (and so the I2 point check) exists in Python, Go and Rust only.
+for _p in ("python", "go", "rust", "c"):
+    REQUIRED += [("ostrakon-seal", _p, _inv) for _inv in V2_INVARIANTS
+                 if not (_p == "c" and _inv == "v2-p384-point")]
 
 CANARY_KEYS = {
     "id": str, "project": str, "port": str, "invariant": str, "file": str, "anchor": str,
@@ -117,7 +142,7 @@ def load_manifest(path: Path) -> dict:
         errors.append("no [[canary]] entries")
         canaries = []
     if len(canaries) > MAX_ENTRIES:
-        errors.append(f"{len(canaries)} canaries; the plan caps the file at about {MAX_ENTRIES}")
+        errors.append(f"{len(canaries)} canaries; the file is capped at {MAX_ENTRIES} (see MAX_ENTRIES)")
     seen: set[str] = set()
     for i, c in enumerate(canaries):
         where = f"canary #{i + 1} ({c.get('id', '?')})"

@@ -69,15 +69,19 @@ hex literals) instead of `envelope_hex`; a runner resolves them before dispatch.
 The draft files are **unfrozen** until V2.12: they sit outside the freeze glob (`check_vector_freeze.py`
 reads only `conformance/vectors/`), and their pins live in a separate `"_draft"` section of
 `expected.json`, `{"_draft": {"<lang>": {"<path>": {...}}}}`, which `verify` checks like any pin,
-`update` writes, and `grow` (`check-expected-growth.sh`) ignores, so records may be rewritten or removed.
+`update` writes, and `grow` (`check-expected-growth.sh`) holds to the no-shrink rule since TSEAL-00103:
+records may still be rewritten or removed, but a draft pin that shrinks needs a `[[draft_shrink]]` entry
+(language, file, decision, reason) in [`freeze-exceptions.toml`](freeze-exceptions.toml). A language may
+drop out only if all its files are listed; only an entry that is new against the base ref's `freeze-exceptions.toml` excuses a shrink, and a new entry whose pin did not shrink fails as stale; an entry already present at the base excuses nothing and only warns, so `main` compared with itself stays green.
 
 **Cross-port matrix (TSEAL-00073).** [`seal_v2_matrix.py`](seal_v2_matrix.py) has every v2 port
-(Python, Go, Rust, and C since TSEAL-00094) seal and every one of them open: each seal runner seals the profile `0x01` `v2_seal_open` cases of
+(Python, Go, Rust, and C since TSEAL-00094) seal and every one of them open: each seal runner seals the `v2_seal_open` cases of
 `seal.json` that name an identity (`<runner> --v2-seal <cases.json>` prints `SEALED <name> <hex>`), and
 the driver feeds each port's envelopes to every port's ordinary runner as `v2_open` records whose
 expected results (recipient kid, signer kid, header fields) it computes with the Python reference.
-Profile `0x02` is not in the matrix yet: the matrix predates Python's `0x02` seed import (TSEAL-00098)
-and Rust's `0x02` (TSEAL-00097). Two pairwise checks cover `0x02` instead: Go ↔ Rust in
+Profile `0x02` cases run among Python, Go and Rust (TSEAL-00103; C has no profile `0x02`), and every
+sealer seals each case twice: the file key (recovered by the Python reference), the payload salt and
+every HPKE_ENC must differ (sealer freshness, TSEAL-00103). Two pairwise checks also cover `0x02`: Go ↔ Rust in
 [`ostrakon-seal/rust/tests/v2_go_interop.sh`](../../ostrakon-seal/rust/tests/v2_go_interop.sh) (check
 `matrix:seal-v2-go-rust-p384`, TSEAL-00097) and Go ↔ Python in the Go interop test
 (`matrix:seal-v2-go-interop`, which swaps seeds of both profiles). `bash tools/check/all.sh matrix` runs the matrix and both checks, the Go ↔

@@ -33,7 +33,9 @@
 #               govulncheck, npm audit (tools/scripts/check-advisories.sh, TESS-00065 / T10.4);
 #               needs the scanners on PATH and network access to the advisory databases
 #   matrix      OstrakonSeal v2 draft cross-port matrix (TSEAL-00073 / V2.6): Python,
-#               Go, Rust and C each seal and all four open (seal_v2_matrix.py), plus
+#               Go, Rust and C each seal and all four open (seal_v2_matrix.py; profile
+#               0x02 among Python, Go and Rust, each case sealed twice for freshness,
+#               TSEAL-00103), plus
 #               the Go <-> Python interop test with OSTRAKON_SEAL_V2_INTEROP=require and
 #               the live Go <-> Rust profile 0x02 interop (TSEAL-00097)
 #   slow        the statistical OstrakonMark Python tests (marked `slow` in
@@ -157,7 +159,7 @@ validators - validator:latex-refs python3 -B tools/scripts/check-latex-refs.py
 validators - validator:id-ordering python3 -B tools/scripts/check_id_ordering.py
 unit python unit:python:ostrakon-id cd ostrakon-id/python && python3 -m pytest -q -p no:cacheprovider test_ostrakon_id.py test_properties.py
 unit python unit:python:ostrakon-hash cd ostrakon-hash/python && python3 -m pytest -q -p no:cacheprovider test_ostrakon_hash.py test_properties.py
-unit python unit:python:ostrakon-seal cd ostrakon-seal/python && python3 -m pytest -q -p no:cacheprovider test_ostrakon_seal.py test_properties.py test_ostrakon_seal_v2.py test_ostrakon_seal_v2_epoch.py test_ostrakon_seal_v2_decapsulator.py test_ostrakon_seal_v2_random_access.py test_ostrakon_seal_migrate.py
+unit python unit:python:ostrakon-seal cd ostrakon-seal/python && python3 -m pytest -q -p no:cacheprovider test_ostrakon_seal.py test_properties.py test_ostrakon_seal_v2.py test_ostrakon_seal_v2_epoch.py test_ostrakon_seal_v2_decapsulator.py test_ostrakon_seal_v2_random_access.py test_ostrakon_seal_v2_canary_killers.py test_ostrakon_seal_v2_coverage.py test_ostrakon_seal_migrate.py
 unit python unit:python:ostrakon-seal-kms-examples cd ostrakon-seal/examples/kms && python3 -m pytest -q -p no:cacheprovider test_kms_examples.py
 unit python unit:python:ostrakon-mark cd ostrakon-mark/python && python3 -m pytest -q -p no:cacheprovider -m "not slow" test_ostrakon_mark.py test_v0_flaws.py
 unit c unit:c:common make -s -C common/c test

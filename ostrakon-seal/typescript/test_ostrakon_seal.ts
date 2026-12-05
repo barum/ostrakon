@@ -533,7 +533,9 @@ test("KAT invalid.json", () => {
     for (const r of recs) {
         const env = hex(r.envelope_hex);
         if (r.op === "peek_header_should_fail") {
-            assert.throws(() => peekHeader(env), Error, r.name);
+            // TSEAL-00103: UNKNOWN_VARIANT records (a real v2 envelope among
+            // them) must raise exactly UnknownVariant.
+            assert.throws(() => peekHeader(env), r.error_kind === "UNKNOWN_VARIANT" ? UnknownVariant : Error, r.name);
         } else if (r.op === "decrypt_should_fail") {
             if (r.private_key_seed_hex) {
                 // Some records (bad_key_suite_mismatch) carry the suite the
@@ -541,7 +543,8 @@ test("KAT invalid.json", () => {
                 const keySuite = r.suite ?? SUITE_MLKEM1024_AESGCM;
                 const { priv } = generateKeypairFromSeed(hex(r.private_key_seed_hex), keySuite);
                 const expectedClass = r.error_kind === "BAD_KEY" ? BadKeyError
-                    : r.error_kind === "DECRYPT_FAILED" ? DecryptionError : Error;
+                    : r.error_kind === "DECRYPT_FAILED" ? DecryptionError
+                    : r.error_kind === "UNKNOWN_VARIANT" ? UnknownVariant : Error;
                 assert.throws(() => decrypt(env, priv, hex(r.expected_ad_hex || "")), expectedClass, r.name);
             } else {
                 // truncation cases: peek_header alone may not throw on header_only

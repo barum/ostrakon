@@ -304,7 +304,12 @@ fn kat_invalid() {
         let env = unhex(&r.envelope_hex);
         match r.op.as_str() {
             "peek_header_should_fail" => {
-                assert!(peek_header(&env).is_err(), "{}: expected peek error", r.name);
+                let res = peek_header(&env);
+                assert!(res.is_err(), "{}: expected peek error", r.name);
+                // TSEAL-00103: includes a real v2 (variant 0x06) envelope.
+                if r.error_kind.as_deref() == Some("UNKNOWN_VARIANT") {
+                    assert!(matches!(res, Err(Error::UnknownVariant(_))), "{}: {:?}", r.name, res.err());
+                }
             }
             "decrypt_should_fail" => {
                 if let Some(_seed_hex) = &r.private_key_seed_hex {
@@ -320,6 +325,9 @@ fn kat_invalid() {
                     // authentication-class, never a structural class.
                     if r.error_kind.as_deref() == Some("DECRYPT_FAILED") {
                         assert!(matches!(result, Err(Error::DecryptFailed)), "{}: {:?}", r.name, result);
+                    }
+                    if r.error_kind.as_deref() == Some("UNKNOWN_VARIANT") {
+                        assert!(matches!(result, Err(Error::UnknownVariant(_))), "{}: {:?}", r.name, result);
                     }
                 } else {
                     // Truncation cases: peek_header alone exposes the failure.

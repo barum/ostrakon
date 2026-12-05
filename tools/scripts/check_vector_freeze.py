@@ -177,7 +177,8 @@ def load_config(raw: bytes | None, target_has):
     except tomllib.TOMLDecodeError as e:
         raise ConfigError(f"{EXCEPTIONS_REL}: {e}") from None
 
-    allowed_top = {"project_move", "unfrozen", "exception"}
+    # draft_shrink is read by tools/conformance/expected.py (grow); validated here with the rest.
+    allowed_top = {"project_move", "unfrozen", "exception", "draft_shrink"}
     for k in cfg:
         if k not in allowed_top:
             raise ConfigError(f"{EXCEPTIONS_REL}: unknown top-level key {k!r}")
@@ -208,6 +209,8 @@ def load_config(raw: bytes | None, target_has):
     exceptions = []
     for e in entries("exception", ("project", "file", "record", "decision", "reason")):
         exceptions.append(e)
+    for _ in entries("draft_shrink", ("lang", "file", "decision", "reason")):
+        pass
     return moves, unfrozen, exceptions
 
 

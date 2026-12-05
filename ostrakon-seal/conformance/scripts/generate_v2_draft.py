@@ -18,9 +18,11 @@ randomness comes from `cryptography` (OpenSSL), which offers no
 derandomised entry, and ML-DSA-87 signing is hedged. Every envelope is
 therefore sealed once with fresh randomness and recorded; what is pinned is
 its opening (a byte-exact open KAT). Key material is deterministic (seeds
-derived from fixed labels) except the profile 0x02 identity: cryptography 51
-cannot import or export an MLKEM1024-P384 seed, so profile 0x02 appears only
-in records that need no private key (inspect, seal, key ids, BAD_KEY).
+derived from fixed labels), the profile 0x02 identity H included: since
+TSEAL-00098 the reference imports a 32-byte MLKEM1024-P384 seed, and since
+TSEAL-00103 H has a fixed seed and profile 0x02 envelopes are opened in
+open.json / open_should_fail.json (ports without profile 0x02 SKIP those
+records, allow-listed by name).
 
 Files (harness input, `*.json` in the directory; op names carry a `v2_`
 prefix so they never collide with v1 ops in the same runner):
@@ -39,7 +41,12 @@ prefix so they never collide with v1 ops in the same runner):
                                                 TSEAL-00102 the tagged-mode bound (four
                                                 attempts per identity), the anonymous bound 0
                                                 and a supplied recipient kid with two
-                                                identities
+                                                identities; since TSEAL-00103 profile 0x02
+                                                opens (invalid P-384 point, HPKE_ENC flips,
+                                                0x02 identity on a 0x01 envelope), the
+                                                MAC-failure stop, Padme length-prefix
+                                                overflow, trailer structure, AD edge cases
+                                                and truncation corners
   inspect.json           v2_inspect, v2_inspect_should_fail
   rewrap.json            v2_rewrap_then_open, v2_rewrap_should_fail
   seal.json              v2_seal_open (seal through the public API, then open),
@@ -148,10 +155,11 @@ class Keys:
     def __init__(self) -> None:
         self.ids = {k: v.Identity.from_seed(1, _seed(f"identity {k}", 64)) for k in "ABCD"}
         self.signers = {k: v.SignerKey.from_seed(_seed(f"signer {k}", 32)) for k in ("S", "S2")}
-        # Profile 0x02: a fresh key per run, as before TSEAL-00098 (which added
-        # 0x02 seed import); pinning it to a fixed seed would rewrite the draft
-        # vectors, left to the task that adds profile 0x02 open records.
-        self.h = v.Identity.generate(v.PROFILE_MLKEM1024_P384)
+        # Profile 0x02 identity H: a fixed 32-byte MLKEM1024-P384 seed
+        # (seed import since TSEAL-00098), so its records can open
+        # (TSEAL-00103). Ports without profile 0x02 (C, TypeScript, Java)
+        # SKIP every record that builds H, allow-listed by name.
+        self.h = v.Identity.from_seed(v.PROFILE_MLKEM1024_P384, _seed("identity H", 32))
 
     def pk(self, k):
         return self.ids[k].public_key
@@ -187,24 +195,35 @@ def _set(env: bytes, off: int, data: bytes) -> bytes:
 
 
 def raw_envelope(payload_plaintext: bytes, recipients, ad: bytes = b"", flags: int = 0,
-                 profile: int = 1, file_keys=None, ts: int = TS, corrupt=()) -> bytes:
+                 profile: int = 1, file_keys=None, ts: int = TS, corrupt=(), mac_index: int = 0,
+                 enc_edit=None) -> bytes:
     """Envelope with a caller-chosen payload plaintext (padding / trailer
     framing included by the caller), stanzas in the given order; `file_keys`
-    gives each recipient its own file key (an equivocating sender). The
-    stanzas at the indices in `corrupt` get one HPKE_CT bit flipped (tag
-    kept, so the tag still matches; the header MAC covers the flipped
-    bytes, so it stays valid)."""
+    gives each recipient its own file key (an equivocating sender), and
+    `mac_index` names the stanza whose file key keys the header MAC and the
+    payload. The stanzas at the indices in `corrupt` get one HPKE_CT bit
+    flipped (tag kept, so the tag still matches; the header MAC covers the
+    flipped bytes, so it stays valid). `enc_edit` maps a stanza index to a
+    function rewriting its HPKE_ENC; the tag is then recomputed for that
+    stanza's recipient (zero under ANONYMOUS), so the stanza stays a
+    candidate and only the KEM step can reject it."""
     fixed = v._fixed(ts, profile, flags, len(ad), len(recipients))
     fks = file_keys or [os.urandom(32)] * len(recipients)
-    stanzas = [v._make_stanza(fk, r, fixed, bool(flags & v.FLAG_ANONYMOUS))
-               for fk, r in zip(fks, recipients)]
+    anonymous = bool(flags & v.FLAG_ANONYMOUS)
+    stanzas = [v._make_stanza(fk, r, fixed, anonymous) for fk, r in zip(fks, recipients)]
     nenc = v._PROFILES[profile].nenc
     for k in corrupt:
         stanzas[k] = _flip(stanzas[k], v.TAG_LEN + nenc + 3)
+    for k, edit in (enc_edit or {}).items():
+        enc = edit(stanzas[k][v.TAG_LEN: v.TAG_LEN + nenc])
+        assert len(enc) == nenc
+        tag = bytes(v.TAG_LEN) if anonymous else v._stanza_tag(recipients[k].to_bytes(), enc)
+        stanzas[k] = tag + enc + stanzas[k][v.TAG_LEN + nenc:]
+    fk = fks[mac_index]
     out = io.BytesIO()
-    out.write(fixed + b"".join(stanzas) + v._header_mac(fks[0], fixed, stanzas, ad) + ad)
+    out.write(fixed + b"".join(stanzas) + v._header_mac(fk, fixed, stanzas, ad) + ad)
     salt = os.urandom(v.SALT_LEN)
-    key, base, commitment = v._cobblestone_keys(fks[0], salt, v._payload_context(fixed[:14], ad))
+    key, base, commitment = v._cobblestone_keys(fk, salt, v._payload_context(fixed[:14], ad))
     out.write(salt + commitment)
     w = v._ChunkWriter(out, key, base)
     w.write(payload_plaintext)
@@ -395,7 +414,44 @@ def gen_open(keys: Keys, shared: dict) -> list:
     recs.append(open_record("equivocating_sender_open_A",
                             "different file keys per stanza; A's file key keys the MAC and payload: A opens",
                             enve, [A], AD, P))
+
+    # Profile 0x02 (MLKEM1024-P384) opens with the fixed-seed identity H
+    # (TSEAL-00103). C, TypeScript and Java have no profile 0x02 and SKIP
+    # these records (allow-listed by name).
+    H = keys.h
+    m2 = msg(2 * CHUNK + 11, "p2 open")
+    env2 = v.seal(m2, [H.public_key], AD, v.PROFILE_MLKEM1024_P384, ts_ms=TS)
+    shared["p2_single"] = (env2, m2)
+    recs.append(open_record("p2_single_open_H", "profile 0x02, one recipient H (fixed seed), opened by H",
+                            env2, [H], AD, m2))
+    recs.append(open_record("p2_identity_list_A_H", "profile 0x02 envelope, identities [A (profile 0x01), H]: "
+                            "A is set aside by profile, H opens", env2, [A, H], AD, m2,
+                            same_as="p2_single_open_H"))
+    m1 = msg(40, "p1 list")
+    recs.append(open_record("p1_identity_list_H_A", "profile 0x01 envelope, identities [H (profile 0x02), A]: "
+                            "H is set aside by profile, A opens",
+                            v.seal(m1, [pk("A")], AD, ts_ms=TS), [H, A], AD, m1))
+    # Issue I2: an invalid P-384 point (tag recomputed, so it is a
+    # candidate) is a failed candidate; the next stanza for H still opens.
+    mi = msg(300, "p2 invalid then valid")
+    for name, flags, desc in (
+        ("p2_invalid_point_first_then_valid", 0, "tagged"),
+        ("p2_anonymous_invalid_point_first_then_valid", v.FLAG_ANONYMOUS, "ANONYMOUS"),
+    ):
+        e = raw_envelope(mi, [H.public_key, H.public_key], AD, flags=flags, profile=v.PROFILE_MLKEM1024_P384,
+                         enc_edit={0: p384_off_curve})
+        recs.append(open_record(name, f"profile 0x02, {desc}, stanzas [H with an off-curve P-384 point "
+                                "(tag recomputed), H valid]: the first is a failed candidate (I2), the second "
+                                "opens", e, [H], AD, mi))
     return recs
+
+
+def p384_off_curve(enc: bytes) -> bytes:
+    """HPKE_ENC of profile 0x02 with its P-384 point moved off the curve
+    (last y byte flipped)."""
+    out = _flip(enc, len(enc) - 1)
+    assert not v._valid_p384_enc(out)
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -709,7 +765,135 @@ def gen_open_should_fail(keys: Keys, shared: dict) -> list:
     add("signer_final_chunk_tamper_holdback", "SIGNED 60 000-byte message, final chunk tag tampered: the "
         "held-back tail (the last 53 829 payload bytes) is never released", _flip(envhb, len(envhb) - 1),
         A, "DECRYPT_FAILED", 60_000 + v.TRAILER_MIN_LEN - v.TRAILER_MAX_LEN, trusted_signers=trusted)
+
+    # --- TSEAL-00103 coverage (internal AI review, deferred section) ------
+    gen_open_should_fail_tseal00103(keys, add, bases)
     return recs
+
+
+def gen_open_should_fail_tseal00103(keys: Keys, add, bases: dict) -> None:
+    """open_should_fail records added by TSEAL-00103 (review record
+    docs/reviews/2026-12-05-v2-internal-ai-review.md, deferred section)."""
+    A, B = keys.ids["A"], keys.ids["B"]
+    H = keys.h
+    S = keys.signers["S"]
+    pk = keys.pk
+    trusted = [S.public_key]
+    P2 = v.PROFILE_MLKEM1024_P384
+
+    # Profile 0x02 (gap 1). Every tampered stanza keeps a recomputed tag,
+    # so the stanza stays H's candidate and only the KEM step rejects it.
+    m = msg(200, "p2 tamper")
+    for name, desc, flags, edit in (
+        ("p2_invalid_point_tagged", "tagged, P-384 point off the curve (I2)", 0, p384_off_curve),
+        ("p2_invalid_point_anonymous", "ANONYMOUS, P-384 point off the curve (I2)", v.FLAG_ANONYMOUS,
+         p384_off_curve),
+        ("p2_enc_mlkem_half_flip", "tagged, one bit of the ML-KEM-1024 half of HPKE_ENC flipped", 0,
+         lambda e: _flip(e, 100)),
+        ("p2_enc_p384_half_flip", "tagged, one bit of the P-384 x-coordinate flipped, which moves the "
+         "point off the curve (the I2 check; _other_point covers a valid but wrong point)", 0,
+         p384_x_flip_off_curve),
+        ("p2_enc_p384_half_other_point", "tagged, the P-384 half replaced by another valid point (the "
+         "ephemeral of another encapsulation)", 0, p384_other_point(H)),
+    ):
+        add(name, f"profile 0x02: {desc}, tag recomputed: DECRYPT_FAILED, nothing released",
+            raw_envelope(m, [H.public_key], AD, flags=flags, profile=P2, enc_edit={0: edit}), H,
+            "DECRYPT_FAILED")
+    add("p2_identity_p1_envelope", "profile 0x01 envelope, only the profile 0x02 identity H: BAD_KEY",
+        v.seal(b"m", [pk("A")], AD, ts_ms=TS), H, "BAD_KEY")
+
+    # MAC-failure stop (gap 4, SPEC-v2.md 11 step 5): A's stanza carries
+    # fk2, B's fk1, and the header MAC and payload are under fk1. A opener
+    # with [A, B] opens A's stanza first, the MAC fails, and it MUST NOT go
+    # on to B's stanza (which would open).
+    mm = msg(100, "mac failure stop")
+    for name, flags, desc in (("mac_failure_stop_tagged", 0, "tagged"),
+                              ("mac_failure_stop_anonymous", v.FLAG_ANONYMOUS, "ANONYMOUS")):
+        e = raw_envelope(mm, [pk("A"), pk("B")], AD, flags=flags, file_keys=[os.urandom(32), os.urandom(32)],
+                         mac_index=1)
+        if open_ref(e, [B], AD)[:2] != ("OK", mm):
+            raise SystemExit(f"generator bug: {name}: B alone must open")
+        add(name, f"{desc}, stanzas [A (file key fk2), B (fk1)], header MAC and payload under fk1, identities "
+            "[A, B]: A's stanza opens, the MAC fails, B's stanza is not tried (it would open)", e, [A, B],
+            "DECRYPT_FAILED")
+
+    # Padme length-prefix overflow (gap 5): PADDED, payload plaintext of 16
+    # bytes (LEN || 8 bytes); a LEN that overflows 8 + LEN in 64-bit
+    # arithmetic must not pass the framing check.
+    for name, LEN in PADME_OVERFLOW_LENS:
+        add(f"padding_len_{name}", f"PADDED, 16-byte payload plaintext, LEN = {name.replace('_', ' ')}",
+            raw_envelope(LEN.to_bytes(8, "big") + bytes(8), [pk("A")], AD, flags=v.FLAG_PADDED), A,
+            "DECRYPT_FAILED", 8)   # len(P) - 8: the body of the authenticated single chunk may be
+        # released before the framing check fails (review record, open question for the external review:
+        # the check could run before the single final chunk is released, making the bound 0)
+
+    # Signer trailer structure (gap 6, SPEC-v2.md 9.3).
+    kA = keys.kid("A")
+    so = -v.MLDSA87_SIG_LEN
+
+    def set_n(n):
+        return lambda t: t[: so - 2] + n.to_bytes(2, "big") + t[so:]
+
+    add("signer_trailer_kids_duplicate_adjacent", "signed trailer listing kid(A) twice (signature valid over "
+        "it): recipient kids not strictly ascending", signed_raw(keys, b"payload", [kA, kA], [pk("A")]), A,
+        "SIGNER_ERROR", 0, trusted_signers=trusted, require_signer=True)
+    for n, m_, kids in ((1, b"", []), (2, b"", [kA]), (1024, b"payload", [kA, keys.kid("B")])):
+        body = len(m_) + 48 + 48 * len(kids) + 2 + v.MLDSA87_SIG_LEN
+        assert body < v.TRAILER_FIXED_LEN + 48 * n
+        add(f"signer_trailer_n{n}_body_short", f"trailer N = {n} with a {body}-byte body, shorter than "
+            f"4 677 + 48 * N", signed_raw(keys, m_, kids, [pk("A")], tweak=set_n(n)), A, "SIGNER_ERROR", 0,
+            trusted_signers=trusted)
+
+    # AD edge cases (gap 7).
+    env = bases["tamper_baseline"]
+    add("ad_expected_longer", "expected AD extends the envelope's AD by one byte", env, A, "DECRYPT_FAILED",
+        ad=AD + b"!")
+    add("ad_expected_empty_envelope_nonempty", "empty expected AD, the envelope carries a non-empty AD", env, A,
+        "DECRYPT_FAILED", ad=b"")
+    add("ad_envelope_empty_expected_nonempty", "AD_LEN = 0 envelope, non-empty expected AD",
+        v.seal(b"m", [pk("A")], b"", ts_ms=TS), A, "DECRYPT_FAILED")
+
+    # Truncation corners (gap 10). The tamper baseline has three full chunks
+    # and a 777-byte final chunk.
+    c0 = len(env) - (3 * E + 777 + v.AEAD_TAG_LEN)
+    for k in (1, 15):
+        add(f"truncate_final_chunk_{k}_byte{'s' if k > 1 else ''}", f"the final chunk cut to {k} byte(s), "
+            "shorter than a tag", env[: c0 + 3 * E + k], A, "DECRYPT_FAILED", 3 * CHUNK)
+    mx = msg(2 * CHUNK, "exact multiple")
+    envx = v.seal(mx, [pk("A")], AD, ts_ms=TS)
+    add("truncate_drop_empty_final_chunk", "a 2 x 16 384-byte message: its empty final chunk (16-byte tag) "
+        "dropped (both full chunks authenticate as non-final and may be released)", envx[: -v.AEAD_TAG_LEN], A,
+        "DECRYPT_FAILED", 2 * CHUNK)
+
+
+# Hostile Padme length prefixes (TSEAL-00103 gap 5). The review also asked
+# for LEN = 2^64 - 8 + 16; that value does not fit the 8-byte prefix, so
+# 2^64 - 8 (8 + LEN wraps to 0) and 2^64 - 1 (wraps to 7) stand for it.
+PADME_OVERFLOW_LENS = (
+    ("2_64_minus_8", (1 << 64) - 8),
+    ("2_64_minus_1", (1 << 64) - 1),
+    ("2_63", 1 << 63),
+    ("2_53_plus_1", (1 << 53) + 1),
+)
+
+
+def p384_x_flip_off_curve(enc: bytes) -> bytes:
+    out = _flip(enc, v.MLKEM1024_CT_LEN + 10)
+    assert not v._valid_p384_enc(out)
+    return out
+
+
+def p384_other_point(H: v.Identity):
+    """An HPKE_ENC edit that swaps in the (valid) P-384 ephemeral of another
+    encapsulation to H."""
+    other = v._make_stanza(os.urandom(32), H.public_key, bytes(16), False)
+    point = other[v.TAG_LEN + v.MLKEM1024_CT_LEN: v.TAG_LEN + v._PROFILES[2].nenc]
+
+    def edit(enc: bytes) -> bytes:
+        out = enc[: v.MLKEM1024_CT_LEN] + point
+        assert v._valid_p384_enc(out) and out != enc
+        return out
+    return edit
 
 
 # ---------------------------------------------------------------------------
@@ -880,6 +1064,12 @@ def gen_seal(keys: Keys) -> list:
        msg(20_000, "sall"), pad=True, anonymous=True, signer=S)
     ok("p2_seal_only", "profile 0x02 (no identity to open with: structure only)", 2, [],
        [keys.h.public_key], msg(64, "p2"))
+    # Profile 0x02 sealed and opened by H (fixed seed, TSEAL-00103); also the
+    # profile 0x02 cases of tools/conformance/seal_v2_matrix.py.
+    ok("p2_single_open", "profile 0x02, one recipient H, opened by H", 2, [keys.h], [keys.h.public_key],
+       msg(CHUNK + 3, "p2 seal open"))
+    ok("p2_all_flags", "profile 0x02, SIGNED | ANONYMOUS | PADDED, opened by H", 2, [keys.h], [keys.h.public_key],
+       msg(700, "p2 all flags"), pad=True, anonymous=True, signer=S)
 
     def bad(name, desc, kind, profile=1, recipients=None, ad=AD, ts=TS, signer=None, kids=None, raw=None):
         rec = {"name": name, "op": "v2_seal_should_fail", "description": desc, "profile": profile}
@@ -1484,16 +1674,17 @@ def gen_range(keys: Keys) -> list:
                                   "recipient_kid_hex": r.recipient_kid.hex()}})
 
     def bad(name, desc, env, kind, opener=A, ad=AD, m=None, spans=(), fail_read=None):
+        openers = opener if isinstance(opener, list) else [opener]
         rec = {"name": name, "op": "v2_open_range_should_fail", "description": desc, "envelope_hex": env.hex(),
-               "identities": [ident(opener)], "expected_ad_hex": ad.hex(), "error_kind": kind}
+               "identities": [ident(o) for o in openers], "expected_ad_hex": ad.hex(), "error_kind": kind}
         if fail_read is None:
             try:
-                v.open_random_access(env, [opener], ad)
+                v.open_random_access(env, openers, ad)
                 raise SystemExit(f"generator bug: {name} opens")
             except v.SealV2Error as e:
                 assert ERROR_KIND[type(e).__name__] == kind, (name, type(e).__name__)
         else:
-            r = v.open_random_access(env, [opener], ad)
+            r = v.open_random_access(env, openers, ad)
             reads = _range_reads(m, spans)
             for rd in reads:
                 assert r.read_at(rd["offset"], rd["length"]) == m[rd["offset"]: rd["offset"] + rd["length"]]
@@ -1566,6 +1757,25 @@ def gen_range(keys: Keys) -> list:
                                                        + t[-v.MLDSA87_SIG_LEN:]), "SIGNER_ERROR")
     bad("signed_body_too_short", "SIGNED with a body shorter than the minimum trailer",
         raw_envelope(bytes(v.TRAILER_MIN_LEN - 1), [pk("A")], AD, flags=v.FLAG_SIGNED, ts=TS), "SIGNER_ERROR")
+
+    # --- TSEAL-00103 (review record, deferred section, gaps 5 and 9) -------
+    for name, LEN in PADME_OVERFLOW_LENS:
+        bad(f"padded_len_{name}", f"PADDED, 16-byte payload plaintext, LEN = {name.replace('_', ' ')} "
+            "(checked at open)", raw_envelope(LEN.to_bytes(8, "big") + bytes(8), [pk("A")], AD,
+                                              flags=v.FLAG_PADDED, ts=TS), "DECRYPT_FAILED")
+    c0 = pay
+    reordered = env_big[:c0] + env_big[c0 + E: c0 + 2 * E] + env_big[c0: c0 + E] + env_big[c0 + 2 * E:]
+    bad("reorder_chunks_0_1", "chunks 0 and 1 swapped: the open and a chunk-2 read succeed (the final chunk "
+        "is intact), a read touching chunk 0 fails and spends the reader", reordered, "DECRYPT_FAILED",
+        m=big, spans=[(2 * CHUNK + 1, 10)], fail_read=(0, 10))
+    bad("structure_variant_04", "variant byte 0x04 (v1) through the range API", _set(env_big, 6, b"\x04"),
+        "INVALID_FORMAT")
+    bad("structure_nrecip_0", "NRECIP = 0 through the range API", _set(env_big, 14, b"\x00\x00"),
+        "INVALID_FORMAT")
+    bad("structure_truncated_stanza", "truncated inside the stanza", env_big[:200], "INVALID_FORMAT")
+    bad("structure_no_identity", "no identity at all", env_big, "BAD_KEY", opener=[])
+    ok("read_offset_int64_max", "a read at offset 2^63 - 1 (offset + length overflows a signed 64-bit sum): "
+       "clamped, empty", env_big, big, A, [(0, 3), ((1 << 63) - 1, 16)])
     return recs
 
 

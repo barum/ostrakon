@@ -10,8 +10,12 @@
 # Fields:
 #   id             unique, <project>-<port>-<invariant>
 #   project/port   owning project and Tier 1 port (owner decision D4)
-#   invariant      one of: variant-rejection, full-digest-verify, csprng-not-constant,
-#                  commitment-check, encrypt-suite-key, single-error-class
+#   invariant      v1 / ID / Hash: variant-rejection, full-digest-verify, csprng-not-constant,
+#                  commitment-check, encrypt-suite-key, single-error-class;
+#                  OstrakonSeal v2 draft (TSEAL-00103, section at the end of this file):
+#                  v2-header-mac, v2-commitment, v2-final-chunk, v2-trailing-data, v2-expected-ad,
+#                  v2-padding-zero, v2-signer-binding, v2-epoch-pinned, v2-p384-point,
+#                  v2-mac-failure-stop, v2-tagged-bound, v2-seal-epoch-window
 #   path           (optional) which code path the anchor sits on, e.g. "shared pure + hybrid"
 #   file           the file the mutant edits
 #   anchor         exact text that must occur exactly once in `file` (the runner fails if the code
@@ -23,7 +27,8 @@
 #   does_not_show  what it does not demonstrate (required)
 #
 # Commands run under `bash -euo pipefail -c` from the root of a scratch copy of the tree.
-# Keep this file at or below ~40 entries (plan T7.6).
+# Plan T7.6 kept the v1 cells at or below ~40 entries; the OstrakonSeal v2 draft canaries
+# (TSEAL-00103) raise the cap to 80 (MAX_ENTRIES in run_canaries.py, which says why).
 
 schema = 1
 
@@ -55,6 +60,14 @@ cmd = "make -s -C ostrakon-id/c test_ostrakon_id"
 cmd = "make -s -C ostrakon-hash/c test_ostrakon_hash"
 [builds.c-seal]
 cmd = "make -s -C ostrakon-seal/c test_ostrakon_seal"
+# OstrakonSeal v2 draft (TSEAL-00103). Rust v2 is a module of the ostrakon-seal crate, so the v2
+# canaries reuse builds.rust-seal (lib and every test target, v2 included).
+[builds.py-seal-v2]
+cmd = "python3 -B -c 'import ast,sys; [ast.parse(open(f).read(), f) for f in sys.argv[1:]]' ostrakon-seal/python/ostrakon_seal_v2.py"
+[builds.go-seal-v2]
+cmd = "cd ostrakon-seal/go && go test -count=1 -run '^$' ./v2"
+[builds.c-seal-v2]
+cmd = "make -s -C ostrakon-seal/c test_ostrakon_seal_v2"
 
 # ---------------------------------------------------------------------------
 # Killers: unit tests (narrowed to the tests that pin the invariant) and conformance runners
@@ -138,6 +151,46 @@ cmd = "make -s -C tools/conformance/c conformance_runner && python3 -B tools/con
 cmd = "make -s -C ostrakon-seal/c test"
 [killers.c-conf-seal-invalid]
 cmd = "make -s -C tools/conformance/c ostrakon_seal_runner && tools/conformance/c/ostrakon_seal_runner ostrakon-seal/conformance/vectors/invalid.json"
+
+# OstrakonSeal v2 draft (TSEAL-00103): each port's seal runner over one unfrozen
+# vectors-v2-draft/ file (every runner exits non-zero on any FAIL), plus unit tests for what no
+# vector can express (custodian call counts, the seal-time clock).
+[killers.py-v2-conf-open-fail]
+cmd = "python3 -B tools/conformance/python/python_runner.py ostrakon-seal/conformance/vectors-v2-draft/open_should_fail.json"
+[killers.py-v2-conf-epoch]
+cmd = "python3 -B tools/conformance/python/python_runner.py ostrakon-seal/conformance/vectors-v2-draft/epoch.json"
+[killers.py-v2-p384-point]
+cmd = "cd ostrakon-seal/python && python3 -m pytest -q -p no:cacheprovider test_ostrakon_seal_v2.py test_ostrakon_seal_v2_decapsulator.py -k 'invalid_p384_point_is_failed_candidate or invalid_point_never_reaches_custodian'"
+[killers.py-v2-eof-killer]
+cmd = "cd ostrakon-seal/python && python3 -m pytest -q -p no:cacheprovider test_ostrakon_seal_v2_canary_killers.py -k data_after_reported_end_of_input"
+[killers.go-v2-eof-killer]
+cmd = "cd ostrakon-seal/go && go test -count=1 -run '^TestCanaryKillerDataAfterReportedEOF$' ./v2"
+[killers.rust-v2-eof-killer]
+cmd = "cargo test -q --locked -p ostrakon-seal --test v2_canary_killers data_after_reported_end_of_input"
+[killers.py-v2-epoch-window]
+cmd = "cd ostrakon-seal/python && python3 -m pytest -q -p no:cacheprovider test_ostrakon_seal_v2_epoch.py -k 'seal_rechecks_window_with_real_clock or verification_now_is_not_reused'"
+[killers.go-v2-conf-open-fail]
+cmd = "go -C tools/conformance/go/ostrakon_seal_runner run . \"$PWD/ostrakon-seal/conformance/vectors-v2-draft/open_should_fail.json\""
+[killers.go-v2-conf-epoch]
+cmd = "go -C tools/conformance/go/ostrakon_seal_runner run . \"$PWD/ostrakon-seal/conformance/vectors-v2-draft/epoch.json\""
+[killers.go-v2-p384-point]
+cmd = "cd ostrakon-seal/go && go test -count=1 -run '^TestDecapsulatorInvalidPointIsNotCustody$' ./v2"
+[killers.go-v2-epoch-window]
+cmd = "cd ostrakon-seal/go && go test -count=1 -run '^(TestEpochWindowCheckedAtSeal|TestEpochRecipientRealClock)$' ./v2"
+[killers.rust-v2-conf-open-fail]
+cmd = "cargo run -q --locked -p conformance_runner --bin ostrakon_seal_runner -- ostrakon-seal/conformance/vectors-v2-draft/open_should_fail.json"
+[killers.rust-v2-conf-epoch]
+cmd = "cargo run -q --locked -p conformance_runner --bin ostrakon_seal_runner -- ostrakon-seal/conformance/vectors-v2-draft/epoch.json"
+[killers.rust-v2-p384-point]
+cmd = "cargo test -q --locked -p ostrakon-seal --lib -- v2::tests::profile2_tamper_is_one_class v2::tests::decapsulator_identities"
+[killers.rust-v2-epoch-window]
+cmd = "cargo test -q --locked -p ostrakon-seal --lib -- v2::tests::epoch_window_is_rechecked_at_sealing"
+[killers.c-v2-conf-open-fail]
+cmd = "make -s -C tools/conformance/c ostrakon_seal_runner && tools/conformance/c/ostrakon_seal_runner ostrakon-seal/conformance/vectors-v2-draft/open_should_fail.json"
+[killers.c-v2-conf-epoch]
+cmd = "make -s -C tools/conformance/c ostrakon_seal_runner && tools/conformance/c/ostrakon_seal_runner ostrakon-seal/conformance/vectors-v2-draft/epoch.json"
+[killers.c-v2-unit]
+cmd = "make -s -C ostrakon-seal/c test_ostrakon_seal_v2 && cd ostrakon-seal/c && ./test_ostrakon_seal_v2"
 
 # ===========================================================================
 # OstrakonID (Tier 1: Python, Go, Rust, C)
@@ -627,3 +680,646 @@ build = "c-seal"
 killed_by = ["c-conf-seal-invalid", "c-seal-unit"]
 shows = "ostrakon_seal_decrypt and ostrakon_seal_decrypt_hybrid (one shared tail since TSEAL-00064) reject an envelope whose UtC commitment tag is wrong"
 does_not_show = "key commitment against a crafted second key, or constant-time verification (T7.7); no frozen hybrid commit-tag vector exists yet (T7.2 seal part), so only the unit suite covers the hybrid call"
+
+# ===========================================================================
+# OstrakonSeal v2 DRAFT (TSEAL-00103, gap 3 of docs/reviews/2026-12-05-v2-internal-ai-review.md)
+# One canary per (v2 port, v2 invariant) for the four ports the canaries job runs: Python, Go,
+# Rust and C (profile 0x01; C has no profile 0x02, so no v2-p384-point canary). The anchors sit on
+# the full-open path (open / open_stream / openHeader / open_header); random-access opening and
+# rewrap repeat some checks in their own code and are not canaried here. The killers are the
+# ports' seal runners over the unfrozen vectors-v2-draft/ files (which change until V2.12; re-run
+# these canaries with --all-killers when the vectors are regenerated) and, where no vector can
+# express the property (custodian call counts, the sealing clock), narrowed unit tests.
+# Invariant ids (see tools/invariants/README.md):
+#   v2-header-mac        HEADER_MAC compared before any payload key or byte (SPEC-v2 7, 11 step 5)
+#   v2-commitment        payload commitment checked before any chunk (11 step 7)
+#   v2-final-chunk       end of input after a full chunk is truncation (11 step 8)
+#   v2-trailing-data     bytes after the final chunk are DecryptionError (11 step 8)
+#   v2-expected-ad       AD equals the caller's expected AD (11 step 6)
+#   v2-padding-zero      Padme padding bytes are zero (9.2)
+#   v2-signer-binding    a verified trailer must list the opener (9.3 step 3)
+#   v2-epoch-pinned      an epoch bundle verifies under a pinned identity key (13)
+#   v2-p384-point        invalid P-384 point = failed candidate before any KEM step (I2, 11 step 4)
+#   v2-mac-failure-stop  no further stanza after a header-MAC failure (11 step 5)
+#   v2-tagged-bound      MAX_TAGGED_CANDIDATES = 4 per identity (6.5)
+#   v2-seal-epoch-window seal/rewrap re-check the epoch window against the real clock (10 step 1)
+# ===========================================================================
+
+# --- OstrakonSeal v2 draft: python ---
+
+[[canary]]
+id = "seal-v2-python-header-mac"
+project = "ostrakon-seal"
+port = "python"
+invariant = "v2-header-mac"
+file = "ostrakon-seal/python/ostrakon_seal_v2.py"
+anchor = "        if not hmac.compare_digest(h.header_mac, _header_mac(file_key, h.fixed, h.stanzas, h.ad)):\n"
+mutant = "        if False:\n"
+build = "py-seal-v2"
+killed_by = ["py-v2-conf-open-fail"]
+shows = "opening rejects an envelope whose 64-byte HEADER_MAC is wrong (tamper_header_mac_* vectors) before any payload byte"
+does_not_show = "that the comparison is constant-time, or that the MAC covers every header byte (the tamper matrix vectors pin the coverage)"
+
+[[canary]]
+id = "seal-v2-python-commitment"
+project = "ostrakon-seal"
+port = "python"
+invariant = "v2-commitment"
+file = "ostrakon-seal/python/ostrakon_seal_v2.py"
+anchor = "    key, base, expected = _cobblestone_keys(input_key, salt, context)\n    if not hmac.compare_digest(commitment, expected):\n"
+mutant = "    key, base, expected = _cobblestone_keys(input_key, salt, context)\n    if False:\n"
+build = "py-seal-v2"
+killed_by = ["py-v2-conf-open-fail"]
+shows = "opening rejects an envelope whose Cobblestone-256 payload commitment is wrong (tamper_payload_commitment)"
+does_not_show = "key commitment against a crafted second file key, constant-time comparison, or the random-access and rewrap commitment checks (separate code)"
+
+[[canary]]
+id = "seal-v2-python-final-chunk"
+project = "ostrakon-seal"
+port = "python"
+invariant = "v2-final-chunk"
+file = "ostrakon-seal/python/ostrakon_seal_v2.py"
+anchor = "        if len(buf) < AEAD_TAG_LEN:\n            raise DecryptionError()          # missing or truncated final chunk\n"
+mutant = "        if len(buf) < AEAD_TAG_LEN:\n            if i and not buf:\n                return\n            raise DecryptionError()          # missing or truncated final chunk\n"
+build = "py-seal-v2"
+killed_by = ["py-v2-conf-open-fail"]
+shows = "end of input right after a full 16 KiB chunk is a truncation, never an accepted final chunk (tamper_truncate_drop_final_chunk)"
+does_not_show = "truncation inside a chunk (the chunk tag catches that) or the random-access reader's own final-chunk rule (separate code)"
+
+[[canary]]
+id = "seal-v2-python-trailing-data"
+project = "ostrakon-seal"
+port = "python"
+invariant = "v2-trailing-data"
+file = "ostrakon-seal/python/ostrakon_seal_v2.py"
+anchor = "            if src.read(1):\n                raise DecryptionError()      # trailing data: release nothing of it\n"
+mutant = "            if False:\n                raise DecryptionError()      # trailing data: release nothing of it\n"
+build = "py-seal-v2"
+killed_by = ["py-v2-eof-killer"]
+shows = "after the final (short) chunk one more byte read must return nothing (SPEC-v2 11 step 8): a source that reports end of input once and then yields a byte is DecryptionError, releasing nothing of the final chunk (canary-killer unit tests)"
+does_not_show = "trailing bytes in an in-memory envelope (those are read into the final chunk and fail its tag, so the tamper_extension_* vectors do not reach this check), or the random-access length rule"
+
+[[canary]]
+id = "seal-v2-python-expected-ad"
+project = "ostrakon-seal"
+port = "python"
+invariant = "v2-expected-ad"
+file = "ostrakon-seal/python/ostrakon_seal_v2.py"
+anchor = "    if len(expected_ad) != len(h.ad) or not hmac.compare_digest(h.ad, expected_ad):\n        raise DecryptionError()\n    signed = "
+mutant = "    if False:\n        raise DecryptionError()\n    signed = "
+build = "py-seal-v2"
+killed_by = ["py-v2-conf-open-fail"]
+shows = "the AD in the header must equal the caller's expected AD (tamper_wrong_expected_ad, tamper_expected_ad_shorter)"
+does_not_show = "that the comparison is constant-time, or the random-access path's own AD check (separate code)"
+
+[[canary]]
+id = "seal-v2-python-padding-zero"
+project = "ostrakon-seal"
+port = "python"
+invariant = "v2-padding-zero"
+file = "ostrakon-seal/python/ostrakon_seal_v2.py"
+anchor = "        if padding and padding.count(0) != len(padding):\n"
+mutant = "        if False:\n"
+build = "py-seal-v2"
+killed_by = ["py-v2-conf-open-fail"]
+shows = "every Padme padding byte must be zero (padding_nonzero_pad)"
+does_not_show = "the LEN / padme(8 + LEN) framing checks (separate conditions), or the random-access reader's padding checks"
+
+[[canary]]
+id = "seal-v2-python-signer-binding"
+project = "ostrakon-seal"
+port = "python"
+invariant = "v2-signer-binding"
+file = "ostrakon-seal/python/ostrakon_seal_v2.py"
+anchor = "        if my_kid not in kids:\n"
+mutant = "        if False:\n"
+build = "py-seal-v2"
+killed_by = ["py-v2-conf-open-fail"]
+shows = "a verified trailer whose recipient list does not name the opener is SignerError (signer_forwarded_unlisted_trusted, SPEC-v2 9.3 step 3)"
+does_not_show = "that binding is skipped for an untrusted signer (the *_unverified vectors pin that), or the derived recipient kid on epoch or archive opens"
+
+[[canary]]
+id = "seal-v2-python-epoch-pinned"
+project = "ostrakon-seal"
+port = "python"
+invariant = "v2-epoch-pinned"
+file = "ostrakon-seal/python/ostrakon_seal_v2.py"
+anchor = "    except InvalidSignature:\n        raise BadKey(\"epoch bundle signature does not verify\") from None\n"
+mutant = "    except InvalidSignature:\n        pass\n"
+build = "py-seal-v2"
+killed_by = ["py-v2-conf-epoch"]
+shows = "epoch_recipient / EpochRecipient refuse a bundle that does not verify under the pinned identity key named by IDENTITY_KID (signature_flipped, not_after_extended, epoch_key_swapped)"
+does_not_show = "the IDENTITY_KID lookup itself (wrong_identity_* vectors fail there first), the window, lifetime and SEQ checks, or the opener-side epoch identity constructors"
+
+[[canary]]
+id = "seal-v2-python-p384-point"
+project = "ostrakon-seal"
+port = "python"
+invariant = "v2-p384-point"
+file = "ostrakon-seal/python/ostrakon_seal_v2.py"
+anchor = "        if h.profile == PROFILE_MLKEM1024_P384 and not _valid_p384_enc(s[TAG_LEN: TAG_LEN + p.nenc]):\n"
+mutant = "        if False and h.profile == PROFILE_MLKEM1024_P384 and not _valid_p384_enc(s[TAG_LEN: TAG_LEN + p.nenc]):\n"
+build = "py-seal-v2"
+killed_by = ["py-v2-p384-point"]
+shows = "an invalid P-384 point in a profile 0x02 stanza is a failed candidate decided before any KEM step or custodian call (issue I2)"
+does_not_show = "the sealing-side recipient-key point check (separate code), or which invalid encodings the curve library rejects"
+
+[[canary]]
+id = "seal-v2-python-mac-failure-stop"
+project = "ostrakon-seal"
+port = "python"
+invariant = "v2-mac-failure-stop"
+file = "ostrakon-seal/python/ostrakon_seal_v2.py"
+anchor = "        if not hmac.compare_digest(h.header_mac, _header_mac(file_key, h.fixed, h.stanzas, h.ad)):\n            raise DecryptionError()\n        return h, file_key, ident\n"
+mutant = "        if not hmac.compare_digest(h.header_mac, _header_mac(file_key, h.fixed, h.stanzas, h.ad)):\n            continue\n        return h, file_key, ident\n"
+build = "py-seal-v2"
+killed_by = ["py-v2-conf-open-fail"]
+shows = "after a header-MAC failure the opener stops with DecryptionError and tries no further stanza (SPEC-v2 11 step 5)"
+does_not_show = "behaviour when the first stanza does not open at all (that one is simply skipped), or constant-time candidate search"
+
+[[canary]]
+id = "seal-v2-python-tagged-bound"
+project = "ostrakon-seal"
+port = "python"
+invariant = "v2-tagged-bound"
+file = "ostrakon-seal/python/ostrakon_seal_v2.py"
+anchor = "            if per_ident[k] < MAX_TAGGED_CANDIDATES:\n"
+mutant = "            if True:\n"
+build = "py-seal-v2"
+killed_by = ["py-v2-conf-open-fail"]
+shows = "a tagged envelope costs at most MAX_TAGGED_CANDIDATES = 4 attempts per identity; the fifth matching stanza is never tried (tagged_bound_fifth_not_attempted)"
+does_not_show = "the anonymous bound (max_anonymous_stanzas, separate code) or the cost of tag computation itself"
+
+[[canary]]
+id = "seal-v2-python-seal-epoch-window"
+project = "ostrakon-seal"
+port = "python"
+invariant = "v2-seal-epoch-window"
+file = "ostrakon-seal/python/ostrakon_seal_v2.py"
+anchor = "            if not nb <= now < na:\n"
+mutant = "            if False:\n"
+build = "py-seal-v2"
+killed_by = ["py-v2-epoch-window"]
+shows = "seal and rewrap re-check an epoch recipient's NOT_BEFORE <= now < NOT_AFTER against the real clock (SPEC-v2 10 step 1)"
+does_not_show = "the verification-time window check in epoch_recipient (separate code), or clock correctness"
+
+# --- OstrakonSeal v2 draft: go ---
+
+[[canary]]
+id = "seal-v2-go-header-mac"
+project = "ostrakon-seal"
+port = "go"
+invariant = "v2-header-mac"
+file = "ostrakon-seal/go/v2/seal.go"
+anchor = "\t\tif subtle.ConstantTimeCompare(h.mac, headerMAC(fileKey, h.fixed, h.stanzas, h.ad)) != 1 {\n"
+mutant = "\t\tif false && subtle.ConstantTimeCompare(h.mac, headerMAC(fileKey, h.fixed, h.stanzas, h.ad)) != 1 {\n"
+build = "go-seal-v2"
+killed_by = ["go-v2-conf-open-fail"]
+shows = "opening rejects an envelope whose 64-byte HEADER_MAC is wrong (tamper_header_mac_* vectors) before any payload byte"
+does_not_show = "that the comparison is constant-time, or that the MAC covers every header byte (the tamper matrix vectors pin the coverage)"
+
+[[canary]]
+id = "seal-v2-go-commitment"
+project = "ostrakon-seal"
+port = "go"
+invariant = "v2-commitment"
+file = "ostrakon-seal/go/v2/chunked.go"
+anchor = "\tif subtle.ConstantTimeCompare(head[SaltLen:], expected) != 1 {\n"
+mutant = "\tif false && subtle.ConstantTimeCompare(head[SaltLen:], expected) != 1 {\n"
+build = "go-seal-v2"
+killed_by = ["go-v2-conf-open-fail"]
+shows = "opening rejects an envelope whose Cobblestone-256 payload commitment is wrong (tamper_payload_commitment)"
+does_not_show = "key commitment against a crafted second file key, constant-time comparison, or the random-access and rewrap commitment checks (separate code)"
+
+[[canary]]
+id = "seal-v2-go-final-chunk"
+project = "ostrakon-seal"
+port = "go"
+invariant = "v2-final-chunk"
+file = "ostrakon-seal/go/v2/chunked.go"
+anchor = "\t\tif n < aeadTagLen {\n\t\t\treturn ErrDecrypt // missing or truncated final chunk\n"
+mutant = "\t\tif n == 0 && i > 0 {\n\t\t\treturn nil\n\t\t}\n\t\tif n < aeadTagLen {\n\t\t\treturn ErrDecrypt // missing or truncated final chunk\n"
+build = "go-seal-v2"
+killed_by = ["go-v2-conf-open-fail"]
+shows = "end of input right after a full 16 KiB chunk is a truncation, never an accepted final chunk (tamper_truncate_drop_final_chunk)"
+does_not_show = "truncation inside a chunk (the chunk tag catches that) or the random-access reader's own final-chunk rule (separate code)"
+
+[[canary]]
+id = "seal-v2-go-trailing-data"
+project = "ostrakon-seal"
+port = "go"
+invariant = "v2-trailing-data"
+file = "ostrakon-seal/go/v2/chunked.go"
+anchor = "\t\t\tif k > 0 {\n\t\t\t\treturn ErrDecrypt // trailing data\n"
+mutant = "\t\t\tif false && k > 0 {\n\t\t\t\treturn ErrDecrypt // trailing data\n"
+build = "go-seal-v2"
+killed_by = ["go-v2-eof-killer"]
+shows = "after the final (short) chunk one more byte read must return nothing (SPEC-v2 11 step 8): a source that reports end of input once and then yields a byte is DecryptionError, releasing nothing of the final chunk (canary-killer unit tests)"
+does_not_show = "trailing bytes in an in-memory envelope (those are read into the final chunk and fail its tag, so the tamper_extension_* vectors do not reach this check), or the random-access length rule"
+
+[[canary]]
+id = "seal-v2-go-expected-ad"
+project = "ostrakon-seal"
+port = "go"
+invariant = "v2-expected-ad"
+file = "ostrakon-seal/go/v2/seal.go"
+anchor = "\tif len(expectedAD) != len(h.ad) || subtle.ConstantTimeCompare(h.ad, expectedAD) != 1 {\n\t\treturn nil, ErrDecrypt\n"
+mutant = "\tif false && (len(expectedAD) != len(h.ad) || subtle.ConstantTimeCompare(h.ad, expectedAD) != 1) {\n\t\treturn nil, ErrDecrypt\n"
+build = "go-seal-v2"
+killed_by = ["go-v2-conf-open-fail"]
+shows = "the AD in the header must equal the caller's expected AD (tamper_wrong_expected_ad, tamper_expected_ad_shorter)"
+does_not_show = "that the comparison is constant-time, or the random-access path's own AD check (separate code)"
+
+[[canary]]
+id = "seal-v2-go-padding-zero"
+project = "ostrakon-seal"
+port = "go"
+invariant = "v2-padding-zero"
+file = "ostrakon-seal/go/v2/seal.go"
+anchor = "\t\tif b != 0 {\n\t\t\tf.padOK = false\n"
+mutant = "\t\tif false && b != 0 {\n\t\t\tf.padOK = false\n"
+build = "go-seal-v2"
+killed_by = ["go-v2-conf-open-fail"]
+shows = "every Padme padding byte must be zero (padding_nonzero_pad)"
+does_not_show = "the LEN / padme(8 + LEN) framing checks (separate conditions), or the random-access reader's padding checks"
+
+[[canary]]
+id = "seal-v2-go-signer-binding"
+project = "ostrakon-seal"
+port = "go"
+invariant = "v2-signer-binding"
+file = "ostrakon-seal/go/v2/seal.go"
+anchor = "\t\tif !slices.ContainsFunc(kids, func(k []byte) bool { return bytes.Equal(k, myKID) }) {\n"
+mutant = "\t\tif false && !slices.ContainsFunc(kids, func(k []byte) bool { return bytes.Equal(k, myKID) }) {\n"
+build = "go-seal-v2"
+killed_by = ["go-v2-conf-open-fail"]
+shows = "a verified trailer whose recipient list does not name the opener is SignerError (signer_forwarded_unlisted_trusted, SPEC-v2 9.3 step 3)"
+does_not_show = "that binding is skipped for an untrusted signer (the *_unverified vectors pin that), or the derived recipient kid on epoch or archive opens"
+
+[[canary]]
+id = "seal-v2-go-epoch-pinned"
+project = "ostrakon-seal"
+port = "go"
+invariant = "v2-epoch-pinned"
+file = "ostrakon-seal/go/v2/epoch.go"
+anchor = "\tif err := mldsa.Verify(pk.pk, b.signedMessage(), b.Signature, nil); err != nil {\n"
+mutant = "\tif err := mldsa.Verify(pk.pk, b.signedMessage(), b.Signature, nil); false && err != nil {\n"
+build = "go-seal-v2"
+killed_by = ["go-v2-conf-epoch"]
+shows = "epoch_recipient / EpochRecipient refuse a bundle that does not verify under the pinned identity key named by IDENTITY_KID (signature_flipped, not_after_extended, epoch_key_swapped)"
+does_not_show = "the IDENTITY_KID lookup itself (wrong_identity_* vectors fail there first), the window, lifetime and SEQ checks, or the opener-side epoch identity constructors"
+
+[[canary]]
+id = "seal-v2-go-p384-point"
+project = "ostrakon-seal"
+port = "go"
+invariant = "v2-p384-point"
+file = "ostrakon-seal/go/v2/seal.go"
+anchor = "\t\tif p.value == ProfileMLKEM1024P384 && !validHybridPoint(enc) {\n"
+mutant = "\t\tif false && p.value == ProfileMLKEM1024P384 && !validHybridPoint(enc) {\n"
+build = "go-seal-v2"
+killed_by = ["go-v2-p384-point"]
+shows = "an invalid P-384 point in a profile 0x02 stanza is a failed candidate decided before any KEM step or custodian call (issue I2)"
+does_not_show = "the sealing-side recipient-key point check (separate code), or which invalid encodings the curve library rejects"
+
+[[canary]]
+id = "seal-v2-go-mac-failure-stop"
+project = "ostrakon-seal"
+port = "go"
+invariant = "v2-mac-failure-stop"
+file = "ostrakon-seal/go/v2/seal.go"
+anchor = "\t\t\tclear(fileKey)\n\t\t\treturn nil, nil, nil, ErrDecrypt\n"
+mutant = "\t\t\tclear(fileKey)\n\t\t\tcontinue\n"
+build = "go-seal-v2"
+killed_by = ["go-v2-conf-open-fail"]
+shows = "after a header-MAC failure the opener stops with DecryptionError and tries no further stanza (SPEC-v2 11 step 5)"
+does_not_show = "behaviour when the first stanza does not open at all (that one is simply skipped), or constant-time candidate search"
+
+[[canary]]
+id = "seal-v2-go-tagged-bound"
+project = "ostrakon-seal"
+port = "go"
+invariant = "v2-tagged-bound"
+file = "ostrakon-seal/go/v2/seal.go"
+anchor = "\t\t\tif perID[k] < MaxTaggedCandidates {\n"
+mutant = "\t\t\tif true || perID[k] < MaxTaggedCandidates {\n"
+build = "go-seal-v2"
+killed_by = ["go-v2-conf-open-fail"]
+shows = "a tagged envelope costs at most MAX_TAGGED_CANDIDATES = 4 attempts per identity; the fifth matching stanza is never tried (tagged_bound_fifth_not_attempted)"
+does_not_show = "the anonymous bound (max_anonymous_stanzas, separate code) or the cost of tag computation itself"
+
+[[canary]]
+id = "seal-v2-go-seal-epoch-window"
+project = "ostrakon-seal"
+port = "go"
+invariant = "v2-seal-epoch-window"
+file = "ostrakon-seal/go/v2/sealv2.go"
+anchor = "\tif !(k.notBefore <= now && now < k.notAfter) {\n"
+mutant = "\tif false && !(k.notBefore <= now && now < k.notAfter) {\n"
+build = "go-seal-v2"
+killed_by = ["go-v2-epoch-window"]
+shows = "seal and rewrap re-check an epoch recipient's NOT_BEFORE <= now < NOT_AFTER against the real clock (SPEC-v2 10 step 1)"
+does_not_show = "the verification-time window check in epoch_recipient (separate code), or clock correctness"
+
+# --- OstrakonSeal v2 draft: rust ---
+
+[[canary]]
+id = "seal-v2-rust-header-mac"
+project = "ostrakon-seal"
+port = "rust"
+invariant = "v2-header-mac"
+file = "ostrakon-seal/rust/src/v2/mod.rs"
+anchor = "        if !ct_eq(&h.header_mac, &header_mac(&file_key, &h.fixed, &h.stanzas, &h.ad)) {\n"
+mutant = "        if false && !ct_eq(&h.header_mac, &header_mac(&file_key, &h.fixed, &h.stanzas, &h.ad)) {\n"
+build = "rust-seal"
+killed_by = ["rust-v2-conf-open-fail"]
+shows = "opening rejects an envelope whose 64-byte HEADER_MAC is wrong (tamper_header_mac_* vectors) before any payload byte"
+does_not_show = "that the comparison is constant-time, or that the MAC covers every header byte (the tamper matrix vectors pin the coverage)"
+
+[[canary]]
+id = "seal-v2-rust-commitment"
+project = "ostrakon-seal"
+port = "rust"
+invariant = "v2-commitment"
+file = "ostrakon-seal/rust/src/v2/mod.rs"
+anchor = "    let keys = cobblestone_keys(input_key, &head[..SALT_LEN], context);\n    if !ct_eq(&head[SALT_LEN..], &keys.commitment) {\n"
+mutant = "    let keys = cobblestone_keys(input_key, &head[..SALT_LEN], context);\n    if false && !ct_eq(&head[SALT_LEN..], &keys.commitment) {\n"
+build = "rust-seal"
+killed_by = ["rust-v2-conf-open-fail"]
+shows = "opening rejects an envelope whose Cobblestone-256 payload commitment is wrong (tamper_payload_commitment)"
+does_not_show = "key commitment against a crafted second file key, constant-time comparison, or the random-access and rewrap commitment checks (separate code)"
+
+[[canary]]
+id = "seal-v2-rust-final-chunk"
+project = "ostrakon-seal"
+port = "rust"
+invariant = "v2-final-chunk"
+file = "ostrakon-seal/rust/src/v2/mod.rs"
+anchor = "        if buf.len() < AEAD_TAG_LEN {\n            return Err(Error::DecryptionError); // missing or truncated final chunk\n"
+mutant = "        if buf.is_empty() && i > 0 {\n            return Ok(());\n        }\n        if buf.len() < AEAD_TAG_LEN {\n            return Err(Error::DecryptionError); // missing or truncated final chunk\n"
+build = "rust-seal"
+killed_by = ["rust-v2-conf-open-fail"]
+shows = "end of input right after a full 16 KiB chunk is a truncation, never an accepted final chunk (tamper_truncate_drop_final_chunk)"
+does_not_show = "truncation inside a chunk (the chunk tag catches that) or the random-access reader's own final-chunk rule (separate code)"
+
+[[canary]]
+id = "seal-v2-rust-trailing-data"
+project = "ostrakon-seal"
+port = "rust"
+invariant = "v2-trailing-data"
+file = "ostrakon-seal/rust/src/v2/mod.rs"
+anchor = "        if last && !read_up_to(src, 1)?.is_empty() {\n"
+mutant = "        if false && last && !read_up_to(src, 1)?.is_empty() {\n"
+build = "rust-seal"
+killed_by = ["rust-v2-eof-killer"]
+shows = "after the final (short) chunk one more byte read must return nothing (SPEC-v2 11 step 8): a source that reports end of input once and then yields a byte is DecryptionError, releasing nothing of the final chunk (canary-killer unit tests)"
+does_not_show = "trailing bytes in an in-memory envelope (those are read into the final chunk and fail its tag, so the tamper_extension_* vectors do not reach this check), or the random-access length rule"
+
+[[canary]]
+id = "seal-v2-rust-expected-ad"
+project = "ostrakon-seal"
+port = "rust"
+invariant = "v2-expected-ad"
+file = "ostrakon-seal/rust/src/v2/mod.rs"
+anchor = "    if !ct_eq(&h.ad, expected_ad) {\n"
+mutant = "    if false && !ct_eq(&h.ad, expected_ad) {\n"
+build = "rust-seal"
+killed_by = ["rust-v2-conf-open-fail"]
+shows = "the AD in the header must equal the caller's expected AD (tamper_wrong_expected_ad, tamper_expected_ad_shorter)"
+does_not_show = "that the comparison is constant-time, or the random-access path's own AD check (separate code)"
+
+[[canary]]
+id = "seal-v2-rust-padding-zero"
+project = "ostrakon-seal"
+port = "rust"
+invariant = "v2-padding-zero"
+file = "ostrakon-seal/rust/src/v2/mod.rs"
+anchor = "        if padding.iter().any(|&b| b != 0) {\n"
+mutant = "        if false && padding.iter().any(|&b| b != 0) {\n"
+build = "rust-seal"
+killed_by = ["rust-v2-conf-open-fail"]
+shows = "every Padme padding byte must be zero (padding_nonzero_pad)"
+does_not_show = "the LEN / padme(8 + LEN) framing checks (separate conditions), or the random-access reader's padding checks"
+
+[[canary]]
+id = "seal-v2-rust-signer-binding"
+project = "ostrakon-seal"
+port = "rust"
+invariant = "v2-signer-binding"
+file = "ostrakon-seal/rust/src/v2/mod.rs"
+anchor = "        if !kids.contains(my_kid) {\n"
+mutant = "        if false && !kids.contains(my_kid) {\n"
+build = "rust-seal"
+killed_by = ["rust-v2-conf-open-fail"]
+shows = "a verified trailer whose recipient list does not name the opener is SignerError (signer_forwarded_unlisted_trusted, SPEC-v2 9.3 step 3)"
+does_not_show = "that binding is skipped for an untrusted signer (the *_unverified vectors pin that), or the derived recipient kid on epoch or archive opens"
+
+[[canary]]
+id = "seal-v2-rust-epoch-pinned"
+project = "ostrakon-seal"
+port = "rust"
+invariant = "v2-epoch-pinned"
+file = "ostrakon-seal/rust/src/v2/epoch.rs"
+anchor = "    if !verify_sig(pk, &b.signed_message(), &b.signature) {\n"
+mutant = "    if false && !verify_sig(pk, &b.signed_message(), &b.signature) {\n"
+build = "rust-seal"
+killed_by = ["rust-v2-conf-epoch"]
+shows = "epoch_recipient / EpochRecipient refuse a bundle that does not verify under the pinned identity key named by IDENTITY_KID (signature_flipped, not_after_extended, epoch_key_swapped)"
+does_not_show = "the IDENTITY_KID lookup itself (wrong_identity_* vectors fail there first), the window, lifetime and SEQ checks, or the opener-side epoch identity constructors"
+
+[[canary]]
+id = "seal-v2-rust-p384-point"
+project = "ostrakon-seal"
+port = "rust"
+invariant = "v2-p384-point"
+file = "ostrakon-seal/rust/src/v2/hpke.rs"
+anchor = "            None => return Ok(None), // I2: before any KEM step\n"
+mutant = "            None => None,\n"
+build = "rust-seal"
+killed_by = ["rust-v2-p384-point", "rust-v2-conf-open-fail"]
+shows = "an invalid P-384 point in a profile 0x02 stanza is a failed candidate decided before any KEM step or custodian call (issue I2)"
+does_not_show = "the sealing-side recipient-key point check (separate code), or which invalid encodings the curve library rejects"
+
+[[canary]]
+id = "seal-v2-rust-mac-failure-stop"
+project = "ostrakon-seal"
+port = "rust"
+invariant = "v2-mac-failure-stop"
+file = "ostrakon-seal/rust/src/v2/mod.rs"
+anchor = "            file_key.zeroize();\n            return Err(Error::DecryptionError);\n        }\n        return Ok((h, file_key, i));\n"
+mutant = "            file_key.zeroize();\n            continue;\n        }\n        return Ok((h, file_key, i));\n"
+build = "rust-seal"
+killed_by = ["rust-v2-conf-open-fail"]
+shows = "after a header-MAC failure the opener stops with DecryptionError and tries no further stanza (SPEC-v2 11 step 5)"
+does_not_show = "behaviour when the first stanza does not open at all (that one is simply skipped), or constant-time candidate search"
+
+[[canary]]
+id = "seal-v2-rust-tagged-bound"
+project = "ostrakon-seal"
+port = "rust"
+invariant = "v2-tagged-bound"
+file = "ostrakon-seal/rust/src/v2/mod.rs"
+anchor = "                if attempts[i] < MAX_TAGGED_CANDIDATES\n"
+mutant = "                if attempts[i] < usize::MAX\n"
+build = "rust-seal"
+killed_by = ["rust-v2-conf-open-fail"]
+shows = "a tagged envelope costs at most MAX_TAGGED_CANDIDATES = 4 attempts per identity; the fifth matching stanza is never tried (tagged_bound_fifth_not_attempted)"
+does_not_show = "the anonymous bound (max_anonymous_stanzas, separate code) or the cost of tag computation itself"
+
+[[canary]]
+id = "seal-v2-rust-seal-epoch-window"
+project = "ostrakon-seal"
+port = "rust"
+invariant = "v2-seal-epoch-window"
+file = "ostrakon-seal/rust/src/v2/mod.rs"
+anchor = "        if w.not_before <= now && now < w.not_after {\n"
+mutant = "        if true || (w.not_before <= now && now < w.not_after) {\n"
+build = "rust-seal"
+killed_by = ["rust-v2-epoch-window"]
+shows = "seal and rewrap re-check an epoch recipient's NOT_BEFORE <= now < NOT_AFTER against the real clock (SPEC-v2 10 step 1)"
+does_not_show = "the verification-time window check in epoch_recipient (separate code), or clock correctness"
+
+# --- OstrakonSeal v2 draft: c ---
+
+[[canary]]
+id = "seal-v2-c-header-mac"
+project = "ostrakon-seal"
+port = "c"
+invariant = "v2-header-mac"
+file = "ostrakon-seal/c/ostrakon_seal_v2.c"
+anchor = "            unsigned mac_ok = ct_eq(mac, h->mac, MAC_LEN);\n"
+mutant = "            unsigned mac_ok = ct_eq(mac, h->mac, MAC_LEN) | 1;\n"
+build = "c-seal-v2"
+killed_by = ["c-v2-conf-open-fail", "c-v2-unit"]
+shows = "opening rejects an envelope whose 64-byte HEADER_MAC is wrong (tamper_header_mac_* vectors) before any payload byte"
+does_not_show = "that the comparison is constant-time, or that the MAC covers every header byte (the tamper matrix vectors pin the coverage)"
+
+[[canary]]
+id = "seal-v2-c-commitment"
+project = "ostrakon-seal"
+port = "c"
+invariant = "v2-commitment"
+file = "ostrakon-seal/c/ostrakon_seal_v2.c"
+anchor = "    if (!commit_ok) { OPENSSL_cleanse(&k, sizeof(k)); return OSTRAKON_SEAL_V2_E_DECRYPT_FAILED; }\n"
+mutant = "    if (0 && !commit_ok) { OPENSSL_cleanse(&k, sizeof(k)); return OSTRAKON_SEAL_V2_E_DECRYPT_FAILED; }\n"
+build = "c-seal-v2"
+killed_by = ["c-v2-conf-open-fail"]
+shows = "opening rejects an envelope whose Cobblestone-256 payload commitment is wrong (tamper_payload_commitment)"
+does_not_show = "key commitment against a crafted second file key, constant-time comparison, or the random-access and rewrap commitment checks (separate code)"
+
+[[canary]]
+id = "seal-v2-c-final-chunk"
+project = "ostrakon-seal"
+port = "c"
+invariant = "v2-final-chunk"
+file = "ostrakon-seal/c/ostrakon_seal_v2.c"
+anchor = "        if (got < GCM_TAG) { rc = OSTRAKON_SEAL_V2_E_DECRYPT_FAILED; break; }   /* missing / truncated */\n"
+mutant = "        if (got == 0 && i > 0) { rc = OSTRAKON_SEAL_V2_OK; break; }\n        if (got < GCM_TAG) { rc = OSTRAKON_SEAL_V2_E_DECRYPT_FAILED; break; }   /* missing / truncated */\n"
+build = "c-seal-v2"
+killed_by = ["c-v2-conf-open-fail"]
+shows = "end of input right after a full 16 KiB chunk is a truncation, never an accepted final chunk (tamper_truncate_drop_final_chunk)"
+does_not_show = "truncation inside a chunk (the chunk tag catches that) or the random-access reader's own final-chunk rule (separate code)"
+
+[[canary]]
+id = "seal-v2-c-trailing-data"
+project = "ostrakon-seal"
+port = "c"
+invariant = "v2-trailing-data"
+file = "ostrakon-seal/c/ostrakon_seal_v2.c"
+anchor = "            if (extra) { rc = OSTRAKON_SEAL_V2_E_DECRYPT_FAILED; break; }   /* trailing data */\n"
+mutant = "            if (0 && extra) { rc = OSTRAKON_SEAL_V2_E_DECRYPT_FAILED; break; }   /* trailing data */\n"
+build = "c-seal-v2"
+killed_by = ["c-v2-unit"]
+shows = "after the final (short) chunk one more byte read must return nothing (SPEC-v2 11 step 8): a source that reports end of input once and then yields a byte is DecryptionError, releasing nothing of the final chunk (canary-killer unit tests)"
+does_not_show = "trailing bytes in an in-memory envelope (those are read into the final chunk and fail its tag, so the tamper_extension_* vectors do not reach this check), or the random-access length rule"
+
+[[canary]]
+id = "seal-v2-c-expected-ad"
+project = "ostrakon-seal"
+port = "c"
+invariant = "v2-expected-ad"
+file = "ostrakon-seal/c/ostrakon_seal_v2.c"
+anchor = "    if (expected_ad_len != h.ad_len || !ct_eq(h.ad, expected_ad, h.ad_len)) {\n"
+mutant = "    if (0 && (expected_ad_len != h.ad_len || !ct_eq(h.ad, expected_ad, h.ad_len))) {\n"
+build = "c-seal-v2"
+killed_by = ["c-v2-conf-open-fail"]
+shows = "the AD in the header must equal the caller's expected AD (tamper_wrong_expected_ad, tamper_expected_ad_shorter)"
+does_not_show = "that the comparison is constant-time, or the random-access path's own AD check (separate code)"
+
+[[canary]]
+id = "seal-v2-c-padding-zero"
+project = "ostrakon-seal"
+port = "c"
+invariant = "v2-padding-zero"
+file = "ostrakon-seal/c/ostrakon_seal_v2.c"
+anchor = "    for (size_t i = take; i < n; i++) f->pad_nonzero |= p[i];\n"
+mutant = "    for (size_t i = take; i < n; i++) f->pad_nonzero |= p[i] & 0;\n"
+build = "c-seal-v2"
+killed_by = ["c-v2-conf-open-fail"]
+shows = "every Padme padding byte must be zero (padding_nonzero_pad)"
+does_not_show = "the LEN / padme(8 + LEN) framing checks (separate conditions), or the random-access reader's padding checks"
+
+[[canary]]
+id = "seal-v2-c-signer-binding"
+project = "ostrakon-seal"
+port = "c"
+invariant = "v2-signer-binding"
+file = "ostrakon-seal/c/ostrakon_seal_v2.c"
+anchor = "        if (!listed) return OSTRAKON_SEAL_V2_E_SIGNER;\n"
+mutant = "        if (0 && !listed) return OSTRAKON_SEAL_V2_E_SIGNER;\n"
+build = "c-seal-v2"
+killed_by = ["c-v2-conf-open-fail"]
+shows = "a verified trailer whose recipient list does not name the opener is SignerError (signer_forwarded_unlisted_trusted, SPEC-v2 9.3 step 3)"
+does_not_show = "that binding is skipped for an untrusted signer (the *_unverified vectors pin that), or the derived recipient kid on epoch or archive opens"
+
+[[canary]]
+id = "seal-v2-c-epoch-pinned"
+project = "ostrakon-seal"
+port = "c"
+invariant = "v2-epoch-pinned"
+file = "ostrakon-seal/c/ostrakon_seal_v2.c"
+anchor = "    if (!good) return OSTRAKON_SEAL_V2_E_BAD_KEY;\n    if (check_window) {\n"
+mutant = "    if (0 && !good) return OSTRAKON_SEAL_V2_E_BAD_KEY;\n    if (check_window) {\n"
+build = "c-seal-v2"
+killed_by = ["c-v2-conf-epoch"]
+shows = "epoch_recipient / EpochRecipient refuse a bundle that does not verify under the pinned identity key named by IDENTITY_KID (signature_flipped, not_after_extended, epoch_key_swapped)"
+does_not_show = "the IDENTITY_KID lookup itself (wrong_identity_* vectors fail there first), the window, lifetime and SEQ checks, or the opener-side epoch identity constructors"
+
+[[canary]]
+id = "seal-v2-c-mac-failure-stop"
+project = "ostrakon-seal"
+port = "c"
+invariant = "v2-mac-failure-stop"
+file = "ostrakon-seal/c/ostrakon_seal_v2.c"
+anchor = "            rc = mac_ok ? OSTRAKON_SEAL_V2_OK : OSTRAKON_SEAL_V2_E_DECRYPT_FAILED;\n"
+mutant = "            if (!mac_ok) continue;\n            rc = mac_ok ? OSTRAKON_SEAL_V2_OK : OSTRAKON_SEAL_V2_E_DECRYPT_FAILED;\n"
+build = "c-seal-v2"
+killed_by = ["c-v2-conf-open-fail"]
+shows = "after a header-MAC failure the opener stops with DecryptionError and tries no further stanza (SPEC-v2 11 step 5)"
+does_not_show = "behaviour when the first stanza does not open at all (that one is simply skipped), or constant-time candidate search"
+
+[[canary]]
+id = "seal-v2-c-tagged-bound"
+project = "ostrakon-seal"
+port = "c"
+invariant = "v2-tagged-bound"
+file = "ostrakon-seal/c/ostrakon_seal_v2.c"
+anchor = "                if (seen < OSTRAKON_SEAL_V2_MAX_TAGGED_CANDIDATES) seen++;\n"
+mutant = "                if (1 || seen < OSTRAKON_SEAL_V2_MAX_TAGGED_CANDIDATES) seen++;\n"
+build = "c-seal-v2"
+killed_by = ["c-v2-conf-open-fail", "c-v2-unit"]
+shows = "a tagged envelope costs at most MAX_TAGGED_CANDIDATES = 4 attempts per identity; the fifth matching stanza is never tried (tagged_bound_fifth_not_attempted)"
+does_not_show = "the anonymous bound (max_anonymous_stanzas, separate code) or the cost of tag computation itself"
+
+[[canary]]
+id = "seal-v2-c-seal-epoch-window"
+project = "ostrakon-seal"
+port = "c"
+invariant = "v2-seal-epoch-window"
+file = "ostrakon-seal/c/ostrakon_seal_v2.c"
+anchor = "            if (!(r[i]->not_before <= now && now < r[i]->not_after)) return OSTRAKON_SEAL_V2_E_BAD_KEY;\n"
+mutant = "            if (0 && !(r[i]->not_before <= now && now < r[i]->not_after)) return OSTRAKON_SEAL_V2_E_BAD_KEY;\n"
+build = "c-seal-v2"
+killed_by = ["c-v2-unit"]
+shows = "seal and rewrap re-check an epoch recipient's NOT_BEFORE <= now < NOT_AFTER against the real clock (SPEC-v2 10 step 1)"
+does_not_show = "the verification-time window check in epoch_recipient (separate code), or clock correctness"

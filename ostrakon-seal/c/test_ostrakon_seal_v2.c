@@ -1043,6 +1043,95 @@ static void test_trailing_data_releases_nothing_final(const keys_t *k) {
     ostrakon_seal_v2_free_buffer(env, el);
 }
 
+/* TSEAL-00103 (canary killer): a source that serves the envelope, then
+ * reports end of input once (0 bytes), then serves one more byte 0x00. The
+ * opener's single extra read after the final chunk (SPEC-v2 11 step 8) gets
+ * that byte, so the open fails and the final chunk is never released. Kills
+ * the mutant `if (extra) {` -> `if (0 && extra) {` in chunked_open. */
+typedef struct { const uint8_t *p; size_t n, off; int eof_given, extra_given, with_extra; } eof_then_t;
+
+static int eof_then_read(void *ctx, uint8_t *buf, size_t cap, size_t *got) {
+    eof_then_t *s = ctx;
+    *got = 0;
+    if (s->off < s->n) {
+        size_t k = s->n - s->off < cap ? s->n - s->off : cap;
+        memcpy(buf, s->p + s->off, k);
+        s->off += k;
+        *got = k;
+    } else if (!s->eof_given) {
+        s->eof_given = 1;                                 /* end of input, once */
+    } else if (s->with_extra && !s->extra_given && cap > 0) {
+        s->extra_given = 1;
+        buf[0] = 0x00;                                    /* one byte after the reported end */
+        *got = 1;
+    }
+    return 0;
+}
+
+static void test_trailing_byte_after_eof(const keys_t *k) {
+    const ostrakon_seal_v2_recipient *rs[1] = { PUB(k->a) };
+    const ostrakon_seal_v2_identity *one[1] = { k->a };
+    size_t sizes[] = { 0, 5, 16384 + 5 };
+    for (size_t si = 0; si < sizeof(sizes) / sizeof(sizes[0]); si++) {
+        size_t n = sizes[si];
+        uint8_t *m = xmalloc(n ? n : 1);
+        for (size_t i = 0; i < n; i++) m[i] = (uint8_t)(i * 13 + 1);
+        ostrakon_seal_v2_seal_options o;
+        ostrakon_seal_v2_seal_options_init(&o);
+        uint8_t *env = NULL;
+        size_t el = 0;
+        CHECK_RC(ostrakon_seal_v2_seal(m, n, rs, 1, NULL, 0, 1, &o, &env, &el), OSTRAKON_SEAL_V2_OK, "seal");
+        eof_then_t s = { env, el, 0, 0, 0, 1 };
+        wr_t w = { 0 };
+        int rc = ostrakon_seal_v2_open_stream(eof_then_read, &s, wr_fn, &w, one, 1, NULL, 0, NULL, NULL);
+        CHECK(rc == OSTRAKON_SEAL_V2_E_DECRYPT_FAILED && w.n == (n / 16384) * 16384 && s.extra_given,
+              "byte after end of input n=%zu: rc=%d released %zu (want %zu) extra read %d", n, rc, w.n,
+              (n / 16384) * 16384, s.extra_given);
+        free(w.p);
+        /* Control: the same source without the extra byte opens to m. */
+        eof_then_t c = { env, el, 0, 0, 0, 0 };
+        wr_t w2 = { 0 };
+        rc = ostrakon_seal_v2_open_stream(eof_then_read, &c, wr_fn, &w2, one, 1, NULL, 0, NULL, NULL);
+        CHECK(rc == OSTRAKON_SEAL_V2_OK && w2.n == n && (!n || !memcmp(w2.p, m, n)),
+              "end of input without extra byte n=%zu: rc=%d released %zu", n, rc, w2.n);
+        free(w2.p);
+        ostrakon_seal_v2_free_buffer(env, el);
+        free(m);
+    }
+}
+
+/* TSEAL-00103 (gap 8): the header-MAC check stops reading at the end of the
+ * header with a non-empty AD too: no salt, commitment or chunk byte is read. */
+static void test_mac_before_payload_with_ad(const keys_t *k) {
+    const ostrakon_seal_v2_recipient *rs[2] = { PUB(k->b), PUB(k->a) };
+    static const uint8_t ad[] = "record-0001 with some associated data";
+    uint8_t m[20000];
+    memset(m, 0x33, sizeof(m));
+    for (int anonymous = 0; anonymous < 2; anonymous++) {
+        ostrakon_seal_v2_seal_options o;
+        ostrakon_seal_v2_seal_options_init(&o);
+        o.anonymous = anonymous;
+        uint8_t *env = NULL;
+        size_t el = 0;
+        CHECK_RC(ostrakon_seal_v2_seal(m, sizeof(m), rs, 2, ad, sizeof(ad), 1, &o, &env, &el), OSTRAKON_SEAL_V2_OK, "seal");
+        size_t mac_at = 16 + 2 * 1620, hdr = mac_at + 64 + sizeof(ad);
+        size_t flips[] = { mac_at, mac_at + 31, mac_at + 63 };
+        for (size_t fi = 0; fi < sizeof(flips) / sizeof(flips[0]); fi++) {
+            env[flips[fi]] ^= 0x04;
+            trace_t t = { env, el, 0, 0 };
+            wr_t w = { 0 };
+            const ostrakon_seal_v2_identity *one[1] = { k->a };
+            int rc = ostrakon_seal_v2_open_stream(trace_read, &t, wr_fn, &w, one, 1, ad, sizeof(ad), NULL, NULL);
+            CHECK(rc == OSTRAKON_SEAL_V2_E_DECRYPT_FAILED && w.n == 0 && t.max_off == hdr,
+                  "MAC flip at %zu (anonymous=%d): rc=%d read %zu bytes (header %zu), released %zu",
+                  flips[fi], anonymous, rc, t.max_off, hdr, w.n);
+            free(w.p);
+            env[flips[fi]] ^= 0x04;
+        }
+        ostrakon_seal_v2_free_buffer(env, el);
+    }
+}
+
 /* Declared-length limits (SPEC-v2 10 step 1, review B7): nothing written. */
 static void test_declared_length(const keys_t *k) {
     const ostrakon_seal_v2_recipient *rs[1] = { PUB(k->a) };
@@ -1326,6 +1415,8 @@ int main(void) {
     test_tagged_bound(&k);
     test_anonymous_bound(&k);
     test_trailing_data_releases_nothing_final(&k);
+    test_trailing_byte_after_eof(&k);
+    test_mac_before_payload_with_ad(&k);
     test_declared_length(&k);
     test_count_overflow(&k);
     test_epoch_tseal00102(&k);

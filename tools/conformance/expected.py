@@ -20,8 +20,16 @@ in a separate top-level section with the same shape,
 
     {"_draft": {"<lang>": {"<repo-relative vector path>": {...}}}}
 
-`verify` treats them like any other pin; `update` writes them there; `grow`
-ignores the section, because draft records may still be rewritten or removed.
+`verify` treats them like any other pin; `update` writes them there. `grow`
+holds them to the same no-shrink rule as every other pin (TSEAL-00103): draft
+records may still be rewritten or removed until V2.12, but a draft pin that
+shrinks (a dropped language or file, a lower PASS count, fewer executed plus
+skipped records) needs a `[[draft_shrink]]` entry in freeze-exceptions.toml
+naming the language, the file, a decision record and a reason. Only entries
+that are new against the base ref's freeze-exceptions.toml (`--base-exceptions`)
+excuse a shrink, and a new entry that did not shrink fails as stale; an entry
+already present at the base only warns, so `main` compared with itself stays
+green.
 
 Subcommands:
 
@@ -191,29 +199,92 @@ def is_unfrozen(rel: str, projects: tuple[str, ...]) -> bool:
     return any(rel.startswith(p + "/") for p in projects)
 
 
-def cmd_grow(args: argparse.Namespace) -> int:
-    # The draft section and unfrozen projects are not held to growth (unfrozen vectors, see above).
-    unfrozen = unfrozen_projects()
-    base = {lang: {moved(rel): e for rel, e in files.items()
-                   if not is_draft(rel) and not is_unfrozen(moved(rel), unfrozen)}
-            for lang, files in load_expected(Path(args.base)).items() if lang != DRAFT_KEY}
-    head = load_expected(Path(args.head))
+def draft_shrink_allowed(path: Path = FREEZE_CONFIG) -> set[tuple[str, str]]:
+    """(lang, file) pairs whose `_draft` pin may shrink (`[[draft_shrink]]`, TSEAL-00103). The
+    freeze check validates the entries (decision link, reason)."""
+    import tomllib
+
+    if path is None or not path.exists():
+        return set()
+    with path.open("rb") as f:
+        return {(e["lang"], e["file"]) for e in tomllib.load(f).get("draft_shrink", [])}
+
+
+def new_draft_shrink_entries(head_path: Path = FREEZE_CONFIG, base_path: Path | None = None
+                             ) -> tuple[set[tuple[str, str]], set[tuple[str, str]]]:
+    """([[draft_shrink]] entries new against the base ref, entries already present there).
+
+    Only a new entry excuses a shrink, and only a new entry can be stale (TSEAL-00103 re-review): the
+    growth check compares against the merge base, so after the PR that adds an entry merges, a run on
+    `main` compares main with itself, nothing shrinks, and an error there would turn `verdict` red on
+    `main` and on every open PR. An entry already present at the base therefore only warns ("remove
+    me") and excuses nothing."""
+    head = draft_shrink_allowed(head_path)
+    base = draft_shrink_allowed(base_path)
+    return head - base, head & base
+
+
+def _shrink_reason(e: dict, h) -> str | None:
+    """Why pin `h` (head) is smaller than pin `e` (base), or None."""
+    if h is None:
+        return "pin removed"
+    if h["pass"] < e["pass"]:
+        return f"PASS pin shrank {e['pass']} -> {h['pass']}"
+    if h["pass"] + h["skip"] < e["pass"] + e["skip"]:
+        return f"executed+skipped records shrank {e['pass'] + e['skip']} -> {h['pass'] + h['skip']}"
+    return None
+
+
+def shrink_errors(base: dict, head: dict, allowed=frozenset(), tag: str = "") -> list[str]:
+    """No-shrink errors of `head` against `base` ({lang: {rel: pin}}).
+
+    `allowed` is a set of (lang, rel) pins that may shrink ([[draft_shrink]], TSEAL-00103). A language
+    may drop out only when every one of its base pins is allowed. An allowed (lang, rel) that did not
+    shrink is itself an error (a stale entry, like an expired `known_red` that is green again), so an
+    entry cannot linger and excuse a later, unreviewed shrink."""
     errors: list[str] = []
+    used: set[tuple[str, str]] = set()
     for lang, files in sorted(base.items()):
-        if lang not in head:
-            errors.append(f"[{lang}] language dropped from expected.json")
+        head_files = head.get(lang)
+        if head_files is None:
+            missing = [rel for rel in files if (lang, rel) not in allowed]
+            if missing:
+                errors.append(f"{tag}[{lang}] language dropped from expected.json "
+                              f"({len(missing)} pin(s) not listed under [[draft_shrink]])"
+                              if allowed else f"{tag}[{lang}] language dropped from expected.json")
+            used.update((lang, rel) for rel in files if (lang, rel) in allowed)
             continue
         for rel, e in sorted(files.items()):
-            h = head[lang].get(rel)
-            if h is None:
-                errors.append(f"[{lang}] {rel}: pin removed")
-            elif h["pass"] < e["pass"]:
-                errors.append(f"[{lang}] {rel}: PASS pin shrank {e['pass']} -> {h['pass']}")
-            elif h["pass"] + h["skip"] < e["pass"] + e["skip"]:
-                errors.append(
-                    f"[{lang}] {rel}: executed+skipped records shrank "
-                    f"{e['pass'] + e['skip']} -> {h['pass'] + h['skip']}"
-                )
+            why = _shrink_reason(e, head_files.get(rel))
+            if why is None:
+                continue
+            if (lang, rel) in allowed:
+                used.add((lang, rel))
+            else:
+                errors.append(f"{tag}[{lang}] {rel}: {why}")
+    for lang, rel in sorted(set(allowed) - used):
+        errors.append(f"{tag}[[draft_shrink]] {lang} {rel}: listed but did not shrink against the base "
+                      "(stale entry: remove it)")
+    return errors
+
+
+def cmd_grow(args: argparse.Namespace) -> int:
+    # Unfrozen projects are not held to growth (unfrozen vectors, see above). The draft section is,
+    # except for the (lang, file) pins listed under [[draft_shrink]] (TSEAL-00103).
+    unfrozen = unfrozen_projects()
+    base_all = load_expected(Path(args.base))
+    base = {lang: {moved(rel): e for rel, e in files.items()
+                   if not is_draft(rel) and not is_unfrozen(moved(rel), unfrozen)}
+            for lang, files in base_all.items() if lang != DRAFT_KEY}
+    head_all = load_expected(Path(args.head))
+    head = {lang: files for lang, files in head_all.items() if lang != DRAFT_KEY}
+    errors = shrink_errors(base, head)
+    new, old = new_draft_shrink_entries(
+        FREEZE_CONFIG, Path(args.base_exceptions) if args.base_exceptions else None)
+    errors += shrink_errors(base_all.get(DRAFT_KEY, {}), head_all.get(DRAFT_KEY, {}), new, tag="_draft ")
+    for lang, rel in sorted(old):
+        print(f"WARNING [[draft_shrink]] {lang} {rel}: already present at the base ref; it excuses nothing "
+              "now, remove it from tools/conformance/freeze-exceptions.toml")
     for e in errors:
         print(f"PIN SHRANK {e}")
     if not errors:
@@ -232,6 +303,9 @@ def main() -> int:
     sp = sub.add_parser("grow")
     sp.add_argument("base")
     sp.add_argument("head")
+    sp.add_argument("--base-exceptions", default=None,
+                    help="freeze-exceptions.toml at the base ref ([[draft_shrink]] entries present there "
+                         "only warn)")
     args = ap.parse_args()
     return {"verify": cmd_verify, "update": cmd_update, "grow": cmd_grow}[args.cmd](args)
 
