@@ -197,6 +197,11 @@ impl OstrakonHashGenerator {
         }
     }
 
+    /// Test-only: force the internal (last_ts, counter) state.
+    ///
+    /// Test hook, not part of the production API: it exists only in this
+    /// crate's unit tests or with the `test-hooks` Cargo feature (TESS-00070).
+    #[cfg(any(test, feature = "test-hooks"))]
     pub fn set_state_for_testing(&self, ts: u64, counter: u16) {
         let mut s = self.inner.lock().unwrap();
         s.last_ts = ts;

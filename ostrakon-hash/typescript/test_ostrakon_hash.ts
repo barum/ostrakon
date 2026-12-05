@@ -6,6 +6,8 @@ import {
 } from "./ostrakon_hash.js";
 // Clock hook from the internal module, not the public entry (TESS-00062).
 import { setNowMsForTesting } from "./clock.js";
+// State setter from the internal module, not the public entry (TESS-00070).
+import { setStateForTesting } from "./testhooks.js";
 
 let failed = 0;
 function ok(cond: unknown, msg: string): void {
@@ -178,7 +180,7 @@ const content = new TextEncoder().encode("hello, world");
 {
   const g = new Generator();
   const T = 1_750_000_000_000;
-  g.setStateForTesting(T, 7);
+  setStateForTesting(g, T, 7);
   setNowMsForTesting(T - 10);
   const h = g.newId(content);
   setNowMsForTesting(null);

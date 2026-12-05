@@ -77,9 +77,11 @@ public class OstrakonHashGenerator {
 
     /**
      * Forces the generator's internal state. Test hook; mirrors Go
-     * {@code SetStateForTesting} / Rust {@code set_state_for_testing}.
+     * {@code setStateForTesting} / Rust {@code set_state_for_testing}.
+     * Package-private (TESS-00070): not part of the public API; only this
+     * package's unit tests call it.
      */
-    public synchronized void setStateForTesting(long ts, int counter) {
+    synchronized void setStateForTesting(long ts, int counter) {
         if (counter < 0 || counter > MAX_COUNTER) {
             throw new IllegalArgumentException("counter out of range [0, 65535]");
         }

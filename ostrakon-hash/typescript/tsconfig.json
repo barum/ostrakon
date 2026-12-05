@@ -12,5 +12,5 @@
     "forceConsistentCasingInFileNames": true,
     "types": ["node"]
   },
-  "include": ["ostrakon_hash.ts", "clock.ts", "test_ostrakon_hash.ts"]
+  "include": ["ostrakon_hash.ts", "clock.ts", "testhooks.ts", "test_ostrakon_hash.ts"]
 }

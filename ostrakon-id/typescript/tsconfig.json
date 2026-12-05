@@ -12,5 +12,5 @@
     "forceConsistentCasingInFileNames": true,
     "types": ["node"]
   },
-  "include": ["ostrakon_id.ts", "clock.ts", "test_ostrakon_id.ts", "bench.ts", "fuzz/fuzz_decode.ts"]
+  "include": ["ostrakon_id.ts", "clock.ts", "testhooks.ts", "test_ostrakon_id.ts", "bench.ts", "fuzz/fuzz_decode.ts"]
 }

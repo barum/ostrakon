@@ -7,6 +7,8 @@ import {
 } from "./ostrakon_id.js";
 // Clock hook from the internal module, not the public entry (TESS-00062).
 import { setNowMsForTesting } from "./clock.js";
+// State setter from the internal module, not the public entry (TESS-00070).
+import { setStateForTesting } from "./testhooks.js";
 
 let failed = 0;
 function ok(cond: unknown, msg: string): void {
@@ -111,7 +113,7 @@ ok(newHlcOstrakonId()[6] === VARIANT_HLC, "HLC variant byte");
     return calls < 5 ? T0 - 5_000 : T0 + 1;
   });
   const g = new StandardGenerator();
-  g.setStateForTesting(T0, 0xffff); // any step exhausts the counter
+  setStateForTesting(g, T0, 0xffff); // any step exhausts the counter
   const id = g.newId();
   setNowMsForTesting(null);
   const d = decode(id);
@@ -180,7 +182,7 @@ ok(newHlcOstrakonId()[6] === VARIANT_HLC, "HLC variant byte");
   const pt = 1_800_000_000_000;
   setNowMsForTesting(pt);
   const g = new HLCGenerator();
-  g.setStateForTesting(pt, 5);
+  setStateForTesting(g, pt, 5);
   const l = pt + 30_000;
   const peer = new Uint8Array(SIZE_BYTES);
   const hi = Math.floor(l / 0x100000000);

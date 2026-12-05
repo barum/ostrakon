@@ -366,7 +366,7 @@ func TestHLCObserveRejectsNonHLCVariant(t *testing.T) {
 	defer setNowMSForTesting(prev)
 
 	var g HLCGenerator
-	g.SetHLCStateForTesting(pt, 5)
+	g.setHLCStateForTesting(pt, 5)
 	var peer [SizeBytes]byte
 	writeHeader(peer[:], pt+30_000, 0, 0x1234)
 	for _, v := range []byte{0x00, 0x01, 0x03, 0x04, 0x05, 0x7f, 0xfe, 0xff} {

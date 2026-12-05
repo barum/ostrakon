@@ -150,10 +150,14 @@ class Generator {
     std::uint16_t c_ = 0;
     mutable std::mutex m_;
 public:
+#ifdef OSTRAKON_HASH_TEST_HOOKS
+    // Test-only: force internal (last_ts, counter) state. Exists only with
+    // OSTRAKON_HASH_TEST_HOOKS defined (TESS-00070).
     void set_state_for_testing(std::uint64_t l, std::uint16_t c) {
         std::lock_guard guard(m_);
         l_ = l; c_ = c;
     }
+#endif
 
     [[nodiscard]] OstrakonHash next(const std::uint8_t* content, std::size_t n) {
         std::array<std::uint8_t, kTailBytes> tail{};

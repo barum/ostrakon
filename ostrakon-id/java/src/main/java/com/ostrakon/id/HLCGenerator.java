@@ -79,8 +79,12 @@ public class HLCGenerator {
         this.maxDriftMs = maxDriftMs;
     }
 
-    /** Test-only: force internal (l, c) state. */
-    public synchronized void setStateForTesting(long lNew, int cNew) {
+    /**
+     * Test-only: force internal (l, c) state. Package-private (TESS-00070):
+     * not part of the public API; the conformance runner reaches it
+     * reflectively, like {@link #setNowMsForTesting}.
+     */
+    synchronized void setStateForTesting(long lNew, int cNew) {
         this.l = lNew;
         this.c = cNew;
     }

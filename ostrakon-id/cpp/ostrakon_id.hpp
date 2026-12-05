@@ -254,11 +254,14 @@ public:
         std::lock_guard guard(m_);
         max_drift_ms_ = (d == 0) ? kHLCDefaultDriftMs : d;
     }
-    // Test-only: force internal (l, c) state.
+#ifdef OSTRAKON_ID_TEST_HOOKS
+    // Test-only: force internal (l, c) state. Exists only with
+    // OSTRAKON_ID_TEST_HOOKS defined (the conformance runner; TESS-00070).
     void set_state_for_testing(std::uint64_t l, std::uint16_t c) {
         std::lock_guard guard(m_);
         l_ = l; c_ = c;
     }
+#endif
 
     [[nodiscard]] OstrakonId next(const HLCObservation* observe = nullptr) {
         std::uint8_t rnd[kRandomBytes];

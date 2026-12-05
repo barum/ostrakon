@@ -86,9 +86,11 @@ func setNowMSForTesting(fn func() int64) func() int64 {
 	return prev
 }
 
-// SetHLCStateForTesting forces the HLC generator's internal (l, c) state.
-// Test-only; production code should never need this.
-func (g *HLCGenerator) SetHLCStateForTesting(l int64, c uint16) {
+// setHLCStateForTesting forces the HLC generator's internal (l, c) state.
+// Unexported (TESS-00070): the conformance runner reaches it only through
+// SetHLCStateForTesting in testhooks.go, which exists only in builds with
+// -tags ostrakon_testhooks.
+func (g *HLCGenerator) setHLCStateForTesting(l int64, c uint16) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.l = l

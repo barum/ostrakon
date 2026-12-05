@@ -150,7 +150,7 @@ func TestOstrakonHashGeneratorClockRegressionClamps(t *testing.T) {
 	defer setNowMSForTesting(prev)
 
 	g := &Generator{}
-	g.SetStateForTesting(T, 7)
+	g.setStateForTesting(T, 7)
 	h := mustNew(t, g, []byte("regressed clock"))
 	d, err := Decode(h[:])
 	if err != nil {
@@ -187,7 +187,7 @@ func TestOstrakonHashGeneratorClockRegressionCounterExhaustBorrows(t *testing.T)
 	defer setNowMSForTesting(prev)
 
 	g := &Generator{}
-	g.SetStateForTesting(T, 0xFFFF)
+	g.setStateForTesting(T, 0xFFFF)
 	h := mustNew(t, g, []byte("exhausted during regression"))
 	d, err := Decode(h[:])
 	if err != nil {
@@ -268,7 +268,7 @@ func TestOstrakonHashGeneratorClockRange(t *testing.T) {
 	if d, _ := Decode(h[:]); d.TimestampMS != top {
 		t.Fatalf("ts %d, want 2^48-1", d.TimestampMS)
 	}
-	g2.SetStateForTesting(MaxTimestampMS, 0xFFFF)
+	g2.setStateForTesting(MaxTimestampMS, 0xFFFF)
 	if _, err := g2.New([]byte("a")); !errors.Is(err, ErrClockRange) {
 		t.Fatalf("exhaustion at 2^48-1: got %v, want ErrClockRange", err)
 	}
