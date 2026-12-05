@@ -38,31 +38,34 @@ Branch: `fix/tess-00053-upstream-vectors`
   encrypt (10), invalid decapsulation keys refused as `BAD_KEY` at the seed-only import (4), a
   hybrid `0x06` key with a low-order X25519 half refused as `BAD_KEY` (14), and the frozen
   `hybrid_empty` envelope with each low-order point as its X25519 ephemeral failing as
-  `DECRYPT_FAILED` (14). New runner op `encrypt_should_fail`.
-- Port fixes found by those records (Tier 1 ports, encrypt side only):
-  - Python: a low-order X25519 recipient raised the backend's bare `ValueError`; now `BadKey`. A
-    wrong-length `PublicKey` raised the base `OstrakonSealError`; now `BadKey` (a subclass, so
-    existing `except OstrakonSealError` code is unaffected).
-  - Go: a low-order X25519 recipient returned an unclassified error; now wraps `ErrBadKey`.
-  - Rust: a low-order X25519 recipient was accepted and the envelope was sealed under an all-zero
-    X25519 secret (`x25519-dalek` performs no check); `encrypt` now checks
-    `was_contributory()` and returns `Error::BadKey`.
+  `DECRYPT_FAILED` (14). The `BAD_KEY` key cases reuse the `encrypt_should_fail` op and schema
+  that TSEAL-00063 added for `encrypt.json` (key imported under `public_key_suite`, empty
+  plaintext and AD at the KAT clock, counter 0); each record also carries `source` and `tc_id`.
+  The C runner reports a key whose length does not fit its suite's fixed-size struct as `BAD_KEY`.
+- Port fixes found by those records (encrypt side only):
+  - Python: a wrong-length `PublicKey` raised the base `OstrakonSealError`; now `BadKey` (a
+    subclass, so existing `except OstrakonSealError` code is unaffected).
+  - Low-order X25519 recipient keys: this PR found the same gap in Python (bare `ValueError`), Go
+    (unclassified error) and Rust (accepted; `x25519-dalek` performs no check). TSEAL-00063, which
+    merged first, already made all three `BadKey`; the Wycheproof records here pin that behaviour
+    with the 14 upstream low-order values, and the Go/Python/Rust unit tests below stay as
+    regression tests.
   - C needed no change: OpenSSL refuses the all-zero output and the C library already maps it to
-    `BAD_KEY`; the runner's wrong-length case is reported at the fixed-size struct boundary.
+    `BAD_KEY`.
 
 ## Wire/API changes
 
 No wire change; no shipped vector record changed (append-only: one new seal vector file).
-API behaviour: Python, Go and Rust `encrypt` now return `BadKey` for a hybrid recipient key whose
-X25519 half is a low-order point (Rust used to succeed; Python and Go failed with an unclassified
-error). Python `PublicKey(...)` with a wrong length raises `BadKey` instead of the base class.
+API behaviour: Python `PublicKey(...)` with a wrong length raises `BadKey` instead of the base
+class. (Low-order X25519 recipient keys are `BadKey` since TSEAL-00063.)
 Decrypt behaviour is unchanged: a low-order X25519 ephemeral was and is `DecryptionError` in every
 port with a seal runner.
 
 ## Migration guidance
 
-None for well-formed keys. Callers that sealed to a hybrid public key with a low-order X25519 half
-in Rust now get `BadKey`; such a key never provided the X25519 half of the hybrid's security.
+None for well-formed keys. Python callers that catch a wrong-length `PublicKey` by the base
+`OstrakonSealError` are unaffected (`BadKey` is a subclass). (Rust's `BadKey` for a low-order X25519
+recipient half shipped with TSEAL-00063.)
 Contributors: `bash tools/check/all.sh validators` now includes `validator:upstream-vectors`, and
 `--langs java unit` includes `unit:java:common`. To move a pin, see
 `tools/upstream-vectors/README.md`.
@@ -79,8 +82,9 @@ Contributors: `bash tools/check/all.sh validators` now includes `validator:upstr
   pycryptodome. `seed_hash-2` is closed on that basis: upstream vectors for the general case,
   a second-implementation cross-check for the exact rate.
 - A recipient key whose X25519 half is a low-order point turns suite `0x06` into ML-KEM-1024 alone
-  with a known X25519 contribution. Rejecting it at encrypt is a property of a public value, so
-  the new branch leaks nothing secret and does not touch the decrypt path. On decrypt, a low-order
+  with a known X25519 contribution. TSEAL-00063 rejects it at encrypt (a property of a public
+  value, so the branch leaks nothing secret and does not touch the decrypt path); this PR pins
+  that rejection with the 14 Wycheproof low-order values. On decrypt, a low-order
   ephemeral stays inside the single `DecryptionError` class in all four runner ports; no new error
   class is introduced.
 - `tools/scripts/pq-invariant-allowlist.txt` gains one `pk` entry, `tools/upstream-vectors/extract.py`
@@ -118,5 +122,5 @@ Contributors: `bash tools/check/all.sh validators` now includes `validator:upstr
 
 Revert the commit. The upstream subsets, the KAT targets and `upstream_import.json` disappear
 (removing a shipped vector file after merge would need a freeze exception with a decision link);
-the Python, Go and Rust encrypt paths return to their previous handling of low-order X25519
-recipient keys.
+Python's wrong-length `PublicKey` raises the base `OstrakonSealError` again. Low-order X25519
+recipient handling belongs to TSEAL-00063 and is not affected.
