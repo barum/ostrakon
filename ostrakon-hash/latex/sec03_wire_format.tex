@@ -24,7 +24,7 @@ The 9-byte header is \emph{layout-identical} to \ostrakonid{}'s header (\code{TS
 
 \subsection{Tail (offsets 9--72)}
 
-64 bytes of SHAKE-256 \citep{fips202} output computed deterministically from the input content: \code{TAIL = SHAKE256(content, 512)}, with FIPS 202's 512-bit capacity and output length $d = 512$ bits. This is not SHA3-512, which has a 1024-bit capacity and a different domain-separation suffix and produces a different digest for the same input; the trade-off is set out in \cref{sec:shake256}. The C, C++ and Java ports take SHAKE-256 from the single Keccak source under \texttt{common/} (\texttt{common/c/keccak.\{h,c\}}, \texttt{common/java/}); the other ports use the sources listed in \cref{sec:shake256}.
+64 bytes of SHAKE-256 \citep{fips202} output computed deterministically from the input content: \code{TAIL = SHAKE256(content, 512)}, with FIPS 202's 512-bit capacity and output length $d = 512$ bits. This is not SHA3-512, which has a 1024-bit capacity and a different domain-separation suffix and produces a different digest for the same input; the trade-off is set out in \cref{sec:shake256}. The C, C++ and Java ports take SHAKE-256 from the vendored Keccak under \texttt{common/} (\texttt{common/c/keccak.\{h,c\}}, \texttt{common/java/}); the other ports use the sources listed in \cref{sec:shake256}.
 
 \subsection{Identity: the tail is the content identity (normative)}
 \label{sec:wire-identity}

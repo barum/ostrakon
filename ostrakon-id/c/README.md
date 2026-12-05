@@ -9,8 +9,9 @@ variants). Per the authority order in [../CLAUDE.md](../CLAUDE.md), [ostrakon_id
 [support table](../../SECURITY.md#support-table) (the single source of truth).
 
 Randomness comes from the shared OS-CSPRNG wrapper in [../../common/c/random.c](../../common/c/random.c)
-(`getrandom`/`getentropy`/`BCryptGenRandom`/`/dev/urandom` — no userspace PRNG fallback, per the umbrella
-security invariants). No other dependencies.
+(`getrandom` on Linux, `getentropy` on Apple/BSD, `/dev/urandom` on other POSIX systems — one source chosen
+at compile time, no runtime fallback, no Windows path and no userspace PRNG, per the umbrella security
+invariants). No other dependencies.
 
 ## Build / test / bench
 

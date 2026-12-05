@@ -50,8 +50,9 @@ typedef enum {
     OSTRAKON_HASH_E_CLOCK_RANGE   = -6,
 } ostrakon_hash_status_t;
 
-/* Generator. Internally locked by the caller — declare one per thread or
- * wrap it with a mutex; this struct exposes no synchronization. */
+/* Generator. Not internally locked: the caller serialises access — declare
+ * one per thread or wrap it with a mutex; this struct exposes no
+ * synchronization. */
 typedef struct {
     uint64_t last_ts;
     uint16_t counter;

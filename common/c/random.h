@@ -7,21 +7,21 @@
  *   MUST use an OS-provided CSPRNG and MUST NOT fall back to any
  *   non-cryptographic source. CSPRNG failure surfaces an error.
  *
- * Source ranking, in order:
- *   1. getrandom(2)   — Linux ≥ 3.17, glibc ≥ 2.25
- *   2. getentropy(3)  — macOS, FreeBSD, OpenBSD, NetBSD, glibc ≥ 2.25
- *   3. /dev/urandom   — portable POSIX fallback
- *
- * The fallback is still a CSPRNG on every conformant POSIX system; the
- * ordering exists purely for performance and EINTR robustness.
+ * One source is selected at compile time by platform macro; there is no
+ * runtime fallback from one to the next, and no Windows path:
+ *   - getrandom(2)   — Linux / glibc
+ *   - getentropy(3)  — macOS, FreeBSD, OpenBSD, NetBSD
+ *   - /dev/urandom   — any other POSIX system
+ * A failure of the selected source returns -1; nothing else is tried.
  *
  * Returns 0 on success, -1 on unrecoverable error. Partial reads are
  * retried; EINTR is handled. Caller surfaces the error code (e.g.,
  * OSTRAKON_ID_E_RNG, OSTRAKON_SEAL_E_RNG) in their project-specific status enum.
  *
  * Originally lived inline in ostrakon_id/c/ostrakon_id.c. Extracted under PQCK-00002
- * once a second consumer (ostrakon_seal) materialised, per the umbrella
- * "extract only when 2+ consumers exist" rule.
+ * for a second consumer (ostrakon_seal); OstrakonSeal's C port has since moved to
+ * OpenSSL's RAND, so today the only consumer is ostrakon-id/c (and the
+ * OstrakonID CPython extension that compiles it).
  */
 #ifndef OSTRAKON_COMMON_RANDOM_H
 #define OSTRAKON_COMMON_RANDOM_H

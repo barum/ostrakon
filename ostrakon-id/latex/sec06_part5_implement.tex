@@ -12,9 +12,9 @@ Across every reference implementation, the dominant cost is the call into the op
 
 Two practical consequences:
 
-\textbf{Fetch in bulk.} A naive implementation calls the CSPRNG twice per generation: once for the counter step byte and once for the 32-byte random tail. The reference implementations fetch all 33 bytes in a single call (\code{rnd[0]} for the counter step, \code{rnd[1..32]} for the tail), saving one syscall per generation. This is a measurable win.
+\textbf{Fetch in bulk.} A naive implementation calls the CSPRNG twice per generation: once for the counter step byte and once for the 32-byte random tail. Most reference implementations fetch everything in a single call: Go and the Python ``fast'' variant read 33 bytes (\code{rnd[0]} for the counter step, the other 32 for the tail); Rust, C, C++, TypeScript and Java read 34 bytes (\code{rnd[0]} for the counter step, \code{rnd[1]} for the counter offset on a new millisecond or an exhaustion, \code{rnd[2..33]} for the tail). This saves one syscall per generation and is a measurable win. The readable Python reference (\code{ostrakon\_id.py}) keeps the two calls (one byte for the counter, 32 for the tail) so that it reads like the pseudocode.
 
-\textbf{Don't call the CSPRNG from a hot loop.} If you need to generate many OstrakonIDs in succession (e.g., backfilling a large table), batch the CSPRNG calls. The reference Python ``fast'' variant pre-fills a buffer and serves IDs out of it. The Rust and Go implementations don't bother because their syscall overhead is already low.
+\textbf{Don't call the CSPRNG from a hot loop.} If you need to generate many OstrakonIDs in succession (e.g., backfilling a large table), batch the CSPRNG calls: read the random bytes for many identifiers at once and serve them from a buffer. None of the reference implementations does this; each makes one CSPRNG call per identifier (two in the readable Python reference).
 
 \subsection{Clock clamping}
 

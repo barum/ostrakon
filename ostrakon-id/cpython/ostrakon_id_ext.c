@@ -4,8 +4,11 @@
  * ostrakon_id_ext.c — CPython C extension module for OstrakonID.
  *
  * Wraps the C reference implementation (../c/ostrakon_id.c) and exposes a clean
- * Python-level API. Built with the limited stable ABI (Py_LIMITED_API) so
- * the same .so works across CPython 3.7+ minor versions.
+ * Python-level API. Built against the full, version-specific CPython API, not
+ * the limited stable ABI: setup.py defines no Py_LIMITED_API, so the .so is
+ * rebuilt for each CPython minor version. The module also carries the
+ * OstrakonHash bindings (the ostrakon_hash_* functions, compiled from
+ * ../../ostrakon-hash/c/ostrakon_hash.c and ../../common/c/keccak.c).
  *
  * Functions:
  *   ostrakon_id.new()                 -> bytes (41-byte Standard OstrakonID, process-wide locked generator)

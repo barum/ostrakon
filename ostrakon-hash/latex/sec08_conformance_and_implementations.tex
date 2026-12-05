@@ -1,7 +1,7 @@
 \section{Conformance and Reference Implementations}
 \label{sec:conformance}
 
-\ostrakonhash{} ships byte-identical reference implementations in eight languages, all consumed by the same cross-language KAT harness used by \ostrakonid{} and \ostrakonseal{}. The wire format is the contract; the per-language code is a reference.
+\ostrakonhash{} ships byte-identical reference implementations in seven languages plus CPython bindings (inside the \ostrakonid{} extension), all consumed by the same cross-language KAT harness used by \ostrakonid{} and \ostrakonseal{}. The wire format is the contract; the per-language code is a reference.
 
 \subsection{KAT vector files}
 
@@ -40,9 +40,9 @@ C           & complete & vendored \texttt{common/c/keccak.\{h,c\}}     & Canonic
 C++         & complete & shared \texttt{common/c} Keccak               & Header-only \texttt{ostrakon\_hash.hpp}; independent implementation (not a binding of the C library) \\
 Go          & complete & \texttt{golang.org/x/crypto/sha3}             & \texttt{ostrakon\_hash.go} \\
 Rust        & complete & RustCrypto \texttt{sha3} crate                & \texttt{lib.rs}; const-time docs from RustCrypto \\
-TypeScript  & complete & \texttt{node:crypto} (OpenSSL)                & \texttt{ostrakon\_hash.ts}; Node 18+; Node-only \\
-Java        & complete & vendored \texttt{common/java} Keccak          & Codec + \texttt{Generator}; 17 tests (\texttt{make test}) \\
-CPython ext & planned  & wraps vendored C Keccak                       & Mirrors the Python API; v1.x backlog \\
+TypeScript  & complete & \texttt{node:crypto} (OpenSSL)                & \texttt{ostrakon\_hash.ts}; Node 22+; Node-only \\
+Java        & complete & vendored \texttt{common/java} Keccak          & Codec + \texttt{Generator}; \texttt{make test} \\
+CPython ext & complete & \texttt{common/c} Keccak (via the C library)  & \texttt{ostrakon\_hash\_*} functions in \texttt{ostrakon\_id\_ext}; no standalone extension \\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -65,13 +65,13 @@ CPython ext & planned  & wraps vendored C Keccak                       & Mirrors
 \subsection{Benchmark methodology and reference numbers}
 \label{sec:conformance:bench}
 
-Benchmarks live under \texttt{ostrakon-hash/benchmarks/}. Coverage is deliberately minimal today (a Python + C harness; the remaining languages are backlog --- this paper does not claim per-language benchmark files exist). The harness measures four operations:
+Benchmarks live under \texttt{ostrakon-hash/benchmarks/}. Coverage is deliberately minimal today: only the Python reference has a harness (\texttt{bench.py}); no other language has a benchmark target. The harness measures:
 
 \begin{enumerate}
-\item \texttt{hash\_only(content)} on a fixed 1 KiB content buffer.
-\item \texttt{Generator.new(content)} including header construction.
-\item \texttt{decode(raw)} on a fixed 73-byte input.
-\item \texttt{verify(raw, content)} on matching content.
+\item \texttt{hash\_only(content)} on 64-byte, 1 KiB and 64 KiB content buffers.
+\item \texttt{Generator().new(content)} on a 1 KiB buffer, including header construction.
+\item Base64URL encode and decode of a 73-byte value.
+\item Crockford Base32 encode and decode of a 73-byte value.
 \end{enumerate}
 
-OstrakonHash throughput is dominated by SHAKE-256 sponge cost; the wire-format work (parsing, counter advance, Base64URL/Crockford coding) is negligible relative to Keccak. This paper intentionally publishes no point-in-time throughput numbers: consult the checked-in run outputs and methodology notes in \texttt{ostrakon-hash/benchmarks/} for measured figures, and treat any figure not accompanied by a checked-in run output as unverified.
+For content of a kilobyte or more, throughput is dominated by SHAKE-256 sponge cost and the header work (counter advance, packing) is small beside it. The text codecs are measured separately; in the pure-Python reference the Crockford codec is markedly slower than the Base64URL one. This paper intentionally publishes no point-in-time throughput numbers: consult the checked-in run outputs and methodology notes in \texttt{ostrakon-hash/benchmarks/} for measured figures, and treat any figure not accompanied by a checked-in run output as unverified.

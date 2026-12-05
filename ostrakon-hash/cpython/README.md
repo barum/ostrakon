@@ -1,6 +1,7 @@
 # ostrakon-hash/cpython/
 
-Placeholder for a standalone CPython extension binding for OstrakonHash.
+Placeholder for a standalone CPython extension binding for OstrakonHash. Working OstrakonHash
+bindings already exist; they ship inside the OstrakonID extension (below).
 
 ## Current state
 

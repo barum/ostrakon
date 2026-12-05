@@ -5,16 +5,22 @@
  *
  * Written for this repository from the FIPS 202 specification; no third-party
  * source is copied (provenance in keccak.c and NOTICE). Apache-2.0.
- * Small enough to audit (~150 lines of code), zero deps, fits the OstrakonID
+ * Small enough to audit (~150 lines of code), zero deps, fits the
  * polyglot zero-third-party-deps policy.
  *
  * Only what OstrakonHash needs is exposed:
  *   ostrakon_id_shake256(input, in_len, out, out_len)
  *
+ * Consumers: OstrakonHash only (its C library, the C++ header port, the
+ * OstrakonID CPython extension's OstrakonHash bindings and the C/C++
+ * conformance runners). OstrakonSeal does not use this file: its C port takes
+ * SHAKE-256 from OpenSSL, and common/c/hkdf_sha3.c carries its own Keccak-f
+ * permutation (consolidation is remediation task T8.13).
+ *
  * For larger workloads or formal verification, swap in OpenSSL or libsodium.
  */
-#ifndef OstrakonID_KECCAK_H
-#define OstrakonID_KECCAK_H
+#ifndef OSTRAKON_COMMON_KECCAK_H
+#define OSTRAKON_COMMON_KECCAK_H
 
 #include <stddef.h>
 #include <stdint.h>
@@ -32,4 +38,4 @@ void ostrakon_id_shake256(const uint8_t *input, size_t in_len,
 }
 #endif
 
-#endif /* OstrakonID_KECCAK_H */
+#endif /* OSTRAKON_COMMON_KECCAK_H */

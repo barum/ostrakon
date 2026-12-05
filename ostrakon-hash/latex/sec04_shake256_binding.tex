@@ -21,9 +21,9 @@
   \bottomrule
   \end{tabular}
   \end{center}
-  The collision claims are equal; SHA3-512 claims twice the preimage-class strength because of its larger capacity, and SHAKE-256 absorbs about 1.9 times as many bytes per permutation call. The two produce different digests for the same input. We chose SHAKE-256 because (a) its variable-output interface is the one any future \ostrakonhash{} variant with a different tail size would use; (b) it is the faster of the two for large content; and (c) 256-bit preimage-class strength is already far beyond any generic attack (\cref{sec:security-estimates}), so SHA3-512's 512-bit claim would buy nothing usable. The \ostrakon{} monorepo also uses SHAKE-256 elsewhere (\ostrakonseal{}'s hybrid combiner), so the Java port shares one Keccak source with \ostrakonseal{}.
+  The collision claims are equal; SHA3-512 claims twice the preimage-class strength because of its larger capacity, and SHAKE-256 absorbs about 1.9 times as many bytes per permutation call. The two produce different digests for the same input. We chose SHAKE-256 because (a) its variable-output interface is the one any future \ostrakonhash{} variant with a different tail size would use; (b) it is the faster of the two for large content; and (c) 256-bit preimage-class strength is already far beyond any generic attack (\cref{sec:security-estimates}), so SHA3-512's 512-bit claim would buy nothing usable. The \ostrakon{} monorepo also uses SHAKE-256 elsewhere (\ostrakonseal{}'s KDF salt and hybrid combiner), and the Java ports of the two formats share one Keccak source (\texttt{common/java}).
   \item \textbf{Vs SHA-512.} SHA-512 is a Merkle--Damg{\aa}rd construction susceptible to length-extension attacks. \ostrakonhash{} is not used as a MAC, so length extension is not directly exploitable, and SHA-512 is no weaker than SHAKE-256 against quantum attackers (neither has a quantum-specific weakness). We prefer Keccak for the reasons in the other bullets: one primitive shared across the monorepo and a variable-length output \citep{fips202}.
-  \item \textbf{Vs BLAKE3 or Blake2b.} BLAKE3 and Blake2b are faster on x86 and ARM than SHAKE-256. We accept the speed cost (\cref{sec:conformance:bench}) in exchange for: (i) NIST-standardized primitive, (ii) zero new vendored crypto code (Keccak is already shared with \ostrakonseal{}), (iii) FIPS 202 alignment for FIPS-relevant deployments. OstrakonHash is not on the latency-critical path of most use cases; throughput numbers in \cref{sec:conformance:bench} are sufficient.
+  \item \textbf{Vs BLAKE3 or Blake2b.} BLAKE3 and Blake2b are faster on x86 and ARM than SHAKE-256. We accept the speed cost (\cref{sec:conformance:bench}) in exchange for: (i) NIST-standardized primitive, (ii) no new kind of primitive in the monorepo (\ostrakonseal{} already depends on SHA-3 and SHAKE-256), (iii) FIPS 202 alignment for FIPS-relevant deployments. OstrakonHash is not on the latency-critical path of most use cases; throughput numbers in \cref{sec:conformance:bench} are sufficient.
 \end{itemize}
 
 \subsection{Implementation sources}
@@ -32,21 +32,21 @@
 \small
 \begin{tabular}{@{}lll@{}}
 \toprule
-\textbf{Language} & \textbf{SHAKE-256 source}                                    & \textbf{Constant-time / audit} \\
+\textbf{Language} & \textbf{SHAKE-256 source}                                    & \textbf{Notes} \\
 \midrule
 Python      & stdlib \texttt{hashlib.shake\_256}                              & CPython hashlib backed by OpenSSL \\
-C           & vendored Keccak under \texttt{common/c/keccak.\{h,c\}}          & shared with \ostrakonseal{}; reviewed in ostrakon-seal v1.0 \\
-C++         & wraps the C Keccak source                                       & inherits C audit \\
-Go          & stdlib \texttt{golang.org/x/crypto/sha3} (\code{sha3.NewShake256}) & Go stdlib reviewed \\
-Rust        & RustCrypto \texttt{sha3} crate (\code{Shake256})                 & RustCrypto reviewed \\
-TypeScript  & Node \texttt{node:crypto} (OpenSSL-backed)                       & Node 18+; Node-only \\
-Java        & vendored Keccak under \texttt{common/java/com/ostrakon/common/} & shared with \ostrakonseal{}; reviewed \\
-CPython ext & wraps the vendored C Keccak                                     & inherits C audit \\
+C           & vendored Keccak under \texttt{common/c/keccak.\{h,c\}}          & used by \ostrakonhash{} only; NIST ACVP SHAKE-256 vectors in CI; no external review \\
+C++         & compiles \texttt{common/c/keccak.c}                             & same code as C \\
+Go          & \texttt{golang.org/x/crypto/sha3} (\code{sha3.NewShake256})     & Go project module outside the standard library, pinned in \texttt{go.mod} \\
+Rust        & RustCrypto \texttt{sha3} crate (\code{Shake256})                 & third-party crate, pinned in \texttt{Cargo.toml} \\
+TypeScript  & Node \texttt{node:crypto} (OpenSSL-backed)                       & Node 22+; Node-only \\
+Java        & vendored Keccak under \texttt{common/java/com/ostrakon/common/} & shared with \ostrakonseal{}'s Java port; NIST ACVP vectors in CI \\
+CPython ext & compiles \texttt{common/c/keccak.c} into \texttt{ostrakon\_id\_ext} & same code as C \\
 \bottomrule
 \end{tabular}
 \end{center}
 
-The cross-project sharing of Keccak under \texttt{common/} is a deliberate scope decision: \ostrakonhash{} alone could vendor its own copy, but \ostrakonseal{} requires HMAC-SHA3-256 and HKDF-SHA3-256 for its KDF schedule, so the second consumer makes the \texttt{common/} extraction load-bearing.
+Only the Java Keccak under \texttt{common/} is shared by two formats. The C Keccak (\texttt{common/c/keccak.c}) is used by \ostrakonhash{} alone: \ostrakonseal{}'s C port takes SHAKE-256 from OpenSSL, and its HMAC-SHA3-256 / HKDF-SHA3-256 code (\texttt{common/c/hkdf\_sha3.c}) carries a second, independent Keccak-f[1600] permutation. A reviewer of the C code therefore has two permutations to check, not one; folding them into one is tracked as remediation task T8.13.
 
 \subsection{What about salts?}
 

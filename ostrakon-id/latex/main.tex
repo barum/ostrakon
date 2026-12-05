@@ -138,7 +138,8 @@
     \centering\small
     \textbf{Build date:} \buildDate \quad\textbf{Build time:} \buildTime\\[0.4em]
     \textbf{Source:} \texttt{ostrakon-id/latex/main.tex}\\[0.4em]
-    \textbf{Spec version:} v1.1 \quad\textbf{Wire variants:} \texttt{0x01} (Standard), \texttt{0x02} (HLC)
+    \textbf{Spec version:} v1.1 \quad\textbf{Wire variants:} \texttt{0x01} (Standard), \texttt{0x02} (HLC)\\[0.4em]
+    {\footnotesize The spec version is not the package version: implementation packages are versioned separately (\texttt{docs/versioning.md}).}
   \end{tcolorbox}
   \vfill
   {\small This document is the canonical reference for OstrakonID v1. OstrakonID is the identifier project in the \ostrakon{} monorepo, which also contains \ostrakonhash{} (variant \code{0x03}, 73-byte SHAKE-256 content hash) and \ostrakonseal{} (variant \code{0x04}, ML-KEM-1024 encryption envelope). When OstrakonID identifies a record whose content needs integrity, use \ostrakonhash{}; when that content also needs confidentiality, use \ostrakonseal{}; an OstrakonID passed as its associated data stops an envelope being re-pointed at another record, but does not stop anyone holding the recipient's public key from minting one. See Appendix~\ref{sec:appendix-monorepo}.\par}

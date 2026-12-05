@@ -19,7 +19,7 @@ When sources disagree, the whitepaper wins, then Python, then C.
 These are checked by tests in every language. Breaking them in one implementation is a bug:
 
 - **Hash primitive**: SHAKE-256 (Keccak-f[1600]) with the digest length specified by the variant.
-- **Vendored Keccak**: every C/C++/Java implementation uses the shared Keccak code under [../common/](../common/) — do not re-vendor a second copy inside the project.
+- **Vendored Keccak**: every C/C++/Java implementation uses the Keccak code under [../common/](../common/) (`common/c/keccak.c`, used by OstrakonHash alone; `common/java` Keccak, shared with OstrakonSeal's Java port) — do not re-vendor a second copy inside the project. Go takes SHAKE-256 from `golang.org/x/crypto/sha3` (a module, not stdlib) and Rust from the RustCrypto `sha3` crate.
 - **Canonical encodings**: Base64URL (no padding) and Crockford Base32 (ASCII only — non-ASCII input is rejected *before* any case folding, THASH-00009; case-insensitive, `I/L→1`, `O→0` confusables accepted on decode). Encoded lengths are fixed per variant and must match conformance vectors exactly.
 - **Variant discipline**: any unknown variant byte is a decode error (the equivalent of `OSTRAKON_HASH_E_UNKNOWN_VARIANT`).
 - **Identity is the tail** (THASH-00010, whitepaper `sec:wire-identity`): the 64-byte tail is the content identity and the only deduplication key; never compare whole 73-byte values to dedupe. The 9-byte header is an unauthenticated creation receipt. Tier 1 ports expose `same_content(a, b)` (Python, Rust; Rust also `OstrakonHash::same_content`) and `SameContent(a, b)` (Go), which validate both inputs and compare tails only. Multihash form of the tail: `0x19 0x40 ‖ tail`.
@@ -33,7 +33,7 @@ If a change is meant to alter any of the above, it is a spec change: update [lat
 
 ## Port tiers
 
-Tier 1 (receives new behaviour): **Python, Go, Rust, C**. Conformance-only (no new behaviour; must keep passing the frozen vectors): C++, TypeScript, Java. The CPython extension is not implemented and, as a conformance-only port, is not scheduled. Full table: [../SECURITY.md#support-table](../SECURITY.md#support-table).
+Tier 1 (receives new behaviour): **Python, Go, Rust, C**. Conformance-only (no new behaviour; must keep passing the frozen vectors): C++, TypeScript, Java, and the OstrakonHash bindings inside the OstrakonID CPython extension (`ostrakon_id_ext`, built from [c/](c/) and `common/c/keccak.c`; the harness runs every OstrakonHash vector through them). A standalone `ostrakon_hash_ext` is not implemented and not scheduled. Full table: [../SECURITY.md#support-table](../SECURITY.md#support-table).
 
 The C++ port ([cpp/ostrakon_hash.hpp](cpp/ostrakon_hash.hpp)) is an **independent implementation** of the format, not a binding of the OstrakonHash C library: it reimplements the layout, encodings, validation and generator, and links only the shared Keccak from [../common/c/](../common/c/). Its `Generator` is internally locked (`std::mutex`), unlike the caller-synchronized C struct. A bug fixed in [c/ostrakon_hash.c](c/ostrakon_hash.c) is not fixed in C++ (and vice versa) — check both.
 
@@ -48,11 +48,13 @@ When changing hash/encoding/validation:
 - [rust/src/lib.rs](rust/src/lib.rs)
 - [typescript/ostrakon_hash.ts](typescript/ostrakon_hash.ts)
 - [java/src/](java/src/) (uses [../common/java/com/ostrakon/common/Keccak.java](../common/java/com/ostrakon/common/Keccak.java))
-- `cpython/ostrakon_hash_ext.c` — does not exist and is not scheduled (would be conformance-only under the tier rule).
+- [../ostrakon-id/cpython/ostrakon_id_ext.c](../ostrakon-id/cpython/ostrakon_id_ext.c) — the `ostrakon_hash_*` bindings (a standalone `cpython/ostrakon_hash_ext.c` does not exist and is not scheduled).
 
 ## Build, test, bench
 
 Per-language commands (run from repo root):
+
+Benchmarks: only Python has one (`cd ostrakon-hash/benchmarks && python3 bench.py`); no other port has a bench target.
 
 | Lang        | Test                                                                  |
 |-------------|-----------------------------------------------------------------------|
@@ -63,7 +65,7 @@ Per-language commands (run from repo root):
 | C           | `cd ostrakon-hash/c && make test`                                      |
 | C++         | `cd ostrakon-hash/cpp && make test`                                    |
 | Java        | `cd ostrakon-hash/java && make test`                                   |
-| CPython ext | not implemented (not scheduled)                                       |
+| CPython ext | `cd ostrakon-id/cpython && python3 setup.py build_ext --inplace && python3 test_ostrakon_id_ext.py` (the `ostrakon_hash_*` bindings live in `ostrakon_id_ext`) |
 
 ## Tests that must keep passing in every language
 

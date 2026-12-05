@@ -56,4 +56,4 @@ Because OstrakonHash is keyless, the side-channel disclaimer language that Ostra
 
 \subsection{Random source quality}
 
-\ostrakonhash{} has no random field. The CSPRNG discipline that binds \ostrakonid{} and \ostrakonseal{} (OS \texttt{getrandom}/\texttt{getentropy}/\texttt{BCryptGenRandom} only, no userspace PRNG) is not relevant for \ostrakonhash{}: the tail is deterministic in content, the counter advances by 1, the timestamp is wall-clock.
+\ostrakonhash{} has no random field. The CSPRNG discipline that binds \ostrakonid{} and \ostrakonseal{} (OS randomness only, no userspace PRNG) is not relevant for \ostrakonhash{}: the tail is deterministic in content, the counter advances by 1, the timestamp is wall-clock.

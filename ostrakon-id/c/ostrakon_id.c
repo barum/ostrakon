@@ -35,9 +35,11 @@
  *
  * Normative requirement (OstrakonID-00008): MUST use an OS-provided CSPRNG and
  * MUST NOT fall back to a non-cryptographic source. As of PQCK-00018 this
- * delegates to common/c/random.c::ostrakon_csprng, which implements the same
- * getrandom -> getentropy -> /dev/urandom fallback chain that previously
- * lived inline here. The shared implementation is the canonical source.
+ * delegates to common/c/random.c::ostrakon_csprng, which selects one source at
+ * compile time (getrandom on Linux, getentropy on Apple/BSD, /dev/urandom on
+ * other POSIX systems; no runtime fallback between them, no Windows path), as
+ * the code that previously lived inline here did. The shared implementation
+ * is the canonical source.
  *
  * Behavior is bit-identical to the pre-rewire version (the C code was
  * extracted verbatim in PQCK-00002). Tests still pass; the only diff is
