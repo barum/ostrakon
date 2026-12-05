@@ -70,8 +70,8 @@ by path from a checkout (`ostrakon-seal/typescript/dist/ostrakon_seal_v2.js`).
   tests, all passing:
   - every record of `vectors-v2-draft/*.json` through the public API with the Python/Go/Rust runner
     rules, fed to the streaming opener in irregular pieces (1, 7, 4 099, 16 400, 65 536 bytes) and
-    cross-checked against the one-shot opener: 283 PASS, 1 SKIP (`p2_seal_only`, profile `0x02`
-    sealing, the only allow-listed SKIP) — epoch 31, inspect 16, keys 19, open 28,
+    cross-checked against the one-shot opener: 283 PASS, 1 SKIP by name (`p2_seal_only`, profile `0x02`
+    sealing) — epoch 31, inspect 16, keys 19, open 28,
     open_should_fail 97, padme 16, rewrap 14, seal 19 + 1 SKIP, signed_kat 21, upstream_hpke 22
     (the Rust runner SKIPs 14 records in these files). Correction (TSEAL-00101): when this PR was
     rebased onto #142 the suite also gained `range.json`, whose `v2_open_range` and
