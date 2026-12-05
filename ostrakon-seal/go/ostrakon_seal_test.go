@@ -171,8 +171,8 @@ func TestPeekHeader(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = priv
-	SetNowMsForTesting(1_700_000_000_000)
-	defer SetNowMsForTesting(0)
+	setNowMsForTesting(1_700_000_000_000)
+	defer setNowMsForTesting(0)
 	env, err := Encrypt([]byte("x"), pub, SuiteMLKEM1024AESGCM, nil, 0, 7)
 	if err != nil {
 		t.Fatal(err)
@@ -265,8 +265,8 @@ func TestSenderContextMonotonic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	SetNowMsForTesting(1_700_000_000_000)
-	defer SetNowMsForTesting(0)
+	setNowMsForTesting(1_700_000_000_000)
+	defer setNowMsForTesting(0)
 	prev := -1
 	for i := 0; i < 5; i++ {
 		env, err := ctx.Encrypt([]byte("x"), pub, []byte("y"))

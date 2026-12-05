@@ -206,14 +206,19 @@ _NOW_MS_OVERRIDE: Optional[int] = None
 
 
 def _now_ms() -> int:
-    """Production: wall-clock ms. Test override via set_now_ms_for_testing()."""
+    """Production: wall-clock ms. Test override via _set_now_ms_for_testing()."""
     if _NOW_MS_OVERRIDE is not None:
         return _NOW_MS_OVERRIDE
     return int(time.time() * 1000)
 
 
-def set_now_ms_for_testing(value: Optional[int]) -> None:
-    """Override the timestamp source. Pass None to restore the real clock."""
+def _set_now_ms_for_testing(value: Optional[int]) -> None:
+    """Override the timestamp source. Pass None to restore the real clock.
+
+    Private test hook (TESS-00062): the leading underscore keeps it out of the
+    public API and out of ``from ostrakon_seal import *``. Only the unit tests,
+    the vector generator and the conformance runner call it.
+    """
     global _NOW_MS_OVERRIDE
     _NOW_MS_OVERRIDE = value
 

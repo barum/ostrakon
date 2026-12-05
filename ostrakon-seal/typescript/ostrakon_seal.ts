@@ -24,6 +24,7 @@
  */
 
 import { randomBytes } from "node:crypto";
+import { nowMs } from "./clock.js";
 import { ml_kem1024 } from "@noble/post-quantum/ml-kem.js";
 import { x25519 } from "@noble/curves/ed25519.js";
 import { gcm } from "@noble/ciphers/aes.js";
@@ -168,15 +169,8 @@ export class DecryptionError extends OstrakonSealError {
     }
 }
 
-// --- Clock override (KAT determinism only)
-
-let nowMsOverride: number | null = null;
-export function setNowMsForTesting(value: number | null): void {
-    nowMsOverride = value;
-}
-function nowMs(): number {
-    return nowMsOverride !== null ? nowMsOverride : Date.now();
-}
+// --- Clock: internal module ./clock.ts (TESS-00062); its test override is
+// not exported from this entry point.
 
 // --- Suite check
 

@@ -18,6 +18,16 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 hex = "0.4"
 
+[dev-dependencies]
+# Integration tests (tests/*.rs) need the clock hook: enable it on this
+# crate for test builds only (TESS-00062).
+ostrakon-id = { path = ".", features = ["test-hooks"] }
+
+[features]
+# Test hooks (clock override) for the conformance runner and this crate's
+# integration tests. Never enable in a production build (TESS-00062).
+test-hooks = []
+
 [lib]
 name = "ostrakon_id"
 path = "src/lib.rs"

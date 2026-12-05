@@ -8,6 +8,7 @@
  */
 
 import { createHash, timingSafeEqual } from "node:crypto";
+import { nowMs } from "./clock.js";
 
 export const SIZE_BYTES = 73 as const;
 export const TAIL_BYTES = 64 as const;
@@ -54,11 +55,8 @@ export class UnknownVariantError extends OstrakonHashError {
   }
 }
 
-let nowMsOverride: number | null = null;
-export function setNowMsForTesting(value: number | null): void {
-  nowMsOverride = value;
-}
-const nowMs = (): number => nowMsOverride !== null ? nowMsOverride : Date.now();
+// The clock lives in the internal module ./clock.ts (TESS-00062): its test
+// override is not exported from this entry point.
 
 function shake256(content: Uint8Array): Uint8Array {
   const h = createHash("shake256", { outputLength: TAIL_BYTES });

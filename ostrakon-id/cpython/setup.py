@@ -39,6 +39,11 @@ ext = Extension(
         # ostrakon_id.c locks its HLC generator and the module locks its
         # Standard / OstrakonHash generators with pthread mutexes (TID-00032).
         "-pthread",
+        # Export only PyInit_* (PyMODINIT_FUNC carries default visibility):
+        # the C library symbols, including test hooks and ostrakon_csprng,
+        # stay internal to the .so and bind locally, not through the PLT
+        # (TESS-00062).
+        "-fvisibility=hidden",
     ],
     extra_link_args=["-pthread"],
 )

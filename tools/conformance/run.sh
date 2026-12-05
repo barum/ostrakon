@@ -111,7 +111,7 @@ build_lang() {
                       cp ostrakon_seal_runner "$BIN/c_ostrakon_seal_runner" ) ;;
         cpp)        ( cd "$HERE/cpp" && make -s &&
                       cp conformance_runner "$BIN/cpp_conformance_runner" ) ;;
-        go)         ( cd "$HERE/go" && go build -o "$BIN/go_conformance_runner" . &&
+        go)         ( cd "$HERE/go" && go build -tags ostrakon_testhooks -o "$BIN/go_conformance_runner" . &&
                       cd "$HERE/go/ostrakon_seal_runner" &&
                       go build -o "$BIN/go_ostrakon_seal_runner" . ) ;;
         rust)       ( tdir="$(cargo_target_dir)" && [ -n "$tdir" ] &&

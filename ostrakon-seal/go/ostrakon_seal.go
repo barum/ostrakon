@@ -142,10 +142,11 @@ var (
 	clockSet      bool
 )
 
-// SetNowMsForTesting overrides the wall-clock source so KAT vectors are
-// reproducible. Pass 0 to restore the real clock. Production callers MUST NOT
-// invoke this — the contract is documentation only.
-func SetNowMsForTesting(ms uint64) {
+// setNowMsForTesting overrides the wall-clock source so KAT vectors are
+// reproducible. Pass 0 to restore the real clock. Unexported on purpose: it
+// is reachable only from this package's own tests, never from callers
+// (TESS-00062).
+func setNowMsForTesting(ms uint64) {
 	clockMu.Lock()
 	defer clockMu.Unlock()
 	if ms == 0 {

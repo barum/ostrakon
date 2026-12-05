@@ -28,11 +28,13 @@ public class HLCGenerator {
 
     /**
      * Test-only clock override. Long.MIN_VALUE means "use real clock".
-     * Conformance tests set this to drive HLC overflow scenarios deterministically.
+     * Package-private (TESS-00062): it is not part of the public API. The unit
+     * tests share this package; the conformance runner reaches the setter
+     * reflectively to drive HLC drift and overflow records deterministically.
      */
-    public static volatile long nowMsOverride = Long.MIN_VALUE;
+    private static volatile long nowMsOverride = Long.MIN_VALUE;
 
-    public static void setNowMsForTesting(long valueMs) {
+    static void setNowMsForTesting(long valueMs) {
         nowMsOverride = valueMs;
     }
 

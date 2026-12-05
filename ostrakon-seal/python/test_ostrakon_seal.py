@@ -344,7 +344,7 @@ class TestDeterminism:
         fresh randomness each call); but the header bytes 0..16 are
         deterministic given the fixed ts+counter."""
         priv, pub = keypair
-        ostrakon_seal.set_now_ms_for_testing(1_700_000_000_000)
+        ostrakon_seal._set_now_ms_for_testing(1_700_000_000_000)
         try:
             e1 = ostrakon_seal.encrypt(small_plaintext, pub, sender_counter=42)
             e2 = ostrakon_seal.encrypt(small_plaintext, pub, sender_counter=42)
@@ -352,7 +352,7 @@ class TestDeterminism:
             # KEM CT and AEAD CT diverge (ML-KEM encaps randomness).
             assert e1 != e2
         finally:
-            ostrakon_seal.set_now_ms_for_testing(None)
+            ostrakon_seal._set_now_ms_for_testing(None)
 
 
 # ---------------------------------------------------------------------------
@@ -365,18 +365,18 @@ class TestSenderClock:
 
     def test_backward_step_stays_on_last_ts(self):
         ctx = ostrakon_seal.SenderContext()
-        ostrakon_seal.set_now_ms_for_testing(self.T)
+        ostrakon_seal._set_now_ms_for_testing(self.T)
         try:
             assert ctx._next_ts_ctr() == (self.T, 0)
-            ostrakon_seal.set_now_ms_for_testing(self.T - 500)
+            ostrakon_seal._set_now_ms_for_testing(self.T - 500)
             assert ctx._next_ts_ctr() == (self.T, 1)
             assert ctx.lead_ms() == 500
         finally:
-            ostrakon_seal.set_now_ms_for_testing(None)
+            ostrakon_seal._set_now_ms_for_testing(None)
 
     def test_exhaustion_borrows_next_ms_without_waiting(self):
         ctx = ostrakon_seal.SenderContext()
-        ostrakon_seal.set_now_ms_for_testing(self.T)
+        ostrakon_seal._set_now_ms_for_testing(self.T)
         try:
             prev = ctx._next_ts_ctr()
             for _ in range(0x10000):  # frozen clock: exactly one exhaustion
@@ -385,26 +385,26 @@ class TestSenderClock:
                 prev = cur
             assert prev == (self.T + 1, 0)
         finally:
-            ostrakon_seal.set_now_ms_for_testing(None)
+            ostrakon_seal._set_now_ms_for_testing(None)
 
     @pytest.mark.parametrize("bad", [-1, -86_400_000, 1 << 48])
     def test_out_of_range_clock_raises_and_keeps_state(self, bad):
         ctx = ostrakon_seal.SenderContext()
-        ostrakon_seal.set_now_ms_for_testing(self.T)
+        ostrakon_seal._set_now_ms_for_testing(self.T)
         try:
             ctx._next_ts_ctr()
-            ostrakon_seal.set_now_ms_for_testing(bad)
+            ostrakon_seal._set_now_ms_for_testing(bad)
             with pytest.raises(ostrakon_seal.ClockRangeError):
                 ctx._next_ts_ctr()
-            ostrakon_seal.set_now_ms_for_testing(self.T)
+            ostrakon_seal._set_now_ms_for_testing(self.T)
             assert ctx._next_ts_ctr() == (self.T, 1)
         finally:
-            ostrakon_seal.set_now_ms_for_testing(None)
+            ostrakon_seal._set_now_ms_for_testing(None)
 
     def test_exhaustion_at_max_timestamp_raises(self):
         top = ostrakon_seal.MAX_TIMESTAMP_MS
         ctx = ostrakon_seal.SenderContext()
-        ostrakon_seal.set_now_ms_for_testing(top)
+        ostrakon_seal._set_now_ms_for_testing(top)
         try:
             assert ctx._next_ts_ctr() == (top, 0)
             ctx._counter = 0xFFFF
@@ -412,17 +412,17 @@ class TestSenderClock:
                 ctx._next_ts_ctr()
             assert (ctx._last_ts, ctx._counter) == (top, 0xFFFF)
         finally:
-            ostrakon_seal.set_now_ms_for_testing(None)
+            ostrakon_seal._set_now_ms_for_testing(None)
 
     def test_encrypt_surfaces_clock_range_error(self, keypair, small_plaintext):
         priv, pub = keypair
         ctx = ostrakon_seal.SenderContext()
-        ostrakon_seal.set_now_ms_for_testing(-1)
+        ostrakon_seal._set_now_ms_for_testing(-1)
         try:
             with pytest.raises(ostrakon_seal.ClockRangeError):
                 ctx.encrypt(small_plaintext, pub)
         finally:
-            ostrakon_seal.set_now_ms_for_testing(None)
+            ostrakon_seal._set_now_ms_for_testing(None)
 
 
 # ---------------------------------------------------------------------------
@@ -433,7 +433,7 @@ class TestSenderClock:
 class TestPeekAndValidate:
     def test_peek_header_round_trip(self, keypair, small_plaintext):
         priv, pub = keypair
-        ostrakon_seal.set_now_ms_for_testing(1_700_000_123_456)
+        ostrakon_seal._set_now_ms_for_testing(1_700_000_123_456)
         try:
             env = ostrakon_seal.encrypt(small_plaintext, pub, sender_counter=7)
             h = ostrakon_seal.peek_header(env)
@@ -442,17 +442,17 @@ class TestPeekAndValidate:
             assert h.variant == 0x04
             assert h.suite == 0x01
         finally:
-            ostrakon_seal.set_now_ms_for_testing(None)
+            ostrakon_seal._set_now_ms_for_testing(None)
 
     def test_validate_min_timestamp(self, keypair, small_plaintext):
         priv, pub = keypair
-        ostrakon_seal.set_now_ms_for_testing(1_800_000_000_000)
+        ostrakon_seal._set_now_ms_for_testing(1_800_000_000_000)
         try:
             env = ostrakon_seal.encrypt(small_plaintext, pub)
             assert ostrakon_seal.validate_min_timestamp(env, 1_700_000_000_000)
             assert not ostrakon_seal.validate_min_timestamp(env, 1_900_000_000_000)
         finally:
-            ostrakon_seal.set_now_ms_for_testing(None)
+            ostrakon_seal._set_now_ms_for_testing(None)
 
 
 # ---------------------------------------------------------------------------
@@ -536,7 +536,7 @@ class TestSenderContext:
     def test_monotonic_counter(self, keypair, small_plaintext):
         priv, pub = keypair
         ctx = ostrakon_seal.SenderContext()
-        ostrakon_seal.set_now_ms_for_testing(1_700_000_000_000)
+        ostrakon_seal._set_now_ms_for_testing(1_700_000_000_000)
         try:
             envs = [
                 ctx.encrypt(small_plaintext, pub, associated_data=b"x")
@@ -547,12 +547,12 @@ class TestSenderContext:
             # the same frozen ts increment.
             assert counters == [0, 1, 2, 3, 4]
         finally:
-            ostrakon_seal.set_now_ms_for_testing(None)
+            ostrakon_seal._set_now_ms_for_testing(None)
 
     def test_counter_wraps_to_next_ms(self, keypair, small_plaintext):
         priv, pub = keypair
         ctx = ostrakon_seal.SenderContext()
-        ostrakon_seal.set_now_ms_for_testing(1_700_000_000_000)
+        ostrakon_seal._set_now_ms_for_testing(1_700_000_000_000)
         try:
             # Force the counter to 0xFFFF, then issue one more — should
             # wrap to counter 0 and ts+1.
@@ -565,7 +565,7 @@ class TestSenderContext:
             assert h1.counter == 0xFFFF and h1.timestamp_ms == 1_700_000_000_000
             assert h2.counter == 0 and h2.timestamp_ms == 1_700_000_000_001
         finally:
-            ostrakon_seal.set_now_ms_for_testing(None)
+            ostrakon_seal._set_now_ms_for_testing(None)
 
 
 # ---------------------------------------------------------------------------

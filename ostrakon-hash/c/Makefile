@@ -28,8 +28,13 @@ keccak.o: $(COMMON)/keccak.c $(COMMON)/keccak.h
 ostrakon_hash.o: ostrakon_hash.c ostrakon_hash.h $(COMMON)/keccak.h
 	$(CC) $(CFLAGS) -c ostrakon_hash.c -o ostrakon_hash.o
 
-test_ostrakon_hash: test_ostrakon_hash.c ostrakon_hash.o keccak.o
-	$(CC) $(CFLAGS) test_ostrakon_hash.c ostrakon_hash.o keccak.o -o test_ostrakon_hash $(LDFLAGS)
+# The unit test links a separate build with OSTRAKON_HASH_TEST_HOOKS (the
+# clock override, TESS-00062); ostrakon_hash.o and the library never have it.
+ostrakon_hash_testhooks.o: ostrakon_hash.c ostrakon_hash.h $(COMMON)/keccak.h
+	$(CC) $(CFLAGS) -DOSTRAKON_HASH_TEST_HOOKS -c ostrakon_hash.c -o ostrakon_hash_testhooks.o
+
+test_ostrakon_hash: test_ostrakon_hash.c ostrakon_hash_testhooks.o keccak.o
+	$(CC) $(CFLAGS) -DOSTRAKON_HASH_TEST_HOOKS test_ostrakon_hash.c ostrakon_hash_testhooks.o keccak.o -o test_ostrakon_hash $(LDFLAGS)
 
 test: test_ostrakon_hash
 	./test_ostrakon_hash

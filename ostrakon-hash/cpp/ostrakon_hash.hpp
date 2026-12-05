@@ -55,14 +55,20 @@ struct OstrakonHash {
 
 namespace detail {
 
+#ifdef OSTRAKON_HASH_TEST_HOOKS
+// Test-only clock override, compiled only with OSTRAKON_HASH_TEST_HOOKS
+// defined (TESS-00062).
 inline std::uint64_t& test_now_ms_override() noexcept {
     static std::uint64_t v = UINT64_MAX;
     return v;
 }
+#endif
 
 inline std::uint64_t now_ms() noexcept {
+#ifdef OSTRAKON_HASH_TEST_HOOKS
     auto override_v = test_now_ms_override();
     if (override_v != UINT64_MAX) return override_v;
+#endif
     using namespace std::chrono;
     return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
 }
@@ -101,10 +107,12 @@ inline bool ct_equal(const std::uint8_t* a, const std::uint8_t* b, std::size_t n
 
 } // namespace detail
 
-// Test-only clock override.
+#ifdef OSTRAKON_HASH_TEST_HOOKS
+// Test-only clock override (TESS-00062: only with OSTRAKON_HASH_TEST_HOOKS).
 inline void set_now_ms_for_testing(std::uint64_t value_ms) noexcept {
     detail::test_now_ms_override() = value_ms;
 }
+#endif
 
 [[nodiscard]] inline std::array<std::uint8_t, kTailBytes>
 hash_only(const std::uint8_t* content, std::size_t n) {

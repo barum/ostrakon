@@ -20,9 +20,12 @@
  * with OSTRAKON_HASH_E_CLOCK_RANGE; it used to wrap to a year-10889 uint64
  * timestamp and poison the generator for good (TID-00031).
  *
- * Test hook: every read goes through an opaque function-pointer call, so an
- * optimiser cannot hoist a test clock out of a loop. The frozen/step setters
- * are built on the same hook. */
+ * Test hook: exists only when OSTRAKON_HASH_TEST_HOOKS is defined (the
+ * unit-test object; TESS-00062); the shipped library reads the wall clock
+ * and nothing else. Every hooked read goes through an opaque function-pointer
+ * call, so an optimiser cannot hoist a test clock out of a loop even at -O3
+ * (TID-00031). The frozen/step setters are built on the same hook. */
+#ifdef OSTRAKON_HASH_TEST_HOOKS
 typedef struct {
     int64_t now;
     int64_t step;
@@ -59,11 +62,14 @@ void ostrakon_hash_set_now_ms_for_testing(uint64_t value_ms) {
 void ostrakon_hash_set_now_ms_step_for_testing(uint64_t step_ms) {
     ostrakon_hash_test_frozen.step = (int64_t)step_ms;
 }
+#endif
 
 static int64_t ostrakon_hash_now_ms(void) {
+#ifdef OSTRAKON_HASH_TEST_HOOKS
     if (ostrakon_hash_test_clock_fn != NULL) {
         return ostrakon_hash_test_clock_fn(ostrakon_hash_test_clock_ctx);
     }
+#endif
     struct timespec ts;
     if (clock_gettime(CLOCK_REALTIME, &ts) != 0) {
         return -1;  /* no clock: out of range, never a silent timestamp 0 */

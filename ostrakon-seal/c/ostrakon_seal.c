@@ -100,14 +100,21 @@ static size_t checked_output_size(size_t pt_len, size_t ad_len, size_t kem_ct_by
  * Clock
  * ------------------------------------------------------------------------- */
 
+/* The clock override exists only in builds with OSTRAKON_SEAL_TEST_SEAMS
+ * (the unit-test object; TESS-00062). The shipped library, the bindings and
+ * the conformance runner read the wall clock and nothing else. */
+#ifdef OSTRAKON_SEAL_TEST_SEAMS
 static uint64_t s_now_ms_override = UINT64_MAX;
 
 void ostrakon_seal_set_now_ms_for_testing(uint64_t value) {
     s_now_ms_override = value;
 }
+#endif
 
 static uint64_t now_ms(void) {
+#ifdef OSTRAKON_SEAL_TEST_SEAMS
     if (s_now_ms_override != UINT64_MAX) return s_now_ms_override;
+#endif
     struct timespec ts;
     if (clock_gettime(CLOCK_REALTIME, &ts) != 0) return 0;
     return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)(ts.tv_nsec / 1000000);

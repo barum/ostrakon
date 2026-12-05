@@ -19,6 +19,7 @@
  */
 
 import { randomFillSync as nodeRandomFillSync } from "node:crypto";
+import { nowMs } from "./clock.js";
 
 export const SIZE_BYTES = 41 as const;
 export const RANDOM_FIELD_BYTES = 32 as const;
@@ -101,22 +102,8 @@ export class UnknownVariantError extends OstrakonIDError {
 // Time helpers
 // ---------------------------------------------------------------------------
 
-// Test-only clock override. Set via setNowMsForTesting; pass null to restore.
-// Accepts either a fixed value or a function so tests can drive multi-read
-// paths (e.g. the counter-exhaust spin) deterministically.
-let nowMsOverride: number | (() => number) | null = null;
-export function setNowMsForTesting(value: number | (() => number) | null): void {
-  nowMsOverride = value;
-}
-
-// 48-bit ms timestamp uses two halves to avoid JS BigInt cost on hot path.
-// JS Number is safe for integers up to 2^53; 2^48 - 1 fits comfortably.
-const nowMs = (): number =>
-  nowMsOverride === null
-    ? Date.now()
-    : typeof nowMsOverride === "function"
-      ? nowMsOverride()
-      : nowMsOverride;
+// The clock lives in the internal module ./clock.ts (TESS-00062): its test
+// override is not exported from this entry point.
 
 function writeHeader(
   out: Uint8Array,

@@ -30,12 +30,12 @@ public class StandardGenerator {
     /**
      * Test-only clock override. {@code Long.MIN_VALUE} means "use real clock".
      * Mirrors the C reference's {@code ostrakon_id_set_now_ms_for_testing()} and
-     * the override already exposed by {@link HLCGenerator}. Never set this in
-     * production code.
+     * the override in {@link HLCGenerator}. Package-private (TESS-00062): only
+     * the unit tests in this package can set it; it is not public API.
      */
-    public static volatile long nowMsOverride = Long.MIN_VALUE;
+    private static volatile long nowMsOverride = Long.MIN_VALUE;
 
-    public static void setNowMsForTesting(long valueMs) {
+    static void setNowMsForTesting(long valueMs) {
         nowMsOverride = valueMs;
     }
 

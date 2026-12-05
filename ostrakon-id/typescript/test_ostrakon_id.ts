@@ -1,10 +1,12 @@
 import {
   newOstrakonId, newHlcOstrakonId, decode, encodeBase64URL, decodeBase64URL,
   encodeCrockford, decodeCrockford, StandardGenerator, HLCGenerator,
-  HLCDriftError, UnknownVariantError, SIZE_BYTES, setNowMsForTesting,
+  HLCDriftError, UnknownVariantError, SIZE_BYTES,
   VARIANT_STANDARD, VARIANT_HLC, ENCODED_LEN_B64, ENCODED_LEN_B32,
   HLC_MAX_DRIFT_MS,
 } from "./ostrakon_id.js";
+// Clock hook from the internal module, not the public entry (TESS-00062).
+import { setNowMsForTesting } from "./clock.js";
 
 let failed = 0;
 function ok(cond: unknown, msg: string): void {

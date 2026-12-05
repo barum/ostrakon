@@ -38,7 +38,7 @@ jobs:
       - name: Build and run conformance runner
         run: |
           cd tools/conformance/go
-          go build -o conformance_runner .
+          go build -tags ostrakon_testhooks -o conformance_runner .
           cd ../../..
           for f in ostrakon-id/conformance/vectors/*.json ostrakon-hash/conformance/vectors/*.json; do
             # Report-only runner; judge.py decides (TESS-00061).

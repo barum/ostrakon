@@ -182,7 +182,10 @@ uint16_t ostrakon_id_counter(const uint8_t in[OSTRAKON_ID_SIZE_BYTES]);
 /* Validates: variant byte is 0x01 or 0x02. */
 ostrakon_id_status_t ostrakon_id_validate(const uint8_t in[OSTRAKON_ID_SIZE_BYTES]);
 
-/* Test-only clock hooks (both generators and ostrakon_id_std_lead_ms).
+#ifdef OSTRAKON_ID_TEST_HOOKS
+/* Test-only clock hooks (both generators and ostrakon_id_std_lead_ms),
+ * declared and defined only when OSTRAKON_ID_TEST_HOOKS is defined (the
+ * unit-test builds; TESS-00062). The shipped library does not contain them.
  *
  * ostrakon_id_set_clock_for_testing(fn, ctx): every clock read calls
  * fn(ctx) through a function pointer and uses its signed millisecond result
@@ -193,13 +196,13 @@ ostrakon_id_status_t ostrakon_id_validate(const uint8_t in[OSTRAKON_ID_SIZE_BYTE
  *
  * ostrakon_id_set_now_ms_for_testing(value): a frozen clock at value
  * (UINT64_MAX restores the real clock). Values >= 2^63 read as negative.
- * Conformance runners use this to drive HLC scenarios deterministically.
  *
  * The HLC generator maps a negative reading to 0 (HLC clock-range rules are
  * remediation task T8.2). */
 typedef int64_t (*ostrakon_id_clock_fn)(void *ctx);
 void ostrakon_id_set_clock_for_testing(ostrakon_id_clock_fn fn, void *ctx);
 void ostrakon_id_set_now_ms_for_testing(uint64_t value_ms);
+#endif
 
 /* Returns 1 iff the OstrakonID's timestamp is at or after OSTRAKON_ID_MIN_TIMESTAMP_MS.
  * NON-NORMATIVE optional defensive check. */

@@ -59,7 +59,7 @@ Every generator function follows the same shape:
 3. Append records to a list with the schema documented in `../README.md`.
 4. Call `_write(VECTORS_DIR / "<file>.json", records)` — pretty-printed JSON, trailing newline.
 
-The frozen clock (`KAT_TS_MS`) is set once at `main()` entry and unfrozen in the same function's `finally` block. Individual generator functions must NOT call `set_now_ms_for_testing(None)` or they will desync subsequent generators' headers.
+The frozen clock (`KAT_TS_MS`) is set once at `main()` entry and unfrozen in the same function's `finally` block. Individual generator functions must NOT call `_set_now_ms_for_testing(None)` or they will desync subsequent generators' headers.
 
 New records go at the **end** of a function's case list, so the DRBG draw order of earlier records
 is unchanged.

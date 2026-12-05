@@ -31,11 +31,16 @@ ostrakon_id.o: ostrakon_id.c ostrakon_id.h $(COMMON)/random.h
 random.o: $(COMMON)/random.c $(COMMON)/random.h
 	$(CC) $(CFLAGS) -c $(COMMON)/random.c -o random.o
 
-test_ostrakon_id: test_ostrakon_id.c ostrakon_id.o random.o
-	$(CC) $(CFLAGS) test_ostrakon_id.c ostrakon_id.o random.o -o test_ostrakon_id $(LDFLAGS)
+# The unit tests link a separate build with OSTRAKON_ID_TEST_HOOKS (the clock
+# hook, TESS-00062); ostrakon_id.o and the library never have it.
+ostrakon_id_testhooks.o: ostrakon_id.c ostrakon_id.h $(COMMON)/random.h
+	$(CC) $(CFLAGS) -DOSTRAKON_ID_TEST_HOOKS -c ostrakon_id.c -o ostrakon_id_testhooks.o
 
-test_hlc: test_hlc.c ostrakon_id.o random.o
-	$(CC) $(CFLAGS) test_hlc.c ostrakon_id.o random.o -o test_hlc $(LDFLAGS)
+test_ostrakon_id: test_ostrakon_id.c ostrakon_id_testhooks.o random.o
+	$(CC) $(CFLAGS) -DOSTRAKON_ID_TEST_HOOKS test_ostrakon_id.c ostrakon_id_testhooks.o random.o -o test_ostrakon_id $(LDFLAGS)
+
+test_hlc: test_hlc.c ostrakon_id_testhooks.o random.o
+	$(CC) $(CFLAGS) -DOSTRAKON_ID_TEST_HOOKS test_hlc.c ostrakon_id_testhooks.o random.o -o test_hlc $(LDFLAGS)
 
 bench_ostrakon_id: bench_ostrakon_id.c ostrakon_id.o random.o
 	$(CC) $(CFLAGS) bench_ostrakon_id.c ostrakon_id.o random.o -o bench_ostrakon_id $(LDFLAGS)
@@ -63,14 +68,14 @@ test-plain: test_ostrakon_id test_hlc
 
 tsan-test:
 	$(CC) -O1 -g -fsanitize=thread -fno-omit-frame-pointer -pthread -Wall -Wextra -std=c11 \
-	    -I$(COMMON) test_hlc.c ostrakon_id.c $(COMMON)/random.c -o test_hlc_tsan
+	    -DOSTRAKON_ID_TEST_HOOKS -I$(COMMON) test_hlc.c ostrakon_id.c $(COMMON)/random.c -o test_hlc_tsan
 	if command -v setarch >/dev/null 2>&1 && setarch "$$(uname -m)" -R true 2>/dev/null; then \
 	    TSAN_OPTIONS=halt_on_error=1 setarch "$$(uname -m)" -R ./test_hlc_tsan; \
 	else TSAN_OPTIONS=halt_on_error=1 ./test_hlc_tsan; fi; rc=$$?; rm -f test_hlc_tsan; exit $$rc
 
 asan-test:
 	$(CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -pthread -Wall -Wextra -std=c11 \
-	    -I$(COMMON) test_ostrakon_id.c ostrakon_id.c $(COMMON)/random.c -o test_ostrakon_id_asan
+	    -DOSTRAKON_ID_TEST_HOOKS -I$(COMMON) test_ostrakon_id.c ostrakon_id.c $(COMMON)/random.c -o test_ostrakon_id_asan
 	./test_ostrakon_id_asan; rc=$$?; rm -f test_ostrakon_id_asan; exit $$rc
 
 bench: bench_ostrakon_id

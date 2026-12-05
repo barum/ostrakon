@@ -37,15 +37,18 @@ endif
 CXXFLAGS += $(OPENSSL_CFLAGS)
 LDFLAGS  += $(OPENSSL_LDFLAGS)
 
-C_OBJS := $(C_DIR)/ostrakon_seal.o $(C_DIR)/hkdf_sha3.o
+# The unit test links the C test-seams object (OSTRAKON_SEAL_TEST_SEAMS): it
+# carries the clock override set_now_ms_for_testing wraps (TESS-00062). The
+# shipped C object ostrakon_seal.o does not.
+C_OBJS := $(C_DIR)/ostrakon_seal_testseams.o $(C_DIR)/hkdf_sha3.o
 
 all: test_ostrakon_seal
 
 $(C_OBJS):
-	$(MAKE) -C $(C_DIR) ostrakon_seal.o hkdf_sha3.o
+	$(MAKE) -C $(C_DIR) ostrakon_seal_testseams.o hkdf_sha3.o
 
 test_ostrakon_seal: test_ostrakon_seal.cpp ostrakon_seal.hpp $(C_OBJS)
-	$(CXX) $(CXXFLAGS) test_ostrakon_seal.cpp $(C_OBJS) -o test_ostrakon_seal $(LDFLAGS)
+	$(CXX) $(CXXFLAGS) -DOSTRAKON_SEAL_TEST_SEAMS test_ostrakon_seal.cpp $(C_OBJS) -o test_ostrakon_seal $(LDFLAGS)
 
 test: test_ostrakon_seal
 	./test_ostrakon_seal

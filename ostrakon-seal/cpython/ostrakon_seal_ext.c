@@ -16,7 +16,10 @@
  *   peek_ad(envelope) -> bytes   (UNAUTHENTICATED until decrypt; TSEAL-00047)
  *   validate(envelope) -> bool
  *   validate_min_timestamp(envelope, min_ms) -> bool
- *   set_now_ms_for_testing(value)   # value=-1 to clear
+ *
+ * There is no clock hook (TESS-00062): pass ts_ms to encrypt() for a fixed
+ * timestamp. The module is built with -fvisibility=hidden, so PyInit_* is
+ * its only exported symbol.
  *
  * Sizes match ostrakon_seal.h. Errors raise OstrakonSealError (sub-classed per
  * status code: UnknownVariant, UnknownSuite, InvalidLength, DecryptionError,
@@ -475,19 +478,6 @@ static PyObject *py_validate_min_timestamp(PyObject *self, PyObject *args) {
     Py_RETURN_FALSE;
 }
 
-/* set_now_ms_for_testing(value) — pass UINT64_MAX (or negative) to clear */
-static PyObject *py_set_now_ms(PyObject *self, PyObject *arg) {
-    (void)self;
-    if (arg == Py_None) {
-        ostrakon_seal_set_now_ms_for_testing(UINT64_MAX);
-    } else {
-        unsigned long long v = PyLong_AsUnsignedLongLong(arg);
-        if (PyErr_Occurred()) return NULL;
-        ostrakon_seal_set_now_ms_for_testing((uint64_t) v);
-    }
-    Py_RETURN_NONE;
-}
-
 static PyMethodDef Methods[] = {
     {"generate_keypair", (PyCFunction) py_generate_keypair, METH_VARARGS | METH_KEYWORDS,
      "generate_keypair(suite=0x01) -> (seed, pk_bytes); seed is 64 B (96 B for 0x06)"},
@@ -511,8 +501,6 @@ static PyMethodDef Methods[] = {
      "validate(envelope) -> bool (structural; does NOT authenticate)"},
     {"validate_min_timestamp", py_validate_min_timestamp, METH_VARARGS,
      "validate_min_timestamp(envelope, min_ms) -> bool"},
-    {"set_now_ms_for_testing", py_set_now_ms, METH_O,
-     "set_now_ms_for_testing(value | None)"},
     {NULL, NULL, 0, NULL}
 };
 

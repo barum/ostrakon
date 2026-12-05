@@ -7,6 +7,7 @@
 #![forbid(unsafe_code)]
 
 use std::sync::Mutex;
+#[cfg(any(test, feature = "test-hooks"))]
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -77,12 +78,18 @@ impl std::fmt::Debug for OstrakonHash {
 
 /// Sentinel for "no override": every other value, including negative
 /// (pre-1970) readings, is returned verbatim so the clock-range path is testable.
+#[cfg(any(test, feature = "test-hooks"))]
 const NO_OVERRIDE: i64 = i64::MIN;
 
+#[cfg(any(test, feature = "test-hooks"))]
 static OVERRIDE_NOW_MS_OSTRAKON_HASH: AtomicI64 = AtomicI64::new(NO_OVERRIDE);
 
 /// Test hook: pin the generator clock to `value_ms` (any value, including a
 /// negative pre-1970 reading). Pass `i64::MIN` to restore the system clock.
+///
+/// Not part of the production API: it exists only in this crate's unit tests
+/// or with the `test-hooks` Cargo feature (TESS-00062).
+#[cfg(any(test, feature = "test-hooks"))]
 pub fn set_ostrakon_hash_now_ms_for_testing(value_ms: i64) {
     OVERRIDE_NOW_MS_OSTRAKON_HASH.store(value_ms, Ordering::SeqCst);
 }
@@ -90,8 +97,11 @@ pub fn set_ostrakon_hash_now_ms_for_testing(value_ms: i64) {
 /// Milliseconds since the Unix epoch; negative for a pre-1970 system clock
 /// (never clamped to 0, so the generator can report `ClockRange`).
 fn now_ms_ostrakon_hash() -> i64 {
-    let o = OVERRIDE_NOW_MS_OSTRAKON_HASH.load(Ordering::SeqCst);
-    if o != NO_OVERRIDE { return o; }
+    #[cfg(any(test, feature = "test-hooks"))]
+    {
+        let o = OVERRIDE_NOW_MS_OSTRAKON_HASH.load(Ordering::SeqCst);
+        if o != NO_OVERRIDE { return o; }
+    }
     match SystemTime::now().duration_since(UNIX_EPOCH) {
         Ok(d) => i64::try_from(d.as_millis()).unwrap_or(i64::MAX),
         Err(e) => i64::try_from(e.duration().as_millis()).map(|m| -m).unwrap_or(i64::MIN + 1),

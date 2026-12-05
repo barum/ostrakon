@@ -139,13 +139,23 @@ fn aead_is_aesgcm(suite: u8) -> bool {
 // Clock (test override)
 // ---------------------------------------------------------------------------
 
+// The override exists only in this crate's unit tests or with the
+// `test-hooks` Cargo feature (TESS-00062); a default build reads the wall
+// clock and nothing else.
+#[cfg(any(test, feature = "test-hooks"))]
 static CLOCK_OVERRIDE: Mutex<Option<u64>> = Mutex::new(None);
 
+/// Pin the envelope timestamp source (`None` restores the wall clock).
+///
+/// Test hook, not part of the production API: compiled only with the
+/// `test-hooks` Cargo feature (TESS-00062). Never enable it in production.
+#[cfg(any(test, feature = "test-hooks"))]
 pub fn set_now_ms_for_testing(value: Option<u64>) {
     *CLOCK_OVERRIDE.lock().unwrap() = value;
 }
 
 fn now_ms() -> u64 {
+    #[cfg(any(test, feature = "test-hooks"))]
     if let Some(v) = *CLOCK_OVERRIDE.lock().unwrap() {
         return v;
     }
