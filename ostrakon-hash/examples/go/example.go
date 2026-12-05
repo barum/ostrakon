@@ -16,7 +16,10 @@ func main() {
 	content := []byte("the bytes I want a stable content identifier for")
 
 	var gen ostrakonhash.Generator
-	h := gen.New(content) // 73-byte OstrakonHash (variant 0x03)
+	h, err := gen.New(content) // 73-byte OstrakonHash (variant 0x03)
+	if err != nil {
+		log.Fatal(err) // ErrClockRange: clock outside the 48-bit range
+	}
 	if !ostrakonhash.Verify(h[:], content) {
 		log.Fatal("verify must pass for the original content")
 	}
