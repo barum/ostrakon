@@ -23,6 +23,7 @@ import zlib
 from pathlib import Path
 
 import pytest
+from cryptography.exceptions import InvalidSignature
 
 import ostrakon_seal as v1
 import ostrakon_seal_v2 as v
@@ -1054,3 +1055,42 @@ class TestRustInterop:
         spec.loader.exec_module(mod)
         assert '"sealed_by": "rust"' in RUST_FIXTURE.read_text(encoding="ascii")
         assert mod.check(RUST_FIXTURE) >= 21
+
+
+# ---------------------------------------------------------------------------
+# Deterministic signed-envelope KATs (TSEAL-00077, V2.7)
+# ---------------------------------------------------------------------------
+#
+# conformance/vectors-v2-draft/signed_kat.json is written by the Rust port's
+# cfg(test) seam with ML-DSA-87 rnd = 0^32 (FIPS 204 deterministic) and
+# recomputed byte for byte by go/v2/signed_kat_test.go. `cryptography` signs
+# hedged only, so Python consumes it verify-only: the harness opens every
+# record, and this test checks each recorded signature against this module's
+# own SIGMSG construction.
+
+SIGNED_KAT = REPO / "ostrakon-seal" / "conformance" / "vectors-v2-draft" / "signed_kat.json"
+
+
+def _signed_kats():
+    import json
+    return [r for r in json.loads(SIGNED_KAT.read_text()) if "signature_kat" in r]
+
+
+class TestSignedKAT:
+    def test_present(self):
+        assert len(_signed_kats()) >= 5
+
+    @pytest.mark.parametrize("rec", _signed_kats(), ids=lambda r: r["name"])
+    def test_signature_verifies_over_python_sigmsg(self, rec):
+        s = rec["signature_kat"]
+        k = v.SignerKey.from_seed(bytes.fromhex(s["signer_seed_hex"]))
+        assert k.public_key.to_bytes().hex() == s["signer_public_key_hex"]
+        kids = [bytes.fromhex(h) for h in s["recipient_kids_hex"]]
+        assert kids == v._normalise_kids(kids)
+        m = v._sigmsg(v.PROFILE_MLKEM1024, v.key_id(k.public_key), bytes.fromhex(s["ad_hex"]), kids,
+                      bytes.fromhex(s["message_sha512_hex"]), s["message_length"])
+        sig = bytes.fromhex(s["signature_hex"])
+        assert len(sig) == v.MLDSA87_SIG_LEN
+        k.public_key._obj.verify(sig, m)
+        with pytest.raises(InvalidSignature):
+            k.public_key._obj.verify(sig, m[:-1] + bytes([m[-1] ^ 1]))

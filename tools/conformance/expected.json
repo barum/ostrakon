@@ -50,6 +50,13 @@
           "doc"
         ]
       },
+      "ostrakon-seal/conformance/vectors-v2-draft/signed_kat.json": {
+        "pass": 21,
+        "skip": 1,
+        "skip_ids": [
+          "doc"
+        ]
+      },
       "ostrakon-seal/conformance/vectors-v2-draft/upstream_hpke.json": {
         "pass": 22,
         "skip": 1,
@@ -103,6 +110,13 @@
       },
       "ostrakon-seal/conformance/vectors-v2-draft/seal.json": {
         "pass": 20,
+        "skip": 1,
+        "skip_ids": [
+          "doc"
+        ]
+      },
+      "ostrakon-seal/conformance/vectors-v2-draft/signed_kat.json": {
+        "pass": 21,
         "skip": 1,
         "skip_ids": [
           "doc"
@@ -177,6 +191,13 @@
           "profile1_key_under_profile2",
           "profile2_key_under_profile1",
           "signer_kid_wrong_length"
+        ]
+      },
+      "ostrakon-seal/conformance/vectors-v2-draft/signed_kat.json": {
+        "pass": 21,
+        "skip": 1,
+        "skip_ids": [
+          "doc"
         ]
       },
       "ostrakon-seal/conformance/vectors-v2-draft/upstream_hpke.json": {

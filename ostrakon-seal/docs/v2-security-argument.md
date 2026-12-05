@@ -503,6 +503,24 @@ Limits, all stated in SPEC-v2 §9.3 and §18 and repeated so the argument's boun
   complete result only (SPEC-v2 §11 "Release of plaintext").
 - Random-access readers must not report a signer (SPEC-v2 §11).
 - Non-repudiation, not deniability.
+- An insider can always **strip** the signature by re-sealing `M` unsigned (to any key it likes);
+  only an opener that sets `require_signer` (or otherwise insists on a trusted signer) rejects that.
+  An unsigned result is reported as unsigned, never as the original signer's.
+- An insider can always **re-sign** `M` as itself; the result verifies under the insider's kid, not
+  the original signer's, so an opener must judge the reported signer kid, not merely "verified".
+- **Archival re-wrap** keeps the payload and the trailer byte for byte, so the signature survives;
+  recipient binding then needs the original recipient kid, which only the re-wrapping identity's own
+  archive record can supply (path (ii) above, trusted input).
+
+Evidence (TSEAL-00077, remediation V2.7): `conformance/vectors-v2-draft/signed_kat.json` pins each of
+these cases byte for byte (forwarded to a listed and to an unlisted recipient, recipient list extended
+under the original signature, re-wrap with and without the archive kid, stripped and re-sealed
+unsigned, trailer or signature removed with `FLAGS.SIGNED` kept, `FLAGS.SIGNED` cleared on the wire,
+swapped `M`, swapped `AD`, substituted signer kid, re-signed by a co-recipient). The envelopes come
+from the Rust port's `cfg(test)` derandomisation seam with FIPS 204 deterministic signatures
+(`rnd = 0^32`); Go recomputes every signature with `crypto/mldsa` `SignDeterministic`, and the Python,
+Go and Rust runners open every record through their public APIs. This is test evidence for C9–C11
+and their limits, not a proof.
 
 ## 11. Forward secrecy (deletion model)
 

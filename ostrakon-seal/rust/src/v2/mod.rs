@@ -40,7 +40,10 @@
 //!
 //! No `unsafe` (the crate forbids it). Randomness (file key, payload salt,
 //! encapsulation randomness, stanza order, hedged-signature randomness) comes
-//! only from the OS CSPRNG through `getrandom`. Rust is not measured for
+//! only from the OS CSPRNG through `getrandom` (the `cfg(test)`-only
+//! `derand` seam, compiled into this crate's unit-test binary and nothing
+//! else, replaces it for the byte-exact signed-envelope KATs, TSEAL-00077).
+//! Rust is not measured for
 //! constant time (`../docs/side-channel-disclaimer.md`); the secret-derived
 //! comparisons (header MAC, AD, payload commitment) are constant-time.
 
@@ -63,6 +66,8 @@ mod hpke;
 mod tests;
 #[cfg(test)]
 mod wycheproof_tests;
+#[cfg(test)]
+mod signed_kat_tests;
 
 type EncapsulationKey1024 = ml_kem::kem::EncapsulationKey<MlKem1024>;
 type DecapsulationKey1024 = ml_kem::kem::DecapsulationKey<MlKem1024>;
@@ -187,8 +192,71 @@ impl std::error::Error for Error {}
 fn invalid(s: impl Into<String>) -> Error { Error::InvalidFormat(s.into()) }
 
 fn fill_random(buf: &mut [u8]) -> Result<(), Error> {
+    #[cfg(test)]
+    if derand::fill(buf) {
+        return Ok(());
+    }
     // Umbrella security invariant #1: OS CSPRNG only; failure is an error.
     getrandom::fill(buf).map_err(|_| Error::Internal("CSPRNG"))
+}
+
+/// Private derandomisation seam for the byte-exact signed-envelope KATs
+/// (TSEAL-00077, `signed_kat_tests.rs`). Compiled only into this crate's own
+/// unit-test binary (`cfg(test)`): no library build, no integration test, no
+/// conformance runner and no feature flag can reach it (the TSEAL-00063 rule
+/// that no exported or runner-reachable hook may fix sealing randomness).
+///
+/// While a [`derand::Guard`] is alive on the current thread, `fill_random`
+/// (file key, payload salt, ML-KEM encapsulation randomness, stanza order)
+/// draws from `SHA-512("ostrakon-seal v2 test derand" || seed || call || block)`
+/// and ML-DSA-87 signs with `rnd = 0^32`, the FIPS 204 deterministic variant,
+/// so another implementation (Go `SignDeterministic`) reproduces the
+/// signature byte for byte.
+#[cfg(test)]
+pub(crate) mod derand {
+    use std::cell::RefCell;
+
+    use sha2::{Digest, Sha512};
+
+    thread_local! {
+        static STATE: RefCell<Option<([u8; 32], u64)>> = const { RefCell::new(None) };
+    }
+
+    /// Removes the seam from the current thread when dropped.
+    pub(crate) struct Guard(());
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            STATE.with(|s| *s.borrow_mut() = None);
+        }
+    }
+
+    pub(crate) fn install(seed: [u8; 32]) -> Guard {
+        STATE.with(|s| *s.borrow_mut() = Some((seed, 0)));
+        Guard(())
+    }
+
+    pub(crate) fn active() -> bool {
+        STATE.with(|s| s.borrow().is_some())
+    }
+
+    pub(super) fn fill(buf: &mut [u8]) -> bool {
+        STATE.with(|s| {
+            let mut st = s.borrow_mut();
+            let Some((seed, call)) = st.as_mut() else { return false };
+            for (block, out) in buf.chunks_mut(64).enumerate() {
+                let d = Sha512::new()
+                    .chain_update(b"ostrakon-seal v2 test derand")
+                    .chain_update(*seed)
+                    .chain_update(call.to_be_bytes())
+                    .chain_update((block as u64).to_be_bytes())
+                    .finalize();
+                out.copy_from_slice(&d[..out.len()]);
+            }
+            *call += 1;
+            true
+        })
+    }
 }
 
 /// Constant-time equality for equal-length strings (SPEC-v2.md `CT-EQ`).
@@ -386,7 +454,14 @@ impl SignerKey {
     /// OS CSPRNG), empty context string: `M' = 0x00 || 0x00 || msg`.
     fn sign(&self, msg: &[u8]) -> Result<Vec<u8>, Error> {
         let mut rnd = [0u8; 32];
-        fill_random(&mut rnd)?;
+        // The cfg(test) seam (`derand`) signs deterministically (rnd = 0^32).
+        #[cfg(test)]
+        let deterministic = derand::active();
+        #[cfg(not(test))]
+        let deterministic = false;
+        if !deterministic {
+            fill_random(&mut rnd)?;
+        }
         let r = B32::from(rnd);
         rnd.zeroize();
         let sig = self.esk.sign_internal(&[&[0u8, 0u8], msg], &r);
