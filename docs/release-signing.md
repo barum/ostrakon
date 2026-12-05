@@ -74,8 +74,8 @@ for the release's date in [tools/release/keys/README.md](../tools/release/keys/R
 
 ## Key generation (owner, once)
 
-The key is the owner's to create; no key exists in this repository until then, and the workflow
-skips the signature meanwhile. On a trusted machine with Go ≥ 1.26 and an authenticated `gh`:
+The current key was generated on 2026-12-05 (TESS-00083) with the commands below; its key id is
+`634b413a1b2de49dc85cb6b193cde718ca29983643c451fb5f3767b9fa456916`. Use the same commands to rotate. On a trusted machine with Go ≥ 1.26 and an authenticated `gh`:
 
 ```bash
 go run ./tools/release/pqsign keygen -pub tools/release/keys/release-mldsa87.pub.pem \
@@ -115,6 +115,7 @@ same version, or sign the downloaded `SHA256SUMS` with `pqsign sign` and replace
 - **Git tags** stay classically signed. TPQ.4 adds SSH `mldsa44-ed25519` hybrid tag signatures once
   OpenSSH 10.6 is on the maintainer's machine; no tags exist yet (T10.7).
 - **Per-merge signatures** of the vector kit and source digests (TPQ.4 "from the first gated merge
-  on") need the same secret in a push-to-`main` workflow; they wait until the key exists.
+  on") are not done: every workflow is manual-only (TESS-00081), so they would be a manually
+  dispatched signing job on `main`. The key now exists; this is a possible follow-up.
 - Registry uploads (crates.io, PyPI) carry the registries' own classical provenance; the ML-DSA
   signature covers the same files through `SHA256SUMS`.
