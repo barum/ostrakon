@@ -48,7 +48,7 @@ and the C reference dropped it.
 | Rust | Follows the rule, **not measured** | Non-short-circuit verdict; the pinned `aes-gcm`/`chacha20poly1305` crates verify the tag before decrypting (the audit measured a ~4.5 % instruction gap between a bad AEAD tag and a bad commitment) — permitted by the rule. |
 | Go | Follows the rule, **not measured** | stdlib AEADs verify the tag before decrypting; same reasoning as Rust. |
 | Python | **Not verified constant-time** | `hmac.compare_digest`; CPython gives no timing guarantee. |
-| TypeScript | **Not verified constant-time** | JavaScript gives no timing guarantee; `@noble/ciphers` AES-GCM verifies before decrypting, so the failing check shows for large payloads (finding `seal-ts-java-7`). |
+| TypeScript | **Not verified constant-time** | JavaScript gives no timing guarantee; `@noble/ciphers` AES-GCM verifies before decrypting, so the failing check shows for large payloads (finding `seal-ts-java-7`). The v2 draft port (`typescript/ostrakon_seal_v2.ts`, TSEAL-00095) is the same: secret comparisons go through a length-only-dependent loop, but nothing is measured, and `@noble/post-quantum` states its ML-KEM and ML-DSA are not constant time (ML-DSA signing has secret-dependent rejection loops). |
 | Java | **Not verified constant-time** | JCE ChaCha20-Poly1305 and AES-GCM verify before decrypting (finding `seal-ts-java-7`). The v2 draft port (TSEAL-00096) compares the header MAC, payload commitment and AD with `MessageDigest.isEqual` and computes HMAC-SHA-384/512 in Java over SUN's digests; nothing about it is measured either. |
 
 **Timing posture, honestly stated.** A timing-histogram script ships at

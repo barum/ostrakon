@@ -100,5 +100,11 @@ pk  ostrakon-seal/python/test_ostrakon_seal_v2_decapsulator.py  p-?384|secp384r1
 pk  ostrakon-seal/examples/kms/aws_kms.py              p-?384|secp384r1|ellipticcurvepublickey|asymmetric\s+import\s+ec|ecdh   # TSEAL-00081: example P-384 custodian (AWS KMS key agreement) for v2 profile 0x02 beside an ML-KEM-1024 custodian
 pk  ostrakon-seal/examples/kms/test_kms_examples.py    p-?384|secp384r1|asymmetric\s+import\s+ec|ecdh|x25519   # TSEAL-00081: fake KMS holds the P-384 half of a v2 profile 0x02 key beside ML-KEM-1024; x25519/secp384r1 appear as classical TLS groups the channel check must refuse
 
+# TSEAL-00095 (V2.13): the TypeScript v2 port parses and validates profile 0x02 MLKEM1024-P384 recipient keys
+# (a P-384 on-curve check from the already-pinned @noble/curves nist module) but neither seals nor opens
+# profile 0x02 (Unsupported). P-384 tokens and that one import only.
+pk  ostrakon-seal/typescript/ostrakon_seal_v2.ts        p-?384|@noble/curves(/nist\.js)?   # TSEAL-00095: v2 profile 0x02 MLKEM1024-P384 key check beside ML-KEM-1024 (no P-384 key agreement)
+pk  ostrakon-seal/typescript/ostrakon_seal_v2_core.ts   p-?384|@noble/curves   # TSEAL-00095: v2 profile 0x02 MLKEM1024-P384 sizes beside ML-KEM-1024
+pk  ostrakon-seal/typescript/test_ostrakon_seal_v2.ts   p-?384   # TSEAL-00095: tests that profile 0x02 MLKEM1024-P384 keys parse and sealing is Unsupported
 # --- Short symmetric keys: published known-answer tests only ---
 sym common/c/test_common.c                              key\[20\]   # HMAC-SHA3-256 KAT, key = 0x0b * 20 (RFC 4231 test-case-1 shape)
