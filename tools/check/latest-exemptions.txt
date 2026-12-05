@@ -1,0 +1,9 @@
+# latest-exemptions.txt — pins tools/scripts/check-latest.sh reports as `exempt` instead of
+# `outdated` (TESS-00065). An exempt row is still printed with its reason; nothing is hidden.
+#
+# One entry per line:  <kind>:<name>[@<manifest>] <TICKET> <reason>
+#   kind      cargo | npm | pip | gomod | maven | action | toolchain
+#   manifest  repo-relative path, to exempt one manifest only
+#
+# Exempt only a pin that cannot move without a design change, and name the ticket that records it.
+cargo:sha3@ostrakon-mark/rust/Cargo.toml TESS-00065 sha3 0.11+ removed cSHAKE, which KMAC256 needs (root CLAUDE.md invariant 7); moves with the OstrakonMark KMAC source, not by a bump

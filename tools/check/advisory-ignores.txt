@@ -1,0 +1,12 @@
+# advisory-ignores.txt — advisories accepted by tools/scripts/check-advisories.sh (TESS-00065).
+#
+# One entry per line:  <ecosystem> <advisory-id> <TICKET> <YYYY-MM-DD expiry> <reason>
+#   ecosystem    python | rust | go   (npm audit has no per-advisory ignore: fix npm findings)
+#   advisory-id  PYSEC-/GHSA-/CVE- id (python), RUSTSEC-YYYY-NNNN (rust), GO-YYYY-NNNN (go)
+#   TICKET       the ticket that removes the dependency or moves past the advisory
+#   expiry       last day (UTC) the entry is honoured; afterwards the scan fails again
+#
+# Accept an advisory only when it is unreachable from Ostrakon code or no fixed release exists,
+# and say which in the reason. A malformed or expired entry fails the scan.
+#
+# Empty as of TESS-00065 (2026-12-05): every committed lockfile scanned clean.

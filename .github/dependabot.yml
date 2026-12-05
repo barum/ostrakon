@@ -1,0 +1,189 @@
+# Dependabot version + security updates (TESS-00065 / remediation T10.4a).
+#
+# Owner rule (2026-12-04): every dependency, toolchain and CI action stays on its
+# newest stable release, major versions included. Builds stay reproducible: the
+# lockfiles (Cargo.lock, package-lock.json, go.sum, hash-pinned requirements
+# locks) and the exact crypto pins remain, and "latest" is delivered by these
+# update PRs refreshing them. Every update PR runs the `verdict` gate like any
+# other PR; nothing here auto-merges.
+#
+# Grouping: one PR per ecosystem for ordinary dependencies, and a separate
+# `crypto` group per ecosystem for the primitive sources pinned by root
+# CLAUDE.md security invariant 7. A crypto-group PR is a security-relevant
+# change: retitle it `sec(<TICKET>) - ...` before squash-merging, update the
+# invariant-7 pin list in root CLAUDE.md in the same PR, and add a release-notes
+# entry with a "Security considerations" section. Ordinary groups are retitled
+# `chore(<TICKET>) - ...` (Dependabot cannot emit the repo's " - " title form).
+#
+# Cooldown: version updates wait 3 days after a release is published (a short
+# quarantine against hijacked or rapidly yanked releases). Security updates are
+# not delayed by the cooldown.
+#
+# Not covered by Dependabot, reported instead by tools/scripts/check-latest.sh
+# (and exercised at their newest release by the non-blocking `latest` job in
+# conformance.yml): the toolchain versions in workflow `*-version:` inputs
+# (Python, Go, Node, JDK), the go.work `go` directive, the OpenSSL release built
+# by .github/actions/setup-openssl, and the actionlint version in conformance.yml.
+version: 2
+
+updates:
+  # --- Rust ------------------------------------------------------------------
+  # "/" is the Cargo workspace (all project crates + tools/conformance/rust,
+  # resolved through the root Cargo.lock); the fuzz crates are standalone.
+  - package-ecosystem: cargo
+    directories:
+      - "/"
+      - "/ostrakon-id/rust/fuzz"
+      - "/ostrakon-hash/rust/fuzz"
+      - "/ostrakon-seal/rust/fuzz"
+    schedule:
+      interval: daily
+    cooldown:
+      default-days: 3
+    open-pull-requests-limit: 10
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      crypto:
+        patterns:
+          - "ml-kem"
+          - "ml-dsa"
+          - "aes"
+          - "aes-gcm"
+          - "chacha20poly1305"
+          - "x25519-dalek"
+          - "sha2"
+          - "sha3"
+          - "hmac"
+          - "hkdf"
+          - "getrandom"
+          - "zeroize"
+      rust-deps:
+        patterns:
+          - "*"
+    ignore:
+      # sha3 0.12 moved SHAKE into the separate `shake` crate and removed cSHAKE
+      # (OstrakonMark needs cSHAKE, so it stays on 0.10). Moving is a code change
+      # plus an invariant-7 sec PR, not a version bump; letting Dependabot propose
+      # it would break every grouped crypto PR. check-latest.sh keeps reporting
+      # sha3 as outdated, so the gap stays visible.
+      - dependency-name: "sha3"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+
+  # --- Go --------------------------------------------------------------------
+  - package-ecosystem: gomod
+    directories:
+      - "/ostrakon-id/go"
+      - "/ostrakon-id/examples/go"
+      - "/ostrakon-hash/go"
+      - "/ostrakon-hash/examples/go"
+      - "/ostrakon-seal/go"
+      - "/ostrakon-seal/examples/go"
+      - "/tools/conformance/go"
+      - "/tools/conformance/go/ostrakon_seal_runner"
+    schedule:
+      interval: daily
+    cooldown:
+      default-days: 3
+    open-pull-requests-limit: 10
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      crypto:
+        patterns:
+          - "golang.org/x/crypto"
+      go-deps:
+        patterns:
+          - "*"
+
+  # --- TypeScript / npm ---------------------------------------------------------
+  - package-ecosystem: npm
+    directories:
+      - "/ostrakon-id/typescript"
+      - "/ostrakon-hash/typescript"
+      - "/ostrakon-seal/typescript"
+      - "/ostrakon-mark/typescript"
+      - "/tools/conformance/typescript"
+    schedule:
+      interval: daily
+    cooldown:
+      default-days: 3
+    open-pull-requests-limit: 10
+    versioning-strategy: increase
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      crypto:
+        patterns:
+          - "@noble/*"
+      npm-deps:
+        patterns:
+          - "*"
+
+  # --- Python ----------------------------------------------------------------
+  # The hash-pinned locks are what CI installs: tools/check/python/*-lock.txt
+  # (gate) and ostrakon-seal/python/requirements-lock.txt (seal workflows,
+  # releases). Floors in requirements*.txt / pyproject.toml are raised with them.
+  - package-ecosystem: pip
+    directories:
+      - "/tools/check/python"
+      - "/ostrakon-seal/python"
+      - "/ostrakon-id/python"
+      - "/ostrakon-hash/python"
+      - "/ostrakon-mark/python"
+      - "/ostrakon-id/cpython"
+      - "/ostrakon-seal/cpython"
+    schedule:
+      interval: daily
+    cooldown:
+      default-days: 3
+    open-pull-requests-limit: 10
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      crypto:
+        patterns:
+          - "cryptography"
+          - "kyber-py"
+          - "pycryptodome"
+      python-deps:
+        patterns:
+          - "*"
+
+  # --- Java / Maven (build plugins only; no third-party runtime deps) ------------
+  - package-ecosystem: maven
+    directories:
+      - "/ostrakon-id/java"
+      - "/ostrakon-hash/java"
+      - "/ostrakon-seal/java"
+    schedule:
+      interval: daily
+    cooldown:
+      default-days: 3
+    open-pull-requests-limit: 10
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      maven-plugins:
+        patterns:
+          - "*"
+
+  # --- GitHub Actions ---------------------------------------------------------------
+  # Every `uses:` is pinned by full commit SHA with a `# vX.Y.Z` comment
+  # (enforced offline by `check_latest.py --check-pins` in the gate); Dependabot
+  # bumps the SHA and the comment together.
+  - package-ecosystem: github-actions
+    directories:
+      - "/"
+      - "/.github/actions/*"
+    schedule:
+      interval: daily
+    cooldown:
+      default-days: 3
+    open-pull-requests-limit: 10
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      actions:
+        patterns:
+          - "*"

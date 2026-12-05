@@ -25,6 +25,7 @@ env:
   PYTHONDONTWRITEBYTECODE: "1"
   ACTIONLINT_VERSION: "1.7.12"
   ACTIONLINT_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
+  GOVULNCHECK_VERSION: "v1.10.0"
 
 jobs:
   # actionlint + shellcheck, and every validator in tools/scripts/ (doc vectors,
@@ -42,11 +43,9 @@ jobs:
         with:
           python-version: "3.15"
           cache: pip
-          cache-dependency-path: ostrakon-seal/python/requirements-lock.txt
-      - name: Install Python deps (seal vector generator)
-        run: |
-          python3 -m pip install --upgrade pip setuptools
-          pip install --require-hashes -r ostrakon-seal/python/requirements-lock.txt
+          cache-dependency-path: tools/check/python/requirements-ci-lock.txt
+      - name: Install Python deps (hash-pinned CI lock, TESS-00065)
+        run: python3 -m pip install --require-hashes -r tools/check/python/requirements-ci-lock.txt
       - name: Install actionlint (pinned, checksum-verified)
         run: |
           set -euo pipefail
@@ -96,19 +95,10 @@ jobs:
         with:
           python-version: "3.15"
           cache: pip
-          cache-dependency-path: ostrakon-seal/python/requirements-lock.txt
-      - if: matrix.lang == 'python'
-        name: Install Python deps (runtime + test-only)
-        run: |
-          python3 -m pip install --upgrade pip setuptools
-          # TSEAL-00055: hash-pinned lock first (a --require-hashes install cannot
-          # mix in the unhashed test-only files), then the test-only deps.
-          pip install --require-hashes -r ostrakon-seal/python/requirements-lock.txt
-          pip install -r ostrakon-id/python/requirements-dev.txt \
-                      -r ostrakon-hash/python/requirements-dev.txt \
-                      -r ostrakon-seal/python/requirements-dev.txt
-      - if: matrix.lang == 'cpython'
-        run: python3 -m pip install --upgrade pip setuptools
+          cache-dependency-path: tools/check/python/requirements-ci-lock.txt
+      - if: matrix.lang == 'python' || matrix.lang == 'cpython'
+        name: Install Python deps (hash-pinned CI lock incl. test-only deps and setuptools, TESS-00065)
+        run: python3 -m pip install --require-hashes -r tools/check/python/requirements-ci-lock.txt
       - if: matrix.lang == 'c' || matrix.lang == 'cpp' || matrix.lang == 'cpython'
         uses: ./.github/actions/setup-openssl
       - if: matrix.lang == 'go'
@@ -150,11 +140,9 @@ jobs:
         with:
           python-version: "3.15"
           cache: pip
-          cache-dependency-path: ostrakon-seal/python/requirements-lock.txt
-      - name: Install Python deps (hash-pinned lock, TSEAL-00055)
-        run: |
-          python3 -m pip install --upgrade pip setuptools
-          pip install --require-hashes -r ostrakon-seal/python/requirements-lock.txt
+          cache-dependency-path: tools/check/python/requirements-ci-lock.txt
+      - name: Install Python deps (hash-pinned CI lock, TESS-00065)
+        run: python3 -m pip install --require-hashes -r tools/check/python/requirements-ci-lock.txt
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.27"
@@ -188,8 +176,8 @@ jobs:
         with:
           python-version: "3.15"
           cache: pip
-          cache-dependency-path: ostrakon-seal/python/requirements-lock.txt
-      - run: pip install --require-hashes -r ostrakon-seal/python/requirements-lock.txt
+          cache-dependency-path: tools/check/python/requirements-ci-lock.txt
+      - run: python3 -m pip install --require-hashes -r tools/check/python/requirements-ci-lock.txt
       - name: OstrakonSeal decrypt-path timing histogram (TSEAL-00048, profile ci; informational)
         run: |
           set -euo pipefail
@@ -241,12 +229,10 @@ jobs:
         with:
           python-version: "3.15"
           cache: pip
-          cache-dependency-path: ostrakon-seal/python/requirements-lock.txt
+          cache-dependency-path: tools/check/python/requirements-ci-lock.txt
       - if: steps.scope.outputs.run == 'true'
-        name: Install Python deps (Python harness runner, seal vector generator)
-        run: |
-          python3 -m pip install --upgrade pip setuptools
-          pip install --require-hashes -r ostrakon-seal/python/requirements-lock.txt
+        name: Install Python deps (hash-pinned CI lock, TESS-00065)
+        run: python3 -m pip install --require-hashes -r tools/check/python/requirements-ci-lock.txt
       - if: steps.scope.outputs.run == 'true'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -301,15 +287,10 @@ jobs:
         with:
           python-version: "3.15"
           cache: pip
-          cache-dependency-path: ostrakon-seal/python/requirements-lock.txt
+          cache-dependency-path: tools/check/python/requirements-ci-lock.txt
       - if: steps.scope.outputs.run == 'true'
-        name: Install Python deps (seal runtime lock + pytest)
-        run: |
-          python3 -m pip install --upgrade pip setuptools
-          pip install --require-hashes -r ostrakon-seal/python/requirements-lock.txt
-          pip install -r ostrakon-id/python/requirements-dev.txt \
-                      -r ostrakon-hash/python/requirements-dev.txt \
-                      -r ostrakon-seal/python/requirements-dev.txt
+        name: Install Python deps (hash-pinned CI lock incl. pytest, TESS-00065)
+        run: python3 -m pip install --require-hashes -r tools/check/python/requirements-ci-lock.txt
       - if: steps.scope.outputs.run == 'true'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -327,11 +308,136 @@ jobs:
         name: tools/check/all.sh canaries (python go rust c)
         run: bash tools/check/all.sh --langs "python go rust c" canaries
 
+  # T10.4 / TESS-00065: known-vulnerability scan of every committed lockfile
+  # (pip-audit, cargo audit, govulncheck, npm audit). Blocking. Accepted
+  # advisories live in tools/check/advisory-ignores.txt with a ticket and expiry.
+  advisories:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15"
+          cache: pip
+          cache-dependency-path: tools/check/python/requirements-audit-lock.txt
+      - name: Install pip-audit (hash-pinned lock)
+        run: python3 -m pip install --require-hashes -r tools/check/python/requirements-audit-lock.txt
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27"
+          cache-dependency-path: "**/go.sum"
+      - name: Install govulncheck (pinned; module checksums verified by sum.golang.org)
+        run: |
+          go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: stable
+      - name: Install cargo-audit (pinned prebuilt, checksum-verified by the action)
+        uses: taiki-e/install-action@b5eb9569a29786d1a546d194cfecdb4cb75a3814 # v2.90.14
+        with:
+          tool: cargo-audit@0.23.0
+          fallback: none
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+      - name: tools/check/all.sh advisories
+        run: bash tools/check/all.sh advisories
+
+  # T10.4a / TESS-00065 (owner rule 2026-12-04: always latest). Non-blocking but
+  # reported: (1) tools/scripts/check-latest.sh lists every manifest pin, lock,
+  # toolchain and action that lags its newest release; (2) tools/scripts/latest-leg.sh
+  # ignores the lockfiles, resolves the newest releases the manifests allow, and
+  # runs the unit suites and the harness on the newest toolchains, so a breaking
+  # upstream release shows here the day it ships. verdict does not wait for it
+  # (merge latency); its outcome is a job summary plus ::warning:: annotations.
+  # Dependabot (.github/dependabot.yml) delivers the fixes.
+  latest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.x"
+          check-latest: true
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          check-latest: true
+          cache: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: stable
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: latest
+          check-latest: true
+      - name: Newest Temurin feature release
+        id: jdk
+        run: |
+          set -euo pipefail
+          v="$(curl -fsSL https://api.adoptium.net/v3/info/available_releases |
+               python3 -c 'import json,sys; print(json.load(sys.stdin)["most_recent_feature_release"])')"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "newest Temurin feature release: $v"
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: ${{ steps.jdk.outputs.version }}
+      - uses: ./.github/actions/setup-openssl
+      - name: check-latest report (current vs latest per manifest)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          bash tools/scripts/check-latest.sh --json latest-report.json | tee latest-report.txt
+          {
+            echo '### check-latest'
+            echo '```'
+            grep -v '^ok ' latest-report.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: latest-leg (newest releases, locks ignored) — unit + harness
+        id: leg
+        continue-on-error: true
+        run: bash tools/scripts/latest-leg.sh unit harness
+      - name: Anything behind latest? (check-latest --strict)
+        id: lag
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash tools/scripts/check-latest.sh --strict >/dev/null
+      - name: Report
+        if: always()
+        env:
+          LEG: ${{ steps.leg.outcome }}
+          LAG: ${{ steps.lag.outcome }}
+        run: |
+          echo "latest leg:    $LEG"
+          echo "behind latest: $LAG"
+          if [ "$LEG" != "success" ]; then
+            echo "::warning::latest leg: the newest upstream releases break the build or tests (non-blocking; fix via the Dependabot PR or pin with a ticket)"
+          fi
+          if [ "$LAG" != "success" ]; then
+            echo "::warning::check-latest: something lags its newest release (non-blocking; see this job's summary)"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: latest-report
+          path: |
+            latest-report.json
+            latest-report.txt
+          if-no-files-found: ignore
+
   # The one required status check. Runs whatever happened above and fails
   # unless every blocking job succeeded.
   verdict:
     if: always()
-    needs: [lint, unit, cross-language, timing-histogram, selftest, canaries]
+    needs: [lint, unit, cross-language, timing-histogram, selftest, canaries, advisories]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -342,6 +448,7 @@ jobs:
           HARNESS: ${{ needs.cross-language.result }}
           SELFTEST: ${{ needs.selftest.result }}
           CANARIES: ${{ needs.canaries.result }}
+          ADVISORIES: ${{ needs.advisories.result }}
           TIMING: ${{ needs.timing-histogram.result }}
         run: |
           set -euo pipefail
@@ -350,9 +457,10 @@ jobs:
           echo "cross-language:   $HARNESS"
           echo "selftest:         $SELFTEST"
           echo "canaries:         $CANARIES"
+          echo "advisories:       $ADVISORIES"
           echo "timing-histogram: $TIMING (informational, not counted)"
           red=0
-          for r in "$LINT" "$UNIT" "$HARNESS" "$SELFTEST" "$CANARIES"; do
+          for r in "$LINT" "$UNIT" "$HARNESS" "$SELFTEST" "$CANARIES" "$ADVISORIES"; do
             [ "$r" = "success" ] || red=1
           done
           if [ "$red" -ne 0 ]; then

@@ -1,0 +1,9 @@
+# Input for the hash-pinned lock of the advisory scanner the `advisories` job
+# installs (TESS-00065 / T10.4). Kept apart from requirements-ci.in so the
+# scanner's own dependency tree never leaks into the environment under test.
+#
+# Regenerate (public PyPI only) and review the diff as a dependency change:
+#   cd tools/check/python && uv pip compile requirements-audit.in --universal \
+#     --python-version 3.11 --generate-hashes --emit-index-annotation \
+#     -o requirements-audit-lock.txt
+pip-audit>=2.10.1
