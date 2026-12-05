@@ -26,6 +26,8 @@ use ml_kem::{
 use ml_kem::array::Array;
 use sha3::{Sha3_256, Shake256};
 use sha3::digest::{ExtendableOutput, Update as DigestUpdate, XofReader};
+use subtle::ConstantTimeEq;
+use zeroize::{Zeroize, Zeroizing};
 
 type EncapsulationKey1024 = ml_kem::kem::EncapsulationKey<MlKem1024>;
 type DecapsulationKey1024 = ml_kem::kem::DecapsulationKey<MlKem1024>;
@@ -45,6 +47,9 @@ mod low_order_tests;
 // Sender-context never-stall rule (TESS-00054, TSEAL-00087).
 #[cfg(test)]
 mod sender_tests;
+// Secret hygiene: zeroize-on-drop types and `ct_eq` (TSEAL-00085).
+#[cfg(test)]
+mod hygiene_tests;
 pub use key_id::{KEY_ID_BYTES, KEY_ID_HINT_BYTES, key_id};
 
 /// OstrakonSeal v2 DRAFT (variant 0x06, SPEC-v2.md; TSEAL-00069). Not frozen;
@@ -85,7 +90,6 @@ const SALT_LABEL: &[u8] = b"pqcrypt v1 header";              // frozen v1 wire t
 const INFO_AEAD_KEY: &[u8] = b"pqcrypt v1 aead k";           // frozen v1 wire tag — not a rebrandable name
 const INFO_AEAD_NONCE: &[u8] = b"pqcrypt v1 aead n";         // frozen v1 wire tag — not a rebrandable name
 const INFO_COMMIT_KEY: &[u8] = b"pqcrypt v1 commit";         // frozen v1 wire tag — not a rebrandable name
-const INFO_TIMING_PAD: &[u8] = b"pqcrypt v1 timing pad";     // frozen v1 wire tag — not a rebrandable name
 const HYBRID_COMBINER_LABEL: &[u8] = b"pqcrypt v1 hybrid combiner"; // frozen v1 wire tag — not a rebrandable name
 
 #[inline]
@@ -225,11 +229,14 @@ pub struct PublicKey {
     pub suite: u8,
 }
 
+/// A recipient private key. Its secret parts are wiped when it is dropped
+/// (TSEAL-00085): the seed and the X25519 scalar here, the ML-KEM-1024
+/// decapsulation key by `ml-kem`'s `zeroize` feature.
 pub struct PrivateKey {
     inner: DecapsulationKey1024,
-    seed: Vec<u8>,
+    seed: Zeroizing<Vec<u8>>,
     /// X25519 scalar, present iff `suite == SUITE_HYBRID_*`.
-    x_priv: Option<[u8; X25519_SK_BYTES]>,
+    x_priv: Option<Zeroizing<[u8; X25519_SK_BYTES]>>,
     pub suite: u8,
 }
 
@@ -274,7 +281,7 @@ impl PrivateKey {
 pub fn generate_keypair(suite: u8) -> Result<(PrivateKey, PublicKey), Error> {
     check_suite(suite)?;
     let seed_len = if is_hybrid(suite) { HYBRID_SEED_BYTES } else { MLKEM1024_SEED_BYTES };
-    let mut seed = vec![0u8; seed_len];
+    let mut seed = Zeroizing::new(vec![0u8; seed_len]);
     fill_random(&mut seed)?;
     generate_keypair_from_seed(&seed, suite)
 }
@@ -298,29 +305,33 @@ pub fn generate_keypair_from_seed(seed: &[u8], suite: u8) -> Result<(PrivateKey,
             return Err(Error::BadKey("hybrid seed must be 96 bytes (64 ML-KEM || 32 X25519)"));
         }
         let mlkem_seed = &seed[..MLKEM1024_SEED_BYTES];
-        let x_scalar: [u8; X25519_SK_BYTES] = seed[MLKEM1024_SEED_BYTES..].try_into()
-            .map_err(|_| Error::BadKey("x25519 scalar size"))?;
-        let seed_arr = Array::<u8, _>::try_from(mlkem_seed)
+        let x_scalar: Zeroizing<[u8; X25519_SK_BYTES]> = Zeroizing::new(
+            seed[MLKEM1024_SEED_BYTES..].try_into()
+                .map_err(|_| Error::BadKey("x25519 scalar size"))?);
+        let mut seed_arr = Array::<u8, _>::try_from(mlkem_seed)
             .map_err(|_| Error::BadKey("ml-kem seed size"))?;
         let (dk, ek) = MlKem1024::from_seed(&seed_arr);
+        seed_arr.zeroize();
         // X25519 derives the public key from the scalar (with RFC 7748 clamping
-        // applied by x25519_dalek internally on use).
-        let x_priv = x25519_dalek::StaticSecret::from(x_scalar);
+        // applied by x25519_dalek internally on use). StaticSecret wipes
+        // itself on drop (`zeroize` feature).
+        let x_priv = x25519_dalek::StaticSecret::from(*x_scalar);
         let x_pub_pt = x25519_dalek::PublicKey::from(&x_priv);
         let x_pub_bytes = x_pub_pt.to_bytes();
         Ok((
-            PrivateKey { inner: dk, seed: seed.to_vec(), x_priv: Some(x_scalar), suite },
+            PrivateKey { inner: dk, seed: Zeroizing::new(seed.to_vec()), x_priv: Some(x_scalar), suite },
             PublicKey  { inner: ek, x_pub: Some(x_pub_bytes), suite },
         ))
     } else {
         if seed.len() != MLKEM1024_SEED_BYTES {
             return Err(Error::BadKey("seed must be 64 bytes"));
         }
-        let seed_arr = Array::<u8, _>::try_from(seed)
+        let mut seed_arr = Array::<u8, _>::try_from(seed)
             .map_err(|_| Error::BadKey("seed size"))?;
         let (dk, ek) = MlKem1024::from_seed(&seed_arr);
+        seed_arr.zeroize();
         Ok((
-            PrivateKey { inner: dk, seed: seed.to_vec(), x_priv: None, suite },
+            PrivateKey { inner: dk, seed: Zeroizing::new(seed.to_vec()), x_priv: None, suite },
             PublicKey  { inner: ek, x_pub: None, suite },
         ))
     }
@@ -330,17 +341,18 @@ pub fn generate_keypair_from_seed(seed: &[u8], suite: u8) -> Result<(PrivateKey,
 // Hybrid KEM helpers (suite 0x06)
 // ---------------------------------------------------------------------------
 
-fn hybrid_combine(ss_mlkem: &[u8], x_ss: &[u8], ml_kem_ct: &[u8], x_eph_pk: &[u8]) -> Vec<u8> {
-    let mut msg = Vec::with_capacity(
+fn hybrid_combine(ss_mlkem: &[u8], x_ss: &[u8], ml_kem_ct: &[u8], x_eph_pk: &[u8]) -> Zeroizing<Vec<u8>> {
+    // The combiner input holds both shared secrets: wiped on drop.
+    let mut msg = Zeroizing::new(Vec::with_capacity(
         HYBRID_COMBINER_LABEL.len() + ss_mlkem.len() + x_ss.len()
             + ml_kem_ct.len() + x_eph_pk.len()
-    );
+    ));
     msg.extend_from_slice(HYBRID_COMBINER_LABEL);
     msg.extend_from_slice(ss_mlkem);
     msg.extend_from_slice(x_ss);
     msg.extend_from_slice(ml_kem_ct);
     msg.extend_from_slice(x_eph_pk);
-    shake256(&msg, 32)
+    Zeroizing::new(shake256(&msg, 32))
 }
 
 /// The KEM randomness of one envelope: the ML-KEM-1024 encapsulation
@@ -379,13 +391,15 @@ impl Drop for EncapsRandomness {
 
 /// Suite-aware KEM Encaps. Returns `(ss_session_32, kem_ct)`. For hybrid,
 /// `kem_ct = ml_kem_ct || x25519_ephemeral_pk` (1600 bytes).
-fn suite_encaps(suite: u8, recipient_pub: &PublicKey, rnd: &EncapsRandomness) -> Result<(Vec<u8>, Vec<u8>), Error> {
+fn suite_encaps(suite: u8, recipient_pub: &PublicKey, rnd: &EncapsRandomness) -> Result<(Zeroizing<Vec<u8>>, Vec<u8>), Error> {
     // ML-KEM Encaps with the envelope's 32 bytes of encapsulation randomness.
-    let m_arr = Array::<u8, _>::try_from(&rnd.m[..])
+    let mut m_arr = Array::<u8, _>::try_from(&rnd.m[..])
         .map_err(|_| Error::Internal("encaps randomness size"))?;
-    let (ct, ss) = recipient_pub.inner.encapsulate_deterministic(&m_arr);
+    let (ct, mut ss) = recipient_pub.inner.encapsulate_deterministic(&m_arr);
+    m_arr.zeroize();
     let ml_kem_ct: Vec<u8> = ct.to_vec();
-    let ss_mlkem: Vec<u8> = ss.to_vec();
+    let ss_mlkem: Zeroizing<Vec<u8>> = Zeroizing::new(ss.to_vec());
+    ss.zeroize();
     if ml_kem_ct.len() != MLKEM1024_CT_BYTES || ss_mlkem.len() != MLKEM1024_SS_BYTES {
         return Err(Error::Internal("ML-KEM sizes"));
     }
@@ -395,7 +409,7 @@ fn suite_encaps(suite: u8, recipient_pub: &PublicKey, rnd: &EncapsRandomness) ->
     let x_recipient = recipient_pub.x_pub
         .ok_or(Error::BadKey("hybrid pub missing X25519 half"))?;
     // Fresh ephemeral X25519 keypair (OS CSPRNG via EncapsRandomness::from_os).
-    let eph_priv = x25519_dalek::StaticSecret::from(rnd.x25519_eph);
+    let eph_priv = x25519_dalek::StaticSecret::from(rnd.x25519_eph);  // wiped on drop
     let eph_pub = x25519_dalek::PublicKey::from(&eph_priv);
     let eph_pub_bytes = eph_pub.to_bytes();
     let x_recipient_pt = x25519_dalek::PublicKey::from(x_recipient);
@@ -416,12 +430,14 @@ fn suite_encaps(suite: u8, recipient_pub: &PublicKey, rnd: &EncapsRandomness) ->
 }
 
 /// Suite-aware KEM Decaps. Returns the 32-byte session shared secret.
-fn suite_decaps(suite: u8, priv_key: &PrivateKey, kem_ct: &[u8]) -> Result<Vec<u8>, Error> {
+fn suite_decaps(suite: u8, priv_key: &PrivateKey, kem_ct: &[u8]) -> Result<Zeroizing<Vec<u8>>, Error> {
     if !is_hybrid(suite) {
         let ct_arr = Array::<u8, _>::try_from(kem_ct)
             .map_err(|_| Error::InvalidLength("kem_ct size"))?;
-        let ss = priv_key.inner.decapsulate(&ct_arr);
-        return Ok(ss.to_vec());
+        let mut ss = priv_key.inner.decapsulate(&ct_arr);
+        let out = Zeroizing::new(ss.to_vec());
+        ss.zeroize();
+        return Ok(out);
     }
     if kem_ct.len() != HYBRID_CT_BYTES {
         return Err(Error::InvalidLength("hybrid kem_ct must be 1600 bytes"));
@@ -431,10 +447,10 @@ fn suite_decaps(suite: u8, priv_key: &PrivateKey, kem_ct: &[u8]) -> Result<Vec<u
         .try_into().map_err(|_| Error::InvalidLength("x eph pk size"))?;
     let ct_arr = Array::<u8, _>::try_from(ml_kem_ct)
         .map_err(|_| Error::InvalidLength("ml-kem ct size"))?;
-    let ss_mlkem = priv_key.inner.decapsulate(&ct_arr);
-    let x_scalar = priv_key.x_priv
+    let mut ss_mlkem = priv_key.inner.decapsulate(&ct_arr);
+    let x_scalar = priv_key.x_priv.as_ref()
         .ok_or(Error::BadKey("hybrid priv missing X25519 half"))?;
-    let x_priv_pt = x25519_dalek::StaticSecret::from(x_scalar);
+    let x_priv_pt = x25519_dalek::StaticSecret::from(**x_scalar);  // wiped on drop
     let x_eph_pub_pt = x25519_dalek::PublicKey::from(x_eph_pk_bytes);
     let x_ss = x_priv_pt.diffie_hellman(&x_eph_pub_pt);
     // A low-order ephemeral yields the all-zero X25519 secret whatever our
@@ -445,9 +461,12 @@ fn suite_decaps(suite: u8, priv_key: &PrivateKey, kem_ct: &[u8]) -> Result<Vec<u
     // review finding RS-1). The branch depends only on the public ephemeral.
     // `open_envelope` folds this into the one verdict.
     if !x_ss.was_contributory() {
+        ss_mlkem.zeroize();
         return Err(Error::DecryptFailed);
     }
-    Ok(hybrid_combine(&ss_mlkem.to_vec(), x_ss.as_bytes(), ml_kem_ct, &x_eph_pk_bytes))
+    let out = hybrid_combine(&ss_mlkem, x_ss.as_bytes(), ml_kem_ct, &x_eph_pk_bytes);
+    ss_mlkem.zeroize();
+    Ok(out)
 }
 
 // ---------------------------------------------------------------------------
@@ -590,35 +609,26 @@ fn hkdf_expand(prk: &[u8], info: &[u8], length: usize) -> Result<Vec<u8>, Error>
 
 struct SessionKeys { k_aead: Vec<u8>, nonce: Vec<u8>, k_commit: Vec<u8> }
 
+/// The session keys are wiped when they go out of scope (TSEAL-00085).
+impl Drop for SessionKeys {
+    fn drop(&mut self) {
+        self.k_aead.zeroize();
+        self.nonce.zeroize();
+        self.k_commit.zeroize();
+    }
+}
+
 fn derive_session_keys(header_bytes: &[u8], ss_mlkem: &[u8]) -> Result<SessionKeys, Error> {
     let mut salt_in = Vec::with_capacity(SALT_LABEL.len() + header_bytes.len());
     salt_in.extend_from_slice(SALT_LABEL);
     salt_in.extend_from_slice(header_bytes);
     let salt = shake256(&salt_in, 32);
-    let prk = hkdf_extract(&salt, ss_mlkem);
+    let prk = Zeroizing::new(hkdf_extract(&salt, ss_mlkem));
     Ok(SessionKeys {
-        k_aead:   hkdf_expand(&prk, INFO_AEAD_KEY, 32)?,
-        nonce:    hkdf_expand(&prk, INFO_AEAD_NONCE, AEAD_NONCE_BYTES)?,
-        k_commit: hkdf_expand(&prk, INFO_COMMIT_KEY, 32)?,
+        k_aead:   hkdf_expand(prk.as_slice(), INFO_AEAD_KEY, 32)?,
+        nonce:    hkdf_expand(prk.as_slice(), INFO_AEAD_NONCE, AEAD_NONCE_BYTES)?,
+        k_commit: hkdf_expand(prk.as_slice(), INFO_COMMIT_KEY, 32)?,
     })
-}
-
-/// Optional "timing pad" key schedule (whitepaper §9). Non-normative since
-/// TSEAL-00064: not required, not a timing defence (it adds work to failures
-/// only), never run on structural failures; changes no output.
-#[allow(dead_code)]
-fn derive_synthetic_keys(header_bytes: &[u8]) -> SessionKeys {
-    let mut salt_in = Vec::new();
-    salt_in.extend_from_slice(SALT_LABEL);
-    salt_in.extend_from_slice(header_bytes);
-    salt_in.extend_from_slice(INFO_TIMING_PAD);
-    let salt = shake256(&salt_in, 32);
-    let prk = hkdf_extract(&salt, &[0u8; 32]);
-    SessionKeys {
-        k_aead:   hkdf_expand(&prk, INFO_AEAD_KEY, 32).unwrap_or_default(),
-        nonce:    hkdf_expand(&prk, INFO_AEAD_NONCE, AEAD_NONCE_BYTES).unwrap_or_default(),
-        k_commit: hkdf_expand(&prk, INFO_COMMIT_KEY, 32).unwrap_or_default(),
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -681,16 +691,13 @@ fn utc_commit(k_commit: &[u8], header: &[u8], kem_ct: &[u8], ad: &[u8], aead_ct:
 // Constant-time compare
 // ---------------------------------------------------------------------------
 
+/// Constant-time equality from `subtle`, whose optimisation barrier keeps
+/// the compiler from turning the comparison into an early exit
+/// (TSEAL-00085, review finding RS-3). Unequal lengths return `false` at
+/// once: every caller compares buffers whose lengths are public (fixed
+/// sizes, or the on-wire `AD_LEN` against the caller's expected AD).
 fn ct_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        let mut d: u8 = 0;
-        for &x in a { d |= x ^ x; }
-        let _ = d;
-        return false;
-    }
-    let mut diff: u8 = 0;
-    for i in 0..a.len() { diff |= a[i] ^ b[i]; }
-    diff == 0
+    bool::from(a.ct_eq(b))
 }
 
 // ---------------------------------------------------------------------------
@@ -780,7 +787,7 @@ pub fn decrypt(env: &[u8], priv_key: &PrivateKey, expected_ad: &[u8]) -> Result<
 /// error that is returned unchanged.
 fn open_envelope<F>(env: &[u8], h: &DecodedHeader, decaps: F, expected_ad: &[u8]) -> Result<Vec<u8>, Error>
 where
-    F: FnOnce(&[u8]) -> Result<Vec<u8>, Error>,
+    F: FnOnce(&[u8]) -> Result<Zeroizing<Vec<u8>>, Error>,
 {
     let need = HEADER_BYTES + h.kem_ct_len as usize + h.ad_len as usize
         + AEAD_NONCE_BYTES + AEAD_TAG_BYTES + COMMIT_BYTES;
@@ -803,19 +810,16 @@ where
     // (custody failure, `BadKey`) is returned unchanged.
     let (ss_session, ss_ok) = match decaps(kem_ct) {
         Ok(ss) => (ss, true),
-        Err(Error::DecryptFailed) => (vec![0u8; MLKEM1024_SS_BYTES], false),
+        Err(Error::DecryptFailed) => (Zeroizing::new(vec![0u8; MLKEM1024_SS_BYTES]), false),
         Err(e) => return Err(e),
     };
 
     let sk = derive_session_keys(header_bytes, &ss_session)?;
 
     let nonce_match = ct_eq(nonce_wire, &sk.nonce);
-    let ad_match = if ad.len() == expected_ad.len() {
-        ct_eq(ad, expected_ad)
-    } else {
-        let _ = ct_eq(ad, ad);
-        false
-    };
+    // The AD and its length are public (cleartext on the wire); `ct_eq`
+    // returns false on a length mismatch.
+    let ad_match = ct_eq(ad, expected_ad);
 
     let expected_commit = utc_commit(&sk.k_commit, header_bytes, kem_ct, ad, aead_ct);
     let commit_match = ct_eq(commit_wire, &expected_commit);
@@ -844,10 +848,13 @@ where
     if ss_ok & nonce_match & ad_match & commit_match & aead_ok {
         return pt_result;
     }
-    // Non-normative since TSEAL-00064 (the whitepaper no longer requires a
-    // synthetic-key timing pad); kept because it costs nothing and changes
-    // no output.
-    let _ = derive_synthetic_keys(header_bytes);
+    // A plaintext the AEAD released but the verdict refused never leaves this
+    // function: wipe it (TSEAL-00085). There is no synthetic-key "timing
+    // pad": it is non-normative since TSEAL-00064 and its output was never
+    // used (TSEAL-00085, review finding RS-4).
+    if let Ok(mut pt) = pt_result {
+        pt.zeroize();
+    }
     Err(Error::DecryptFailed)
 }
 
@@ -889,7 +896,7 @@ pub fn decrypt_with<D: Decapsulator + ?Sized>(env: &[u8], dk: &D, suite: u8, exp
         return Err(Error::BadKey("decapsulator suite mismatch"));
     }
     open_envelope(env, &h, |kem_ct| {
-        let ss = dk.decapsulate(kem_ct).map_err(Error::CustodyFailed)?;
+        let ss = Zeroizing::new(dk.decapsulate(kem_ct).map_err(Error::CustodyFailed)?);
         if ss.len() != MLKEM1024_SS_BYTES {
             return Err(Error::CustodyFailed(
                 "decapsulator returned a shared secret that is not 32 bytes".into(),

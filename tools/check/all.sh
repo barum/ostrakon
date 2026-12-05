@@ -17,7 +17,8 @@
 #               the action SHA-pin and Python lock agreement check (check_latest.py --check-pins),
 #               the one version story and LICENSE/NOTICE copies (tools/release/versions.py --check),
 #               the SPDX licence header on every tracked source file (check_spdx_headers.py)
-#   unit       every port's unit suite (python c cpp go rust typescript java cpython)
+#   unit        every port's unit suite (python c cpp go rust typescript java cpython)
+#               (rust also runs `cargo clippy -D warnings` over ostrakon-seal, TSEAL-00085)
 #   harness     the full cross-language conformance harness (tools/conformance/run.sh)
 #   canaries    canary mutants for the Tier 1 ports (python go rust c): each anchored
 #               mutant must be killed by a listed test or vector (TESS-00052 / T7.6)
@@ -65,7 +66,7 @@ KNOWN_RED="$HERE/known_red.txt"
 ALL_STAGES="lint validators unit harness canaries advisories matrix slow packaging"
 ALL_LANGS="python c cpp go rust typescript java cpython"
 
-usage() { sed -n '4,54p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '4,55p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 STAGES=""
 LANGS="${CHECK_LANGS:-$ALL_LANGS}"
@@ -151,6 +152,7 @@ unit go unit:go:ostrakon-id cd ostrakon-id/go && go test -race -count=1 ./...
 unit go unit:go:ostrakon-hash cd ostrakon-hash/go && go test -race -count=1 ./...
 unit go unit:go:ostrakon-seal cd ostrakon-seal/go && go test -count=1 -timeout 600s ./...
 unit rust unit:rust:workspace cargo test --workspace --release --locked --quiet
+unit rust unit:rust:clippy-ostrakon-seal cargo clippy -p ostrakon-seal --all-targets --all-features --locked --quiet -- -D warnings
 unit typescript unit:typescript:ostrakon-id cd ostrakon-id/typescript && @NPM_INSTALL@ && npm test --silent
 unit typescript unit:typescript:ostrakon-hash cd ostrakon-hash/typescript && @NPM_INSTALL@ && npm test --silent
 unit typescript unit:typescript:ostrakon-seal cd ostrakon-seal/typescript && @NPM_INSTALL@ && npm test --silent
