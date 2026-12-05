@@ -105,14 +105,13 @@ def run_validate_invalid(rec: dict) -> tuple[bool, str]:
         if kind == "binary_hex":
             ostrakon_id.decode(bytes.fromhex(rec["input_hex"]))
         elif kind == "b64":
-            raw = ostrakon_id.decode_b64(rec["input_str"])
-            # decode_b64 returns bytes; if it succeeded, run decode for variant
-            # check (which is where Unknown/Variant errors come from for the
-            # variant-byte invalid vectors).
-            ostrakon_id.decode(raw)
+            # The text decoder alone must reject (TID-00020 string-decode
+            # variant contract). No decode() after it: chaining would let a
+            # permissive text decoder pass on the binary check (TESS-00058,
+            # harness-core-7).
+            ostrakon_id.decode_b64(rec["input_str"])
         elif kind == "crockford":
-            raw = ostrakon_id.decode_b32(rec["input_str"])
-            ostrakon_id.decode(raw)
+            ostrakon_id.decode_b32(rec["input_str"])
         else:
             return False, f"unknown input_kind {kind!r}"
     except ostrakon_id.OstrakonIDError:
@@ -254,11 +253,11 @@ def run_ostrakon_hash_validate_invalid(rec):
         if kind == "binary_hex":
             ostrakon_hash.decode(bytes.fromhex(rec["input_hex"]))
         elif kind == "b64":
-            raw = ostrakon_hash.decode_b64(rec["input_str"])
-            ostrakon_hash.decode(raw)
+            # The text decoder alone must reject; no chained decode()
+            # (TESS-00058, harness-core-7).
+            ostrakon_hash.decode_b64(rec["input_str"])
         elif kind == "crockford":
-            raw = ostrakon_hash.decode_b32(rec["input_str"])
-            ostrakon_hash.decode(raw)
+            ostrakon_hash.decode_b32(rec["input_str"])
         else:
             return False, f"unknown input_kind {kind!r}"
     except ostrakon_hash.OstrakonHashError:

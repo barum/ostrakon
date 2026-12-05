@@ -99,6 +99,18 @@ encrypt KATs (`ostrakon-seal/conformance/vectors/unit/encrypt_kat.json`) are not
 they need fixed KEM randomness, which only each port's private unit-test seam may take. See
 [ostrakon-seal/conformance/README.md](../../ostrakon-seal/conformance/README.md#encrypt-direction-tseal-00063).
 
+## Runners report, the library decides (TESS-00058)
+
+A runner hands every input to the library under test and reports what came back; it never decides
+a reject itself. Binary reject records go to the port's binary entry point with the bytes as given
+(C++ `from_bytes`, TypeScript `decode()`, Java constructors, CPython `validate()` /
+`ostrakon_hash_validate()`), with no runner-side length or variant test. Text-form reject records
+go to the text decoder alone, never chained into `decode()`. A missing record key is a FAIL, never
+a skipped comparison. The CPython runner exits 2 unless the compiled `ostrakon_id_ext` is loaded.
+The C runner still pre-checks lengths because the C ABI takes fixed-size buffers with no length
+argument. Error classes (`expected_error`) are not compared yet; that moves into a single
+`judge.py` in a later T7.1 PR.
+
 ## Coverage added by TESS-00009 (2026-06-10)
 
 - **String-form unknown-variant records** (TP-027/TP-028/TP-029): `invalid.json` (+10) and

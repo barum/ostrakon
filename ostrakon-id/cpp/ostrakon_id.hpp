@@ -458,6 +458,18 @@ inline const std::array<std::uint8_t, 256>& crockford_table() {
     return p;
 }
 
+// Binary decode entry point for a buffer of any length (TESS-00058), the
+// counterpart of Python's decode(raw) and ostrakon_hash::from_bytes: a
+// length other than kSize is InvalidEncodingError, an unknown variant byte
+// is UnknownVariantError.
+[[nodiscard]] inline OstrakonId from_bytes(const std::uint8_t* data, std::size_t n) {
+    if (n != kSize)
+        throw InvalidEncodingError("OstrakonID must be exactly 41 bytes");
+    OstrakonId p;
+    std::memcpy(p.bytes.data(), data, kSize);
+    return validate(p);
+}
+
 // Non-normative defensive helper. Returns true iff p.bytes[0..6] decodes
 // to a timestamp at or after kMinTimestampMs.
 [[nodiscard]] inline bool validate_min_timestamp(const OstrakonId& p) noexcept {

@@ -11,6 +11,7 @@ Usage: python3 conformance_runner.py <vectors.json>
 """
 from __future__ import annotations
 
+import importlib.machinery
 import json
 import sys
 from pathlib import Path
@@ -19,19 +20,30 @@ HERE = Path(__file__).resolve().parent
 # ostrakon_id_ext extension is built in ostrakon-id/cpython/ via setup.py build_ext --inplace.
 sys.path.insert(0, str(HERE.parent.parent.parent / "ostrakon-id" / "cpython"))
 
-import ostrakon_id_ext  # type: ignore
+# TESS-00058 (harness-core-5): the runner must FAIL when the compiled
+# extension is not what got imported. No record may pass on pure-Python logic.
+try:
+    import ostrakon_id_ext  # type: ignore
+except ImportError as _e:
+    print(f"HARD FAILURE: ostrakon_id_ext extension not importable: {_e}", file=sys.stderr)
+    sys.exit(2)
+_ext_file = getattr(ostrakon_id_ext, "__file__", None) or ""
+if not _ext_file.endswith(tuple(importlib.machinery.EXTENSION_SUFFIXES)):
+    print(f"HARD FAILURE: ostrakon_id_ext is not a compiled extension module ({_ext_file!r})",
+          file=sys.stderr)
+    sys.exit(2)
 
 
 def run_decode(rec):
     raw = bytes.fromhex(rec["input_hex"])
     try:
+        # The extension decides validity (TESS-00058); the runner only compares.
+        ostrakon_id_ext.validate(raw)
         variant = ostrakon_id_ext.variant(raw)
         ts = ostrakon_id_ext.timestamp_ms(raw)
         counter = ostrakon_id_ext.counter(raw)
     except Exception as e:
         return False, f"raised {type(e).__name__}: {e}"
-    if variant not in (0x01, 0x02):
-        return False, f"variant 0x{variant:02x} invalid"
     exp = rec["expected"]
     if variant != exp["variant"]:
         return False, f"variant got=0x{variant:02x} want=0x{exp['variant']:02x}"
@@ -114,10 +126,13 @@ def run_ostrakon_hash_hash_only(rec):
 
 def run_ostrakon_hash_decode(rec):
     raw = bytes.fromhex(rec["input_hex"])
-    if len(raw) != 73:
-        return False, "wrong length"
-    if raw[6] != 0x03:
-        return False, "wrong variant"
+    # The extension decides length and variant (TESS-00058, harness-core-5);
+    # it exposes no OstrakonHash field accessors, so the fields are then read
+    # from the validated buffer at their fixed offsets.
+    try:
+        ostrakon_id_ext.ostrakon_hash_validate(raw)
+    except Exception as e:
+        return False, f"raised {type(e).__name__}: {e}"
     exp = rec["expected"]
     ts = int.from_bytes(raw[0:6], "big")
     ctr = int.from_bytes(raw[7:9], "big")
@@ -172,11 +187,8 @@ def run_ostrakon_hash_validate_invalid(rec):
     kind = rec["input_kind"]
     try:
         if kind == "binary_hex":
-            h = rec["input_hex"]
-            if len(h) != 2 * 73:
-                return True, ""
-            raw = bytes.fromhex(h)
-            ostrakon_id_ext.ostrakon_hash_validate(raw)
+            # The extension decides length and variant (TESS-00058).
+            ostrakon_id_ext.ostrakon_hash_validate(bytes.fromhex(rec["input_hex"]))
             return False, "expected error, got success"
         elif kind == "b64":
             ostrakon_id_ext.ostrakon_hash_decode_b64(rec["input_str"])
@@ -184,9 +196,12 @@ def run_ostrakon_hash_validate_invalid(rec):
         elif kind == "crockford":
             ostrakon_id_ext.ostrakon_hash_decode_b32(rec["input_str"])
             return False, "expected error, got success"
-    except Exception:
+        else:
+            return False, f"unknown input_kind {kind!r}"
+    except ostrakon_id_ext.OstrakonIdError:
         return True, ""
-    return False, "expected error, got success"
+    except Exception as e:
+        return False, f"non-OstrakonIdError: {type(e).__name__}: {e}"
 
 
 def run_ostrakon_hash_verify(rec):
