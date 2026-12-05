@@ -1,4 +1,4 @@
-# TID-00037 — Rust OstrakonID dependencies, storage rule and capability threat model, cross-project build links and consumption paths (fix)
+# TID-00037 — Rust OstrakonID dependencies, storage rule and capability threat model, cross-project build links and consumption paths (sec)
 
 ## Summary
 
