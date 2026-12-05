@@ -40,6 +40,7 @@ import java.security.spec.*;
 import java.util.Arrays;
 import javax.crypto.*;
 import javax.crypto.spec.*;
+import javax.security.auth.DestroyFailedException;
 
 final class SealV2Primitives {
     private SealV2Primitives() {}
@@ -312,6 +313,15 @@ final class SealV2Primitives {
         }
 
         /** Null when the tag does not verify. */
+        /** Best effort: destroys the key object where the JDK supports it (random-access reader close). */
+        void destroy() {
+            try {
+                key.destroy();
+            } catch (DestroyFailedException e) {
+                // SecretKeySpec may not support destroy(); the reader drops its reference.
+            }
+        }
+
         byte[] openOrNull(byte[] nonce, byte[] ct, int off, int len) {
             return openOrNull(nonce, new byte[0], ct, off, len);
         }

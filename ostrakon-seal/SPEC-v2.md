@@ -26,10 +26,10 @@
 > profile `0x02`), including epoch bundles and decapsulator identities; its seal runner consumes the
 > same vectors. Random-access opening (section 11, "Random access") is implemented in Python, Go and
 > Rust since TSEAL-00099 (Python `open_random_access`, Go `OpenRandomAccess`, Rust
-> `open_random_access`), in TypeScript since TSEAL-00105 (`openRandomAccess`) and in C since
-> TSEAL-00104 (`ostrakon_seal_v2_open_random_access`), with range-open draft vectors in
-> `conformance/vectors-v2-draft/range.json`; the Java port opens the payload front to back.
-> Where an implementation and
+> `open_random_access`), in TypeScript since TSEAL-00105 (`openRandomAccess`), in C since
+> TSEAL-00104 (`ostrakon_seal_v2_open_random_access`) and in Java since TSEAL-00106
+> (`openRandomAccess`), so in every v2 port, with range-open draft vectors in
+> `conformance/vectors-v2-draft/range.json`. Where an implementation and
 > this text disagree, this text wins until the freeze; after the freeze the rule in
 > [CLAUDE.md](CLAUDE.md) (whitepaper, then Python) applies, and the whitepaper chapter is generated
 > from this file.
@@ -661,7 +661,7 @@ needs the total envelope length `E` (a seekable source of known size) and procee
    chunks whose tag verified. A range past the end of `M` is clamped to it. A port MAY bound the
    length of a single read (it MUST document the bound); a request above the bound is refused with
    `InvalidFormat` before any chunk is read, never silently truncated, and does not spend the
-   reader. (Rust bounds one read at 16 MiB, TSEAL-00102.) Any failure is
+   reader. (Rust bounds one read at 16 MiB, TSEAL-00102; Java likewise, TSEAL-00106.) Any failure is
    `DecryptionError` (a source that became shorter than `E` included); after one, the reader SHOULD
    refuse every later read, and the caller MUST treat the envelope as invalid.
 
