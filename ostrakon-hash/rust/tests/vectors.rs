@@ -61,6 +61,7 @@ fn error_class(e: &OstrakonHashError) -> &'static str {
             "InvalidEncoding"
         }
         OstrakonHashError::UnknownVariant(_) => "UnknownVariant",
+        OstrakonHashError::ClockRange { .. } => "ClockRangeError",
     }
 }
 

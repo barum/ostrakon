@@ -35,6 +35,11 @@ pub enum OstrakonHashError {
     InvalidLength { got: usize, want: usize },
     UnknownVariant(u8),
     InvalidEncoding(&'static str),
+    /// The generator's clock reading is outside the 48-bit timestamp range
+    /// `[0, 2^48 - 1]` (e.g. a pre-1970 clock), or the counter is exhausted at
+    /// the maximum timestamp `2^48 - 1`. Generator state is left unchanged
+    /// (TESS-00054 / THASH-00014). `now_ms` is the offending reading.
+    ClockRange { now_ms: i64 },
 }
 
 impl std::fmt::Display for OstrakonHashError {
@@ -45,6 +50,11 @@ impl std::fmt::Display for OstrakonHashError {
             }
             OstrakonHashError::UnknownVariant(v) => write!(f, "ostrakon_hash: variant must be 0x03, got 0x{:02x}", v),
             OstrakonHashError::InvalidEncoding(s) => write!(f, "ostrakon_hash: invalid encoding: {}", s),
+            OstrakonHashError::ClockRange { now_ms } => write!(
+                f,
+                "ostrakon_hash: clock reading {} ms outside [0, {}] or counter exhausted at the maximum 48-bit timestamp",
+                now_ms, MAX_TIMESTAMP_MS
+            ),
         }
     }
 }
@@ -65,19 +75,27 @@ impl std::fmt::Debug for OstrakonHash {
     }
 }
 
-static OVERRIDE_NOW_MS_OSTRAKON_HASH: AtomicI64 = AtomicI64::new(-1);
+/// Sentinel for "no override": every other value, including negative
+/// (pre-1970) readings, is returned verbatim so the clock-range path is testable.
+const NO_OVERRIDE: i64 = i64::MIN;
 
+static OVERRIDE_NOW_MS_OSTRAKON_HASH: AtomicI64 = AtomicI64::new(NO_OVERRIDE);
+
+/// Test hook: pin the generator clock to `value_ms` (any value, including a
+/// negative pre-1970 reading). Pass `i64::MIN` to restore the system clock.
 pub fn set_ostrakon_hash_now_ms_for_testing(value_ms: i64) {
     OVERRIDE_NOW_MS_OSTRAKON_HASH.store(value_ms, Ordering::SeqCst);
 }
 
+/// Milliseconds since the Unix epoch; negative for a pre-1970 system clock
+/// (never clamped to 0, so the generator can report `ClockRange`).
 fn now_ms_ostrakon_hash() -> i64 {
     let o = OVERRIDE_NOW_MS_OSTRAKON_HASH.load(Ordering::SeqCst);
-    if o >= 0 { return o; }
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
+    if o != NO_OVERRIDE { return o; }
+    match SystemTime::now().duration_since(UNIX_EPOCH) {
+        Ok(d) => i64::try_from(d.as_millis()).unwrap_or(i64::MAX),
+        Err(e) => i64::try_from(e.duration().as_millis()).map(|m| -m).unwrap_or(i64::MIN + 1),
+    }
 }
 
 fn shake256_64(content: &[u8]) -> [u8; OSTRAKON_HASH_TAIL_BYTES] {
@@ -128,8 +146,15 @@ pub fn hash_at(content: &[u8], timestamp_ms: u64, counter: u16) -> Result<Ostrak
 }
 
 /// Generator for OstrakonHash. Internally locked.
+///
+/// Never stalls (TESS-00054, whitepaper sec03 "Counter" and sec06): one clock
+/// read per call; a reading at or behind the last emitted timestamp stays on
+/// it and increments the counter; counter exhaustion emits at `last_ts + 1`,
+/// counter 0, without waiting or re-reading the clock; a reading `< 0` or
+/// `>= 2^48` returns [`OstrakonHashError::ClockRange`] with state unchanged.
 pub struct OstrakonHashGenerator {
     inner: Mutex<OstrakonHashGenState>,
+    clock: fn() -> i64,
 }
 struct OstrakonHashGenState { last_ts: u64, counter: u16 }
 
@@ -139,7 +164,14 @@ impl Default for OstrakonHashGenerator {
 
 impl OstrakonHashGenerator {
     pub fn new() -> Self {
-        OstrakonHashGenerator { inner: Mutex::new(OstrakonHashGenState { last_ts: 0, counter: 0 }) }
+        Self::with_clock(now_ms_ostrakon_hash)
+    }
+
+    fn with_clock(clock: fn() -> i64) -> Self {
+        OstrakonHashGenerator {
+            inner: Mutex::new(OstrakonHashGenState { last_ts: 0, counter: 0 }),
+            clock,
+        }
     }
 
     pub fn set_state_for_testing(&self, ts: u64, counter: u16) {
@@ -148,31 +180,50 @@ impl OstrakonHashGenerator {
         s.counter = counter;
     }
 
-    pub fn new_id(&self, content: &[u8]) -> OstrakonHash {
+    /// Milliseconds by which the last emitted timestamp is ahead of the clock
+    /// now: `max(0, last_ts - now)`. Non-zero after a backward clock step or
+    /// sustained counter exhaustion; callers may alarm on it.
+    pub fn lead_ms(&self) -> u64 {
+        let s = self.inner.lock().unwrap();
+        let now = (self.clock)();
+        let lead = (s.last_ts as i64).saturating_sub(now);
+        if lead > 0 { lead as u64 } else { 0 }
+    }
+
+    /// Return a 73-byte OstrakonHash over `content`.
+    ///
+    /// # Errors
+    ///
+    /// [`OstrakonHashError::ClockRange`] when the clock reading is outside
+    /// `[0, 2^48 - 1]` or the counter is exhausted at `2^48 - 1`; the
+    /// generator state is unchanged.
+    pub fn new_id(&self, content: &[u8]) -> Result<OstrakonHash, OstrakonHashError> {
         let tail = shake256_64(content);
         let mut s = self.inner.lock().unwrap();
-        let mut ts = now_ms_ostrakon_hash() as u64;
-        if ts < s.last_ts { ts = s.last_ts; }
-        if ts == s.last_ts {
-            let next: u32 = s.counter as u32 + 1;
-            if next > MAX_COUNTER as u32 {
-                loop {
-                    ts = now_ms_ostrakon_hash() as u64;
-                    if ts > s.last_ts { break; }
-                }
-                s.counter = 0;
-            } else {
-                s.counter = next as u16;
-            }
-        } else {
-            s.counter = 0;
+        let now = (self.clock)();
+        if now < 0 || now as u64 > MAX_TIMESTAMP_MS {
+            return Err(OstrakonHashError::ClockRange { now_ms: now });
         }
+        let now = now as u64;
+        let (ts, counter) = if now > s.last_ts {
+            (now, 0u16)
+        } else if s.counter < MAX_COUNTER {
+            // Same ms, or a backward clock step: timestamps never regress.
+            (s.last_ts, s.counter + 1)
+        } else if s.last_ts < MAX_TIMESTAMP_MS {
+            // Counter exhausted: borrow the next millisecond; no spin, no
+            // second clock read.
+            (s.last_ts + 1, 0u16)
+        } else {
+            return Err(OstrakonHashError::ClockRange { now_ms: now as i64 });
+        };
         s.last_ts = ts;
+        s.counter = counter;
 
         let mut out = [0u8; OSTRAKON_HASH_SIZE_BYTES];
-        write_header(&mut out, ts, s.counter);
+        write_header(&mut out, ts, counter);
         out[OSTRAKON_HASH_TAIL_OFFSET..].copy_from_slice(&tail);
-        OstrakonHash(out)
+        Ok(OstrakonHash(out))
     }
 }
 
@@ -348,7 +399,7 @@ mod tests {
     #[test]
     fn size_and_variant() {
         let g = OstrakonHashGenerator::new();
-        let p = g.new_id(b"hello");
+        let p = g.new_id(b"hello").unwrap();
         assert_eq!(p.as_bytes().len(), 73);
         assert_eq!(p.variant(), 0x03);
     }
@@ -357,8 +408,8 @@ mod tests {
     fn determinism() {
         let g1 = OstrakonHashGenerator::new();
         let g2 = OstrakonHashGenerator::new();
-        let h1 = g1.new_id(b"hello, world");
-        let h2 = g2.new_id(b"hello, world");
+        let h1 = g1.new_id(b"hello, world").unwrap();
+        let h2 = g2.new_id(b"hello, world").unwrap();
         assert_eq!(h1.tail(), h2.tail());
         let t = hash_only(b"hello, world");
         assert_eq!(h1.tail(), &t);
@@ -367,7 +418,7 @@ mod tests {
     #[test]
     fn verify_constant_time() {
         let g = OstrakonHashGenerator::new();
-        let p = g.new_id(b"verify me");
+        let p = g.new_id(b"verify me").unwrap();
         assert!(p.verify(b"verify me"));
         assert!(!p.verify(b"verify mE"));
     }
@@ -375,7 +426,7 @@ mod tests {
     #[test]
     fn roundtrip() {
         let g = OstrakonHashGenerator::new();
-        let p = g.new_id(b"roundtrip");
+        let p = g.new_id(b"roundtrip").unwrap();
         assert_eq!(OstrakonHash::from_base64url(&p.to_base64url()).unwrap(), p);
         assert_eq!(OstrakonHash::from_crockford(&p.to_crockford()).unwrap(), p);
     }
@@ -422,5 +473,99 @@ mod tests {
         mh.extend_from_slice(a.tail());
         assert_eq!(mh.len(), 66);
         assert_eq!(&mh[2..], &hash_only(b"payload")[..]);
+    }
+    // TESS-00054 / THASH-00014: the generator never stalls. Each test thread
+    // has its own fake clock (thread-local), so parallel tests do not collide.
+    use std::cell::Cell;
+    thread_local! {
+        static FAKE_NOW: Cell<i64> = const { Cell::new(0) };
+        static READS: Cell<u32> = const { Cell::new(0) };
+    }
+    fn fake_clock() -> i64 {
+        READS.with(|r| r.set(r.get() + 1));
+        FAKE_NOW.with(|n| n.get())
+    }
+    fn set_now(v: i64) { FAKE_NOW.with(|n| n.set(v)); }
+    fn reads() -> u32 { READS.with(|r| r.get()) }
+    fn state(g: &OstrakonHashGenerator) -> (u64, u16) {
+        let s = g.inner.lock().unwrap();
+        (s.last_ts, s.counter)
+    }
+
+    #[test]
+    fn clock_regression_clamps() {
+        const T: i64 = 1_750_000_000_000;
+        let g = OstrakonHashGenerator::with_clock(fake_clock);
+        set_now(T);
+        let a = g.new_id(b"x").unwrap();
+        set_now(T - 1000);
+        let b = g.new_id(b"x").unwrap();
+        assert_eq!(b.timestamp_ms(), T);
+        assert_eq!(b.counter(), 1);
+        assert!(b > a);
+        assert_eq!(g.lead_ms(), 1000);
+        set_now(T + 5);
+        assert_eq!(g.lead_ms(), 0);
+    }
+
+    #[test]
+    fn clock_regression_counter_exhaust_borrows() {
+        const T: i64 = 1_750_000_000_000;
+        let g = OstrakonHashGenerator::with_clock(fake_clock);
+        set_now(T - 5); // frozen behind last_ts: the old spin never exits
+        g.set_state_for_testing(T as u64, MAX_COUNTER);
+        let before = reads();
+        let h = g.new_id(b"exhausted during regression").unwrap();
+        assert_eq!(reads() - before, 1, "clock read more than once in one call");
+        assert_eq!(h.timestamp_ms(), T + 1);
+        assert_eq!(h.counter(), 0);
+        assert_eq!(state(&g), (T as u64 + 1, 0));
+        assert_eq!(g.lead_ms(), 6);
+    }
+
+    #[test]
+    fn frozen_clock_never_stalls() {
+        const T: i64 = 1_750_000_000_000;
+        let g = OstrakonHashGenerator::with_clock(fake_clock);
+        set_now(T);
+        let mut prev = g.new_id(b"x").unwrap();
+        for _ in 0..70_000 { // > 2^16: at least one exhaustion
+            let cur = g.new_id(b"x").unwrap();
+            assert!(cur.0[..9] > prev.0[..9]);
+            prev = cur;
+        }
+        assert_eq!(prev.timestamp_ms(), T + 1);
+    }
+
+    #[test]
+    fn clock_range_error_leaves_state_unchanged() {
+        const T: i64 = 1_750_000_000_000;
+        let g = OstrakonHashGenerator::with_clock(fake_clock);
+        set_now(T);
+        g.new_id(b"a").unwrap();
+        let st = state(&g);
+        for bad in [-1i64, -86_400_000, 1i64 << 48, i64::MIN, i64::MAX] {
+            set_now(bad);
+            assert_eq!(g.new_id(b"a"), Err(OstrakonHashError::ClockRange { now_ms: bad }));
+            assert_eq!(state(&g), st);
+            let _ = g.lead_ms(); // must not overflow on extreme readings
+        }
+        // A pre-1970 reading does not poison the generator.
+        set_now(T);
+        assert_eq!(g.new_id(b"a").unwrap().timestamp_ms(), T);
+
+        let top = MAX_TIMESTAMP_MS as i64;
+        let g2 = OstrakonHashGenerator::with_clock(fake_clock);
+        set_now(top);
+        assert_eq!(g2.new_id(b"a").unwrap().timestamp_ms(), top);
+        g2.set_state_for_testing(MAX_TIMESTAMP_MS, MAX_COUNTER);
+        assert_eq!(g2.new_id(b"a"), Err(OstrakonHashError::ClockRange { now_ms: top }));
+        assert_eq!(state(&g2), (MAX_TIMESTAMP_MS, MAX_COUNTER));
+    }
+
+    #[test]
+    fn system_clock_reading_is_in_range() {
+        let now = now_ms_ostrakon_hash();
+        assert!(now >= OSTRAKON_HASH_MIN_TIMESTAMP_MS && (now as u64) <= MAX_TIMESTAMP_MS);
     }
 }
