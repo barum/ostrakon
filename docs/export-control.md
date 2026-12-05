@@ -5,8 +5,18 @@
 > rule as the maintainer reads it, the facts counsel needs, and what happens after each answer.
 > It is a reading of the regulation, **not legal advice**; the determination is counsel's.
 >
-> Last revised: 2026-12-04 (TESS-00033, remediation plan task T0.2). Rule text checked on
-> 2026-12-04 against 15 CFR 742.15(b) as last amended by 89 FR 23885 (2024-04-04).
+> Last revised: 2026-12-05 (TESS-00084: pointer to the research memo). Previously revised
+> 2026-12-04 (TESS-00033, remediation plan task T0.2). Rule text checked on 2026-12-05 against
+> 15 CFR 742.15(b) in the eCFR up to date as of 2026-12-03 (last amended 89 FR 23885, 2024-04-04;
+> paragraph (b)(2) unchanged since 86 FR 16482, 2021-03-29).
+>
+> **For counsel: read the research memo first.**
+> [docs/decisions/2026-12-05-export-control-memo.md](decisions/2026-12-05-export-control-memo.md)
+> quotes the current rule text, traces License Exception TSU 740.13(e) (moved into 742.15(b) and
+> reserved on 2016-09-20, 81 FR 64656) and the 2021 narrowing to "non-standard cryptography",
+> classifies each project, sets out whether each primitive and construction is standard, notes
+> EU/UK dual-use rules briefly, and lists the questions only counsel can answer with the
+> maintainer's recommendation. Not legal advice.
 
 ## Record
 
@@ -14,6 +24,7 @@
 |-------|-------|
 | Rule | 15 CFR 742.15(b) (publicly available encryption source code); notice duty in 742.15(b)(2) |
 | Determination | **PENDING COUNSEL** — is any part of this repository "non-standard cryptography" (15 CFR 772.1)? |
+| Research memo for counsel | [2026-12-05-export-control-memo.md](decisions/2026-12-05-export-control-memo.md) (TESS-00084) |
 | Determination date | — (not yet made) |
 | Notification sent | **No** |
 | Notification date / message-id | — / — |
@@ -32,8 +43,9 @@ for source code that implements "non-standard cryptography".
    source code classified under ECCN 5D002 is **not subject to the EAR**.
 2. **742.15(b)(2) — notice for "non-standard cryptography" only.** If the source code implements
    or performs "non-standard cryptography" as defined in part 772, the publisher must email BIS and
-   the ENC Encryption Request Coordinator the internet location of the code (or send each a copy),
-   before or when it becomes publicly available. For code posted online, a new notice is due each
+   the ENC Encryption Request Coordinator the internet location of the code (or send each a copy).
+   The current text sets no deadline (an earlier version of this record said "before or when it
+   becomes publicly available"; that phrase is not in the rule). For code posted online, a new notice is due each
    time the **location** changes; updates to the code at an already-notified location do not need
    a new notice.
 3. **Source code implementing only standard cryptography** has no notice duty under (b)(2).
@@ -42,8 +54,12 @@ for source code that implements "non-standard cryptography".
    adopted or approved by a duly recognised international standards body (for example IEEE, IETF,
    ISO, ITU, ETSI, 3GPP, TIA, GSMA) and not otherwise published.
 
-Other EAR provisions (License Exception ENC, TSU, object-code and product obligations of anyone
-who ships compiled products built from this code) are outside this record.
+Publicly available object code built from this source is not subject to the EAR when the source
+meets 742.15(b) (Note to 15 CFR 734.3(b)(2) and (b)(3); 734.17(b)(2)). License Exception TSU
+740.13(e) no longer exists: it was moved into 742.15(b) and reserved on 2016-09-20 (81 FR 64656).
+License Exception ENC and the obligations of anyone who ships compiled *products* built from this
+code are outside this record. Detail and sources: the
+[research memo](decisions/2026-12-05-export-control-memo.md).
 
 ## Facts for counsel
 
@@ -60,6 +76,11 @@ from:
 | HKDF, HMAC | OstrakonSeal nonce and key derivation | IETF RFC 5869, RFC 2104 |
 | FF1 format-preserving encryption | OstrakonMark (variant `0x05`) | NIST SP 800-38G |
 | KMAC256 | OstrakonMark | NIST SP 800-185 |
+
+The draft OstrakonSeal v2 (HPKE, ML-DSA-87, ECDH P-384, SHA-2, C2SP chunked encryption) and the
+release-signing tool `tools/release/pqsign` (ML-DSA-87) add primitives not in this table; the
+[research memo](decisions/2026-12-05-export-control-memo.md) section 2.1 lists them with their
+standards and section 5 discusses which are standardised.
 
 Open questions only counsel can answer:
 
