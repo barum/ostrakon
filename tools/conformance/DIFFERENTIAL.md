@@ -178,7 +178,8 @@ therefore `verdict`, gates on it. The CI run is bounded: 200 OstrakonID/
 OstrakonHash inputs for the selected ports (`--langs`, default all eight), 150
 OstrakonSeal decrypt mutations for the selected Tier 1 ports, the seed set to
 the `HEAD` commit (reproducible from the log, different on every commit), and a
-900-second cap (`timeout 900`). It runs after `harness:conformance`, so the
+900-second cap (`timeout 900`, or a `perl` alarm where GNU `timeout` is
+missing, as on the macOS platform legs). It runs after `harness:conformance`, so the
 builds are incremental; on the development machine both legs take about one
 minute in total. Run larger campaigns (`N=2000 OSTRAKON_DIFF_SEAL_N=1500`) by
 hand before releases and after any change to a decoder or validation path.

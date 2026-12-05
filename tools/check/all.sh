@@ -177,7 +177,7 @@ unit java unit:java:ostrakon-seal make -s -C ostrakon-seal/java test
 unit cpython unit:cpython:ostrakon-id cd ostrakon-id/cpython && rm -f ostrakon_id_ext*.so && python3 setup.py -q build_ext --inplace && python3 test_ostrakon_id_ext.py
 unit cpython unit:cpython:ostrakon-seal cd ostrakon-seal/cpython && rm -f ostrakon_seal_ext*.so && python3 setup.py -q build_ext --inplace && python3 test_ostrakon_seal_ext.py
 harness - harness:conformance bash tools/conformance/run.sh $CHECK_HARNESS_LANGS
-harness - harness:differential-fuzz seal=""; for l in python go rust; do case " $CHECK_HARNESS_LANGS " in *" $l "*) seal="$seal $l" ;; esac; done; OSTRAKON_DIFF_SEED="$(git rev-parse HEAD)" OSTRAKON_DIFF_LANGS="$CHECK_HARNESS_LANGS" OSTRAKON_DIFF_SEAL_LANGS="$seal" N=200 OSTRAKON_DIFF_SEAL_N=150 timeout 900 bash tools/scripts/differential-fuzz.sh
+harness - harness:differential-fuzz if command -v timeout >/dev/null 2>&1; then cap="timeout 900"; else cap="perl -e alarm(shift);exec(@ARGV) 900"; fi; seal=""; for l in python go rust; do case " $CHECK_HARNESS_LANGS " in *" $l "*) seal="$seal $l" ;; esac; done; OSTRAKON_DIFF_SEED="$(git rev-parse HEAD)" OSTRAKON_DIFF_LANGS="$CHECK_HARNESS_LANGS" OSTRAKON_DIFF_SEAL_LANGS="$seal" N=200 OSTRAKON_DIFF_SEAL_N=150 $cap bash tools/scripts/differential-fuzz.sh
 canaries python canaries:python python3 -B tools/invariants/run_canaries.py --port python
 canaries go canaries:go python3 -B tools/invariants/run_canaries.py --port go
 canaries rust canaries:rust python3 -B tools/invariants/run_canaries.py --port rust

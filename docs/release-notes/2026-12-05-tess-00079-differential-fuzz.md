@@ -43,7 +43,8 @@ the documentation claimed and adding the seal leg:
 - **Gated in CI with a bounded run.** New check `harness:differential-fuzz` in the `harness` stage
   of `tools/check/all.sh` (so the `cross-language` job and `verdict` gate on it): 200
   OstrakonID/OstrakonHash inputs for the selected ports, 150 OstrakonSeal mutations for the
-  selected Tier 1 ports, seed = `HEAD` commit, `timeout 900`. It runs after `harness:conformance`,
+  selected Tier 1 ports, seed = `HEAD` commit, capped at 900 s (`timeout 900`; a
+  `perl` alarm where GNU `timeout` is missing, as on the macOS platform legs). It runs after `harness:conformance`,
   so its builds are incremental; locally both legs take about a minute.
 
 The same seed now reproduces the same files byte for byte (seed envelopes come from frozen vectors,
