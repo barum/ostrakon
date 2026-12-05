@@ -71,7 +71,7 @@ A change that affects any of these is a **spec change**. See "Spec change workfl
 
 ## The v2 draft invariants (TSEAL-00088)
 
-v2 (variant `0x06`, [SPEC-v2.md](../../../ostrakon-seal/SPEC-v2.md)) stays **DRAFT** until V2.12: registry status *draft*, unfrozen vectors, SPEC-v2.md outranks the code. In the Python, Go and Rust v2 ports these rules hold; the full text with file names is [ostrakon-seal/CLAUDE.md](../../../ostrakon-seal/CLAUDE.md#v2-hard-invariants-draft-tseal-00088). Changing one is a SPEC-v2.md change in a `sec(TSEAL-…)` PR.
+v2 (variant `0x06`, [SPEC-v2.md](../../../ostrakon-seal/SPEC-v2.md)) stays **DRAFT** until V2.12: registry status *draft*, unfrozen vectors, SPEC-v2.md outranks the code. In the Python, Go and Rust v2 ports, and in the Java draft port for profile `0x01` (TSEAL-00096), these rules hold; the full text with file names is [ostrakon-seal/CLAUDE.md](../../../ostrakon-seal/CLAUDE.md#v2-hard-invariants-draft-tseal-00088). Changing one is a SPEC-v2.md change in a `sec(TSEAL-…)` PR.
 
 1. **Header MAC before payload.** 64-byte HMAC-SHA-512 header MAC, compared in constant time before any payload key, commitment or chunk is touched; only the first stanza that opens is MAC-checked, no retry after a MAC failure; no plaintext before §11 steps 5–7 succeed, each chunk only after its tag.
 2. **One `DecryptionError` class** (Python `DecryptionError`, Go `ErrDecrypt`, Rust `Error::DecryptionError`) for every authentication failure, one message, never split; precedence `InvalidFormat` → `BadKey` → `NoMatchingRecipient` → `CustodyError` → `DecryptionError` → `SignerError`.

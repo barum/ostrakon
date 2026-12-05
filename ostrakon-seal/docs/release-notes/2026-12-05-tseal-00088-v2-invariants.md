@@ -9,7 +9,8 @@ The v2 draft's hard rules, until now scattered over SPEC-v2.md, the security arg
 V2.14" sentence, are stated as invariants in the places contributors and agents read first:
 
 - **[ostrakon-seal/CLAUDE.md](../../CLAUDE.md#v2-hard-invariants-draft-tseal-00088)** gains a section "v2 hard
-  invariants (draft, TSEAL-00088)" for the Python, Go and Rust v2 ports: header MAC verified in constant time
+  invariants (draft, TSEAL-00088)" for the Python, Go and Rust v2 ports (and the Java draft port for profile
+  `0x01`, TSEAL-00096, with its own API names): header MAC verified in constant time
   before any payload byte (no retry after a MAC failure); one `DecryptionError` class for every authentication
   failure, with the error precedence; file key, salt, stanza order, encapsulation, hedged signing randomness and
   seeds from the OS CSPRNG only, fixed randomness only behind private / `cfg(test)` seams; AEAD nonces only from
