@@ -46,6 +46,7 @@ tools/conformance/c/ostrakon_seal_runner
 tools/conformance/go/conformance_runner
 tools/conformance/go/ostrakon_seal_runner/ostrakon_seal_runner
 ostrakon-seal/cpp/test_ostrakon_seal
+ostrakon-seal/cpp/test_ostrakon_seal_v2
 
 # Go workspace lockfile
 go.work.sum

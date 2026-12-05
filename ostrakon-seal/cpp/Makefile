@@ -51,22 +51,35 @@ LDFLAGS  += $(OPENSSL_LDFLAGS) $(OPENSSL_RPATH)
 # compiles common/c/hkdf_sha3.c in with internal linkage (TSEAL-00075).
 C_OBJS := $(C_DIR)/ostrakon_seal_testseams.o
 
-all: test_ostrakon_seal
+# OstrakonSeal v2 DRAFT, profile 0x01 (TSEAL-00107): ostrakon_seal_v2.hpp
+# wraps ../c/ostrakon_seal_v2.h. Its unit test links the C v2 test-seams object
+# for the epoch clock seam only (ostrakon_seal_v2_test_set_epoch_now). A
+# consumer links ostrakon_seal_v2.o (or libostrakon_seal.a) + libcrypto.
+C_V2_OBJS := $(C_DIR)/ostrakon_seal_v2_testseams.o
+
+all: test_ostrakon_seal test_ostrakon_seal_v2
 
 $(C_OBJS):
 	$(MAKE) -C $(C_DIR) ostrakon_seal_testseams.o
 
+$(C_V2_OBJS): $(C_DIR)/ostrakon_seal_v2.c $(C_DIR)/ostrakon_seal_v2.h
+	$(MAKE) -C $(C_DIR) ostrakon_seal_v2_testseams.o
+
 test_ostrakon_seal: test_ostrakon_seal.cpp ostrakon_seal.hpp $(C_OBJS)
 	$(CXX) $(CXXFLAGS) -DOSTRAKON_SEAL_TEST_SEAMS test_ostrakon_seal.cpp $(C_OBJS) -o test_ostrakon_seal $(LDFLAGS)
 
-test: test_ostrakon_seal
+test_ostrakon_seal_v2: test_ostrakon_seal_v2.cpp ostrakon_seal_v2.hpp $(C_V2_OBJS)
+	$(CXX) $(CXXFLAGS) -DOSTRAKON_SEAL_TEST_SEAMS test_ostrakon_seal_v2.cpp $(C_V2_OBJS) -o test_ostrakon_seal_v2 $(LDFLAGS)
+
+test: test_ostrakon_seal test_ostrakon_seal_v2
 	./test_ostrakon_seal
+	./test_ostrakon_seal_v2
 
 install:
 	install -d $(DESTDIR)$(INCLUDEDIR)
-	install -m 644 ostrakon_seal.hpp $(DESTDIR)$(INCLUDEDIR)/
+	install -m 644 ostrakon_seal.hpp ostrakon_seal_v2.hpp $(DESTDIR)$(INCLUDEDIR)/
 
 clean:
-	rm -f test_ostrakon_seal
+	rm -f test_ostrakon_seal test_ostrakon_seal_v2
 
 .PHONY: all test clean install
