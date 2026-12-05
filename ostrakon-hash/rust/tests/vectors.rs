@@ -62,6 +62,7 @@ fn error_class(e: &OstrakonHashError) -> &'static str {
         }
         OstrakonHashError::UnknownVariant(_) => "UnknownVariant",
         OstrakonHashError::ClockRange { .. } => "ClockRangeError",
+        OstrakonHashError::Range { .. } => "ValueError",
     }
 }
 

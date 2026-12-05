@@ -284,6 +284,20 @@ def test_hash_at_validation():
         raise AssertionError("counter overflow should fail")
     except ValueError:
         pass
+    # THASH-00015: the range error is ValueError, never InvalidEncoding, and a
+    # non-int is a TypeError rather than an AttributeError from to_bytes.
+    try:
+        ostrakon_hash.hash_at(b"x", timestamp_ms=ostrakon_hash.MAX_TIMESTAMP_MS + 1)
+    except ostrakon_hash.OstrakonHashError:
+        raise AssertionError("range error must not be an OstrakonHashError")
+    except ValueError:
+        pass
+    for ts, ctr in ((1.5, 0), (float("nan"), 0), (0, 7.9)):
+        try:
+            ostrakon_hash.hash_at(b"x", timestamp_ms=ts, counter=ctr)
+            raise AssertionError(f"hash_at({ts!r}, {ctr!r}) should fail")
+        except TypeError:
+            pass
     print("✓ hash_at validates ts and counter ranges")
 
 

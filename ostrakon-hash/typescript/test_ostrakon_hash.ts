@@ -62,9 +62,19 @@ const content = new TextEncoder().encode("hello, world");
   const maxTs = 2 ** 48 - 1;
   const h = hashAt(content, maxTs, 0);
   ok(decode(h).timestampMs === maxTs, "hashAt(max ts) round-trips");
-  let threw = false;
-  try { hashAt(content, 2 ** 48, 0); } catch (e) { threw = e instanceof OstrakonHashError; }
-  ok(threw, "hashAt(2^48) throws OstrakonHashError (never masks to 48 bits)");
+  // THASH-00015: the range class is the built-in RangeError (Python
+  // ValueError); NaN, ±Infinity and fractions are never truncated.
+  const bad: Array<[number, number, string]> = [
+    [2 ** 48, 0, "ts 2^48"], [-1, 0, "ts -1"], [NaN, 0, "ts NaN"],
+    [Infinity, 0, "ts Infinity"], [1_700_000_000_000.9, 0, "ts fractional"],
+    [1_700_000_000_000, 65536, "counter 65536"], [1_700_000_000_000, -1, "counter -1"],
+    [1_700_000_000_000, NaN, "counter NaN"], [1_700_000_000_000, 7.9, "counter fractional"],
+  ];
+  for (const [ts, ctr, what] of bad) {
+    let threw = false;
+    try { hashAt(content, ts, ctr); } catch (e) { threw = e instanceof RangeError; }
+    ok(threw, `hashAt(${what}) throws RangeError (never masked or truncated)`);
+  }
 }
 
 // --- decode / validate ---
@@ -75,8 +85,17 @@ const content = new TextEncoder().encode("hello, world");
     "decode parses header fields");
   ok(compareBytes(d.tail, hashOnly(content)), "decode extracts tail");
   let threw = false;
-  try { validate(h.subarray(0, 41)); } catch (e) { threw = e instanceof OstrakonHashError; }
-  ok(threw, "validate(short buffer) throws");
+  try { validate(h.subarray(0, 41)); } catch (e) { threw = e instanceof InvalidEncodingError; }
+  ok(threw, "validate(short buffer) throws InvalidEncodingError");
+  threw = false;
+  try { decode(h.subarray(0, 41)); } catch (e) { threw = e instanceof InvalidEncodingError; }
+  ok(threw, "decode(short buffer) throws InvalidEncodingError");
+  threw = false;
+  try { encodeBase64URL(h.subarray(0, 41)); } catch (e) { threw = e instanceof InvalidEncodingError; }
+  ok(threw, "encodeBase64URL(short buffer) throws InvalidEncodingError");
+  threw = false;
+  try { encodeCrockford(h.subarray(0, 41)); } catch (e) { threw = e instanceof InvalidEncodingError; }
+  ok(threw, "encodeCrockford(short buffer) throws InvalidEncodingError");
   const tampered = h.slice();
   tampered[6] = 0x05;
   threw = false;
@@ -96,6 +115,19 @@ const content = new TextEncoder().encode("hello, world");
   let threw = false;
   try { decodeBase64URL(s.slice(0, 97)); } catch (e) { threw = e instanceof InvalidEncodingError; }
   ok(threw, "short Base64URL throws InvalidEncodingError");
+  // THASH-00015: a bad character is InvalidEncodingError, never a raw
+  // DOMException from atob (and atob's whitespace skipping is not reached).
+  for (const [ch, what] of [["!", "'!'"], ["=", "'='"], [" ", "space"], ["\n", "newline"],
+    ["\0", "NUL"], ["+", "'+'"], ["/", "'/'"], ["é", "non-ASCII"]]) {
+    const bad = s.slice(0, 40) + ch + s.slice(41);
+    threw = false;
+    let cls = "none";
+    try { decodeBase64URL(bad); } catch (e) {
+      threw = e instanceof InvalidEncodingError;
+      cls = (e as Error)?.constructor?.name ?? typeof e;
+    }
+    ok(threw, `Base64URL with ${what} throws InvalidEncodingError (got ${cls})`);
+  }
 }
 
 // --- Crockford round-trip ---

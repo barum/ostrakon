@@ -219,9 +219,19 @@ def hash_at(
     Use this when reproducing an identifier from external state — e.g.,
     re-hashing an archived blob and stamping it with its original
     timestamp. For new content use ``Generator().new(content)``.
+
+    Raises:
+        TypeError: ``timestamp_ms`` or ``counter`` is not an ``int``.
+        ValueError: ``timestamp_ms`` outside ``[0, 2**48 - 1]`` or
+            ``counter`` outside ``[0, 0xFFFF]``. This is the range-error
+            class of every port (THASH-00015: C ``OSTRAKON_HASH_E_RANGE``,
+            Go ``ErrRange``, Rust ``OstrakonHashError::Range``, TypeScript
+            ``RangeError``); it is never ``InvalidEncoding``.
     """
     if not isinstance(content, (bytes, bytearray, memoryview)):
         raise TypeError("content must be bytes-like")
+    if not isinstance(timestamp_ms, int) or not isinstance(counter, int):
+        raise TypeError("timestamp_ms and counter must be int")
     if not 0 <= timestamp_ms <= MAX_TIMESTAMP_MS:
         raise ValueError(f"timestamp_ms out of range [0, {MAX_TIMESTAMP_MS}]")
     if not 0 <= counter <= MAX_COUNTER:

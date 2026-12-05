@@ -89,13 +89,21 @@ export function hashOnly(content: Uint8Array): Uint8Array {
   return shake256(content);
 }
 
-/** Construct an OstrakonHash with explicit (timestamp_ms, counter). */
+/**
+ * Construct an OstrakonHash with explicit (timestamp_ms, counter).
+ *
+ * THASH-00015: an argument outside its wire field throws the built-in
+ * `RangeError` — the one range-error class across ports (Python
+ * `ValueError`, C `OSTRAKON_HASH_E_RANGE`, Go `ErrRange`, Rust
+ * `OstrakonHashError::Range`). NaN, ±Infinity and fractional values are out
+ * of range too: they are never truncated or written as 0.
+ */
 export function hashAt(content: Uint8Array, timestampMs: number, counter = 0): Uint8Array {
-  if (timestampMs < 0 || timestampMs > MAX_TIMESTAMP_MS) {
-    throw new OstrakonHashError("timestamp_ms out of range");
+  if (!Number.isInteger(timestampMs) || timestampMs < 0 || timestampMs > MAX_TIMESTAMP_MS) {
+    throw new RangeError(`ostrakon_hash: timestamp_ms ${timestampMs} out of range [0, ${MAX_TIMESTAMP_MS}]`);
   }
-  if (counter < 0 || counter > MAX_COUNTER) {
-    throw new OstrakonHashError("counter out of range");
+  if (!Number.isInteger(counter) || counter < 0 || counter > MAX_COUNTER) {
+    throw new RangeError(`ostrakon_hash: counter ${counter} out of range [0, ${MAX_COUNTER}]`);
   }
   const out = new Uint8Array(SIZE_BYTES);
   writeHeader(out, timestampMs, counter);
@@ -147,7 +155,7 @@ export interface Decoded {
 
 export function decode(raw: Uint8Array): Decoded {
   if (raw.length !== SIZE_BYTES) {
-    throw new OstrakonHashError(`must be ${SIZE_BYTES} bytes, got ${raw.length}`);
+    throw new InvalidEncodingError(`must be ${SIZE_BYTES} bytes, got ${raw.length}`);
   }
   if (raw[6] !== VARIANT_HASH) {
     throw new UnknownVariantError(raw[6]);
@@ -176,7 +184,7 @@ export function verify(raw: Uint8Array, content: Uint8Array): boolean {
 /** Validate length + variant without parsing. Throws on invalid input. */
 export function validate(raw: Uint8Array): void {
   if (raw.length !== SIZE_BYTES) {
-    throw new OstrakonHashError(`must be ${SIZE_BYTES} bytes, got ${raw.length}`);
+    throw new InvalidEncodingError(`must be ${SIZE_BYTES} bytes, got ${raw.length}`);
   }
   if (raw[6] !== VARIANT_HASH) {
     throw new UnknownVariantError(raw[6]);
@@ -190,6 +198,8 @@ export function validateMinTimestamp(raw: Uint8Array): boolean {
 
 // ---- Base64URL ----
 
+const B64URL_ALPHABET = /^[A-Za-z0-9_-]*$/;
+
 const b64url = (() => {
   return {
     encode: (b: Uint8Array): string => {
@@ -200,7 +210,15 @@ const b64url = (() => {
     decode: (s: string): Uint8Array => {
       const padded = s.replaceAll("-", "+").replaceAll("_", "/")
         + "=".repeat((4 - (s.length % 4)) % 4);
-      const bin = atob(padded);
+      // THASH-00015: atob throws a DOMException on a bad character (and
+      // silently skips ASCII whitespace); callers check the alphabet first,
+      // and any atob failure is still reported as InvalidEncodingError.
+      let bin: string;
+      try {
+        bin = atob(padded);
+      } catch {
+        throw new InvalidEncodingError("invalid Base64URL");
+      }
       const out = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
       return out;
@@ -210,7 +228,7 @@ const b64url = (() => {
 
 export function encodeBase64URL(raw: Uint8Array): string {
   if (raw.length !== SIZE_BYTES) {
-    throw new OstrakonHashError(`expected ${SIZE_BYTES} bytes, got ${raw.length}`);
+    throw new InvalidEncodingError(`expected ${SIZE_BYTES} bytes, got ${raw.length}`);
   }
   return b64url.encode(raw);
 }
@@ -218,6 +236,9 @@ export function encodeBase64URL(raw: Uint8Array): string {
 export function decodeBase64URL(s: string): Uint8Array {
   if (s.length !== ENCODED_LEN_B64) {
     throw new InvalidEncodingError(`Base64URL must be ${ENCODED_LEN_B64} chars`);
+  }
+  if (!B64URL_ALPHABET.test(s)) {
+    throw new InvalidEncodingError("invalid Base64URL char");
   }
   const bytes = b64url.decode(s);
   if (bytes.length !== SIZE_BYTES) {
@@ -237,7 +258,7 @@ export function decodeBase64URL(s: string): Uint8Array {
 
 export function encodeCrockford(raw: Uint8Array): string {
   if (raw.length !== SIZE_BYTES) {
-    throw new OstrakonHashError(`expected ${SIZE_BYTES} bytes, got ${raw.length}`);
+    throw new InvalidEncodingError(`expected ${SIZE_BYTES} bytes, got ${raw.length}`);
   }
   const out: string[] = new Array(ENCODED_LEN_B32);
   let buf = 0;
