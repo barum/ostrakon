@@ -64,5 +64,5 @@ The other recurring "why not X?" — AEGIS-128L as a faster AEAD suite — is al
 here: it was evaluated for v1.2 at a hypothetical suite `0x03` (PQCK-00020) and deferred because verified AEGIS
 implementations were not polyglot-ready; the byte stays reserved-future. See the suites rationale in
 [../latex/sec04_suites.tex](../latex/sec04_suites.tex) and the suite-allocation appendix in
-[../latex/sec14_appendices.tex](../latex/sec14_appendices.tex) (RFC 9678: <https://www.rfc-editor.org/rfc/rfc9678>).
+[../latex/sec14_appendices.tex](../latex/sec14_appendices.tex) (AEGIS is RFC 10032, published September 2026: <https://www.rfc-editor.org/rfc/rfc10032>).
 This document deliberately does not duplicate that record.

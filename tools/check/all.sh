@@ -16,8 +16,9 @@
 #               the canary manifest check, the non-CSPRNG API ban (tools/invariants/)
 #               the action SHA-pin and Python lock agreement check (check_latest.py --check-pins),
 #               the one version story and LICENSE/NOTICE copies (tools/release/versions.py --check),
-#               the SPDX licence header on every tracked source file (check_spdx_headers.py)
-#   unit        every port's unit suite (python c cpp go rust typescript java cpython)
+#               the SPDX licence header on every tracked source file (check_spdx_headers.py),
+#               whitepaper \ref labels and \cite keys against references.bib (check-latex-refs.py)
+#   unit       every port's unit suite (python c cpp go rust typescript java cpython)
 #               (rust also runs `cargo clippy -D warnings` over ostrakon-seal, TSEAL-00085)
 #   harness     the full cross-language conformance harness (tools/conformance/run.sh)
 #   canaries    canary mutants for the Tier 1 ports (python go rust c): each anchored
@@ -137,6 +138,7 @@ validators - validator:csprng-apis python3 -B tools/invariants/check_csprng_apis
 validators - validator:pins python3 -B tools/scripts/check_latest.py --check-pins
 validators - validator:release-metadata python3 -B tools/release/versions.py --check
 validators - validator:spdx-headers python3 -B tools/scripts/check_spdx_headers.py --self-test && python3 -B tools/scripts/check_spdx_headers.py
+validators - validator:latex-refs python3 -B tools/scripts/check-latex-refs.py
 unit python unit:python:ostrakon-id cd ostrakon-id/python && python3 -m pytest -q -p no:cacheprovider test_ostrakon_id.py test_properties.py
 unit python unit:python:ostrakon-hash cd ostrakon-hash/python && python3 -m pytest -q -p no:cacheprovider test_ostrakon_hash.py test_properties.py
 unit python unit:python:ostrakon-seal cd ostrakon-seal/python && python3 -m pytest -q -p no:cacheprovider test_ostrakon_seal.py test_properties.py test_ostrakon_seal_v2.py test_ostrakon_seal_v2_epoch.py test_ostrakon_seal_v2_decapsulator.py test_ostrakon_seal_migrate.py

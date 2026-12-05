@@ -77,7 +77,7 @@ distinguishing-oracle attacks at the API surface.
 
 OstrakonSeal v1 does not defend against any of the following classes of attack:
 
-- **Power analysis (SPA/DPA).** PQShield demonstrated single-trace SPA recovery of ML-KEM secrets on Cortex-M4 with under 1000 traces ([PQShield 2024](https://pqshield.com/blog/power-side-channel-ml-kem)). SPA-CCA on unmasked ML-KEM with a single trace was demonstrated by Guo, Johansson, and Yang ([eprint 2024/2051](https://eprint.iacr.org/2024/2051)). Masked implementations exist (e.g. `mlkem-native`'s masking branch) but no library pinned by v1 enables masking.
+- **Power analysis (SPA/DPA).** Berzati, Calle Viera, Chartouny and Vigilant showed that the leak the KyberSlash patches removed from timing reappears in power consumption: a simple-power-analysis-assisted chosen-ciphertext attack on a Cortex-M4 recovers the ML-KEM secret key in about 30 seconds for the patched reference code and about 3 hours for a shuffled implementation ([ePrint 2024/2051](https://eprint.iacr.org/2024/2051), [doi:10.1007/978-3-032-01405-4_1](https://doi.org/10.1007/978-3-032-01405-4_1)). No library pinned by v1 is masked. (An earlier revision cited a "PQShield 2024" disclosure at a URL that does not exist and attributed ePrint 2024/2051 to other authors; both are withdrawn, TMARK-00016.)
 - **Electromagnetic emanation (EM).** Same physical-access threat model as power analysis.
 - **Frequency-scaling / DVFS side channels.** Hertzbleed ([Wang et al. 2022](https://www.hertzbleed.com/)) demonstrated that DVFS turns power-side-channels into remote timing attacks on x86. OstrakonSeal v1 does not pin clock frequencies and does not defend against this class.
 - **Memory-prefetcher side channels.** GoFetch ([Chen et al. 2024](https://gofetch.fail/)) demonstrated that the Apple M1–M3 DMP (data memory-dependent prefetcher) leaks secrets across nominally constant-time code. Affects all macOS/iOS-hosted callers without architectural mitigations.
@@ -113,9 +113,8 @@ discipline ([whitepaper appendix C](../latex/sec14_appendices.tex)) supports thi
 
 ## References
 
-- KyberSlash 1 & 2: <https://kyberslash.cr.yp.to/>
-- PQShield power-side-channel disclosure: <https://pqshield.com/blog/power-side-channel-ml-kem>
-- SPA-CCA on ML-KEM (Guo, Johansson, Yang): <https://eprint.iacr.org/2024/2051>
+- KyberSlash 1 & 2: Bernstein et al., *KyberSlash: Exploiting secret-dependent division timings in Kyber implementations*, IACR TCHES 2025(2), [doi:10.46586/tches.v2025.i2.209-234](https://doi.org/10.46586/tches.v2025.i2.209-234); library tracker <https://kyberslash.cr.yp.to/>
+- SPA-assisted chosen-ciphertext attack on ML-KEM (Berzati, Calle Viera, Chartouny, Vigilant): <https://eprint.iacr.org/2024/2051>
 - Hertzbleed: <https://www.hertzbleed.com/>
 - GoFetch: <https://gofetch.fail/>
 - Intel DOIT guidance: <https://www.intel.com/content/www/us/en/developer/articles/technical/software-security-guidance/best-practices/data-operand-independent-timing-isa-guidance.html>

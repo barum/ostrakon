@@ -249,9 +249,11 @@ tests included, for any change here.
 
 ## Files to keep aligned
 
-- [SPEC.md](SPEC.md), [latex/](latex/) (whitepaper source), [docs/spec-v0.md](docs/spec-v0.md), [RATIONALE.md](RATIONALE.md), [README.md](README.md)
+- [SPEC.md](SPEC.md), [latex/](latex/) (whitepaper source; its `references.bib` and the SPEC
+  References list carry the same primary sources, checked against DOI/RFC/NIST records in
+  TMARK-00016), [docs/spec-v0.md](docs/spec-v0.md), [RATIONALE.md](RATIONALE.md), [README.md](README.md)
 - [python/ostrakon_mark.py](python/ostrakon_mark.py), [python/kmac.py](python/kmac.py), [python/gen_vectors.py](python/gen_vectors.py), [python/analysis.py](python/analysis.py), [python/test_v0_flaws.py](python/test_v0_flaws.py)
-- [rust/src/](rust/src/) (`mark.rs`, `kmac.rs`, `ff1.rs`, `record.rs`, `profile.rs`, `error.rs`), [rust/tests/vectors.rs](rust/tests/vectors.rs), [rust/tests/hardening.rs](rust/tests/hardening.rs)
+- [rust/src/](rust/src/) (`lib.rs`, `mark.rs`, `kmac.rs`, `ff1.rs`, `record.rs`, `profile.rs`, `error.rs`, `bound.rs`, `big.rs`), [rust/tests/vectors.rs](rust/tests/vectors.rs), [rust/tests/hardening.rs](rust/tests/hardening.rs)
 - [typescript/ostrakon_mark.ts](typescript/ostrakon_mark.ts), [typescript/errors.ts](typescript/errors.ts), [typescript/ff1.ts](typescript/ff1.ts), [typescript/keccak.ts](typescript/keccak.ts), [typescript/test_ostrakon_mark.ts](typescript/test_ostrakon_mark.ts)
 - [conformance/vectors/](conformance/vectors/)
 - Harness: [../tools/conformance/mark_judge.py](../tools/conformance/mark_judge.py), the mark runners [../tools/conformance/python/mark_runner.py](../tools/conformance/python/mark_runner.py), [../tools/conformance/rust/src/bin/ostrakon_mark_runner.rs](../tools/conformance/rust/src/bin/ostrakon_mark_runner.rs), [../tools/conformance/typescript/mark_runner.ts](../tools/conformance/typescript/mark_runner.ts), and [python/conftest.py](python/conftest.py) (`SLOW`)

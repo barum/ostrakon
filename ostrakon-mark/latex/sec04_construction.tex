@@ -9,10 +9,12 @@ Balanced Feistel over $n = 40$ bits, $R = 12$ rounds, halves of $h = 20$ bits, $
 \begin{lstlisting}
 (Lft, Rgt) = (index >> h, index mod 2^h)
 for r in 0..R-1:
-    F = KMAC256(K_prp, left_encode(r) || I2OSP(Rgt, B), 8 bytes, "prp") as integer, masked to h bits
+    F = KMAC256(K_prp, left_encode(r) || I2OSP(Rgt, B), 8*B bits, "prp") as integer, masked to h bits
     (Lft, Rgt) = (Rgt, Lft XOR F)
 code = (Lft << h) | Rgt
 \end{lstlisting}
+
+The round output length is $B = 3$ bytes ($L = 24$ bits, the KMAC output-length input), then masked to $h$ bits. Earlier text said 8 bytes; no port and no vector ever used that (TMARK-00016 corrected the text to the reference and \code{allocate.json}).
 
 The inverse runs the rounds backwards. \code{index} and \code{code} MUST be in $[0, 2^{40})$ (\code{INDEX\_RANGE}, \code{CODE\_RANGE}). Allocation SHOULD start at 0 or a random offset; the permutation hides order either way. Codes within one (asset, PROFILE, MODE, epoch) never collide.
 
@@ -31,7 +33,7 @@ Any exported FF1 function MUST enforce:
 \item inside \ostrakonmark{}, exactly radix~2, $\mathit{len} = 40$ and a 4-byte tweak.
 \end{itemize}
 
-Anything else is \code{CODE\_RANGE} / \code{INDEX\_RANGE}. FF3 and FF3-1 MUST NOT be used (removed in the SP~800-38G Rev.~1 2nd public draft after the attacks of \citet{durak2017ff3} and \citet{beyne2021ff3}). The pattern (\cref{sec:pattern}), binding (\cref{sec:binding}) and record (\cref{sec:record}) are identical in both modes; the mode changes only which code an index maps to.
+Anything else is \code{CODE\_RANGE} / \code{INDEX\_RANGE}. FF3 and FF3-1 MUST NOT be used (the attack of \citet{durak2017ff3} led the Rev.~1 initial public draft to replace FF3 with FF3-1; the attack of \citet{beyne2021ff3} on both led the Rev.~1 second public draft to remove FF3 altogether). That draft also requires $\mathit{radix}^{\mathit{minlen}} \ge 10^6$, a recommendation in the 2016 text, and forbids floating-point arithmetic in FF1 implementations. The pattern (\cref{sec:pattern}), binding (\cref{sec:binding}) and record (\cref{sec:record}) are identical in both modes; the mode changes only which code an index maps to.
 
 \subsection{Per-session pattern (MS40)}
 \label{sec:pattern}
