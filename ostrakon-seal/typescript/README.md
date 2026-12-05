@@ -80,8 +80,8 @@ loops), so long-term signer and epoch identity keys are the most exposed.
 
 There is no TypeScript seal conformance runner. [`test_ostrakon_seal_v2.ts`](test_ostrakon_seal_v2.ts)
 is the conformance proof: every record of `../conformance/vectors-v2-draft/*.json` through the public
-API with the Python/Go/Rust runners' pass/fail rules (only `p2_seal_only`, profile `0x02` sealing, may
-SKIP), `unit/seal_kat.json` opened verify-only, Wycheproof `hpke_mlkem1024_decrypt` and Cobblestone-256
+API with the Python/Go/Rust runners' pass/fail rules (only `p2_seal_only`, profile `0x02` sealing, and,
+by op, the `range.json` random-access records may SKIP), `unit/seal_kat.json` opened verify-only, Wycheproof `hpke_mlkem1024_decrypt` and Cobblestone-256
 against the primitive layer, streaming / holdback / `openFile` tests, and a live interop test with the
 Python reference in both directions (through `../go/v2/testdata/py_interop.py`). The interop test needs
 a Python 3.11+ with `cryptography` >= 51 (`OSTRAKON_PYTHON`, else `python3`) and is skipped without one

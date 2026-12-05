@@ -8,8 +8,9 @@
 //      v2_* ops and pass/fail rules as the Python, Go and Rust runners
 //      (tools/conformance/{python/seal_v2_ops.py, go/.../v2.go,
 //      rust/src/seal_v2.rs}), through the public API of ostrakon_seal_v2.ts.
-//      The only SKIP allowed is the profile 0x02 sealing record (profile
-//      0x02 is parsed but not sealed or opened in this port);
+//      The only SKIPs allowed are the profile 0x02 sealing record (profile
+//      0x02 is parsed but not sealed or opened in this port) and, by op, the
+//      range.json random-access records (TSEAL-00099; not in this port);
 //   2. unit/seal_kat.json opened verify-only (this port has no
 //      derandomisation seam, by design: TSEAL-00063);
 //   3. Wycheproof hpke_mlkem1024_decrypt and c2sp chunked-encryption
@@ -410,13 +411,15 @@ function resolveSegments(records: Rec[]): void {
 
 // The only records this port may SKIP: profile 0x02 sealing (Unsupported).
 const ALLOWED_SKIPS = new Set(["p2_seal_only"]);
+// Ops this port does not implement: random-access opening (TSEAL-00099).
+const ALLOWED_SKIP_OPS = new Set(["v2_open_range", "v2_open_range_should_fail"]);
 
 const draftFiles = readdirSync(V2_DIR).filter((f) => f.endsWith(".json")).sort();
 
 test("draft vector directory is complete", () => {
     assert.deepEqual(draftFiles, [
         "epoch.json", "inspect.json", "keys.json", "open.json", "open_should_fail.json", "padme.json",
-        "rewrap.json", "seal.json", "signed_kat.json", "upstream_hpke.json",
+        "range.json", "rewrap.json", "seal.json", "signed_kat.json", "upstream_hpke.json",
     ]);
 });
 
@@ -427,8 +430,10 @@ for (const file of draftFiles) {
         const fails: string[] = [];
         const skips: string[] = [];
         let pass = 0;
+        let opSkips = 0;
         for (const r of records) {
             if (r.name === "doc") continue;
+            if (ALLOWED_SKIP_OPS.has(r.op)) { opSkips++; continue; }
             try {
                 await dispatch(r);
                 pass++;
@@ -437,11 +442,11 @@ for (const file of draftFiles) {
                 else fails.push(`${r.name}: ${(e as Error).message}`);
             }
         }
-        t.diagnostic(`PASS ${pass} SKIP ${skips.length}${skips.length ? ` (${skips.join(", ")})` : ""}`);
+        t.diagnostic(`PASS ${pass} SKIP ${skips.length + opSkips}${skips.length ? ` (${skips.join(", ")})` : ""}`);
         assert.deepEqual(fails, [], fails.join("\n"));
         for (const s of skips) assert.ok(ALLOWED_SKIPS.has(s), `unexpected SKIP ${s}`);
-        assert.ok(pass > 0);
-        assert.equal(pass + skips.length, records.length - 1);
+        assert.ok(pass > 0 || opSkips === records.length - 1);
+        assert.equal(pass + skips.length + opSkips, records.length - 1);
     });
 }
 
