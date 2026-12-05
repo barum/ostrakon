@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 // Command pqsign signs and verifies Ostrakon release digest manifests (SHA256SUMS) with
 // ML-DSA-87 (FIPS 204), next to the classical GitHub build-provenance attestations
 // (TESS-00072, remediation task TPQ.4).
