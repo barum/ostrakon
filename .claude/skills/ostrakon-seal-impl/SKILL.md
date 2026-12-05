@@ -154,7 +154,7 @@ bash tools/ct/memcheck.sh memcheck   # steps 1-2 only
 # Whitepaper
 cd ostrakon-seal/latex && make
 
-# Cross-language conformance (OstrakonID, OstrakonHash, OstrakonSeal; OstrakonMark is not in the harness yet)
+# Cross-language conformance (OstrakonID, OstrakonHash, OstrakonSeal, and OstrakonMark for Python, Rust and TypeScript since TMARK-00015)
 bash tools/conformance/run.sh
 # v1.x alpha quick loop (skip languages not ported yet):
 OSTRAKON_CONFORMANCE_SKIP="cpython java cpp typescript" bash tools/conformance/run.sh
