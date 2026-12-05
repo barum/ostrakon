@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Behaviour of the v2 DRAFT port (TSEAL-00069), mirroring
 //! `python/test_ostrakon_seal_v2.py`. Lives inside the module so the
 //! equivocating-sender, padding and trailer cases can build envelopes from

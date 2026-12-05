@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+
 /*
  * ostrakon_seal_ext.c — CPython extension binding for the OstrakonSeal C reference.
  *

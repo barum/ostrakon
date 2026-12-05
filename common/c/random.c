@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+
 /*
  * random.c — Implementation of ostrakon_csprng(). See random.h for the contract.
  *

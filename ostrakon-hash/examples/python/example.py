@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+
 """OstrakonHash basics: hash content, verify, decode.
 
 Run from the repo root:

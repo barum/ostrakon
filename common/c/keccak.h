@@ -1,7 +1,10 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+
 /*
  * keccak.h — Minimal vendored Keccak-f[1600] + SHAKE-256.
  *
- * Public-domain reference implementation, derived from the FIPS-202 spec.
+ * Written for this repository from the FIPS 202 specification; no third-party
+ * source is copied (provenance in keccak.c and NOTICE). Apache-2.0.
  * Small enough to audit (~150 lines of code), zero deps, fits the OstrakonID
  * polyglot zero-third-party-deps policy.
  *

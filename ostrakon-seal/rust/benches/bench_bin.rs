@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Custom-time benchmarks for the Rust OstrakonSeal reference.
 //!
 //! Run with:

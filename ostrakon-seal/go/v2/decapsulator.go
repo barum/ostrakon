@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package sealv2
 
 // Decapsulator identities (SPEC-v2.md 14, remediation V2.9 shape).

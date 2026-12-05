@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! OstrakonSeal v2 DRAFT ops for the Rust seal runner (TSEAL-00073,
 //! remediation V2.6).
 //!

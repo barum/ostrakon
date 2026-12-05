@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Keys (SPEC v0.2 §3), the per-(asset, PROFILE, MODE, epoch) codec: allocation permutation
 //! (§4.1, §4.2), per-session pattern (§4.3), binding tag (§4.5) and scoring (§5, the only decode).
 

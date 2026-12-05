@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+
 /*
  * tools/ct/ct_harness.c — constant-time evidence for the OstrakonSeal C
  * reference decrypt path (TSEAL-00064, remediation task T7.7).

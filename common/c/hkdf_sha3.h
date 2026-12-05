@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+
 /*
  * hkdf_sha3.h — HMAC-SHA3-256 and HKDF (RFC 5869) over the SHA-3 family.
  *

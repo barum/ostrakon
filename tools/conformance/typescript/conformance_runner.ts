@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 // TypeScript conformance runner for OstrakonID and OstrakonHash (report-only).
 //
 //   node dist/conformance_runner.js X.json | python3 tools/conformance/judge.py records X.json

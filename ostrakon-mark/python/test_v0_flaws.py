@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+
 """Reproduction harness for the two OstrakonMark v0 design flaws, run against spec v0.2
 (TMARK-00004 wrote it, TMARK-00009 flipped it to the implementation; plan tasks T4.3 and T4.7).
 

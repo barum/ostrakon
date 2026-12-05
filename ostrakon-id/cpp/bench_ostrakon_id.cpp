@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 // bench_ostrakon_id.cpp — micro-benchmarks for the C++ reference implementation.
 #include "ostrakon_id.hpp"
 #include <chrono>

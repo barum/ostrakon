@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+
 """
 Property-based tests for the OstrakonSeal Python reference (TP-095 / TESS-00015).
 

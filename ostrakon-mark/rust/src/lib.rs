@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! OstrakonMark — keyed forensic mark (variant byte `0x05`), spec v0.2. Experimental, pre-1.0.
 //!
 //! A decoded or scored mark MUST NOT be used as the basis of an accusation: the accusation policy

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+
 """pytest split of the OstrakonMark Python suite (TMARK-00015, remediation T4.8).
 
 The statistical tests below take about 80 of the suite's ~100 CPU-seconds. They are marked

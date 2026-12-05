@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+
 """Generates the OstrakonMark spec v0.2 conformance vectors (SPEC §12) from the Python reference.
 
     python3 -B gen_vectors.py           # writes ../conformance/vectors/{context,kmac,allocate,

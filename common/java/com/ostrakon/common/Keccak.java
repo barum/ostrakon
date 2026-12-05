@@ -1,11 +1,14 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package com.ostrakon.common;
 
 /**
  * Vendored minimal Keccak-f[1600] + SHAKE-256.
  *
  * Java's stdlib MessageDigest does not expose SHAKE; rather than pull in
- * Bouncy Castle as a runtime dependency, we ship a ~120-line public-domain
- * implementation. Verified byte-for-byte against Python's hashlib.shake_256
+ * Bouncy Castle as a runtime dependency, we ship a ~120-line implementation
+ * written for this repository from FIPS 202 (no third-party source copied;
+ * Apache-2.0, see NOTICE). Verified byte-for-byte against Python's hashlib.shake_256
  * by the conformance harness (ostrakon-id/conformance/vectors/tessera_hash_hash_only.json).
  *
  * Constant-time in the sense that all operations are on fixed-shape state

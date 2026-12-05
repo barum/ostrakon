@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+
 """Tests for the OstrakonSeal v2 DRAFT Python reference (TSEAL-00065, remediation V2.2).
 
 Acceptance criteria of V2.2 (docs/remediation-plan-2026-12-04.md):

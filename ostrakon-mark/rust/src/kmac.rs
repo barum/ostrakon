@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! KMAC256 and SHAKE256 helpers (NIST SP 800-185 / FIPS 202) built on the `sha3` crate's cSHAKE.
 
 use sha3::digest::{ExtendableOutput, Update, XofReader};

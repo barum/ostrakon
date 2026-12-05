@@ -5,8 +5,65 @@
 - **Status:** Decided 2026-06-10; **publication gate replaced 2026-12-04** (TESS-00034, remediation task T0.6 —
   see "Gating decision" below). The "what exists" table is stale in two places (see "Known stale facts").
   **Versions and artefacts amended 2026-12-05** (TESS-00069, remediation tasks T10.2 + T10.3 — see the
-  amendment directly below).
+  amendment directly below). **Posture restated 2026-12-05** (TESS-00073, remediation task T10.6 — the
+  section directly below is the current record; everything after it is history plus the amendments
+  it cites). The known stale facts are resolved.
 - **Owner:** Bahram Samani
+
+## Current posture (2026-12-05, TESS-00073) — read this first
+
+Closes audit finding `packaging-api-5`. This section is the one statement of what is published where.
+
+### What is published, and where
+
+| Channel | What | State |
+|---------|------|-------|
+| Source: the hub `github.com/barum/ostrakon` (public) | Everything in this repository | **The only publisher** (owner decision D3, 2026-12-04; [hub-and-mirrors amendment](2026-06-13-hub-and-mirrors.md)). The generated satellite mirrors are retired; archiving them is an owner action ([go-live checklist](2026-06-13-go-live-checklist.md) item 4). |
+| Draft GitHub releases from [release.yml](../../.github/workflows/release.yml) | Checksummed artefacts of one dispatch: Rust crates, Python sdists and wheels, npm tarballs, jars, the conformance-vector kit; Tier 1 ones attested | **Drafts only**; un-drafting one is a publication and needs the gate below |
+| Git tags | — | **None.** First tag is `0.9.0` for Tier 1 packages, under T10.7 |
+| crates.io, PyPI | Tier 1 packages `ostrakon-id`, `ostrakon-hash`, `ostrakon-seal` | **Not published, names not reserved.** Planned channel, through trusted publishing (commented stanzas in `release.yml`) once the gate holds |
+| Go module proxy | `github.com/barum/ostrakon/<project>/go` (the hub path; the `go.mod` files declare it) | **Not consumable by version** until a path-prefixed tag (`<project>/go/vX.Y.Z`) exists; `go get …@<commit>` works today because the hub is public |
+| npm | TypeScript packages (conformance-only ports) | **Not planned** |
+| Maven Central | Java jars (conformance-only ports), coordinates `io.github.barum:ostrakon-{id,hash,seal}` | **Not planned.** The groupId is `io.github.barum` (name-clearance §5) since TESS-00073; the Java package names stay `com.ostrakon.*` |
+| PyPI (CPython extensions) | — | **Not planned**; build-from-checkout only |
+
+### What is not published, on purpose
+
+- **OstrakonMark** (variant `0x05`, experimental): unpublishable until the Phase 4 exit (T4.11) —
+  the Rust crate is `publish = false`, the npm package is `"private": true`, there is no Python
+  package, and `release.yml` builds no OstrakonMark artefact. A decoded mark must not be used as
+  evidence ([admission record](2026-12-04-tesseramark-admission.md)).
+- **OstrakonSeal v2** (variant `0x06`, **draft**): no v2 package, no v2 tag, draft vectors in no kit
+  ([docs/versioning.md](../versioning.md) §4). The Python v2 reference is not in `pyproject.toml`.
+  **Open item for T10.7:** the Rust v2 module (`ostrakon_seal::v2`) and the Go v2 package
+  (`ostrakon-seal/go/v2`) live inside the v1 crate and module, so the first `ostrakon-seal` crate or
+  Go tag would carry them. Before that tag, either gate them (Cargo feature; separate Go module) or
+  state in the release notes that they are draft and unfrozen.
+- **Registry name reservations** (stub uploads): not done; they wait for the trademark search.
+
+### Gate and owner-only items still open
+
+The publication gate is the three-condition table under "Gating decision" below (all audit highs
+closed; IP record closed — **met 2026-12-04**, D1; one outside reviewer or adopter), plus the T10.7
+release conditions. Items only the owner can close:
+
+| Item | State 2026-12-05 | Record |
+|------|------------------|--------|
+| Counsel's export-control determination (15 CFR 742.15(b)) | **Pending counsel**; no notification sent | [docs/export-control.md](../export-control.md) |
+| Trademark search for "Ostrakon" (software and security classes) | **Outstanding** (D2 decided the name, not its clearance) | [rename record](2026-12-04-rename-to-ostrakon.md), [name-clearance](2026-06-10-name-clearance.md) |
+| Release-signing key | **None exists.** Releases carry GitHub build-provenance attestations (classical, Sigstore); no maintainer key signs tags or the digest manifest. TPQ.4 plans an ML-DSA-87 manifest-signing key, published in `SECURITY.md`; generating and holding it is the owner's act | [SECURITY.md](../../SECURITY.md) (release provenance row), remediation plan TPQ.4 |
+| Outside reviewer or adopter (gate condition 3) | Not met | table under "Gating decision" |
+
+### Licensing
+
+Apache-2.0 everywhere: `LICENSE` and `NOTICE` at the root and inside every built artefact
+(TESS-00069), the manifests' licence fields, and since TESS-00073 an `SPDX-License-Identifier:
+Apache-2.0` header in every tracked source file, enforced by
+[tools/scripts/check_spdx_headers.py](../../tools/scripts/check_spdx_headers.py)
+(`validator:spdx-headers`). NOTICE states the provenance of every Keccak-f[1600] permutation in
+the tree. One exception to "Apache-2.0 only": the permutation in `common/c/hkdf_sha3.c` is treated
+as derived from tiny_sha3 (MIT, Markku-Juhani O. Saarinen), so that file is tagged
+`Apache-2.0 AND MIT` and NOTICE carries the MIT notice until T8.13 removes the copy.
 
 ## Amendment 2026-12-05 — one version story and correct artefacts (TESS-00069)
 
@@ -48,7 +105,7 @@ name clearance alone). Until all three hold, the only distribution channels are:
 | CPython extensions (×2) | `pyproject.toml` metadata coexisting with `setup.py` (extension definition); **build-from-checkout only** — sources reach outside the package dir, so sdists/wheels would be broken (cibuildwheel restructure = TP-092 backlog) | `python3 setup.py build_ext --inplace` from a full checkout |
 | Rust (×3 crates) | `license`/`description`/`repository`/`readme`/`keywords`/`categories` metadata; shared `[profile.release]` at the workspace root; `cargo package` (verified, 2026-12-05) clean; conformance runner is `publish = false` | path or git dependency (see per-crate READMEs) |
 | TypeScript (×3 packages) | `license`/`repository`/`files`/`exports` + `prepare` script (git installs build `dist/`); conformance runner is `"private": true` | `npm install <git url>` or vendored checkout; `npm pack` produces working tarballs |
-| Java (×3) | Maven `pom.xml` (groupId `com.tessera`, jar packaging, Apache-2.0); raw-javac Makefiles still work | `mvn -q package` (runs the tests since 2026-12-05) → local jar; no Central coordinates published |
+| Java (×3) | Maven `pom.xml` (groupId `com.tessera` at the time; `io.github.barum` since TESS-00073; jar packaging, Apache-2.0); raw-javac Makefiles still work | `mvn -q package` (runs the tests since 2026-12-05) → local jar; no Central coordinates published |
 | C (×3 + common) | `make install` targets (headers → `$(PREFIX)/include/tessera`, static libs, pkg-config `.pc` generated from `.pc.in`) | `make install PREFIX=... [DESTDIR=...]` then `pkg-config --cflags --libs tessera-id` (etc.) |
 | C++ (×3) | header `make install` into `$(PREFIX)/include/tessera` (links the sibling C static libs where needed) | install or vendor the single header |
 | Go (×3 modules) | repo-rooted module paths `github.com/barum/tessera/<project>/go` (TESS-00013); `go.work` for local dev | local workspace / vendoring; `go get` requires the repo to be public + tagged — blocked by the gate |
@@ -85,11 +142,13 @@ search + registry-name reservation + keep-or-rename decision. Nothing else block
 manifest above is publish-ready. When that memo records clearance (or the post-rename names), the commands
 below publish 1.3.1 as-is." A second, softer prerequisite was version tags (TP-086).
 
-### Known stale facts (audit finding `packaging-api-5`, fixed by task T10.6)
+### Known stale facts (audit finding `packaging-api-5`, fixed by task T10.6 — all resolved)
 
-- **Java groupId.** The table above says `com.tessera`; the name-clearance decision (§5) and the
+- **Java groupId.** ~~The table above says `com.tessera`; the name-clearance decision (§5) and the
   hub-and-mirrors record chose `io.github.barum` for Maven coordinates. The hub `pom.xml` files still say
-  `com.tessera`. Alignment waits for T10.6.
+  `com.tessera`. Alignment waits for T10.6.~~ **Resolved 2026-12-05 (TESS-00073):** the three `pom.xml`
+  files declare groupId `io.github.barum` (the rename had made it `com.ostrakon`, a domain the project
+  does not control); the Java package names stay `com.ostrakon.*`.
 - **Go import paths.** ~~The hub-and-mirrors record re-roots them to `github.com/barum/tessera-go/<project>`
   in the mirror; which path is canonical depends on D3.~~ **Resolved 2026-12-04 (D3 = hub, TESS-00042):**
   the canonical path is the hub's, `github.com/barum/ostrakon/<project>/go` after the rename
@@ -143,9 +202,11 @@ attached to draft releases in the meantime.
 
 - Apache-2.0 is declared in every manifest (Cargo.toml, package.json, pyproject.toml, pom.xml) and in the
   `.pc.in` pkg-config templates (header comment).
-- **Per-source-file SPDX headers are a deferred decision** (TP-094 remainder): scriptable, low-risk, but
+- ~~**Per-source-file SPDX headers are a deferred decision** (TP-094 remainder): scriptable, low-risk, but
   touches every file in 8 languages and is deliberately left until after the name decision so a rename does
-  not churn the headers twice. Revisit when TP-006 closes.
+  not churn the headers twice. Revisit when TP-006 closes.~~ **Done 2026-12-05 (TESS-00073, T10.5):**
+  every tracked source file carries `SPDX-License-Identifier: Apache-2.0`; `validator:spdx-headers`
+  fails the merge gate on a file without it.
 
 ## Consequences
 

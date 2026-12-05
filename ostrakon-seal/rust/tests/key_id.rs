@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Key identifier tests (TSEAL-00058). Mirrors TestKeyId in
 //! python/test_ostrakon_seal.py and consumes ../conformance/vectors/key_id.json.
 

@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+
 """OstrakonID basics: generate, encode, decode, sort.
 
 Run from the repo root:

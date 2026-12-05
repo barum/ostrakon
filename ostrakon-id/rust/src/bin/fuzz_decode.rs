@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Rust decoder fuzz harness.
 //!
 //! Drives randomized bytes / strings into OstrakonId::from_bytes, from_base64url,

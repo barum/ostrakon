@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+
 """OstrakonMark conformance runner for the Python reference (TMARK-00015, remediation T4.8).
 
 Usage: python3 mark_runner.py ostrakon-mark/conformance/vectors/<file>.json

@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+
 """Conformance judge: runners report, this script decides (TESS-00061, remediation T7.1).
 
 A conformance runner that compares its own output against the vector can be

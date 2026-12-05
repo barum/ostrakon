@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 // ostrakon_id.hpp — OstrakonID time-sortable identifier, C++20 reference implementation.
 //
 // Single-header library: include and use. Provides a strongly-typed

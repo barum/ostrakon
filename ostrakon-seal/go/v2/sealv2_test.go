@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package sealv2
 
 // Unit tests for the OstrakonSeal v2 DRAFT Go port (TSEAL-00068). They mirror

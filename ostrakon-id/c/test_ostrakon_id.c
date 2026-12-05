@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+
 /*
  * test_ostrakon_id.c — minimal test driver for the C reference implementation.
  * Covers: size, variant, uniqueness, monotonic ordering, encoding round-trips,

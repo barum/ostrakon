@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 // Microbenchmarks for the Go OstrakonSeal reference.
 // Output mirrors ostrakon-id/go/bench_test.go.
 //

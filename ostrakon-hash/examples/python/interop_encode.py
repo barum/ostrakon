@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+
 """Interop, encode side: hash a fixed content at a fixed (ts, counter).
 
 The Go side (../go/interop) decodes the Crockford line, verifies the tail

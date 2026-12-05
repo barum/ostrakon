@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+
 """Tests for ostrakon_seal_ext (CPython C extension).
 
 Every block runs under the same try/except-count-continue discipline as the

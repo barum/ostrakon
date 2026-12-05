@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+
 """
 fuzz_seed_corpus.py - Write the OstrakonSeal known-key fuzz seed corpus
 (TSEAL-00060).

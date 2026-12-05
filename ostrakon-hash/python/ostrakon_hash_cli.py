@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+
 """ostrakon-hash — command-line interface for the OstrakonHash Python reference.
 
 Invocation forms:

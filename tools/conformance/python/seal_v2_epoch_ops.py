@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+
 """OstrakonSeal v2 DRAFT epoch-bundle ops for the Python conformance runner
 (SPEC-v2.md 13; TSEAL-00078, remediation V2.8).
 

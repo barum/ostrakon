@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Wycheproof checks of the v2 primitive layers (TSEAL-00069), through the
 //! module-private functions:
 //!

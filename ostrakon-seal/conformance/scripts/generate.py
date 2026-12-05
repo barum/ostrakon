@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+
 """
 generate.py — Produce OstrakonSeal conformance vectors from the Python reference.
 

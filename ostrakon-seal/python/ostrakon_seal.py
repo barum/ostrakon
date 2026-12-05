@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+
 """
 ostrakon_seal.py — Readable Python reference for OstrakonSeal v1.
 

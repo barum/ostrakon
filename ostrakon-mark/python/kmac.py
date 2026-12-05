@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+
 """cSHAKE256 and KMAC256 (NIST SP 800-185) for the OstrakonMark Python reference.
 
 Source decision (TMARK-00005, remediation T4.6; umbrella CLAUDE.md security invariant 7):
@@ -12,6 +14,9 @@ Source decision (TMARK-00005, remediation T4.6; umbrella CLAUDE.md security inva
   SHAKE domain byte must reproduce ``hashlib.shake_256`` on a multi-block input, or the import
   fails. The unit tests also check the NIST SP 800-185 KMAC256 samples and, when ``pycryptodome``
   is installed, compare against its independent KMAC256.
+
+Provenance (NOTICE, "Keccak-f[1600] provenance", item 2): written for this repository; the
+permutation transcribes the FIPS 202 section 3.2 round pseudo-code and copies no third-party source.
 
 Reference-only: written for clarity and test vectors, not speed or side-channel resistance.
 """

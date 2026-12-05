@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package ostrakonhash
 
 // Structured fuzzing for the OstrakonHash decoders (TESS-00016 / TP-096).

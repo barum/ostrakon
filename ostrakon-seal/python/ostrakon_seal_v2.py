@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+
 """
 ostrakon_seal_v2.py — Python reference for the OstrakonSeal v2 DRAFT (TSEAL-00065).
 

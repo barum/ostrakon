@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+
 /*
  * test_ostrakon_seal.c — Cross-validation test suite for the C reference.
  *

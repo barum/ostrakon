@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+
 """Tests for the OstrakonMark spec v0.2 Python reference: python3 -B -m unittest -v test_ostrakon_mark"""
 import base64
 import json

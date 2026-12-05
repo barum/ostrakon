@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package ostrakonseal
 
 // commitment.json through the library's own commitment code (TSEAL-00067,

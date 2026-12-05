@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+
 """Judge for the OstrakonSeal encrypt direction (TSEAL-00063, remediation T7.3).
 
 A seal conformance runner cannot decide on its own whether the envelope it

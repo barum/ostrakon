@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+
 """generate_v2_draft.py — OstrakonSeal v2 DRAFT conformance vectors (TSEAL-00070, remediation V2.3).
 
 Writes ostrakon-seal/conformance/vectors-v2-draft/ from the Python draft

@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+
 /*
  * bench_ostrakon_seal.c — OstrakonSeal C reference micro-benchmarks.
  *

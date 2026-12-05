@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package sealv2
 
 // c2sp.org/chunked-encryption@v1, Cobblestone-256 (SPEC-v2.md 8), on the

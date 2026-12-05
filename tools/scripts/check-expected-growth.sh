@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+
 # check-expected-growth.sh — the pinned conformance totals may only grow (TESS-00035).
 #
 # tools/conformance/expected.json pins the PASS/SKIP count per language and vector file. A PR may add

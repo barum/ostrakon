@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+
 """Tests for ostrakon_seal_migrate (TSEAL-00074, remediation V2.10): v1 -> v2 draft re-seal.
 
 Run: python3 -m pytest test_ostrakon_seal_migrate.py -v

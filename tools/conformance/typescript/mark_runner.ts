@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 // OstrakonMark conformance runner for the TypeScript port (TMARK-00015, remediation T4.8).
 //
 // Usage: node dist/mark_runner.js ostrakon-mark/conformance/vectors/<file>.json

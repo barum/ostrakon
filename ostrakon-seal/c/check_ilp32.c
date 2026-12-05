@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+
 /*
  * check_ilp32.c — compile-time checks for 32-bit (ILP32) targets (TSEAL-00051).
  *

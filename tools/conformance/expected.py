@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+
 """Pinned conformance totals for tools/conformance/run.sh (TESS-00035).
 
 tools/conformance/expected.json pins, for every language and every vector file

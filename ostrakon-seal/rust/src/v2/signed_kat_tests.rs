@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Byte-exact signed-envelope KATs (TSEAL-00077, remediation task V2.7).
 //!
 //! Builds `conformance/vectors-v2-draft/signed_kat.json` through the private

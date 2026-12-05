@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+
 # run-examples.sh — execute every example under */examples/ so the snippets in
 # the READMEs cannot rot.
 #

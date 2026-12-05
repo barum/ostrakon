@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 // test_ostrakon_seal.cpp — C++ smoke tests for ostrakon_seal.hpp.
 //
 // Builds against the C reference's self-contained test-seams object

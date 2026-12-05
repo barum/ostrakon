@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 /**
  * Keccak-f[1600], SHAKE256, cSHAKE256 and KMAC256 (FIPS 202, NIST SP 800-185).
  *

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 // OstrakonSeal v2 DRAFT epoch-bundle ops for the Go seal runner (SPEC-v2.md
 // 13; TSEAL-00078, remediation V2.8). Same records and pass/fail rules as
 // tools/conformance/python/seal_v2_epoch_ops.py, through the PUBLIC API of

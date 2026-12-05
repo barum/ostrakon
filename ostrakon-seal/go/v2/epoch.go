@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 package sealv2
 
 // Epoch recipient keys (SPEC-v2.md 13; TSEAL-00078, remediation V2.8).

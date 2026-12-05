@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! RFC 9180 HPKE, base mode, single-shot, for OstrakonSeal v2 profile 0x01:
 //! KEM 0x0042 ML-KEM-1024 (draft-ietf-hpke-pq), KDF 0x0002 HKDF-SHA384,
 //! AEAD 0x0002 AES-256-GCM.

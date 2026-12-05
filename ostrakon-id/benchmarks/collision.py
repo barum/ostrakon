@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+
 """
 Collision arithmetic for the OstrakonID whitepaper (TID-00025).
 

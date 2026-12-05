@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+
 """timing-histogram.py — automated OstrakonSeal decrypt-path timing regression.
 
 TSEAL-00048 / TP-150 (security-audit-v1.2.md open item #1). Measures N good-vs-bad decrypt

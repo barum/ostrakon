@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 // Internal clock module (TESS-00062). NOT part of the public API: the
 // package's "exports" map exposes only the main entry point, so
 // `import ... from "ostrakon-id"` cannot reach this file. The library reads the

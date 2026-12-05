@@ -8,15 +8,16 @@
   com.ostrakon.common.Keccak from ../../common/java/ is compiled into this jar
   via build-helper (matching the Makefile, which builds the shared source
   directly - never re-vendor Keccak inside the project).
-  Publication to Maven Central is gated on the name-clearance decision
-  (docs/decisions/2026-06-10-name-clearance.md).
+  groupId io.github.barum per the name-clearance record (§5) and the distribution
+  posture record (TESS-00073); the Java package stays com.ostrakon.*. Maven Central
+  publication is not planned (docs/decisions/2026-06-10-distribution-posture.md).
 -->
 <project xmlns="http://maven.apache.org/POM/4.0.0"
          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
   <modelVersion>4.0.0</modelVersion>
 
-  <groupId>com.ostrakon</groupId>
+  <groupId>io.github.barum</groupId>
   <artifactId>ostrakon-hash</artifactId>
   <version>0.9.0</version>
   <packaging>jar</packaging>

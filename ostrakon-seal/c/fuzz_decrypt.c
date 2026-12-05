@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+
 /*
  * fuzz_decrypt.c — libFuzzer harness for the OstrakonSeal C reference
  * (TESS-00016 / TP-096; known-key layout TSEAL-00060).

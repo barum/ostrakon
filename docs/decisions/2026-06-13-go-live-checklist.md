@@ -20,8 +20,8 @@ runbook for after that gate opens.
    publish registry names until it is recorded.
 3. **Reserve the registry names** once the name is cleared — needs your tokens:
    - npm, PyPI and crates.io: `ostrakon-id`, `ostrakon-hash`, `ostrakon-seal`.
-   - Maven coordinates: alignment of the groupId is task T10.6 (the hub `pom.xml` files say
-     `com.ostrakon`).
+   - Maven coordinates: groupId `io.github.barum` (aligned by T10.6, TESS-00073). Maven Central is
+     not planned while Java stays a conformance-only port; nothing to reserve there.
 4. **Archive the retired satellites** (D3). For each of `barum/tessera-vectors`,
    `barum/tessera-rust`, `barum/tessera-python`, `barum/tessera-typescript`, `barum/tessera-go`,
    `barum/tessera-c`, `barum/tessera-cpp`, `barum/tessera-java`, `barum/tessera-cpython`: replace the
@@ -58,7 +58,7 @@ task T10.3, the pipeline fixes and attestations are T10.2/T10.7).
 | TypeScript packages | npm OIDC trusted publishing / `--provenance` | `<project>/typescript/vX.Y.Z` |
 | CPython extensions | PyPI Trusted Publishing; needs the vendoring restructure (TP-092) first | `<project>/cpython/vX.Y.Z` |
 | Go modules | none (module proxy resolves `github.com/barum/ostrakon/<project>/go`) | `<project>/go/vX.Y.Z` (required form) |
-| Java | Maven Central onboarding + GPG key; groupId per T10.6 | `<project>/java/vX.Y.Z` |
+| Java | not planned (conformance-only port); if ever: Maven Central onboarding + GPG key, groupId `io.github.barum` | `<project>/java/vX.Y.Z` |
 | C / C++ | none (checksummed GitHub release tarballs) | `<project>/c/vX.Y.Z`, `<project>/cpp/vX.Y.Z` |
 | Conformance-vector kit | none (GitHub release asset) | `vectors/kit-N` |
 

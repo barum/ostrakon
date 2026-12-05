@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+
 """OstrakonMark rules for the conformance judge (TMARK-00015, remediation T4.8).
 
 OstrakonMark (variant 0x05) follows the judge protocol of TESS-00061: a mark

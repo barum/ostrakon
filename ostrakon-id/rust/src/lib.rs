@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! # OstrakonID — time-sortable identifier (Rust implementation)
 //!
 //! 41-byte time-sortable identifiers with a 256-bit CSPRNG random tail

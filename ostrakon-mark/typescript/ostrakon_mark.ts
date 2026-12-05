@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 /**
  * OstrakonMark spec v0.2 (../SPEC.md), TypeScript port (TMARK-00011). Experimental, pre-1.0.
  *

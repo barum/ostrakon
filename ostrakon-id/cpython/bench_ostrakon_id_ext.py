@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+
 """Benchmark for the ostrakon_id_ext CPython extension.
 
 Run with `python3 bench_ostrakon_id_ext.py`.

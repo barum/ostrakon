@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Rust conformance runner for OstrakonSeal KAT vectors.
 //! Usage: ostrakon_seal_runner <vectors.json>
 //!        ostrakon_seal_runner --v2-seal <cases.json>   (cross-port matrix)

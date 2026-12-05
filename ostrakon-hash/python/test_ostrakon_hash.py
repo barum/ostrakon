@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+
 """
 Correctness tests for the OstrakonHash Python reference.
 

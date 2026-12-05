@@ -1,10 +1,60 @@
 Ostrakon — OstrakonID, OstrakonHash, OstrakonSeal
 Copyright 2026 Bahram Samani
 
-Licensed under the Apache License, Version 2.0 (see LICENSE).
+Licensed under the Apache License, Version 2.0 (see LICENSE). Every tracked source file
+carries the tag "SPDX-License-Identifier: Apache-2.0" (checked in CI by
+tools/scripts/check_spdx_headers.py).
 
-This product includes a vendored implementation of Keccak/SHAKE-256 under common/
-(see common/c/ source headers for provenance).
+Keccak-f[1600] provenance. The source tree carries exactly five Keccak-f[1600] permutations;
+every other port takes SHAKE-256 / cSHAKE256 from its standard library or a pinned dependency
+(see the supply-chain rules in CLAUDE.md).
+
+1. common/c/keccak.{c,h} (first commit b63a6ed, 2026-05-20),
+   common/java/com/ostrakon/common/Keccak.java (da73a59, 2026-05-20) and
+   ostrakon-mark/typescript/keccak.ts (298f8dd, 2026-10-23) were written for this repository
+   from FIPS 202 and NIST SP 800-185. They copy no third-party source; the round constants
+   and rotation offsets are the published FIPS 202 values. (Earlier file headers called the
+   C and Java code "public-domain"; that described its origin in a public standard, not a
+   third-party licence.)
+
+2. ostrakon-mark/python/kmac.py (first commit 298f8dd, 2026-10-23, as
+   ostrakon-mark/python/keccak.py; reduced to a minimal sponge in d401f62, 2026-12-04) was
+   written for this repository. Its permutation transcribes the Keccak-f round pseudo-code
+   (theta, rho and pi, chi, iota on a 5x5 lane array) of FIPS 202 section 3.2 and the Keccak
+   team's specification summary; it copies no third-party source.
+
+3. common/c/hkdf_sha3.c (first commit 7c7a799, 2026-05-21) carries a second, self-contained
+   C permutation (keccakf() and its tables). Its table names (keccakf_rndc, keccakf_rotc,
+   keccakf_piln) and its combined rho+pi loop match tiny_sha3 by Markku-Juhani O. Saarinen
+   (https://github.com/mjosaarinen/tiny_sha3), and no record shows it was written
+   independently. It is therefore treated as derived from tiny_sha3, which is under the MIT
+   licence reproduced below; the same notice is kept in the file header. Remediation task
+   T8.13 replaces this copy with a call into common/c/keccak.c; when the copy is gone, this
+   entry and the MIT text go with it.
+
+   The MIT License (MIT)
+
+   Copyright (c) 2015 Markku-Juhani O. Saarinen
+
+   Permission is hereby granted, free of charge, to any person obtaining a copy of this
+   software and associated documentation files (the "Software"), to deal in the Software
+   without restriction, including without limitation the rights to use, copy, modify,
+   merge, publish, distribute, sublicense, and/or sell copies of the Software, and to
+   permit persons to whom the Software is furnished to do so, subject to the following
+   conditions:
+
+   The above copyright notice and this permission notice shall be included in all copies
+   or substantial portions of the Software.
+
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+   INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+   PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
+   HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF
+   CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR
+   THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+Items 1 and 2, and the rest of common/c/hkdf_sha3.c, are covered by the Apache License above
+like every other file.
 
 Copyright ownership: see docs/decisions/2026-06-10-ip-provenance.md (closed 2026-12-04).
 

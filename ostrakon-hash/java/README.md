@@ -30,9 +30,9 @@ package-private.
 
 ## Install / consumption
 
-The artifact is **publish-ready but not on Maven Central** — publication is gated on the name-clearance
-decision ([docs/decisions/2026-06-10-name-clearance.md](../../docs/decisions/2026-06-10-name-clearance.md));
-posture record: [docs/decisions/2026-06-10-distribution-posture.md](../../docs/decisions/2026-06-10-distribution-posture.md).
+The artifact is **not on Maven Central, and Maven Central publication is not planned** (Java is a
+conformance-only port); Maven coordinates use groupId `io.github.barum` per the
+[name-clearance record](../../docs/decisions/2026-06-10-name-clearance.md) (TESS-00073); posture record: [docs/decisions/2026-06-10-distribution-posture.md](../../docs/decisions/2026-06-10-distribution-posture.md).
 Build the jar locally from the Maven pom (TESS-00014):
 
 ```bash
@@ -44,5 +44,5 @@ Consume it as a local jar (`--class-path target/ostrakon-hash-0.9.0.jar`), or in
 repository for Maven/Gradle builds:
 
 ```bash
-mvn -q install                       # coordinates: com.ostrakon:ostrakon-hash:0.9.0
+mvn -q install                       # coordinates: io.github.barum:ostrakon-hash:0.9.0
 ```

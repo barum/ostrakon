@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+
 """check_latest.py — current vs latest for every pinned dependency, toolchain and action.
 
 TESS-00065 / remediation T10.4a. Owner rule (2026-12-04): every dependency,

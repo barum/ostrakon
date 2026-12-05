@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+
 # differential-fuzz.sh — cross-language differential fuzzer (TESS-00016 / TP-097).
 #
 # A cryptofuzz-style differential oracle built on top of the existing 8

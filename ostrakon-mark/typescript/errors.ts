@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 /** OstrakonMark error model (SPEC v0.2 §10). Shared by `ostrakon_mark.ts` and `ff1.ts`. */
 
 /** The 13 SPEC v0.2 §10 error codes. */

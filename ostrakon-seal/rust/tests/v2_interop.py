@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+
 """OstrakonSeal v2 DRAFT interop between the Python reference and the Rust port (TSEAL-00069).
 
 Two fixtures carry envelopes in each direction:

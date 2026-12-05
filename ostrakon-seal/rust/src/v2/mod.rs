@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! OstrakonSeal v2 DRAFT — Rust port (TSEAL-00069, remediation task V2.5).
 //!
 //! **DRAFT. Do not seal data you need to keep with this module.** It

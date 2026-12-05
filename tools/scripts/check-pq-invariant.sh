@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+
 set -euo pipefail
 
 # check-pq-invariant.sh — security invariant 9 guard (TESS-00047, remediation TPQ.1).
@@ -286,7 +288,7 @@ self_test() {
 
 case "${1:-}" in
   --self-test) self_test ;;
-  -h|--help) sed -n '4,40p' "${BASH_SOURCE[0]}" ;;
+  -h|--help) sed -n '6,42p' "${BASH_SOURCE[0]}" ;;
   *)
     root="${1:-$(cd "$script_dir/../.." && pwd)}"
     allowlist="${OSTRAKON_PQ_ALLOWLIST:-$root/tools/scripts/pq-invariant-allowlist.txt}"

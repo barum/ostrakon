@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 // OstrakonSeal v2 DRAFT ops for the Go seal runner (TSEAL-00073, remediation
 // V2.6). Consumes ostrakon-seal/conformance/vectors-v2-draft/*.json with the
 // same v2_* ops and the same pass/fail rules as the Python runner

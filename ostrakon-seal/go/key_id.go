@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 // Key identifier helper (TSEAL-00058, remediation T6.4). Whitepaper §8
 // "Routing by key identifier"; mirrors python/ostrakon_seal.py key_id().
 // Not a wire change: v1 envelopes carry no recipient field.

@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+
 # Cross-language Ostrakon conformance harness.
 #
 # Builds every per-language runner and runs every vectors/*.json against

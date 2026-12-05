@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+
 # check-md-links.sh — verify every relative markdown link in the repo resolves.
 #
 # Scans all *.md files (excluding build/dependency dirs), extracts inline

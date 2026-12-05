@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+
 """Lint the release artefacts in a directory and smoke-test them in clean environments.
 
 TESS-00069 / remediation task T10.2. Run after tools/release/build-artifacts.sh OUTDIR:

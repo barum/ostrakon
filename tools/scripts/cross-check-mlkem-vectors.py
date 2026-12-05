@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+
 """cross-check-mlkem-vectors.py — OstrakonSeal ML-KEM-1024 second-source vector cross-check.
 
 TSEAL-00048 / TP-146. The shipped OstrakonSeal conformance vectors are generated solely via

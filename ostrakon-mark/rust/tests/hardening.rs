@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! SPEC v0.2 behaviour of the Rust port beyond the vectors: range checks, constant-time binding
 //! verification, checked segment arithmetic, the §5 scoring contract, the §7 text grammar and the
 //! §10 error set. Carries the TMARK-00006 hardening into v0.2 (TMARK-00010).

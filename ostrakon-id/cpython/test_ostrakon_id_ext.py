@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+
 """Test driver for the ostrakon_id_ext CPython extension.
 
 Mirrors the test suite of the pure-Python, Go, Rust, TypeScript, C, and C++

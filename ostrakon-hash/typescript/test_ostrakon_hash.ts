@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 import {
   hashOnly, hashAt, decode, verify, validate, validateMinTimestamp,
   encodeBase64URL, decodeBase64URL, encodeCrockford, decodeCrockford,

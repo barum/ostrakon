@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! libFuzzer target: `ctrl || seed || envelope` -> ostrakon_seal::decrypt
 //! under the key the input carries (TSEAL-00060). Seeded from the frozen
 //! conformance records, so successful 0x01/0x02/0x06 decrypts and the AD

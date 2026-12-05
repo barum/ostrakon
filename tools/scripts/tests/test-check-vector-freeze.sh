@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+
 # test-check-vector-freeze.sh — self-test for tools/scripts/check-vector-freeze.sh (TESS-00041).
 #
 # Builds a throwaway git repository (under a fresh mktemp dir, removed on exit) whose history mirrors the

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Byte-exact encrypt KATs (TSEAL-00063, remediation T7.3).
 //!
 //! `../conformance/vectors/unit/encrypt_kat.json` fixes every encrypt input,

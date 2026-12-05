@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! SPEC v0.2 §5.3 false-match bound `min(1, N · P[Bin(L_cov, 1/2) ≥ j])` (floor `N / 2^L_cov`),
 //! computed exactly in integers. NOT evidence before the Phase 4 exit (SPEC §5.5 is suspended).
 

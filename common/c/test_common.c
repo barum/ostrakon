@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+
 /*
  * test_common.c — Self-tests for common/c/ primitives.
  *

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 // test_ostrakon_id.cpp — test suite for the C++ reference implementation.
 // The clock hook exists only with OSTRAKON_ID_TEST_HOOKS (TESS-00062).
 #define OSTRAKON_ID_TEST_HOOKS 1

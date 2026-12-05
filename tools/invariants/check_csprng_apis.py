@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+
 """tools/invariants/check_csprng_apis.py — ban non-CSPRNG randomness APIs (TESS-00052 / T7.6).
 
 Security invariant 1: randomness comes from the OS CSPRNG only. This scan fails when a tracked

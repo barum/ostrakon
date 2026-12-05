@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 // ostrakon_seal_runner — Go conformance runner for OstrakonSeal KAT vectors.
 //
 // Reads a vectors.json with OstrakonSeal op records and emits PASS/FAIL/SKIP

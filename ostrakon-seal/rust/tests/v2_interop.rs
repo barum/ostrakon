@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Opens envelopes sealed by the Python reference (TSEAL-00069): the
 //! committed `tests/data/v2_interop_python.json`, or the file named by
 //! `OSTRAKON_V2_INTEROP_PYTHON` (set by `tests/v2_interop.sh` for a fresh

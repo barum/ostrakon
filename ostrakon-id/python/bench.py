@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+
 """Bench harness for the pure-Python OstrakonID implementation."""
 import time
 

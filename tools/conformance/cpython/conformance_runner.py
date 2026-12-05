@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+
 """CPython extension conformance runner for OstrakonID and OstrakonHash (report-only).
 
     python3 conformance_runner.py X.json | python3 tools/conformance/judge.py records X.json
