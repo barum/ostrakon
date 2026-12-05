@@ -38,6 +38,33 @@ Either form yields the same envelope decryptions; the seed form is the canonical
 
 `KeyID(pub)` returns the 48-byte key identifier `SHA-384("ostrakon key id v1" ‖ suite ‖ public key)` (stdlib `crypto/sha512`). Put `KeyID(pub)[:KeyIDHintBytes]` at the start of the AD and read it back with `PeekAD` to select the private key without trial decryption. The hint is unauthenticated until `Decrypt` succeeds and links every envelope to its recipient; see [../docs/key-id-routing.md](../docs/key-id-routing.md).
 
+## OstrakonSeal v2 draft: `v2/` (TSEAL-00068)
+
+**DRAFT — do not seal data you need to keep.** Package `sealv2`
+(`github.com/barum/ostrakon/ostrakon-seal/go/v2`) is the Go port of [../SPEC-v2.md](../SPEC-v2.md)
+on the standard library only (`crypto/hpke` `MLKEM1024()` / `MLKEM1024P384()`, `crypto/mldsa`,
+AES-256-GCM, HKDF, HMAC-SHA-512). Variant `0x06` is draft; the v1 package above keeps rejecting it.
+
+```go
+id, _ := sealv2.GenerateIdentity(sealv2.ProfileMLKEM1024)        // seed: id.Seed() (64 B; 32 B for 0x02)
+env, _ := sealv2.Seal(msg, sealv2.ProfileMLKEM1024,
+    []*sealv2.RecipientPublicKey{id.PublicKey()}, ad, &sealv2.SealOptions{Pad: true})
+pt, res, err := sealv2.Open(env, []*sealv2.Identity{id}, ad, nil) // err: errors.Is(err, sealv2.ErrDecrypt) ...
+```
+
+Streaming: `SealStream` / `OpenStream` (plaintext is released per verified chunk; a later failure
+invalidates it — use `OpenFile`, which renames only after everything verified). Also `Rewrap`,
+`Inspect`, `KeyID`, ML-DSA-87 signer trailer (`SealOptions.Signer`, `OpenOptions.TrustedSigners`),
+and KMS/HSM custody via `NewDecapsulatorIdentity(crypto.Decapsulator)` (profile `0x01`) and
+`NewHybridDecapsulatorIdentity(crypto.Decapsulator, ecdh.KeyExchanger)` (profile `0x02`); custodian
+failures are `ErrCustody`. Not yet: epoch bundles (V2.8), random-access opening.
+
+```bash
+cd ostrakon-seal/go && go test ./v2/
+# Python interop (needs a Python with cryptography >= 51; skipped otherwise):
+OSTRAKON_PYTHON=python3 OSTRAKON_SEAL_V2_INTEROP=require go test -run Interop ./v2/
+```
+
 ## API quirk: `tsMs == 0` is the wall-clock sentinel
 
 `Encrypt(pt, pub, suite, ad, tsMs, counter)` treats `tsMs == 0` as "use the
