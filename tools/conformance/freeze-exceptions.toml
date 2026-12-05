@@ -45,10 +45,10 @@ new      = "ostrakon-mark"
 decision = "docs/decisions/2026-12-04-rename-to-ostrakon.md"
 
 # OstrakonMark (variant 0x05) is pre-1.0: spec v0.2 and its vectors are still being redesigned (remediation
-# plan Phase 4, owner decision D7 = option A). Its vectors freeze, append-only, when T4.7 lands with spec
-# v0.2 accepted; that PR deletes this entry.
+# plan Phase 4, owner decision D7 = option A). T4.7 (TMARK-00012) completed the vector set; the vectors
+# freeze, append-only, when spec v0.2 is accepted at the Phase 4 exit (T4.11); that PR deletes this entry.
 [[unfrozen]]
 project  = "ostrakon-mark"
 status   = "pre-1.0"
-until    = "T4.7 (TesseraMark vectors frozen with spec v0.2)"
+until    = "T4.11 (spec v0.2 accepted; T4.7 vector set completed by TMARK-00012)"
 decision = "docs/remediation-plan-2026-12-04.md"

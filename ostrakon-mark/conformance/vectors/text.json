@@ -1,0 +1,218 @@
+[
+  {
+    "name": "text_spec7_example",
+    "op": "from_text",
+    "input": "MS40-040024HMASW9M-3",
+    "expected": {
+      "profile": 6,
+      "mode": 1,
+      "epoch": 1,
+      "code": 78187493530,
+      "text": "MS40-040024HMASW9M-3"
+    }
+  },
+  {
+    "name": "text_kmac_e0_code_0",
+    "op": "from_text",
+    "input": "MS40-0400000000000-Z",
+    "expected": {
+      "profile": 6,
+      "mode": 1,
+      "epoch": 0,
+      "code": 0,
+      "text": "MS40-0400000000000-Z"
+    }
+  },
+  {
+    "name": "text_ff1_e65535_code_max",
+    "op": "from_text",
+    "input": "MS40-0BZZZZZZZZZZY-P",
+    "expected": {
+      "profile": 6,
+      "mode": 2,
+      "epoch": 65535,
+      "code": 1099511627775,
+      "text": "MS40-0BZZZZZZZZZZY-P"
+    }
+  },
+  {
+    "name": "text_ff1_e1_code_1",
+    "op": "from_text",
+    "input": "MS40-0800200000002-7",
+    "expected": {
+      "profile": 6,
+      "mode": 2,
+      "epoch": 1,
+      "code": 1,
+      "text": "MS40-0800200000002-7"
+    }
+  },
+  {
+    "name": "text_check_symbol_star",
+    "op": "from_text",
+    "input": "MS40-040020000001C-*",
+    "expected": {
+      "profile": 6,
+      "mode": 1,
+      "epoch": 1,
+      "code": 22,
+      "text": "MS40-040020000001C-*"
+    }
+  },
+  {
+    "name": "text_check_symbol_tilde",
+    "op": "from_text",
+    "input": "MS40-040020000001E-~",
+    "expected": {
+      "profile": 6,
+      "mode": 1,
+      "epoch": 1,
+      "code": 23,
+      "text": "MS40-040020000001E-~"
+    }
+  },
+  {
+    "name": "text_check_symbol_dollar",
+    "op": "from_text",
+    "input": "MS40-040020000001G-$",
+    "expected": {
+      "profile": 6,
+      "mode": 1,
+      "epoch": 1,
+      "code": 24,
+      "text": "MS40-040020000001G-$"
+    }
+  },
+  {
+    "name": "text_check_symbol_equals",
+    "op": "from_text",
+    "input": "MS40-040020000001J-=",
+    "expected": {
+      "profile": 6,
+      "mode": 1,
+      "epoch": 1,
+      "code": 25,
+      "text": "MS40-040020000001J-="
+    }
+  },
+  {
+    "name": "text_check_symbol_u",
+    "op": "from_text",
+    "input": "MS40-040020000001M-U",
+    "expected": {
+      "profile": 6,
+      "mode": 1,
+      "epoch": 1,
+      "code": 26,
+      "text": "MS40-040020000001M-U"
+    }
+  },
+  {
+    "name": "text_check_symbol_u_lower_case",
+    "op": "from_text",
+    "input": "ms40-040020000001m-u",
+    "expected": {
+      "profile": 6,
+      "mode": 1,
+      "epoch": 1,
+      "code": 26,
+      "text": "MS40-040020000001M-U"
+    }
+  },
+  {
+    "name": "text_lower_case",
+    "op": "from_text",
+    "input": "ms40-040024hmasw9m-3",
+    "expected": {
+      "profile": 6,
+      "mode": 1,
+      "epoch": 1,
+      "code": 78187493530,
+      "text": "MS40-040024HMASW9M-3"
+    }
+  },
+  {
+    "name": "text_mixed_case",
+    "op": "from_text",
+    "input": "mS40-040024hMaSw9m-3",
+    "expected": {
+      "profile": 6,
+      "mode": 1,
+      "epoch": 1,
+      "code": 78187493530,
+      "text": "MS40-040024HMASW9M-3"
+    }
+  },
+  {
+    "name": "text_body_aliases_o_i_l",
+    "op": "from_text",
+    "input": "MS40-O8oO2lILilILO-*",
+    "expected": {
+      "profile": 6,
+      "mode": 2,
+      "epoch": 1,
+      "code": 17734058512,
+      "text": "MS40-0800211111110-*"
+    }
+  },
+  {
+    "name": "text_profile_name_alias_o",
+    "op": "from_text",
+    "input": "MS4O-040024HMASW9M-3",
+    "expected": {
+      "profile": 6,
+      "mode": 1,
+      "epoch": 1,
+      "code": 78187493530,
+      "text": "MS40-040024HMASW9M-3"
+    }
+  },
+  {
+    "name": "text_trim_sp_ht_cr_lf",
+    "op": "from_text",
+    "input": " \tMS40-040024HMASW9M-3\r\n",
+    "expected": {
+      "profile": 6,
+      "mode": 1,
+      "epoch": 1,
+      "code": 78187493530,
+      "text": "MS40-040024HMASW9M-3"
+    }
+  },
+  {
+    "name": "crockford_kmac_e1_index_7_lower_case",
+    "op": "record_from_crockford",
+    "input": "csnxt3emfg2gc08007c49ascpg",
+    "expected": {
+      "record_hex": "666bdd0dd47c0506010001d844ab2cb4",
+      "record_crockford": "CSNXT3EMFG2GC08007C49ASCPG"
+    }
+  },
+  {
+    "name": "crockford_kmac_e1_index_7_aliases",
+    "op": "record_from_crockford",
+    "input": "CSNXT3EMFG2GCO8oO7C49ASCPG",
+    "expected": {
+      "record_hex": "666bdd0dd47c0506010001d844ab2cb4",
+      "record_crockford": "CSNXT3EMFG2GC08007C49ASCPG"
+    }
+  },
+  {
+    "name": "crockford_ff1_e1_index_1000_lower_case",
+    "op": "record_from_crockford",
+    "input": "csnxt3emfg2gc0g007fkexd5c0",
+    "expected": {
+      "record_hex": "666bdd0dd47c0506020001df3775a560",
+      "record_crockford": "CSNXT3EMFG2GC0G007FKEXD5C0"
+    }
+  },
+  {
+    "name": "crockford_ff1_e1_index_1000_aliases",
+    "op": "record_from_crockford",
+    "input": "CSNXT3EMFG2GCOGoO7FKEXD5Co",
+    "expected": {
+      "record_hex": "666bdd0dd47c0506020001df3775a560",
+      "record_crockford": "CSNXT3EMFG2GC0G007FKEXD5C0"
+    }
+  }
+]

@@ -463,5 +463,419 @@
     "tweak_hex": "",
     "input": "0000000000000000000000000000000000000002",
     "error": "CODE_RANGE"
+  },
+  {
+    "name": "short_master_key_empty",
+    "op": "derive_asset_key",
+    "master_key_hex": "",
+    "error": "SHORT_KEY"
+  },
+  {
+    "name": "short_asset_key_empty",
+    "op": "mark_new",
+    "asset_key_hex": "",
+    "error": "SHORT_KEY"
+  },
+  {
+    "name": "mark_reserved_profile_0x00",
+    "op": "mark_new",
+    "profile": 0,
+    "error": "UNKNOWN_PROFILE"
+  },
+  {
+    "name": "mark_reserved_profile_0xff",
+    "op": "mark_new",
+    "profile": 255,
+    "error": "UNKNOWN_PROFILE"
+  },
+  {
+    "name": "mark_unknown_profile_0x07",
+    "op": "mark_new",
+    "profile": 7,
+    "error": "UNKNOWN_PROFILE"
+  },
+  {
+    "name": "mark_unknown_mode_0x00",
+    "op": "mark_new",
+    "mode": 0,
+    "error": "UNKNOWN_MODE"
+  },
+  {
+    "name": "mark_unknown_mode_0xff",
+    "op": "mark_new",
+    "mode": 255,
+    "error": "UNKNOWN_MODE"
+  },
+  {
+    "name": "mark_short_key_before_profile",
+    "op": "mark_new",
+    "asset_key_hex": "00000000000000000000000000000000000000000000000000000000000000",
+    "profile": 2,
+    "mode": 3,
+    "error": "SHORT_KEY"
+  },
+  {
+    "name": "mark_profile_before_mode",
+    "op": "mark_new",
+    "profile": 2,
+    "mode": 3,
+    "error": "UNKNOWN_PROFILE"
+  },
+  {
+    "name": "index_of_ff1_code_2_40",
+    "op": "index_of",
+    "mode": 2,
+    "code": "1099511627776",
+    "error": "CODE_RANGE"
+  },
+  {
+    "name": "pattern_bit_code_2_40",
+    "op": "pattern_bit",
+    "code": "1099511627776",
+    "segment": "0",
+    "error": "CODE_RANGE"
+  },
+  {
+    "name": "pattern_range_past_2_64",
+    "op": "pattern",
+    "code": "928865004724",
+    "start": "18446744073709551600",
+    "count": 17,
+    "error": "INDEX_RANGE"
+  },
+  {
+    "name": "pattern_code_2_40",
+    "op": "pattern",
+    "code": "1099511627776",
+    "start": "0",
+    "count": 1,
+    "error": "CODE_RANGE"
+  },
+  {
+    "name": "binding_code_2_40",
+    "op": "binding",
+    "code": "1099511627776",
+    "session_id_hex": "019a1b2c3d4f0100073434343434343434343434343434343434343434343434343434343434343434",
+    "error": "CODE_RANGE"
+  },
+  {
+    "name": "record_empty",
+    "op": "decode_record",
+    "input_hex": "",
+    "error": "INVALID_LEN"
+  },
+  {
+    "name": "record_15_bytes_bad_variant",
+    "op": "decode_record",
+    "input_hex": "666bdd0dd47c0406010001d844ab2c",
+    "error": "INVALID_LEN"
+  },
+  {
+    "name": "record_bad_variant_and_profile",
+    "op": "decode_record",
+    "input_hex": "666bdd0dd47c0402010001d844ab2cb4",
+    "error": "UNKNOWN_VARIANT"
+  },
+  {
+    "name": "record_bad_profile_and_mode",
+    "op": "decode_record",
+    "input_hex": "666bdd0dd47c0502030001d844ab2cb4",
+    "error": "UNKNOWN_PROFILE"
+  },
+  {
+    "name": "record_epoch_not_held_bad_variant",
+    "op": "mark_for_record",
+    "input_hex": "666bdd0dd47c0406010001d844ab2cb4",
+    "held_epochs": [
+      0,
+      2
+    ],
+    "error": "UNKNOWN_VARIANT"
+  },
+  {
+    "name": "record_epoch_not_held_bad_mode",
+    "op": "mark_for_record",
+    "input_hex": "666bdd0dd47c0506030001d844ab2cb4",
+    "held_epochs": [
+      0,
+      2
+    ],
+    "error": "UNKNOWN_MODE"
+  },
+  {
+    "name": "base64url_empty",
+    "op": "record_from_base64url",
+    "input": "",
+    "error": "BAD_TEXT"
+  },
+  {
+    "name": "base64url_21_chars",
+    "op": "record_from_base64url",
+    "input": "ZmvdDdR8BQYBAAHYRKsst",
+    "error": "BAD_TEXT"
+  },
+  {
+    "name": "base64url_with_padding",
+    "op": "record_from_base64url",
+    "input": "ZmvdDdR8BQYBAAHYRKsstA==",
+    "error": "BAD_TEXT"
+  },
+  {
+    "name": "base64url_standard_slash",
+    "op": "record_from_base64url",
+    "input": "ZmvdDdR8BQYBAAHYRKsst/",
+    "error": "BAD_TEXT"
+  },
+  {
+    "name": "base64url_trailing_space",
+    "op": "record_from_base64url",
+    "input": "ZmvdDdR8BQYBAAHYRKsst ",
+    "error": "BAD_TEXT"
+  },
+  {
+    "name": "base64url_bad_variant",
+    "op": "record_from_base64url",
+    "input": "ZmvdDdR8BAYBAAHYRKsstA",
+    "error": "UNKNOWN_VARIANT"
+  },
+  {
+    "name": "base64url_bad_profile",
+    "op": "record_from_base64url",
+    "input": "ZmvdDdR8BQEBAAHYRKsstA",
+    "error": "UNKNOWN_PROFILE"
+  },
+  {
+    "name": "crockford_empty",
+    "op": "record_from_crockford",
+    "input": "",
+    "error": "BAD_TEXT"
+  },
+  {
+    "name": "crockford_27_chars",
+    "op": "record_from_crockford",
+    "input": "CSNXT3EMFG2GC08007C49ASCPG0",
+    "error": "BAD_TEXT"
+  },
+  {
+    "name": "crockford_hyphen",
+    "op": "record_from_crockford",
+    "input": "CSNXT3EMFG2GC-8007C49ASCPG",
+    "error": "BAD_TEXT"
+  },
+  {
+    "name": "crockford_check_only_symbol",
+    "op": "record_from_crockford",
+    "input": "CSNXT3EMFG2GC08007C49ASCP*",
+    "error": "BAD_TEXT"
+  },
+  {
+    "name": "crockford_bad_variant",
+    "op": "record_from_crockford",
+    "input": "CSNXT3EMFG20C08007C49ASCPG",
+    "error": "UNKNOWN_VARIANT"
+  },
+  {
+    "name": "crockford_bad_mode",
+    "op": "record_from_crockford",
+    "input": "CSNXT3EMFG2GC00007C49ASCPG",
+    "error": "UNKNOWN_MODE"
+  },
+  {
+    "name": "text_empty",
+    "op": "from_text",
+    "input": "",
+    "error": "BAD_TEXT"
+  },
+  {
+    "name": "text_whitespace_only",
+    "op": "from_text",
+    "input": " \t\r\n",
+    "error": "BAD_TEXT"
+  },
+  {
+    "name": "text_non_ascii_hyphen",
+    "op": "from_text",
+    "input": "MS40\u201004003P24NCPB8-F",
+    "error": "BAD_TEXT"
+  },
+  {
+    "name": "text_non_ascii_digit",
+    "op": "from_text",
+    "input": "MS40-04003P24NCPB\uff10-F",
+    "error": "BAD_TEXT"
+  },
+  {
+    "name": "text_four_fields",
+    "op": "from_text",
+    "input": "MS40-04003P24NCPB8-F-F",
+    "error": "BAD_TEXT"
+  },
+  {
+    "name": "text_body_14_chars",
+    "op": "from_text",
+    "input": "MS40-04003P24NCPB80-F",
+    "error": "BAD_TEXT"
+  },
+  {
+    "name": "text_check_two_chars",
+    "op": "from_text",
+    "input": "MS40-04003P24NCPB8-FF",
+    "error": "BAD_TEXT"
+  },
+  {
+    "name": "text_check_empty",
+    "op": "from_text",
+    "input": "MS40-04003P24NCPB8-",
+    "error": "BAD_TEXT"
+  },
+  {
+    "name": "text_body_check_only_symbol",
+    "op": "from_text",
+    "input": "MS40-04003P24NCPBU-F",
+    "error": "BAD_TEXT"
+  },
+  {
+    "name": "text_inner_space",
+    "op": "from_text",
+    "input": "MS40 -04003P24NCPB8-F",
+    "error": "BAD_TEXT"
+  },
+  {
+    "name": "text_vertical_tab_not_trimmed",
+    "op": "from_text",
+    "input": "\u000bMS40-04003P24NCPB8-F",
+    "error": "BAD_TEXT"
+  },
+  {
+    "name": "text_unknown_profile_name",
+    "op": "from_text",
+    "input": "MS48-04003P24NCPB8-F",
+    "error": "BAD_TEXT"
+  },
+  {
+    "name": "text_pad_bit_and_wrong_check",
+    "op": "from_text",
+    "input": "MS40-04003P24NCPB9-0",
+    "error": "NONCANONICAL"
+  },
+  {
+    "name": "score_negative_variant",
+    "op": "score",
+    "observations": [
+      [
+        "0",
+        1
+      ],
+      [
+        "1",
+        1
+      ],
+      [
+        "2",
+        0
+      ],
+      [
+        "3",
+        0
+      ],
+      [
+        "9",
+        -1
+      ]
+    ],
+    "candidates": [
+      928865004724
+    ],
+    "n_total": "1",
+    "error": "BAD_OBSERVATION"
+  },
+  {
+    "name": "score_n_zero",
+    "op": "score",
+    "observations": [
+      [
+        "0",
+        1
+      ],
+      [
+        "1",
+        1
+      ],
+      [
+        "2",
+        0
+      ],
+      [
+        "3",
+        0
+      ]
+    ],
+    "candidates": [
+      928865004724
+    ],
+    "n_total": "0",
+    "error": "BAD_COUNT"
+  },
+  {
+    "name": "false_match_j_above_l_cov_zero",
+    "op": "false_match_probability",
+    "n_total": "1",
+    "l_cov": 0,
+    "agreements": 1,
+    "error": "BAD_COUNT"
+  },
+  {
+    "name": "ff1_radix_65537",
+    "op": "ff1_encrypt",
+    "key_hex": "2b7e151628aed2a6abf7158809cf4f3cef4359d8d580aa4f7f036d6f04fc6a94",
+    "radix": 65537,
+    "tweak_hex": "",
+    "input": "00",
+    "error": "INDEX_RANGE"
+  },
+  {
+    "name": "ff1_radix_2_len_19",
+    "op": "ff1_encrypt",
+    "key_hex": "2b7e151628aed2a6abf7158809cf4f3cef4359d8d580aa4f7f036d6f04fc6a94",
+    "radix": 2,
+    "tweak_hex": "",
+    "input": "0000000000000000000",
+    "error": "INDEX_RANGE"
+  },
+  {
+    "name": "ff1_tweak_257_bytes",
+    "op": "ff1_encrypt",
+    "key_hex": "2b7e151628aed2a6abf7158809cf4f3cef4359d8d580aa4f7f036d6f04fc6a94",
+    "radix": 2,
+    "tweak_hex": "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "input": "0000000000000000000000000000000000000000",
+    "error": "INDEX_RANGE"
+  },
+  {
+    "name": "ff1_encrypt_numeral_above_radix",
+    "op": "ff1_encrypt",
+    "key_hex": "2b7e151628aed2a6abf7158809cf4f3cef4359d8d580aa4f7f036d6f04fc6a94",
+    "radix": 10,
+    "tweak_hex": "",
+    "input": "012345678a",
+    "error": "INDEX_RANGE"
+  },
+  {
+    "name": "ff1_decrypt_len_19",
+    "op": "ff1_decrypt",
+    "key_hex": "2b7e151628aed2a6abf7158809cf4f3cef4359d8d580aa4f7f036d6f04fc6a94",
+    "radix": 2,
+    "tweak_hex": "",
+    "input": "0000000000000000000",
+    "error": "CODE_RANGE"
+  },
+  {
+    "name": "ff1_decrypt_tweak_257_bytes",
+    "op": "ff1_decrypt",
+    "key_hex": "2b7e151628aed2a6abf7158809cf4f3cef4359d8d580aa4f7f036d6f04fc6a94",
+    "radix": 2,
+    "tweak_hex": "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "input": "0000000000000000000000000000000000000000",
+    "error": "CODE_RANGE"
   }
 ]

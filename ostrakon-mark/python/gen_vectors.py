@@ -1,15 +1,18 @@
 """Generates the OstrakonMark spec v0.2 conformance vectors (SPEC §12) from the Python reference.
 
     python3 -B gen_vectors.py           # writes ../conformance/vectors/{context,kmac,allocate,
-                                        #   pattern,score,false_match,ff1,invalid}.json
+                                        #   pattern,score,false_match,ff1,text,invalid}.json
 
-Pre-1.0 (TMARK-00009): these files may still be rewritten until T4.7 freezes them. The last v0
-files (``*_v0.json``) were deleted in TMARK-00010, once Rust (TMARK-00010) and TypeScript
-(TMARK-00011) had both moved to v0.2; the v0 codec was already gone from Python.
+Pre-1.0: these files may still be rewritten until spec v0.2 is accepted (T4.11), when they freeze
+(append-only) like every other project's. TMARK-00012 (T4.7) completed the set: text-form and
+record-string positives (``text.json``), a multi-block KMAC256 KAT, and decoder-order, text-form,
+record-string and range negatives in ``invalid.json``. The last v0 files (``*_v0.json``) were
+deleted in TMARK-00010, once Rust (TMARK-00010) and TypeScript (TMARK-00011) had both moved to v0.2.
 
 Encoding: every value that can exceed 2^53 (segment indices, N, exact bound numerators and
-denominators) is a decimal string; codes, indices and epochs are below 2^40 and stay JSON numbers;
-bytes are lower-case hex. Every ``error`` in ``invalid.json`` is what the reference raises when the
+denominators) is a decimal string; codes, indices and epochs are below 2^40 and stay JSON numbers
+(out-of-range codes and indices in ``invalid.json`` are decimal strings too); no file carries a bare
+JSON number of 2^53 or more (``test_ostrakon_mark.Vectors`` enforces it); bytes are lower-case hex. Every ``error`` in ``invalid.json`` is what the reference raises when the
 record is replayed through ``apply_op`` (never written by hand).
 """
 import json
@@ -38,7 +41,7 @@ FF1_SAMPLES = ((7, 10, "", "0123456789"), (8, 10, "39383736353433323130", "01234
                (9, 36, "3737373770717273373737", "0123456789abcdefghi"))
 HERE = os.path.dirname(os.path.abspath(__file__))
 VECTOR_DIR = os.path.join(HERE, "..", "conformance", "vectors")
-FILES = ("context", "kmac", "allocate", "pattern", "score", "false_match", "ff1", "invalid")
+FILES = ("context", "kmac", "allocate", "pattern", "score", "false_match", "ff1", "text", "invalid")
 
 
 def session_id(i: int) -> bytes:
@@ -84,14 +87,27 @@ def build_context(k_asset: bytes):
 # rate blocks, empty S) and #6 (200-byte message, S = "My Tagged Application"); key 40..5F, L = 512.
 KMAC_SAMPLES = ((4, bytes(range(4)), b"My Tagged Application"), (5, bytes(range(200)), b""),
                 (6, bytes(range(200)), b"My Tagged Application"))
+# Multi-block KAT (not a NIST sample; TMARK-00012, mark-design-8). Every stage of KMAC256 crosses
+# the 136-byte rate: the 168-byte key makes bytepad(encode_string(K), 136) two blocks, the 160-byte
+# S makes the cSHAKE prefix two blocks, the 600-byte message spans five blocks, and the 300-byte
+# output takes three squeezes. test_ostrakon_mark checks it against pycryptodome's KMAC256 when that
+# is installed (an independent implementation).
+KMAC_MULTIBLOCK = (bytes((7 * i + 1) & 0xFF for i in range(168)), bytes(i & 0xFF for i in range(600)),
+                   b"OstrakonMark multi-block KMAC256 KAT: " + b"0123456789" * 12 + b"!!", 300)
 
 
 def build_kmac():
     from kmac import kmac256
     key = bytes(range(0x40, 0x60))
-    return [{"name": f"nist_sp800_185_kmac256_sample{n}", "op": "kmac256", "key_hex": key.hex(),
-             "data_hex": data.hex(), "custom": custom.decode(), "out_len": 64,
-             "expected": kmac256(key, data, 64, custom).hex()} for n, data, custom in KMAC_SAMPLES]
+    out = [{"name": f"nist_sp800_185_kmac256_sample{n}", "op": "kmac256", "key_hex": key.hex(),
+            "data_hex": data.hex(), "custom": custom.decode(), "out_len": 64,
+            "expected": kmac256(key, data, 64, custom).hex()} for n, data, custom in KMAC_SAMPLES]
+    key, data, custom, n = KMAC_MULTIBLOCK
+    assert len(custom) == 160
+    out.append({"name": "kmac256_multiblock_key168_data600_s160_out300", "op": "kmac256",
+                "key_hex": key.hex(), "data_hex": data.hex(), "custom": custom.decode(), "out_len": n,
+                "expected": kmac256(key, data, n, custom).hex()})
+    return out
 
 
 def build_allocate(k_asset: bytes):
@@ -198,6 +214,79 @@ def build_ff1():
     return out
 
 
+# ---- text.json: SPEC §7 text form and SPEC §6 record-string decoding (positives) ----
+_DATA32 = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+
+
+def _alias(s: str) -> str:
+    """Rewrites 0 -> O/o and 1 -> I/L/i/l in turn (the decoders map them back)."""
+    out, n = [], 0
+    for ch in s:
+        if ch in "01":
+            out.append("Oo"[n % 2] if ch == "0" else "ILil"[n % 4])
+            n += 1
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def _text_case(name, text_input, profile, mode, epoch, code):
+    assert tm.from_text(text_input) == (profile, mode, epoch, code), name
+    return {"name": name, "op": "from_text", "input": text_input,
+            "expected": {"profile": profile, "mode": mode, "epoch": epoch, "code": code,
+                         "text": tm.to_text(profile, mode, epoch, code)}}
+
+
+def _first_code_with_check(mode: int, epoch: int, sym: str) -> int:
+    return next(c for c in range(10_000) if tm.to_text(tm.MS40, mode, epoch, c)[-1] == sym)
+
+
+def build_text():
+    out = []
+    example = tm.to_text(tm.MS40, tm.MODE_KMAC, 1, 0x123456789A)
+    assert example == "MS40-040024HMASW9M-3"  # the SPEC §7 example
+    for name, mode, epoch, code in (("spec7_example", tm.MODE_KMAC, 1, 0x123456789A),
+                                    ("kmac_e0_code_0", tm.MODE_KMAC, 0, 0),
+                                    ("ff1_e65535_code_max", tm.MODE_FF1, 0xFFFF, (1 << 40) - 1),
+                                    ("ff1_e1_code_1", tm.MODE_FF1, 1, 1)):
+        out.append(_text_case(f"text_{name}", tm.to_text(tm.MS40, mode, epoch, code),
+                              tm.MS40, mode, epoch, code))
+    # Every check symbol beyond the 32 data symbols (mod-37 values 32..36).
+    for sym, label in (("*", "star"), ("~", "tilde"), ("$", "dollar"), ("=", "equals"), ("U", "u")):
+        code = _first_code_with_check(tm.MODE_KMAC, 1, sym)
+        out.append(_text_case(f"text_check_symbol_{label}", tm.to_text(tm.MS40, tm.MODE_KMAC, 1, code),
+                              tm.MS40, tm.MODE_KMAC, 1, code))
+    code_u = _first_code_with_check(tm.MODE_KMAC, 1, "U")
+    out.append(_text_case("text_check_symbol_u_lower_case",
+                          tm.to_text(tm.MS40, tm.MODE_KMAC, 1, code_u).lower(),
+                          tm.MS40, tm.MODE_KMAC, 1, code_u))
+    # Decoding grammar: case-insensitive; O -> 0 and I/L -> 1 over the whole string (profile name
+    # included); leading and trailing SP/HT/CR/LF trimmed.
+    args = (tm.MS40, tm.MODE_KMAC, 1, 0x123456789A)
+    out.append(_text_case("text_lower_case", example.lower(), *args))
+    out.append(_text_case("text_mixed_case", "mS40-040024hMaSw9m-3", *args))
+    code = 0x0842108421 >> 1  # body ends in eight "1" symbols (after the one zero pad bit)
+    one = tm.to_text(tm.MS40, tm.MODE_FF1, 1, code)
+    name_, body, chk = one.split("-")
+    assert body.count("0") >= 2 and body.count("1") >= 4, one
+    out.append(_text_case("text_body_aliases_o_i_l", f"{name_}-{_alias(body)}-{chk}",
+                          tm.MS40, tm.MODE_FF1, 1, code))
+    out.append(_text_case("text_profile_name_alias_o", "MS4O" + example[4:], *args))
+    out.append(_text_case("text_trim_sp_ht_cr_lf", " \t" + example + "\r\n", *args))
+    # SPEC §6 record strings: Crockford decoding is case-insensitive with the same aliases.
+    k_asset = asset_key()
+    for mode, epoch, idx in ((tm.MODE_KMAC, 1, 7), (tm.MODE_FF1, 1, 1000)):
+        m = tm.Mark(k_asset, tm.MS40, mode, epoch)
+        rec = tm.encode_record(ASSET_ID, tm.MS40, mode, epoch, m.allocate(idx))
+        b32 = tm.record_to_crockford(rec)
+        for label, inp in (("lower_case", b32.lower()), ("aliases", _alias(b32))):
+            assert inp != b32 and tm.record_from_crockford(inp) == rec
+            out.append({"name": f"crockford_{tm.MODES[mode]}_e{epoch}_index_{idx}_{label}",
+                        "op": "record_from_crockford", "input": inp,
+                        "expected": {"record_hex": rec.hex(), "record_crockford": b32}})
+    return out
+
+
 # ---- invalid.json: every SPEC §10 code, replayed through apply_op ----
 def apply_op(rec: dict):
     """Runs one invalid.json record against the reference (raises the error it records)."""
@@ -217,7 +306,11 @@ def apply_op(rec: dict):
     if op == "index_of":
         return mark().index_of(int(rec["code"]))
     if op == "pattern_bit":
-        return mark().pattern_bit(rec["code"], int(rec["segment"]))
+        return mark().pattern_bit(int(rec["code"]), int(rec["segment"]))
+    if op == "pattern":
+        return mark().pattern(int(rec["code"]), int(rec["start"]), rec["count"])
+    if op == "binding":
+        return mark().binding(int(rec["code"]), bytes.fromhex(rec["session_id_hex"]))
     if op == "decode_record":
         return tm.decode_record(bytes.fromhex(rec["input_hex"]))
     if op == "mark_for_record":
@@ -251,6 +344,25 @@ def _with(raw: bytes, offset: int, value: int) -> str:
 
 def _flip_last(s: str, alphabet: str) -> str:
     return s[:-1] + alphabet[alphabet.index(s[-1]) | 1]
+
+
+def _raw_b64(raw: bytes) -> str:
+    """Base64URL of any 16 bytes (no record checks): for decoder-order negatives."""
+    import base64
+    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
+def _raw_b32(raw: bytes) -> str:
+    """Crockford Base32 of any 16 bytes (no record checks)."""
+    v = int.from_bytes(raw, "big") << 2
+    return "".join(_DATA32[(v >> (5 * i)) & 31] for i in range(25, -1, -1))
+
+
+def _set(raw: bytes, changes) -> bytes:
+    b = bytearray(raw)
+    for off, val in changes:
+        b[off] = val
+    return bytes(b)
 
 
 def build_invalid():
@@ -325,6 +437,83 @@ def build_invalid():
         {"name": "ff1_decrypt_numeral_above_radix", "op": "ff1_decrypt", "key_hex": FF1_KEY.hex(),
          "radix": 2, "tweak_hex": "", "input": "0" * 39 + "2"},
     ]
+    # TMARK-00012 (T4.7): decoder-order, text-form, record-string and range negatives.
+    sid = session_id(7)
+    bad_v = _set(good, [(6, 0x04)])
+    recs += [
+        {"name": "short_master_key_empty", "op": "derive_asset_key", "master_key_hex": ""},
+        {"name": "short_asset_key_empty", "op": "mark_new", "asset_key_hex": ""},
+        {"name": "mark_reserved_profile_0x00", "op": "mark_new", "profile": 0x00},
+        {"name": "mark_reserved_profile_0xff", "op": "mark_new", "profile": 0xFF},
+        {"name": "mark_unknown_profile_0x07", "op": "mark_new", "profile": 0x07},
+        {"name": "mark_unknown_mode_0x00", "op": "mark_new", "mode": 0x00},
+        {"name": "mark_unknown_mode_0xff", "op": "mark_new", "mode": 0xFF},
+        {"name": "mark_short_key_before_profile", "op": "mark_new", "asset_key_hex": bytes(31).hex(),
+         "profile": 0x02, "mode": 0x03},
+        {"name": "mark_profile_before_mode", "op": "mark_new", "profile": 0x02, "mode": 0x03},
+        {"name": "index_of_ff1_code_2_40", "op": "index_of", "mode": tm.MODE_FF1, "code": str(1 << 40)},
+        {"name": "pattern_bit_code_2_40", "op": "pattern_bit", "code": str(1 << 40), "segment": "0"},
+        {"name": "pattern_range_past_2_64", "op": "pattern", "code": str(code),
+         "start": str((1 << 64) - 16), "count": 17},
+        {"name": "pattern_code_2_40", "op": "pattern", "code": str(1 << 40), "start": "0", "count": 1},
+        {"name": "binding_code_2_40", "op": "binding", "code": str(1 << 40), "session_id_hex": sid.hex()},
+        {"name": "record_empty", "op": "decode_record", "input_hex": ""},
+        {"name": "record_15_bytes_bad_variant", "op": "decode_record", "input_hex": bad_v[:15].hex()},
+        {"name": "record_bad_variant_and_profile", "op": "decode_record",
+         "input_hex": _set(good, [(6, 0x04), (7, 0x02)]).hex()},
+        {"name": "record_bad_profile_and_mode", "op": "decode_record",
+         "input_hex": _set(good, [(7, 0x02), (8, 0x03)]).hex()},
+        {"name": "record_epoch_not_held_bad_variant", "op": "mark_for_record", "input_hex": bad_v.hex(),
+         "held_epochs": [0, 2]},
+        {"name": "record_epoch_not_held_bad_mode", "op": "mark_for_record",
+         "input_hex": _set(good, [(8, 0x03)]).hex(), "held_epochs": [0, 2]},
+        {"name": "base64url_empty", "op": "record_from_base64url", "input": ""},
+        {"name": "base64url_21_chars", "op": "record_from_base64url", "input": b64[:-1]},
+        {"name": "base64url_with_padding", "op": "record_from_base64url", "input": b64 + "=="},
+        {"name": "base64url_standard_slash", "op": "record_from_base64url", "input": b64[:-1] + "/"},
+        {"name": "base64url_trailing_space", "op": "record_from_base64url", "input": b64[:-1] + " "},
+        {"name": "base64url_bad_variant", "op": "record_from_base64url", "input": _raw_b64(bad_v)},
+        {"name": "base64url_bad_profile", "op": "record_from_base64url",
+         "input": _raw_b64(_set(good, [(7, 0x01)]))},
+        {"name": "crockford_empty", "op": "record_from_crockford", "input": ""},
+        {"name": "crockford_27_chars", "op": "record_from_crockford", "input": b32 + "0"},
+        {"name": "crockford_hyphen", "op": "record_from_crockford", "input": b32[:13] + "-" + b32[14:]},
+        {"name": "crockford_check_only_symbol", "op": "record_from_crockford", "input": b32[:-1] + "*"},
+        {"name": "crockford_bad_variant", "op": "record_from_crockford", "input": _raw_b32(bad_v)},
+        {"name": "crockford_bad_mode", "op": "record_from_crockford",
+         "input": _raw_b32(_set(good, [(8, 0x00)]))},
+        {"name": "text_empty", "op": "from_text", "input": ""},
+        {"name": "text_whitespace_only", "op": "from_text", "input": " \t\r\n"},
+        {"name": "text_non_ascii_hyphen", "op": "from_text", "input": f"MS40\u2010{body}-{chk}"},
+        {"name": "text_non_ascii_digit", "op": "from_text", "input": f"MS40-{body[:-1]}\uff10-{chk}"},
+        {"name": "text_four_fields", "op": "from_text", "input": f"MS40-{body}-{chk}-{chk}"},
+        {"name": "text_body_14_chars", "op": "from_text", "input": f"MS40-{body}0-{chk}"},
+        {"name": "text_check_two_chars", "op": "from_text", "input": f"MS40-{body}-{chk}{chk}"},
+        {"name": "text_check_empty", "op": "from_text", "input": f"MS40-{body}-"},
+        {"name": "text_body_check_only_symbol", "op": "from_text", "input": f"MS40-{body[:-1]}U-{chk}"},
+        {"name": "text_inner_space", "op": "from_text", "input": f"MS40 -{body}-{chk}"},
+        {"name": "text_vertical_tab_not_trimmed", "op": "from_text", "input": f"\v{text}"},
+        {"name": "text_unknown_profile_name", "op": "from_text", "input": f"MS48-{body}-{chk}"},
+        {"name": "text_pad_bit_and_wrong_check", "op": "from_text",
+         "input": f"MS40-{_flip_last(body, _DATA32)}-{wrong_chk}"},
+        {"name": "score_negative_variant", "op": "score", "observations": obs + [["9", -1]],
+         "candidates": [code], "n_total": "1"},
+        {"name": "score_n_zero", "op": "score", "observations": obs, "candidates": [code], "n_total": "0"},
+        {"name": "false_match_j_above_l_cov_zero", "op": "false_match_probability", "n_total": "1",
+         "l_cov": 0, "agreements": 1},
+        {"name": "ff1_radix_65537", "op": "ff1_encrypt", "key_hex": FF1_KEY.hex(), "radix": 65537,
+         "tweak_hex": "", "input": "00"},
+        {"name": "ff1_radix_2_len_19", "op": "ff1_encrypt", "key_hex": FF1_KEY.hex(), "radix": 2,
+         "tweak_hex": "", "input": "0" * 19},
+        {"name": "ff1_tweak_257_bytes", "op": "ff1_encrypt", "key_hex": FF1_KEY.hex(), "radix": 2,
+         "tweak_hex": "00" * 257, "input": "0" * 40},
+        {"name": "ff1_encrypt_numeral_above_radix", "op": "ff1_encrypt", "key_hex": FF1_KEY.hex(),
+         "radix": 10, "tweak_hex": "", "input": "012345678a"},
+        {"name": "ff1_decrypt_len_19", "op": "ff1_decrypt", "key_hex": FF1_KEY.hex(), "radix": 2,
+         "tweak_hex": "", "input": "0" * 19},
+        {"name": "ff1_decrypt_tweak_257_bytes", "op": "ff1_decrypt", "key_hex": FF1_KEY.hex(),
+         "radix": 2, "tweak_hex": "00" * 257, "input": "0" * 40},
+    ]
     for rec in recs:
         try:
             apply_op(rec)
@@ -343,7 +532,8 @@ def build():
     k_asset = asset_key()
     return {"context": build_context(k_asset), "kmac": build_kmac(), "allocate": build_allocate(k_asset),
             "pattern": build_pattern(k_asset), "score": build_score(k_asset),
-            "false_match": build_false_match(), "ff1": build_ff1(), "invalid": build_invalid()}
+            "false_match": build_false_match(), "ff1": build_ff1(), "text": build_text(),
+            "invalid": build_invalid()}
 
 
 def main():

@@ -26,9 +26,11 @@ and is brought under the process by Phase 4 of the
   SPEC §5.
 - **Pre-1.0 wire and vectors.** No consumer has issued marks, so the wire and
   `conformance/vectors/` may still change before v0.2 is accepted. This is a time-boxed exception to
-  the umbrella append-only vector rule, and it applies to this directory only. From T4.7 the vectors
-  are frozen (append-only) like every other project's. The v0.2 files carry the plain names
-  (`context`, `kmac`, `allocate`, `pattern`, `score`, `false_match`, `ff1`, `invalid`); the last v0 files
+  the umbrella append-only vector rule, and it applies to this directory only. T4.7 (TMARK-00012)
+  completed the vector set; the vectors freeze (append-only, like every other project's) when spec
+  v0.2 is accepted at the Phase 4 exit (T4.11), which also deletes the `[[unfrozen]]` entry in
+  `tools/conformance/freeze-exceptions.toml`. The v0.2 files carry the plain names
+  (`context`, `kmac`, `allocate`, `pattern`, `score`, `false_match`, `ff1`, `text`, `invalid`); the last v0 files
   were deleted in TMARK-00010: nothing read them once Rust and TypeScript both moved to v0.2.
 - **Unpublishable.** [rust/Cargo.toml](rust/Cargo.toml) has `publish = false` and
   [typescript/package.json](typescript/package.json) has `"private": true`. There is no Python
@@ -113,7 +115,8 @@ outlier.
   `observation_set`, `false_match_probability` / `false_match_fraction` / `accusation_threshold`,
   `Record`, `mark_for_record`, `to_text` / `from_text`). Codes and indices are `u64` checked against
   `2^40` (`CODE_RANGE` / `INDEX_RANGE`); epochs are `u16` and segments `u64`, so the vectors'
-  `2^64` segment records (`pattern_segment_2_64`, `score_segment_2_64`) are unrepresentable and
+  `2^64` segment records (`pattern_segment_2_64`, `score_segment_2_64`) and the `-1` variant
+  record (`score_negative_variant`, the variant is `u8`) are unrepresentable and
   `tests/vectors.rs` lists them by name; `pattern()` uses checked arithmetic. The §5.3 bound is
   exact (an in-crate big integer, `src/big.rs`; no new dependency): numerator, power-of-two
   denominator, `accusable` decided in integers and the float rounded once (ties to even, subnormals
@@ -201,13 +204,18 @@ From the repo root (Python via the project venv; see the umbrella CLAUDE.md for 
 | TypeScript | `cd ostrakon-mark/typescript && npm ci && npm test` |
 | Python | `cd ostrakon-mark/python && python3 -B -m unittest test_ostrakon_mark test_v0_flaws` (about 1 CPU-minute for `test_ostrakon_mark`; `test_v0_flaws` adds about 15 s, 4 tests, all must pass) |
 
-Vector generation (pre-1.0, so regeneration may rewrite until T4.7 freezes them):
+Vector generation (pre-1.0, so regeneration may rewrite until spec v0.2 is accepted at T4.11):
 
 - `cd ostrakon-mark/python && python3 -B gen_vectors.py` writes every v0.2 vector file:
-  `context.json`, `kmac.json`, `allocate.json`, `pattern.json`, `score.json`, `false_match.json`, `ff1.json` and
-  `invalid.json` (at least one record per SPEC §10 code; each `error` is produced by replaying the
-  record through `gen_vectors.apply_op`). `test_ostrakon_mark.py` fails if a committed file
-  differs from the generator, or if a `*_v0.json` file reappears (deleted in TMARK-00010).
+  `context.json`, `kmac.json` (NIST Samples #4–#6 plus a multi-block KAT), `allocate.json`,
+  `pattern.json`, `score.json`, `false_match.json`, `ff1.json`, `text.json` (text-form and
+  Crockford record-string decoding positives) and `invalid.json` (at least one record per SPEC §10
+  code, plus decoder-order, text-form, record-string and range negatives; each `error` is produced
+  by replaying the record through `gen_vectors.apply_op`). `test_ostrakon_mark.py` fails if a
+  committed file differs from the generator, if the directory holds any other `.json` file (so a
+  `*_v0.json` cannot reappear), if any file carries a bare JSON number of `2^53` or more or a
+  duplicate record name, or (with `pycryptodome` installed) if a `kmac.json` record disagrees with
+  pycryptodome's KMAC256.
 - `python3 -B ostrakon-mark/python/analysis.py` prints the SPEC v0.2 §9 coverage table (exact
   integer arithmetic); `--v0` prints the v0 figures with the v0 errors labelled.
 - `python3 -B ostrakon-mark/python/test_v0_flaws.py` prints the attack counts against the v0.2

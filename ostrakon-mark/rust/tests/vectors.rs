@@ -133,7 +133,9 @@ fn context_vectors() {
 #[test]
 fn kmac_vectors() {
     let recs = load("kmac");
-    assert_eq!(recs.len(), 3);
+    // NIST SP 800-185 KMAC256 Samples #4, #5, #6 and the multi-block KAT (key, S, message and
+    // output each span more than one 136-byte rate block).
+    assert_eq!(recs.len(), 4);
     for r in &recs {
         assert_eq!(s(&r["op"]), "kmac256");
         let out = kmac::kmac256(
@@ -232,6 +234,33 @@ fn pattern_vectors() {
     }
 }
 
+#[test]
+fn text_vectors() {
+    let recs = load("text");
+    assert_eq!(recs.len(), 19);
+    for r in &recs {
+        let nm = name(r);
+        let e = &r["expected"];
+        match s(&r["op"]) {
+            "from_text" => {
+                let want = (profile(e), mode(e), epoch(e), n(&e["code"]));
+                assert_eq!(from_text(s(&r["input"])).unwrap(), want, "{nm}");
+                assert_eq!(
+                    to_text(want.0, want.1, want.2, want.3).unwrap(),
+                    s(&e["text"]),
+                    "{nm}"
+                );
+            }
+            "record_from_crockford" => {
+                let rec = Record::from_crockford(s(&r["input"])).unwrap();
+                assert_eq!(rec.to_bytes().to_vec(), h(&e["record_hex"]), "{nm}");
+                assert_eq!(rec.to_crockford(), s(&e["record_crockford"]), "{nm}");
+            }
+            op => panic!("unknown op {op} in {nm}"),
+        }
+    }
+}
+
 fn observations(r: &Value) -> Vec<(u64, u8)> {
     r["observations"]
         .as_array()
@@ -315,11 +344,13 @@ fn ff1_vectors() {
 }
 
 /// Records whose out-of-range input cannot be represented in the Rust API: a segment of `2^64`
-/// does not fit the `u64` segment type, so the SPEC §10 code it carries is enforced by the type
-/// boundary and has no runtime path. Listed by name so a new unrepresentable record fails loudly.
-const UNREPRESENTABLE: [(&str, &str); 2] = [
+/// does not fit the `u64` segment type and a variant of `-1` does not fit the `u8` variant type,
+/// so the SPEC §10 code each carries is enforced by the type boundary and has no runtime path.
+/// Listed by name so a new unrepresentable record fails loudly.
+const UNREPRESENTABLE: [(&str, &str); 3] = [
     ("pattern_segment_2_64", "INDEX_RANGE"),
     ("score_segment_2_64", "BAD_OBSERVATION"),
+    ("score_negative_variant", "BAD_OBSERVATION"),
 ];
 
 /// Replays one invalid.json record through the library (mirrors `gen_vectors.apply_op`).
@@ -366,6 +397,12 @@ fn apply(c: &Ctx, r: &Value) -> Option<Result<(), MarkError>> {
                 .and_then(|m| m.pattern_bit(num("code").unwrap(), seg))
                 .map(drop)
         }
+        "pattern" => mark()
+            .and_then(|m| m.pattern(num("code").unwrap(), num("start").unwrap(), n(&r["count"])))
+            .map(drop),
+        "binding" => mark()
+            .and_then(|m| m.binding(num("code").unwrap(), &h(&r["session_id_hex"])))
+            .map(drop),
         "decode_record" => Record::from_bytes(&h(&r["input_hex"])).map(drop),
         "mark_for_record" => {
             let held: Vec<u64> = r["held_epochs"].as_array().unwrap().iter().map(n).collect();
@@ -382,7 +419,8 @@ fn apply(c: &Ctx, r: &Value) -> Option<Result<(), MarkError>> {
             let mut obs = Vec::new();
             for o in r["observations"].as_array().unwrap() {
                 let seg: u64 = s(&o[0]).parse().ok()?;
-                obs.push((seg, u8::try_from(n(&o[1])).unwrap()));
+                let bit = u8::try_from(o[1].as_u64()?).unwrap();
+                obs.push((seg, bit));
             }
             mark()
                 .and_then(|m| m.score(&obs, &candidates(r), num("n_total").unwrap()))
@@ -408,7 +446,7 @@ fn invalid_vectors() {
     let c = ctx();
     assert_eq!(c.master.len(), 32);
     let recs = load("invalid");
-    assert_eq!(recs.len(), 52);
+    assert_eq!(recs.len(), 107);
     let unrep: HashMap<&str, &str> = UNREPRESENTABLE.into_iter().collect();
     let mut seen_unrep = BTreeSet::new();
     let mut codes = BTreeSet::new();
