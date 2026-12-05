@@ -356,9 +356,21 @@ class PublicKey:
 
     - Suites 0x01, 0x02:  1568 bytes (ML-KEM-1024 pk).
     - Suite 0x06:         1600 bytes (ML-KEM-1024 pk || X25519 pk).
+
+    Import is the one stage where a recipient key is judged (TSEAL-00092,
+    whitepaper §9 "Malformed recipient public keys"): the constructor raises
+    BadKey for a wrong length, an ML-KEM-1024 encoding that fails the FIPS 203
+    §7.2 modulus check, or (suite 0x06) an X25519 half that is a low-order
+    point. ``encrypt()`` checks the same conditions again. No library
+    exception escapes: every refusal is BadKey (UnknownSuite for an
+    unallocated suite).
+
+    ``suite`` is read-only (TSEAL-00092, review findings RS-6/GO-4): a key
+    retagged to another suite would encrypt under the wrong construction and
+    hash to a key id no other port can produce.
     """
 
-    __slots__ = ("_ek", "suite")
+    __slots__ = ("_ek", "_suite")
 
     def __init__(self, ek: bytes, suite: int = SUITE_MLKEM1024_AESGCM) -> None:
         if suite not in _ALLOWED_SUITES:
@@ -368,11 +380,18 @@ class PublicKey:
             # BadKey (a subclass of OstrakonSealError) since TESS-00053: a
             # wrong-length public key is a key-import failure like an
             # unreduced one (Wycheproof mlkem_1024_encaps "too short/long").
+            got = len(ek) if isinstance(ek, (bytes, bytearray)) else type(ek).__name__
             raise BadKey(
-                f"public key for suite 0x{suite:02x} must be {expected} bytes (got {len(ek)})"
+                f"public key for suite 0x{suite:02x} must be {expected} bytes (got {got})"
             )
-        self._ek = bytes(ek)
-        self.suite = suite
+        ek = bytes(ek)
+        _check_recipient_key(suite, ek)
+        self._ek = ek
+        self._suite = suite
+
+    @property
+    def suite(self) -> int:
+        return self._suite
 
     def to_bytes(self) -> bytes:
         return self._ek
@@ -380,6 +399,43 @@ class PublicKey:
     @classmethod
     def from_bytes(cls, b: bytes, suite: int = SUITE_MLKEM1024_AESGCM) -> "PublicKey":
         return cls(b, suite=suite)
+
+
+# A fixed, public X25519 scalar used only to test a recipient key for low
+# order at import. Any clamped scalar is a multiple of the cofactor 8 and
+# below the prime subgroup order, so the product is the all-zero point
+# exactly when the peer point has low order — the same condition
+# encrypt() refuses with a random ephemeral.
+_X25519_PROBE = _X25519PrivateKey.from_private_bytes(bytes([0x40] * 32))
+
+
+def _x25519_is_low_order(pk: bytes) -> bool:
+    """True iff the 32-byte X25519 public key is a low-order point (its
+    shared secret with every scalar is all-zero). `cryptography` raises
+    ValueError on the all-zero result; the explicit comparison keeps the
+    rule independent of that behaviour."""
+    try:
+        ss = _X25519_PROBE.exchange(_X25519PublicKey.from_public_bytes(bytes(pk)))
+    except ValueError:
+        return True
+    return hmac.compare_digest(ss, bytes(X25519_SS_BYTES))
+
+
+def _check_recipient_key(suite: int, ek: bytes) -> None:
+    """The recipient-key checks of whitepaper §9 (TSEAL-00092): FIPS 203
+    §7.2 modulus check on the ML-KEM-1024 part and, for 0x06, the low-order
+    check on the X25519 half. Raises BadKey; lengths are checked by the
+    caller."""
+    try:
+        _MLKEM1024PublicKey.from_public_bytes(bytes(ek[:MLKEM1024_PK_BYTES]))
+    except ValueError:
+        raise BadKey(
+            "recipient public key is not a valid ML-KEM-1024 encapsulation key"
+        ) from None
+    if _is_hybrid(suite) and _x25519_is_low_order(ek[MLKEM1024_PK_BYTES:]):
+        raise BadKey(
+            "recipient X25519 public key is a low-order point (all-zero shared secret)"
+        )
 
 
 class PrivateKey:
@@ -401,7 +457,7 @@ class PrivateKey:
     the long-term key in a KMS/HSM and expose only a decapsulation oracle.
     """
 
-    __slots__ = ("_seed", "_mlkem", "_x25519", "suite")
+    __slots__ = ("_seed", "_mlkem", "_x25519", "_suite")
 
     def __init__(self, seed: bytes, suite: int = SUITE_MLKEM1024_AESGCM) -> None:
         if suite not in _ALLOWED_SUITES:
@@ -428,7 +484,13 @@ class PrivateKey:
             if _is_hybrid(suite)
             else None
         )
-        self.suite = suite
+        self._suite = suite
+
+    @property
+    def suite(self) -> int:
+        """The key's suite. Read-only (TSEAL-00092): a retagged key is the
+        misuse behind review findings RS-6/GO-4."""
+        return self._suite
 
     def to_bytes(self) -> bytes:
         """The seed (64 bytes; 96 for suite 0x06)."""
@@ -1052,9 +1114,28 @@ def decrypt(
             f"private key suite 0x{recipient_priv.suite:02x} "
             f"!= envelope header suite 0x{h.suite:02x}"
         )
+    # A key that does not fit its own suite (a 0x06 key without its X25519
+    # half) is BadKey here, before any KEM work, in every Tier 1 port
+    # (TSEAL-00092, review finding GO-4). Unreachable through the
+    # constructors; kept so the class never depends on the decaps path.
+    if _is_hybrid(h.suite) and recipient_priv._x25519 is None:
+        raise BadKey("hybrid private key is missing its X25519 half")
     return _open(
         envelope, h, lambda kem_ct: _decaps(h.suite, recipient_priv, kem_ct), expected_ad
     )
+
+
+def _check_aead_ct_len(aead_ct_len: int) -> None:
+    """Decode-side plaintext cap (TSEAL-00092, review findings RS-7/GO-9,
+    whitepaper §9 step 6): the AEAD ciphertext is as long as the plaintext,
+    so an envelope whose AEAD_CT exceeds MAX_PLAINTEXT (2^32 bytes) cannot
+    have come from a conforming encrypt(). Structural, before decapsulation;
+    the C reference has refused it since TSEAL-00051."""
+    if aead_ct_len > MAX_PLAINTEXT:
+        raise InvalidLength(
+            f"AEAD ciphertext exceeds the 4 GiB plaintext cap "
+            f"({aead_ct_len} > {MAX_PLAINTEXT})"
+        )
 
 
 def _open(envelope: bytes, h: DecodedHeader, decaps, expected_ad: bytes) -> bytes:
@@ -1096,6 +1177,7 @@ def _open(envelope: bytes, h: DecodedHeader, decaps, expected_ad: bytes) -> byte
     aead_ct_len = len(envelope) - cursor - AEAD_TAG_BYTES - COMMIT_BYTES
     if aead_ct_len < 0:
         raise InvalidLength("envelope too short for AEAD tag + commit tag")
+    _check_aead_ct_len(aead_ct_len)
     aead_ct = envelope[cursor : cursor + aead_ct_len]
     cursor += aead_ct_len
     aead_tag = envelope[cursor : cursor + AEAD_TAG_BYTES]

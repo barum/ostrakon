@@ -352,7 +352,7 @@
       "skip_ids": []
     },
     "ostrakon-seal/conformance/vectors/encrypt.json": {
-      "pass": 18,
+      "pass": 19,
       "skip": 0,
       "skip_ids": []
     },
@@ -377,7 +377,7 @@
       "skip_ids": []
     },
     "ostrakon-seal/conformance/vectors/invalid.json": {
-      "pass": 44,
+      "pass": 45,
       "skip": 0,
       "skip_ids": []
     },
@@ -796,7 +796,7 @@
       "skip_ids": []
     },
     "ostrakon-seal/conformance/vectors/encrypt.json": {
-      "pass": 18,
+      "pass": 19,
       "skip": 0,
       "skip_ids": []
     },
@@ -821,7 +821,7 @@
       "skip_ids": []
     },
     "ostrakon-seal/conformance/vectors/invalid.json": {
-      "pass": 44,
+      "pass": 45,
       "skip": 0,
       "skip_ids": []
     },
@@ -1128,7 +1128,7 @@
       "skip_ids": []
     },
     "ostrakon-seal/conformance/vectors/encrypt.json": {
-      "pass": 18,
+      "pass": 19,
       "skip": 0,
       "skip_ids": []
     },
@@ -1153,7 +1153,7 @@
       "skip_ids": []
     },
     "ostrakon-seal/conformance/vectors/invalid.json": {
-      "pass": 44,
+      "pass": 45,
       "skip": 0,
       "skip_ids": []
     },
@@ -1358,7 +1358,7 @@
       "skip_ids": []
     },
     "ostrakon-seal/conformance/vectors/encrypt.json": {
-      "pass": 18,
+      "pass": 19,
       "skip": 0,
       "skip_ids": []
     },
@@ -1383,7 +1383,7 @@
       "skip_ids": []
     },
     "ostrakon-seal/conformance/vectors/invalid.json": {
-      "pass": 44,
+      "pass": 45,
       "skip": 0,
       "skip_ids": []
     },

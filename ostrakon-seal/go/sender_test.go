@@ -116,8 +116,20 @@ func TestSenderEncryptClockRangeBeforeKEM(t *testing.T) {
 	if _, err := s.Encrypt([]byte("x"), nil, nil); !errors.Is(err, ErrClockRange) {
 		t.Fatalf("SenderContext.Encrypt: got %v, want ErrClockRange", err)
 	}
-	if _, err := Encrypt([]byte("x"), nil, SuiteMLKEM1024AESGCM, nil, 0, 0); !errors.Is(err, ErrClockRange) {
+	// Encrypt and EncryptDefault check the key first (whitepaper §9 encrypt
+	// order, TSEAL-00092), then read the clock before any KEM work.
+	_, pub, err := GenerateKeypair(SuiteMLKEM1024AESGCM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Encrypt([]byte("x"), pub, SuiteMLKEM1024AESGCM, nil, TimestampNow, 0); !errors.Is(err, ErrClockRange) {
 		t.Fatalf("Encrypt with wall clock: got %v, want ErrClockRange", err)
+	}
+	if _, err := EncryptDefault([]byte("x"), pub, SuiteMLKEM1024AESGCM, nil); !errors.Is(err, ErrClockRange) {
+		t.Fatalf("EncryptDefault: got %v, want ErrClockRange", err)
+	}
+	if _, err := Encrypt([]byte("x"), nil, SuiteMLKEM1024AESGCM, nil, TimestampNow, 0); !errors.Is(err, ErrBadKey) {
+		t.Fatalf("nil key with a bad clock: got %v, want ErrBadKey first", err)
 	}
 }
 

@@ -32,8 +32,11 @@ func main() {
 	}
 
 	plaintext := []byte("the plaintext")
-	envelope, err := ostrakonseal.Encrypt(plaintext, pub, ostrakonseal.SuiteMLKEM1024AESGCM,
-		recordID[:], 0 /* ts: wall clock */, 0 /* counter */)
+	// EncryptDefault draws (timestamp, counter) from the process-wide sender
+	// context, so no two envelopes share a pair. Encrypt(..., tsMs, counter)
+	// writes the given values verbatim (0 means 1970-01-01, not "now").
+	envelope, err := ostrakonseal.EncryptDefault(plaintext, pub, ostrakonseal.SuiteMLKEM1024AESGCM,
+		recordID[:])
 	if err != nil {
 		log.Fatal(err)
 	}

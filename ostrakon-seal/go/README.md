@@ -11,8 +11,8 @@ Go reference implementation of OstrakonSeal v1.
 ## Dependencies
 
 - Go 1.26+ (uses `crypto/mlkem` from the stdlib — no `filippo.io/mlkem` external dep needed).
-- `golang.org/x/crypto/sha3` — SHA3-256 and SHAKE-256.
-- `golang.org/x/crypto/chacha20poly1305` — optional ChaCha suite.
+- stdlib `crypto/sha3` — SHA3-256 and SHAKE-256 (TSEAL-00092; `golang.org/x/crypto/sha3` before).
+- `golang.org/x/crypto/chacha20poly1305` — optional ChaCha suite (the only external module).
 
 ## Build / test
 
@@ -78,26 +78,42 @@ cd ostrakon-seal/go && go test ./v2/
 OSTRAKON_PYTHON=python3 OSTRAKON_SEAL_V2_INTEROP=require go test -run Interop ./v2/
 ```
 
-## API quirk: `tsMs == 0` is the wall-clock sentinel
+## Timestamps, counters and the default path (TSEAL-00092)
 
-`Encrypt(pt, pub, suite, ad, tsMs, counter)` treats `tsMs == 0` as "use the
-current wall clock" (TSEAL-00042 documentation note). Each port picks its own
-idiomatic sentinel for the same contract:
+Three ways to encrypt:
 
-| Port   | Wall-clock sentinel                  |
+- `EncryptDefault(pt, pub, suite, ad)` — the default path: `(TS, CTR)` come from one
+  process-wide `SenderContext`, as the Python reference's `encrypt()` does, so a caller that does
+  not manage them never repeats the pair.
+- `SenderContext.Encrypt(pt, pub, ad)` — the same rule with your own context.
+- `Encrypt(pt, pub, suite, ad, tsMs, counter)` — writes exactly what it is given. `tsMs` is any
+  value `0..2^48-1` (**0 included**), or `TimestampNow` (`2^64-1`, outside the field, as the C
+  ABI's `UINT64_MAX`) to read the wall clock; any other value above `2^48-1` is
+  `ErrInvalidLength`.
+
+**Changed in TSEAL-00092 (review finding GO-8):** `tsMs == 0` used to mean "read the wall
+clock", so Go could not write `TS = 0`. It now writes `TS = 0`; callers that passed 0 for "now"
+must pass `TimestampNow` (or switch to `EncryptDefault`). Per-port forms of "read the clock":
+
+| Port   | Read-the-clock value                 |
 |--------|--------------------------------------|
-| Go     | `tsMs == 0`                          |
-| Python | `ts_ms=None`                         |
+| Go     | `tsMs = TimestampNow` (`2^64-1`)     |
 | Rust   | `ts_ms: Option<u64>` = `None`        |
 | C      | `ts_ms = (uint64_t)-1` (`UINT64_MAX`)|
+| Python | no explicit timestamp in the public API (`encrypt()` uses the module sender) |
 
-Consequence: in Go you cannot explicitly request an envelope timestamp of
-`0` (1970-01-01T00:00:00.000Z) — passing `0` yields the current time instead.
-This is API-surface-only; the wire format itself can carry `TS = 0`, and Go
-decodes such envelopes (e.g. cross-language KATs) fine. For deterministic
-timestamps in tests, pass any nonzero `tsMs` (the KAT vectors do). The package's
-own tests can also pin the clock with the unexported `setNowMsForTesting`; there
-is no exported clock override (TESS-00062).
+The package's own tests can pin the clock with the unexported `setNowMsForTesting`; there is no
+exported clock override (TESS-00062).
+
+## Key import and error classes (TSEAL-00092)
+
+`PublicKeyFromBytes` is where a recipient key is judged: a wrong length, an ML-KEM-1024 encoding
+that fails the FIPS 203 modulus check, or (suite `0x06`) a low-order X25519 half is `ErrBadKey`
+there, and `Encrypt` checks again. A key's suite is fixed at construction and read with
+`Suite()` (it was an exported, mutable field: review finding GO-4). On `Decrypt`, a key of
+another suite is `ErrBadKey` before the envelope-length check (whitepaper §9 order), and an
+envelope whose AEAD ciphertext exceeds `MaxPlaintext` is `ErrInvalidLength` before any KEM work
+(GO-9).
 
 ## Decapsulator interface (TSEAL-00059)
 

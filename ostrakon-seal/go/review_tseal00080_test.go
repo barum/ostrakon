@@ -54,7 +54,7 @@ func mustEK(t *testing.T, pub *PublicKey) *mlkem.EncapsulationKey1024 {
 // and KeyID must refuse it (TSEAL-00080, review finding GO-2).
 func TestZeroValuePublicKeyIsBadKey(t *testing.T) {
 	for _, suite := range []uint8{SuiteMLKEM1024AESGCM, SuiteMLKEM1024ChaCha, SuiteHybridX25519MLKEM1024AESGCM} {
-		pub := &PublicKey{Suite: suite}
+		pub := &PublicKey{suite: suite}
 		if _, err := Encrypt([]byte("x"), pub, suite, nil, 1, 0); !errors.Is(err, ErrBadKey) {
 			t.Fatalf("suite 0x%02x: Encrypt with zero-value key: got %v, want ErrBadKey", suite, err)
 		}

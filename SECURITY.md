@@ -73,11 +73,12 @@ which a line-by-line review of that port was completed. The OstrakonSeal v1 Go a
 `bd174d6` (T9.8, TSEAL-00080: [Go](ostrakon-seal/docs/reviews/2026-12-05-go.md),
 [Rust](ostrakon-seal/docs/reviews/2026-12-05-rust.md)), done by an AI agent session separate from the
 code's authors, **not** by a human or an external auditor; no other port has had one. Its follow-ups
-are closed except the T9.7 cross-port consistency items (RS-6/7/8, GO-4/5/8/9) and GO-13: Rust secret
-wiping, `subtle`, no timing pad and clippy in `verdict` (RS-2/3/4/11, TSEAL-00085); the sender clock
-range in Go and Rust (GO-7, RS-5) and the frozen low-order-ephemeral decrypt records (RS-1,
-`hybrid_neg_low_order_eph_zero_secret_u0`/`_u1`) in TSEAL-00087. The code reviewed at `bd174d6` has
-changed since; the review is not repeated. The internal
+are all closed: Rust secret wiping, `subtle`, no timing pad and clippy in `verdict` (RS-2/3/4/11,
+TSEAL-00085); the sender clock range in Go and Rust (GO-7, RS-5) and the frozen low-order-ephemeral
+decrypt records (RS-1, `hybrid_neg_low_order_eph_zero_secret_u0`/`_u1`) in TSEAL-00087; the T9.7
+cross-port items RS-6/7/8 and GO-4/5/8/9/13 (cross-port key, error and timestamp consistency,
+decode-side plaintext cap, stdlib `crypto/sha3` in Go) in TSEAL-00092. The code reviewed at `bd174d6`
+has changed since; the review is not repeated. The internal
 [ostrakon-seal/docs/security-audit-v1.2.md](ostrakon-seal/docs/security-audit-v1.2.md) is the
 maintainer's own threat-model walk-through, not a line-by-line review.
 

@@ -18,7 +18,7 @@ fn key_id_definition() {
     assert_eq!(KEY_ID_BYTES, 48);
     let mut h = Sha384::new();
     h.update(b"ostrakon key id v1");
-    h.update([pk.suite]);
+    h.update([pk.suite()]);
     h.update(pk.to_bytes());
     assert_eq!(kid.as_slice(), h.finalize().as_slice());
 }
@@ -32,9 +32,10 @@ fn key_id_suite_is_bound() {
 
 #[test]
 fn key_id_rejects_unallocated_suite() {
-    let (_, mut pk) = generate_keypair(SUITE_MLKEM1024_AESGCM).unwrap();
-    pk.suite = 0x03;
-    assert!(matches!(key_id(&pk), Err(Error::UnknownSuite(0x03))));
+    // Since TSEAL-00092 the suite is read-only, so a key tagged with an
+    // unallocated suite cannot be built: the import refuses it.
+    let (_, pk) = generate_keypair(SUITE_MLKEM1024_AESGCM).unwrap();
+    assert!(matches!(PublicKey::from_bytes(&pk.to_bytes(), 0x03), Err(Error::UnknownSuite(0x03))));
 }
 
 #[test]

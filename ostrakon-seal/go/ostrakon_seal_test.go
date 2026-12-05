@@ -175,7 +175,7 @@ func TestPeekHeader(t *testing.T) {
 	_ = priv
 	setNowMsForTesting(1_700_000_000_000)
 	defer setNowMsForTesting(0)
-	env, err := Encrypt([]byte("x"), pub, SuiteMLKEM1024AESGCM, nil, 0, 7)
+	env, err := Encrypt([]byte("x"), pub, SuiteMLKEM1024AESGCM, nil, TimestampNow, 7)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -644,19 +644,22 @@ func TestHybridKATADBinding(t *testing.T) {
 }
 
 // TESS-00053: a low-order X25519 recipient half (Wycheproof x25519 tcId 32,
-// the zero point) is refused as ErrBadKey by Encrypt. The full Wycheproof set
-// runs in conformance/vectors/upstream_import.json.
+// the zero point) is refused as ErrBadKey — at import since TSEAL-00092, and
+// by Encrypt for a key that bypassed import. The full Wycheproof set runs in
+// conformance/vectors/upstream_import.json.
 func TestHybridLowOrderRecipientIsBadKey(t *testing.T) {
 	_, pub, err := GenerateKeypair(SuiteHybridX25519MLKEM1024AESGCM)
 	if err != nil {
 		t.Fatal(err)
 	}
 	raw := append(append([]byte(nil), pub.pk[:]...), make([]byte, 32)...)
-	bad, err := PublicKeyFromBytes(raw, SuiteHybridX25519MLKEM1024AESGCM)
-	if err != nil {
-		t.Fatalf("import: %v", err)
+	if _, err := PublicKeyFromBytes(raw, SuiteHybridX25519MLKEM1024AESGCM); !errors.Is(err, ErrBadKey) {
+		t.Fatalf("import: want ErrBadKey, got %v", err)
 	}
+	// Encrypt keeps its own check (defence in depth): a key built inside the
+	// package without the import check is still refused.
+	bad := &PublicKey{pk: pub.pk, xPub: make([]byte, 32), valid: true, suite: SuiteHybridX25519MLKEM1024AESGCM}
 	if _, err := Encrypt([]byte("x"), bad, SuiteHybridX25519MLKEM1024AESGCM, nil, 0, 0); !errors.Is(err, ErrBadKey) {
-		t.Fatalf("want ErrBadKey, got %v", err)
+		t.Fatalf("encrypt: want ErrBadKey, got %v", err)
 	}
 }

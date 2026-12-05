@@ -681,12 +681,12 @@ class TestHybridSuite:
         """TESS-00053: a low-order X25519 half (Wycheproof x25519 tcId 32,
         the zero point) gives the all-zero shared secret; encrypt refuses it
         as BadKey instead of leaking the backend's ValueError."""
+        # Since TSEAL-00092 the key is refused at import already.
         _, pub = ostrakon_seal.generate_keypair(suite=self.SUITE)
-        bad = ostrakon_seal.PublicKey(
-            pub.to_bytes()[: ostrakon_seal.MLKEM1024_PK_BYTES] + bytes(32), suite=self.SUITE
-        )
         with pytest.raises(BadKey):
-            ostrakon_seal.encrypt(b"x", bad, suite=self.SUITE)
+            ostrakon_seal.PublicKey(
+                pub.to_bytes()[: ostrakon_seal.MLKEM1024_PK_BYTES] + bytes(32), suite=self.SUITE
+            )
 
     def test_flip_commit_tag(self):
         """TESS-00052 / T7.6: a hybrid envelope whose last commit-tag byte is
@@ -768,9 +768,9 @@ class TestMlKemBackend:
 
     def test_invalid_public_key_is_badkey(self):
         # All-0xFF coefficients fail the FIPS 203 encapsulation-key check.
-        pub = ostrakon_seal.PublicKey(b"\xff" * MLKEM1024_PK_BYTES)
+        # Refused at import since TSEAL-00092 (one stage across ports).
         with pytest.raises(BadKey):
-            ostrakon_seal.encrypt(b"x", pub)
+            ostrakon_seal.PublicKey(b"\xff" * MLKEM1024_PK_BYTES)
 
     @pytest.mark.parametrize("x25519_pk", [bytes(32), (1).to_bytes(32, "little")])
     def test_hybrid_low_order_x25519_recipient_is_badkey(self, x25519_pk):
@@ -778,11 +778,10 @@ class TestMlKemBackend:
         # bad recipient key, not an internal error and not a valid envelope.
         hyb = ostrakon_seal.SUITE_HYBRID_X25519_MLKEM1024_AESGCM
         _, pub = ostrakon_seal.generate_keypair(suite=hyb)
-        bad = ostrakon_seal.PublicKey(
-            pub.to_bytes()[:MLKEM1024_PK_BYTES] + x25519_pk, suite=hyb
-        )
         with pytest.raises(BadKey):
-            ostrakon_seal.encrypt(b"x", bad, suite=hyb)
+            ostrakon_seal.PublicKey(
+                pub.to_bytes()[:MLKEM1024_PK_BYTES] + x25519_pk, suite=hyb
+            )
 
     def test_encrypt_draws_fresh_kem_randomness(self):
         # TSEAL-00063: no public way to fix the KEM randomness; two envelopes
@@ -848,7 +847,8 @@ print(n)
         # negatives (TSEAL-00067)
         # + 2 hybrid_ad_binding.json envelopes built over the all-zero X25519
         # secret (TSEAL-00087).
-        assert int(out.stdout.strip()) == 76
+        # + 1 invalid.json double-fault record (TSEAL-00092).
+        assert int(out.stdout.strip()) == 77
 
 
 # ---------------------------------------------------------------------------
@@ -1058,3 +1058,74 @@ class TestDecapsulator:
             ostrakon_seal.decrypt_with_decapsulator(
                 env, None, SUITE_MLKEM1024_AESGCM, expected_ad=b"")
         assert calls == []
+
+
+# ---------------------------------------------------------------------------
+# Cross-port API and error consistency (TSEAL-00092, remediation T9.7)
+# ---------------------------------------------------------------------------
+
+# Low-order X25519 encodings: the 7 of the C reference's list (little-endian
+# u), plus non-canonical forms and forms with the ignored top bit set.
+_LOW_ORDER_X25519 = [
+    bytes(32),
+    (1).to_bytes(32, "little"),
+    bytes.fromhex("e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800"),
+    bytes.fromhex("5f9c95bca3508c24b1d0b1559c83ef5b04445cc4581c8e86d8224eddd09f1157"),
+    (2**255 - 19 - 1).to_bytes(32, "little"),
+    (2**255 - 19).to_bytes(32, "little"),
+    (2**255 - 19 + 1).to_bytes(32, "little"),
+    (2**255).to_bytes(32, "little"),
+    (2**255 + 1).to_bytes(32, "little"),
+]
+
+
+class TestCrossPortConsistency:
+    """Behaviour shared by the Tier 1 ports (Go `consistency_test.go`, Rust
+    `tests/consistency.rs`): read-only key suites, recipient keys judged at
+    import, the double-fault order of whitepaper §9 and the decode-side
+    plaintext cap."""
+
+    HYB = ostrakon_seal.SUITE_HYBRID_X25519_MLKEM1024_AESGCM
+
+    def test_key_suite_is_read_only(self):
+        priv, pub = ostrakon_seal.generate_keypair(suite=self.HYB)
+        with pytest.raises(AttributeError):
+            pub.suite = SUITE_MLKEM1024_AESGCM
+        with pytest.raises(AttributeError):
+            priv.suite = SUITE_MLKEM1024_AESGCM
+        assert pub.suite == priv.suite == self.HYB
+
+    @pytest.mark.parametrize("suite", [SUITE_MLKEM1024_AESGCM, SUITE_MLKEM1024_CHACHA, 0x06])
+    def test_malformed_public_keys_are_badkey_at_import(self, suite):
+        _, pub = ostrakon_seal.generate_keypair(suite=suite)
+        pk = pub.to_bytes()
+        assert ostrakon_seal.PublicKey(pk, suite=suite).to_bytes() == pk
+        bad = [pk[:-1], pk + b"\x00", b"\xff" * len(pk)]
+        if suite == self.HYB:
+            bad += [pk[:MLKEM1024_PK_BYTES] + u for u in _LOW_ORDER_X25519]
+        for b in bad:
+            with pytest.raises(BadKey):
+                ostrakon_seal.PublicKey(b, suite=suite)
+
+    def test_no_library_exception_escapes_import(self):
+        for junk in (None, "x" * 1568, 1568, bytearray(1567)):
+            with pytest.raises(BadKey):
+                ostrakon_seal.PublicKey(junk)
+
+    def test_double_fault_truncated_and_key_suite_mismatch_is_badkey(self):
+        # Whitepaper §9 order: the key-suite check (5) precedes the envelope
+        # length check (6). seal-interop-matrix-11: Rust answered INVALID_LEN.
+        _, pub = ostrakon_seal.generate_keypair(suite=SUITE_MLKEM1024_CHACHA)
+        priv_aes, _ = ostrakon_seal.generate_keypair(suite=SUITE_MLKEM1024_AESGCM)
+        env = ostrakon_seal.encrypt(b"x", pub, suite=SUITE_MLKEM1024_CHACHA)
+        for cut in (900, len(env) - 1):
+            with pytest.raises(BadKey):
+                ostrakon_seal.decrypt(env[:cut], priv_aes, expected_ad=b"")
+
+    def test_decode_side_plaintext_cap(self):
+        # RS-7/GO-9: an AEAD ciphertext longer than the 4 GiB plaintext cap is
+        # InvalidLength before any KEM work. A real 4 GiB envelope is too
+        # large for a unit test; the helper is the check decrypt() runs.
+        ostrakon_seal._check_aead_ct_len(ostrakon_seal.MAX_PLAINTEXT)
+        with pytest.raises(InvalidLength):
+            ostrakon_seal._check_aead_ct_len(ostrakon_seal.MAX_PLAINTEXT + 1)

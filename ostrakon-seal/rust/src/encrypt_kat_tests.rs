@@ -67,7 +67,13 @@ fn hybrid_low_order_x25519_recipient_is_bad_key() {
     for x in [[0u8; 32], u1] {
         let mut bad = pk[..MLKEM1024_PK_BYTES].to_vec();
         bad.extend_from_slice(&x);
-        let p = PublicKey::from_bytes(&bad, SUITE_HYBRID_X25519_MLKEM1024_AESGCM).unwrap();
+        // Refused at import since TSEAL-00092 ...
+        assert!(matches!(
+            PublicKey::from_bytes(&bad, SUITE_HYBRID_X25519_MLKEM1024_AESGCM),
+            Err(Error::BadKey(_))
+        ));
+        // ... and by encrypt for a key that bypassed the import check.
+        let p = PublicKey { inner: pub_key.inner.clone(), x_pub: Some(x), suite: SUITE_HYBRID_X25519_MLKEM1024_AESGCM };
         let res = encrypt(b"x", &p, SUITE_HYBRID_X25519_MLKEM1024_AESGCM, b"", Some(1), 0);
         assert!(matches!(res, Err(Error::BadKey(_))), "{x:02x?}: {res:?}");
     }
