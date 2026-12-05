@@ -78,7 +78,7 @@ func TestBenchHarness(t *testing.T) {
 	if os.Getenv("OSTRAKON_SEAL_BENCH") != "1" {
 		t.Skip("set OSTRAKON_SEAL_BENCH=1 to run the capture harness")
 	}
-	fmt.Printf("OstrakonSeal Go benchmarks (%s %s/%s; stdlib crypto/mlkem, crypto/ecdh, AES-GCM; x/crypto sha3, chacha20poly1305)\n",
+	fmt.Printf("OstrakonSeal Go benchmarks (%s %s/%s; stdlib ML-KEM, X25519 and AES-GCM; x/crypto sha3, chacha20poly1305)\n",
 		runtime.Version(), runtime.GOOS, runtime.GOARCH)
 	fmt.Printf("median of %d trials; wall = time.Now, cpu = getrusage(RUSAGE_SELF), all threads\n", benchTrials)
 	fmt.Println(strings.Repeat("-", 70))
@@ -123,7 +123,7 @@ func TestBenchHarness(t *testing.T) {
 	mustB(err)
 	env1kH, err := Encrypt(pt1k, pubH, sH, nil, 0, 0)
 	mustB(err)
-	benchRow("keygen (hybrid X25519+ML-KEM-1024)", 2000, 100, func() { _, _, err := GenerateKeypair(sH); mustB(err) })
+	benchRow("keygen (hybrid suite 0x06)", 2000, 100, func() { _, _, err := GenerateKeypair(sH); mustB(err) })
 	benchRow("encrypt_1KB (hybrid suite 0x06)", 5000, 200, func() { _, err := Encrypt(pt1k, pubH, sH, nil, 0, 0); mustB(err) })
 	benchRow("decrypt_1KB (hybrid suite 0x06)", 5000, 200, func() { _, err := Decrypt(env1kH, privH, nil); mustB(err) })
 }

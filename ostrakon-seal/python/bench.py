@@ -125,7 +125,7 @@ def main() -> None:
     priv_h, pub_h = ostrakon_seal.generate_keypair(suite=ostrakon_seal.SUITE_HYBRID_X25519_MLKEM1024_AESGCM)
     env_1kb_h = ostrakon_seal.encrypt(pt_1kb, pub_h, suite=ostrakon_seal.SUITE_HYBRID_X25519_MLKEM1024_AESGCM)
     _measure(
-        "keygen (hybrid X25519+ML-KEM-1024)",
+        "keygen (hybrid suite 0x06)",
         ITERS_KEYGEN,
         lambda: ostrakon_seal.generate_keypair(suite=ostrakon_seal.SUITE_HYBRID_X25519_MLKEM1024_AESGCM),
     )

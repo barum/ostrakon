@@ -138,7 +138,7 @@ fn main() {
     // ML-KEM baseline plus one X25519 keygen and one DH per envelope.
     let (priv_h, pub_h) = generate_keypair(SUITE_HYBRID_X25519_MLKEM1024_AESGCM).unwrap();
     let env_1kb_h = encrypt(&pt_1kb, &pub_h, SUITE_HYBRID_X25519_MLKEM1024_AESGCM, &[], None, 0).unwrap();
-    bench("keygen (hybrid X25519+ML-KEM-1024)", 2_000, 100, || {
+    bench("keygen (hybrid suite 0x06)", 2_000, 100, || {
         black_box(generate_keypair(SUITE_HYBRID_X25519_MLKEM1024_AESGCM).unwrap());
     });
     bench("encrypt_1KB (hybrid suite 0x06)", 5_000, 200, || {

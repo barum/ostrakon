@@ -248,7 +248,7 @@ int main(void) {
     if (ostrakon_seal_generate_keypair_hybrid(&ch.priv_h, &ch.pub_h) != OSTRAKON_SEAL_OK) {
         fprintf(stderr, "hybrid keygen failed\n"); return 1;
     }
-    run_bench("keygen (hybrid X25519+ML-KEM-1024)", 2000, 100, bench_keygen_hybrid, &ch);
+    run_bench("keygen (hybrid suite 0x06)", 2000, 100, bench_keygen_hybrid, &ch);
     run_bench("encrypt_1KB (hybrid suite 0x06)", 5000, 200, bench_encrypt_hybrid, &ch);
     run_bench("decrypt_1KB (hybrid suite 0x06)", 5000, 200, bench_decrypt_hybrid, &ch);
 
