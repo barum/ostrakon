@@ -29,4 +29,4 @@ at `lastTs + 1`, counter 0. A clock reading that is not an integer in [0, 2^48 �
 2^48 − 1, throws `ClockRangeError` (an `OstrakonHashError`) with the state unchanged. `Generator.leadMs()`
 returns `max(0, lastTs − now)` for alarming.
 
-Text decoders validate the variant byte and pad bits at decode time. Version 1.3.1, Apache-2.0.
+Text decoders validate the variant byte and pad bits at decode time. Package version 0.9.0 ([versioning](../../docs/versioning.md)), Apache-2.0.

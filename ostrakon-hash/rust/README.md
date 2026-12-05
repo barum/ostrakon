@@ -20,7 +20,7 @@ ostrakon-hash = { path = "../ostrakon/ostrakon-hash/rust" }
 
 # Git dependency
 [dependencies]
-ostrakon-hash = { git = "https://github.com/barum/ostrakon", version = "1.3.1" }
+ostrakon-hash = { git = "https://github.com/barum/ostrakon", version = "0.9.0" }
 ```
 
 The library target is `ostrakon_hash` (`use ostrakon_hash::...`). SHAKE-256 comes from the RustCrypto `sha3`

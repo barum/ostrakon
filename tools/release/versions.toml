@@ -1,0 +1,40 @@
+# versions.toml — the one version story (docs/versioning.md, TESS-00069 / remediation task T10.3).
+#
+# Every package version in every manifest, lockfile, header and module constant is checked against
+# this file by tools/release/versions.py (`--check`, run by tools/check/all.sh as
+# validator:release-metadata). To bump, edit this file and run
+#
+#   python3 -B tools/release/versions.py --write
+#
+# which rewrites every manifest to match; then review the diff.
+#
+# Package versions are semver per language. Today every language of a project moves in lockstep, so
+# one `version` per project is enough; a language that has to diverge gets an entry under
+# `[projects.<project>.lang]` (e.g. `java = "0.9.1"`), and only that language moves.
+#
+# The id, hash and seal packages were reset from 1.3.1 to 0.9.0 (never published to any registry;
+# the 1.3.1 tags exist only on the retired tessera-* mirrors). They stay 0.9.x until an external
+# review (docs/versioning.md). OstrakonMark stays 0.x until the Phase 4 exit (T4.11).
+
+[projects.ostrakon-id]
+version = "0.9.0"
+
+[projects.ostrakon-hash]
+version = "0.9.0"
+
+[projects.ostrakon-seal]
+version = "0.9.0"
+
+[projects.ostrakon-mark]
+version = "0.1.0"
+
+# common/c installs the shared Keccak/HKDF/random headers for C consumers; it follows the id/hash/seal
+# packages that vendor it.
+[projects.common]
+version = "0.9.0"
+
+# The conformance-vector kit (docs/versioning.md, axis 4). Released as vectors/kit-N; N increases by
+# one whenever a release adds vector records. Kits are append-only: kit N+1 contains every record of
+# kit N byte for byte (tools/scripts/check-vector-freeze.sh).
+[vector_kit]
+number = 1

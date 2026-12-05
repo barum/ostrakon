@@ -1,6 +1,6 @@
 [package]
 name = "ostrakon-seal"
-version = "1.3.1"
+version = "0.9.0"
 edition = "2024"
 license = "Apache-2.0"
 description = "OstrakonSeal: post-quantum encryption envelope (ML-KEM-1024 + AES-256-GCM + UtC commit) - Rust reference implementation"
@@ -10,6 +10,16 @@ keywords = ["ml-kem", "post-quantum", "encryption", "aead", "envelope"]
 categories = ["cryptography"]
 # Publish-ready, not yet published: registry publication is gated on the
 # name-clearance decision (docs/decisions/2026-06-10-name-clearance.md).
+# The published crate is the library plus README, LICENSE and NOTICE
+# (TESS-00069): bench, fuzz, test and example programs stay in the repository.
+# cargo drops the [[bin]] target whose source is excluded from the packaged
+# manifest. The excluded src/ files are #[cfg(test)] modules that read the
+# repository's vector files.
+exclude = [
+    "benches/", "fuzz/", "tests/", "examples/", "Cargo.lock",
+    "src/commitment_tests.rs", "src/encrypt_kat_tests.rs", "src/low_order_tests.rs",
+    "src/v2/tests.rs", "src/v2/wycheproof_tests.rs", "src/v2/signed_kat_tests.rs",
+]
 
 # OstrakonSeal v1 — pure post-quantum encryption envelope (ML-KEM-1024 +
 # AES-256-GCM + UtC commitment). See ../latex/main.tex for the normative

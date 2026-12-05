@@ -1,0 +1,14 @@
+Ostrakon — OstrakonID, OstrakonHash, OstrakonSeal
+Copyright 2026 Bahram Samani
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This product includes a vendored implementation of Keccak/SHAKE-256 under common/
+(see common/c/ source headers for provenance).
+
+Copyright ownership: see docs/decisions/2026-06-10-ip-provenance.md (closed 2026-12-04).
+
+Formerly named Tessera (renamed to Ostrakon on 2026-12-04, TESS-00039; see
+docs/decisions/2026-12-04-rename-to-ostrakon.md). A few byte strings that feed a hash or KDF, and
+the shipped conformance vector files, keep the old name on purpose: changing them would change wire
+bytes or frozen test vectors. Not related to transparency-dev/tessera.

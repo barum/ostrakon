@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # tools/check/all.sh — the one merge verdict for the monorepo (TESS-00040 / T1.3).
 #
-# Runs every check the `verdict` status check stands for, in eight stages:
+# Runs every check the `verdict` status check stands for, in nine stages:
 #
 #   lint        actionlint (which runs ShellCheck over every workflow `run:` block),
 #               then ShellCheck at -S warning over every tracked *.sh file
@@ -12,7 +12,8 @@
 #               tools/registry/test_variant_registry.py, check-pq-invariant.sh,
 #               tools/upstream-vectors/extract.py --verify (pinned upstream subsets),
 #               the canary manifest check, the non-CSPRNG API ban (tools/invariants/)
-#               the action SHA-pin and Python lock agreement check (check_latest.py --check-pins)
+#               the action SHA-pin and Python lock agreement check (check_latest.py --check-pins),
+#               the one version story and LICENSE/NOTICE copies (tools/release/versions.py --check)
 #   unit        every port's unit suite (python c cpp go rust typescript java cpython)
 #   harness     the full cross-language conformance harness (tools/conformance/run.sh)
 #   canaries    canary mutants for the Tier 1 ports (python go rust c): each anchored
@@ -25,6 +26,11 @@
 #               the Go <-> Python interop test with OSTRAKON_SEAL_V2_INTEROP=require
 #   slow        the statistical OstrakonMark Python tests (marked `slow` in
 #               ostrakon-mark/python/conftest.py) that `unit` deselects (TMARK-00015)
+#   packaging   build every release artefact (tools/release/build-artifacts.sh: verified crates,
+#               npm tarballs, jars with their tests run, sdists and wheels, the vector kit), lint
+#               them and smoke-test them in clean environments (tools/release/lint_artifacts.py),
+#               TESS-00069 / T10.2; needs cargo, npm, mvn, a JDK and the CI Python lock; cargo
+#               package refuses uncommitted changes unless ALLOW_DIRTY=1
 #
 # Usage:
 #   bash tools/check/all.sh                        # every stage, every language
@@ -53,10 +59,10 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 KNOWN_RED="$HERE/known_red.txt"
 
-ALL_STAGES="lint validators unit harness canaries advisories matrix slow"
+ALL_STAGES="lint validators unit harness canaries advisories matrix slow packaging"
 ALL_LANGS="python c cpp go rust typescript java cpython"
 
-usage() { sed -n '2,45p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,51p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 STAGES=""
 LANGS="${CHECK_LANGS:-$ALL_LANGS}"
@@ -68,7 +74,7 @@ while [ $# -gt 0 ]; do
     --base)   [ $# -ge 2 ] || { usage >&2; exit 2; }; BASE="$2"; shift 2 ;;
     --list)   LIST_ONLY=1; shift ;;
     -h|--help) usage; exit 0 ;;
-    lint|validators|unit|harness|canaries|advisories|matrix|slow) STAGES="$STAGES $1"; shift ;;
+    lint|validators|unit|harness|canaries|advisories|matrix|slow|packaging) STAGES="$STAGES $1"; shift ;;
     *) echo "all.sh: unknown argument '$1'" >&2; usage >&2; exit 2 ;;
   esac
 done
@@ -125,6 +131,7 @@ validators - validator:canary-manifest python3 -B tools/invariants/run_canaries.
 validators - validator:conformance-judge python3 -B tools/conformance/test_judge.py
 validators - validator:csprng-apis python3 -B tools/invariants/check_csprng_apis.py --self-test && python3 -B tools/invariants/check_csprng_apis.py
 validators - validator:pins python3 -B tools/scripts/check_latest.py --check-pins
+validators - validator:release-metadata python3 -B tools/release/versions.py --check
 unit python unit:python:ostrakon-id cd ostrakon-id/python && python3 -m pytest -q -p no:cacheprovider test_ostrakon_id.py test_properties.py
 unit python unit:python:ostrakon-hash cd ostrakon-hash/python && python3 -m pytest -q -p no:cacheprovider test_ostrakon_hash.py test_properties.py
 unit python unit:python:ostrakon-seal cd ostrakon-seal/python && python3 -m pytest -q -p no:cacheprovider test_ostrakon_seal.py test_properties.py test_ostrakon_seal_v2.py test_ostrakon_seal_migrate.py
@@ -161,6 +168,7 @@ advisories - advisories:go bash tools/scripts/check-advisories.sh go
 advisories - advisories:npm bash tools/scripts/check-advisories.sh npm
 matrix - matrix:seal-v2 python3 -B tools/conformance/seal_v2_matrix.py
 matrix - matrix:seal-v2-go-interop cd ostrakon-seal/go/v2 && OSTRAKON_PYTHON="$(command -v python3)" OSTRAKON_SEAL_V2_INTEROP=require go test -count=1 -run '^TestInteropPython$' .
+packaging - packaging:artifacts d="$(mktemp -d "${TMPDIR:-/tmp}/ostrakon_pkg.XXXXXX")"; trap 'rm -rf "$d"' EXIT; bash tools/release/build-artifacts.sh "$d/out" && python3 -B tools/release/lint_artifacts.py "$d/out"
 slow python slow:python:ostrakon-mark cd ostrakon-mark/python && python3 -m pytest -q -p no:cacheprovider -m slow test_ostrakon_mark.py test_v0_flaws.py
 EOF
 }

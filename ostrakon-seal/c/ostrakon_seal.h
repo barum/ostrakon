@@ -55,19 +55,22 @@ extern "C" {
 
 /* ----- Library version (TSEAL-00075) -----
  *
- * The release version of this C library, in lockstep with the other 1.x
- * release surfaces (the Makefile's `VERSION` and the pkg-config file read it
- * from here). OSTRAKON_SEAL_VERSION_NUMBER is 0xMMmmpp for comparisons:
+ * The package version of this C library (docs/versioning.md; checked against
+ * tools/release/versions.toml by tools/release/versions.py, TESS-00069). It is
+ * a package version, not the spec version and not a wire byte; the Makefile's
+ * `VERSION` and the pkg-config file read it from here. Reset from 1.3.1 to
+ * 0.9.0 by TESS-00069 (never published). OSTRAKON_SEAL_VERSION_NUMBER is
+ * 0xMMmmpp for comparisons:
  *
- *   #if OSTRAKON_SEAL_VERSION_NUMBER >= 0x010301
+ *   #if OSTRAKON_SEAL_VERSION_NUMBER >= 0x000900
  *
  * Feature macros name API that arrived without a version bump of its own:
  *   OSTRAKON_SEAL_HAS_DECRYPT_CTX  ostrakon_seal_decrypt_ctx_* (cached key).
  */
-#define OSTRAKON_SEAL_VERSION_MAJOR             1
-#define OSTRAKON_SEAL_VERSION_MINOR             3
-#define OSTRAKON_SEAL_VERSION_PATCH             1
-#define OSTRAKON_SEAL_VERSION_STRING            "1.3.1"
+#define OSTRAKON_SEAL_VERSION_MAJOR             0
+#define OSTRAKON_SEAL_VERSION_MINOR             9
+#define OSTRAKON_SEAL_VERSION_PATCH             0
+#define OSTRAKON_SEAL_VERSION_STRING            "0.9.0"
 #define OSTRAKON_SEAL_VERSION_NUMBER            ((OSTRAKON_SEAL_VERSION_MAJOR << 16) \
                                                 | (OSTRAKON_SEAL_VERSION_MINOR << 8) \
                                                 | OSTRAKON_SEAL_VERSION_PATCH)

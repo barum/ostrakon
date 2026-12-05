@@ -24,7 +24,7 @@ console.log(encodeBase64URL(id));   // 55-char canonical text form
 ```
 
 Decoders validate the variant byte and the encoding pad bits at decode time; unknown variants raise
-`UnknownVariantError`. Version 1.3.1, Apache-2.0.
+`UnknownVariantError`. Package version 0.9.0 ([versioning](../../docs/versioning.md)), Apache-2.0.
 
 The Standard generator never stalls (TESS-00054, TID-00034): it reads the clock once per call, stays on
 `lastTs` when the clock is at or behind it, and on counter exhaustion emits at `lastTs + 1` without waiting.

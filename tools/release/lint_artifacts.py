@@ -1,0 +1,268 @@
+#!/usr/bin/env python3
+"""Lint the release artefacts in a directory and smoke-test them in clean environments.
+
+TESS-00069 / remediation task T10.2. Run after tools/release/build-artifacts.sh OUTDIR:
+
+  python3 -B tools/release/lint_artifacts.py OUTDIR             # lint + smoke tests
+  python3 -B tools/release/lint_artifacts.py OUTDIR --no-smoke  # lint only
+  python3 -B tools/release/lint_artifacts.py OUTDIR --allow-pdf # release.yml: whitepapers are present too
+
+Lint (every artefact):
+  * the expected set is present (names and versions from tools/release/versions.toml) and nothing else;
+  * LICENSE and NOTICE are inside, byte-identical to the repository root;
+  * no bench, fuzz or test program, and no file outside the package's public surface.
+
+Smoke tests (each in a fresh environment, from the artefact only):
+  * Python: a new venv installs each wheel; the console scripts `ostrakon-id` and `ostrakon-hash` run
+    (`--version` reports the package version; `new` / `hash` print a value of the right length);
+    ostrakon_seal (with its hash-pinned `cryptography` lock) seals and opens one envelope.
+  * npm: a new directory installs each tarball and imports it (OstrakonSeal: one round trip).
+  * crates: `cargo package` already built each packaged crate (build-artifacts.sh); not repeated here.
+  * jars: the classes load (`java -cp JAR` on a small reflection probe).
+
+Exit status: 0 ok, 1 problems found, 2 usage error.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import subprocess
+import sys
+import tarfile
+import tempfile
+import tomllib
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+PROJECTS = ("ostrakon-id", "ostrakon-hash", "ostrakon-seal")
+
+# Basename patterns that must never ship (bench, fuzz and test programs, build debris).
+FORBIDDEN = re.compile(
+    r"(^|/)(bench[^/]*|fuzz[^/]*|test_[^/]*|[^/]*_test\.[^/]*|[^/]*_tests\.rs|tests?/.*|Bench[^/]*\.class|"
+    r"FuzzDecode[^/]*\.class|[^/]*Test\.class|__pycache__/.*|[^/]*\.pyc|cli\.py|requirements[^/]*\.txt)$"
+)
+
+
+def load_versions() -> tuple[dict[str, str], int]:
+    with (ROOT / "tools/release/versions.toml").open("rb") as f:
+        t = tomllib.load(f)
+    return {p: t["projects"][p]["version"] for p in PROJECTS}, t["vector_kit"]["number"]
+
+
+def expected_names(versions: dict[str, str], kit: int) -> dict[str, tuple[str, str]]:
+    """file name -> (kind, project)"""
+    out: dict[str, tuple[str, str]] = {}
+    for p, v in versions.items():
+        u = p.replace("-", "_")
+        out[f"{p}-{v}.crate"] = ("crate", p)
+        out[f"{p}-{v}.tgz"] = ("npm", p)
+        out[f"{p}-{v}.jar"] = ("jar", p)
+        out[f"{u}-{v}.tar.gz"] = ("sdist", p)
+        out[f"{u}-{v}-py3-none-any.whl"] = ("wheel", p)
+    out[f"ostrakon-vectors-kit-{kit}.tar.gz"] = ("kit", "")
+    return out
+
+
+def members(path: Path, kind: str) -> dict[str, bytes]:
+    if kind in ("jar", "wheel"):
+        with zipfile.ZipFile(path) as z:
+            return {n: z.read(n) for n in z.namelist() if not n.endswith("/")}
+    with tarfile.open(path, "r:gz") as t:
+        return {m.name: t.extractfile(m).read() for m in t.getmembers() if m.isfile()}
+
+
+def license_paths(kind: str, project: str, version: str, kit: int) -> dict[str, str]:
+    u = project.replace("-", "_")
+    base = {
+        "crate": f"{project}-{version}/",
+        "npm": "package/",
+        "jar": "META-INF/",
+        "sdist": f"{u}-{version}/",
+        "wheel": f"{u}-{version}.dist-info/licenses/",
+        "kit": f"ostrakon-vectors-kit-{kit}/",
+    }[kind]
+    return {f: base + f for f in ("LICENSE", "NOTICE")}
+
+
+def lint_one(path: Path, kind: str, project: str, version: str, kit: int) -> list[str]:
+    probs: list[str] = []
+    files = members(path, kind)
+    for f, member in license_paths(kind, project, version, kit).items():
+        if member not in files:
+            probs.append(f"{path.name}: {member} missing")
+        elif files[member] != (ROOT / f).read_bytes():
+            probs.append(f"{path.name}: {member} differs from the root {f}")
+    if kind == "kit":
+        top = f"ostrakon-vectors-kit-{kit}/"
+        for name in files:
+            rel = name[len(top):] if name.startswith(top) else name
+            ok = rel in ("LICENSE", "NOTICE", "KIT", "SHA256SUMS") or re.match(
+                r"^ostrakon-(id|hash|seal)/conformance/(README\.md|vectors/.+)$", rel)
+            if not ok:
+                probs.append(f"{path.name}: unexpected member {name}")
+        return probs
+    for name in files:
+        # Strip the archive's top-level directory so patterns see package-relative paths.
+        rel = name.split("/", 1)[1] if kind in ("crate", "npm", "sdist") and "/" in name else name
+        if FORBIDDEN.search(rel):
+            probs.append(f"{path.name}: forbidden member {name} (bench/fuzz/test programs stay in the repository)")
+    if kind == "npm":
+        for name in files:
+            rel = name.split("/", 1)[1]
+            if not re.match(r"^(package\.json|README\.md|LICENSE|NOTICE|dist/[a-z_]+\.(js|d\.ts))$", rel):
+                probs.append(f"{path.name}: unexpected member {name}")
+    if kind == "wheel":
+        u = project.replace("-", "_")
+        for name in files:
+            if not (name.startswith(f"{u}-{version}.dist-info/") or re.match(rf"^{u}(_fast|_cli)?\.py$", name)):
+                probs.append(f"{path.name}: unexpected member {name}")
+    if kind == "jar":
+        pkg = "com/ostrakon/" + project.split("-", 1)[1] + "/"
+        for name in files:
+            if not (name.startswith("META-INF/") or name.startswith(pkg) or name.startswith("com/ostrakon/common/")):
+                probs.append(f"{path.name}: unexpected member {name}")
+    return probs
+
+
+def run(cmd: list[str], **kw) -> str:
+    r = subprocess.run(cmd, capture_output=True, text=True, **kw)
+    if r.returncode != 0:
+        raise RuntimeError(f"{' '.join(cmd)} -> rc {r.returncode}\n{r.stdout}\n{r.stderr}")
+    return r.stdout
+
+
+def smoke_python(out: Path, versions: dict[str, str], tmp: Path) -> list[str]:
+    probs: list[str] = []
+    venv = tmp / "venv"
+    run([sys.executable, "-m", "venv", str(venv)])
+    py = venv / "bin" / "python"
+    bin_ = venv / "bin"
+    env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "PIP_DISABLE_PIP_VERSION_CHECK": "1"}
+    env.pop("PYTHONPATH", None)
+    try:
+        for p in ("ostrakon-id", "ostrakon-hash"):
+            whl = out / f"{p.replace('-', '_')}-{versions[p]}-py3-none-any.whl"
+            run([str(py), "-m", "pip", "install", "-q", "--no-index", "--no-deps", str(whl)], env=env, cwd=tmp)
+        # ostrakon-seal needs cryptography: install it from the hash-pinned lock, then the wheel alone.
+        run([str(py), "-m", "pip", "install", "-q", "--require-hashes", "-r",
+             str(ROOT / "ostrakon-seal/python/requirements-lock.txt")], env=env, cwd=tmp)
+        whl = out / f"ostrakon_seal-{versions['ostrakon-seal']}-py3-none-any.whl"
+        run([str(py), "-m", "pip", "install", "-q", "--no-index", "--no-deps", str(whl)], env=env, cwd=tmp)
+        run([str(py), "-m", "pip", "check"], env=env, cwd=tmp)
+
+        for cmd, want in ((["ostrakon-id", "--version"], f"ostrakon-id {versions['ostrakon-id']}"),
+                          (["ostrakon-hash", "--version"], f"ostrakon-hash {versions['ostrakon-hash']}")):
+            got = run([str(bin_ / cmd[0])] + cmd[1:], env=env, cwd=tmp).strip()
+            if got != want:
+                probs.append(f"python smoke: `{' '.join(cmd)}` printed {got!r}, want {want!r}")
+        ident = run([str(bin_ / "ostrakon-id"), "new"], env=env, cwd=tmp).strip()
+        if len(ident) != 55:
+            probs.append(f"python smoke: `ostrakon-id new` printed {ident!r} (want 55 Base64URL chars)")
+        (tmp / "content.bin").write_bytes(b"ostrakon release smoke test\n")
+        h = run([str(bin_ / "ostrakon-hash"), "hash", "content.bin"], env=env, cwd=tmp).strip()
+        if len(h) != 98:
+            probs.append(f"python smoke: `ostrakon-hash hash` printed {h!r} (want 98 Base64URL chars)")
+        probe = (
+            "import ostrakon_seal as s\n"
+            "priv, pub = s.generate_keypair()\n"
+            "env = s.encrypt(b'smoke', pub, associated_data=b'ad')\n"
+            "assert s.decrypt(env, priv, expected_ad=b'ad') == b'smoke'\n"
+            f"assert s.__version__ == {versions['ostrakon-seal']!r}, s.__version__\n"
+            "print('ok')\n"
+        )
+        if run([str(py), "-I", "-c", probe], env=env, cwd=tmp).strip() != "ok":
+            probs.append("python smoke: ostrakon_seal round trip failed")
+    except RuntimeError as e:
+        probs.append(f"python smoke: {e}")
+    return probs
+
+
+def smoke_npm(out: Path, versions: dict[str, str], tmp: Path) -> list[str]:
+    probs: list[str] = []
+    d = tmp / "npm"
+    d.mkdir()
+    (d / "package.json").write_text('{"name": "smoke", "private": true, "type": "module"}\n')
+    probes = {
+        "ostrakon-id": "import * as m from 'ostrakon-id'; if (m.SIZE_BYTES !== 41) throw new Error('SIZE_BYTES');",
+        "ostrakon-hash": "import * as m from 'ostrakon-hash'; if (m.hashAt(new Uint8Array([1]), 1700000000000).length !== 73) throw new Error('hashAt');",
+        "ostrakon-seal": (
+            "import * as m from 'ostrakon-seal'; const {priv, pub} = m.generateKeypair();"
+            " const ad = new Uint8Array([1]); const pt = new TextEncoder().encode('smoke');"
+            " const env = m.encrypt(pt, pub, m.SUITE_MLKEM1024_AESGCM, ad);"
+            " if (new TextDecoder().decode(m.decrypt(env, priv, ad)) !== 'smoke') throw new Error('round trip');"
+        ),
+    }
+    try:
+        tgzs = [str(out / f"{p}-{versions[p]}.tgz") for p in PROJECTS]
+        run(["npm", "install", "--no-audit", "--no-fund", "--silent", *tgzs], cwd=d)
+        for p, code in probes.items():
+            run(["node", "--input-type=module", "-e", code], cwd=d)
+    except RuntimeError as e:
+        probs.append(f"npm smoke: {e}")
+    return probs
+
+
+def smoke_jar(out: Path, versions: dict[str, str], tmp: Path) -> list[str]:
+    probs: list[str] = []
+    classes = {"ostrakon-id": "com.ostrakon.id.OstrakonId", "ostrakon-hash": "com.ostrakon.hash.OstrakonHash",
+               "ostrakon-seal": "com.ostrakon.seal.OstrakonSeal"}
+    src = tmp / "Probe.java"
+    src.write_text("public class Probe { public static void main(String[] a) throws Exception {"
+                   " Class.forName(a[0]); System.out.println(\"ok\"); } }\n")
+    try:
+        for p, cls in classes.items():
+            jar = out / f"{p}-{versions[p]}.jar"
+            if run(["java", "-cp", str(jar), str(src), cls], cwd=tmp).strip() != "ok":
+                probs.append(f"jar smoke: {cls} did not load from {jar.name}")
+    except RuntimeError as e:
+        probs.append(f"jar smoke: {e}")
+    return probs
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("outdir", type=Path)
+    ap.add_argument("--no-smoke", action="store_true", help="lint only")
+    ap.add_argument("--allow-pdf", action="store_true", help="accept *_Whitepaper.pdf files in OUTDIR")
+    args = ap.parse_args()
+    out = args.outdir
+    if not out.is_dir():
+        print(f"lint_artifacts.py: {out} is not a directory", file=sys.stderr)
+        return 2
+
+    versions, kit = load_versions()
+    want = expected_names(versions, kit)
+    present = {f.name for f in out.iterdir() if f.is_file()}
+    probs: list[str] = []
+    for name in sorted(set(want) - present):
+        probs.append(f"missing artefact {name}")
+    for name in sorted(present - set(want)):
+        if args.allow_pdf and name.endswith("_Whitepaper.pdf"):
+            continue
+        if name == "SHA256SUMS":
+            continue
+        probs.append(f"unexpected file {name} (not a release artefact)")
+    for name, (kind, project) in sorted(want.items()):
+        if name in present:
+            probs += lint_one(out / name, kind, project, versions.get(project, ""), kit)
+    if not probs and not args.no_smoke:
+        with tempfile.TemporaryDirectory(prefix="ostrakon_smoke.") as t:
+            tmp = Path(t)
+            for fn in (smoke_python, smoke_npm, smoke_jar):
+                sub = tmp / fn.__name__
+                sub.mkdir()
+                probs += fn(out.resolve(), versions, sub)
+    for p in probs:
+        print(p)
+    if probs:
+        print(f"lint_artifacts.py: {len(probs)} problem(s)", file=sys.stderr)
+        return 1
+    print(f"lint_artifacts.py: {len(want)} artefacts ok" + ("" if args.no_smoke else "; smoke tests passed"))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
