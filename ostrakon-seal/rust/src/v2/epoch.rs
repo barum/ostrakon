@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Epoch recipient keys (SPEC-v2.md 13; TSEAL-00082, the Rust half of
 //! remediation V2.8 after the Python reference and the Go port, TSEAL-00078).
 //!

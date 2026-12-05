@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! OstrakonSeal v2 DRAFT epoch recipient keys (SPEC-v2.md 13; TSEAL-00082),
 //! through the public API only. The cross-port records are
 //! `conformance/vectors-v2-draft/epoch.json`, consumed by the Rust seal runner;
