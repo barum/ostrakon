@@ -57,7 +57,7 @@ the module-level SenderContext state left by earlier calls. The X25519
 ephemeral of the hybrid suite is the one input the reference cannot draw
 from a seeded source; the ephemeral public keys of the shipped hybrid
 records are pinned in _PINNED_HYBRID_EPH_PK and every other envelope byte
-is re-derived. All 114 shipped records reproduce byte for byte.
+is re-derived. Every shipped record reproduces byte for byte (--check).
 
 Every runner is checked against these envelopes by decryption: the Python
 reference is the source of truth, and vectors are accepted iff every other
@@ -527,6 +527,8 @@ def make_invalid_vectors():
                 "error_kind": "DECRYPT_FAILED",
             }
         )
+    # Kept for the TSEAL-00067 records appended in section 9.
+    flip_seed, flip_env = seed, env
 
     # 5. Suite/key consistency (whitepaper sec02/sec09, BAD_KEY). A well-formed
     # suite 0x02 (ChaCha) envelope decrypted with a private key TAGGED as suite
@@ -695,6 +697,90 @@ def make_invalid_vectors():
         }
     )
 
+    # 9. TSEAL-00067 (remediation T7.2). Appended; nothing above changes.
+    #  a. Suite 0x02 had no authentication-class negative at all: one-bit
+    #     flips in every region of a ChaCha20-Poly1305 envelope, plus a
+    #     header byte (CTR) and the FIRST commit byte, so a check that
+    #     compares only part of the tag is caught.
+    #  b. The same header and first-commit-byte flips for suite 0x01.
+    #  c. Tampered private keys: the record's seed with one bit of d flipped
+    #     derives a different (valid) key; decrypt must fail auth-class
+    #     (ML-KEM-1024 implicit rejection), never succeed and never BAD_KEY.
+    #     The z half is not tampered: FIPS 203 uses z only on the reject path,
+    #     so a z-flipped key still opens a well-formed envelope.
+    _reset_kat_drbg()
+    chacha = ostrakon_seal.SUITE_MLKEM1024_CHACHA
+    c_seed = _kp_seed(270)
+    c_priv, c_pub = ostrakon_seal.generate_keypair_from_seed(c_seed, suite=chacha)
+    c_ad = b"ad2"
+    c_env = ostrakon_seal.encrypt(
+        b"tamper chacha", c_pub, suite=chacha, associated_data=c_ad, sender_counter=0
+    )
+    c_off = ostrakon_seal.HEADER_BYTES + ostrakon_seal.MLKEM1024_CT_BYTES + len(c_ad)
+    ctr_low = 9  # header bytes 8..9 are CTR (big-endian); 9 is its low byte
+    flip_cases = [
+        # (name, suite, seed, envelope, ad, offset)
+        ("chacha_flip_header_ctr", chacha, c_seed, c_env, c_ad, ctr_low),
+        ("chacha_flip_kem_ct_byte500", chacha, c_seed, c_env, c_ad, ostrakon_seal.HEADER_BYTES + 500),
+        ("chacha_flip_ad_byte0", chacha, c_seed, c_env, c_ad,
+         ostrakon_seal.HEADER_BYTES + ostrakon_seal.MLKEM1024_CT_BYTES),
+        ("chacha_flip_nonce_byte0", chacha, c_seed, c_env, c_ad, c_off),
+        ("chacha_flip_aead_ct_first", chacha, c_seed, c_env, c_ad, c_off + ostrakon_seal.AEAD_NONCE_BYTES),
+        ("chacha_flip_aead_tag_last", chacha, c_seed, c_env, c_ad, len(c_env) - ostrakon_seal.COMMIT_BYTES - 1),
+        ("chacha_flip_commit_first", chacha, c_seed, c_env, c_ad, len(c_env) - ostrakon_seal.COMMIT_BYTES),
+        ("chacha_flip_commit_last", chacha, c_seed, c_env, c_ad, len(c_env) - 1),
+        ("flip_header_ctr", ostrakon_seal.SUITE_MLKEM1024_AESGCM, flip_seed, flip_env, b"ad1", ctr_low),
+        ("flip_commit_first", ostrakon_seal.SUITE_MLKEM1024_AESGCM, flip_seed, flip_env, b"ad1",
+         len(flip_env) - ostrakon_seal.COMMIT_BYTES),
+    ]
+    for name, suite, seed, env, ad, idx in flip_cases:
+        priv, _ = ostrakon_seal.generate_keypair_from_seed(seed, suite=suite)
+        tampered = bytearray(env)
+        tampered[idx] ^= 0x01
+        tampered = bytes(tampered)
+        try:
+            ostrakon_seal.decrypt(tampered, priv, expected_ad=ad)
+            raise AssertionError(f"{name}: tampered envelope decrypted")
+        except ostrakon_seal.DecryptionError:
+            pass
+        records.append(
+            {
+                "name": name,
+                "op": "decrypt_should_fail",
+                "suite": suite,
+                "private_key_seed_hex": _hex(seed),
+                "private_key_hex": _expanded_sk_hex(priv),
+                "envelope_hex": _hex(tampered),
+                "expected_ad_hex": _hex(ad),
+                "error_kind": "DECRYPT_FAILED",
+            }
+        )
+    for name, suite, seed, env, ad in [
+        ("tampered_seed_d_aesgcm", ostrakon_seal.SUITE_MLKEM1024_AESGCM, flip_seed, flip_env, b"ad1"),
+        ("tampered_seed_d_chacha", chacha, c_seed, c_env, c_ad),
+    ]:
+        bad_seed = bytearray(seed)
+        bad_seed[0] ^= 0x01
+        bad_seed = bytes(bad_seed)
+        bad_priv, _ = ostrakon_seal.generate_keypair_from_seed(bad_seed, suite=suite)
+        try:
+            ostrakon_seal.decrypt(env, bad_priv, expected_ad=ad)
+            raise AssertionError(f"{name}: tampered key decrypted")
+        except ostrakon_seal.DecryptionError:
+            pass
+        records.append(
+            {
+                "name": name,
+                "op": "decrypt_should_fail",
+                "suite": suite,
+                "private_key_seed_hex": _hex(bad_seed),
+                "private_key_hex": _expanded_sk_hex(bad_priv),
+                "envelope_hex": _hex(env),
+                "expected_ad_hex": _hex(ad),
+                "error_kind": "DECRYPT_FAILED",
+            }
+        )
+
     _write(VECTORS_DIR / "invalid.json", records)
 
 
@@ -839,6 +925,35 @@ def make_commitment_vectors():
             b"D" * 41,
             b"C" * 1024,
         ),
+        # TSEAL-00067 (remediation T7.2): envelope-shaped inputs (a real
+        # 16-byte header) so each port's own commitment function, whose header
+        # argument is fixed at 16 bytes in C, can be fed every field as is.
+        # The last two straddle the C port's 16 KiB stack buffer
+        # (header + KEM_CT + AD + AEAD_CT = 16384, then 16385 -> heap path).
+        (
+            "header16_hybrid_shape",
+            bytes(range(0x40, 0x60)),
+            bytes.fromhex("018bcfe56800" "04" "06" "0007" "0640" "00000029"),
+            bytes((i * 7) & 0xFF for i in range(1600)),
+            bytes(range(41)),
+            b"E" * (5 + 16),
+        ),
+        (
+            "header16_total_16384",
+            bytes(range(0x80, 0xA0)),
+            bytes.fromhex("018bcfe56800" "04" "01" "0000" "0620" "00000000"),
+            b"\x5a" * 1568,
+            b"",
+            b"\xa5" * (16384 - 16 - 1568),
+        ),
+        (
+            "header16_total_16385",
+            bytes(range(0xA0, 0xC0)),
+            bytes.fromhex("018bcfe56800" "04" "02" "ffff" "0620" "00000001"),
+            b"\x5a" * 1568,
+            b"\x01",
+            b"\xa5" * (16384 - 16 - 1568),
+        ),
     ]
     for name, k_commit, hdr, kem_ct, ad, ct in cases:
         commit = ostrakon_seal._utc_commit(k_commit, hdr, kem_ct, ad, ct)
@@ -973,6 +1088,57 @@ def make_hybrid_ad_binding_vectors():
                               + bytes([env_a[ostrakon_seal.HEADER_BYTES + ostrakon_seal.MLKEM1024_CT_BYTES + 5] ^ 0x01])
                               + bytearray(env_a)[ostrakon_seal.HEADER_BYTES + ostrakon_seal.MLKEM1024_CT_BYTES + 6:]),
                         ostrakon_id_a, {"error_kind": "DECRYPT_FAILED"}))
+
+    # TSEAL-00067 (remediation T7.2, finding harness-seal-scripts-1). The C
+    # hybrid decrypt has its own acceptance condition, and until now the only
+    # hybrid negatives were an AD mismatch and an X25519-ephemeral flip, so a
+    # hybrid path that skipped the commitment, nonce or AEAD-tag check stayed
+    # green. One-bit flips of env_a in every region, plus tampered seeds.
+    # Appended after the frozen records; env_a is reused, so no new ephemeral
+    # needs pinning and no DRBG draw moves.
+    hdr = ostrakon_seal.HEADER_BYTES
+    a_off = hdr + ostrakon_seal.HYBRID_CT_BYTES + len(ostrakon_id_a)  # nonce start
+    hybrid_flips = [
+        ("hybrid_neg_flip_header_ctr", 9),  # low byte of CTR
+        ("hybrid_neg_flip_mlkem_ct_byte500", hdr + 500),
+        ("hybrid_neg_flip_ad_byte0", hdr + ostrakon_seal.HYBRID_CT_BYTES),
+        ("hybrid_neg_flip_nonce_byte0", a_off),
+        ("hybrid_neg_flip_nonce_last", a_off + ostrakon_seal.AEAD_NONCE_BYTES - 1),
+        ("hybrid_neg_flip_aead_ct_first", a_off + ostrakon_seal.AEAD_NONCE_BYTES),
+        ("hybrid_neg_flip_aead_tag_last", len(env_a) - ostrakon_seal.COMMIT_BYTES - 1),
+        ("hybrid_neg_flip_commit_first", len(env_a) - ostrakon_seal.COMMIT_BYTES),
+        ("hybrid_neg_flip_commit_last", len(env_a) - 1),
+    ]
+    for name, idx in hybrid_flips:
+        tampered = bytearray(env_a)
+        tampered[idx] ^= 0x01
+        tampered = bytes(tampered)
+        try:
+            ostrakon_seal.decrypt(tampered, priv, expected_ad=ostrakon_id_a)
+            raise AssertionError(f"{name}: tampered hybrid envelope decrypted")
+        except ostrakon_seal.DecryptionError:
+            pass
+        records.append(_rec(name, "decrypt_should_fail", tampered, ostrakon_id_a,
+                            {"error_kind": "DECRYPT_FAILED"}))
+    # Tampered hybrid private keys: one bit of the ML-KEM d half, and one bit
+    # of the X25519 scalar (byte 65 = scalar byte 1, outside the RFC 7748
+    # clamped bits). Each derives a different valid key, so decrypt fails
+    # auth-class through implicit rejection / combiner divergence.
+    for name, pos in [("hybrid_neg_tampered_seed_mlkem_d", 0),
+                      ("hybrid_neg_tampered_seed_x25519", ostrakon_seal.KEYPAIR_SEED_BYTES + 1)]:
+        bad_seed = bytearray(seed)
+        bad_seed[pos] ^= 0x01
+        bad_seed = bytes(bad_seed)
+        bad_priv, _ = ostrakon_seal.generate_keypair_from_seed(bad_seed, suite=suite)
+        try:
+            ostrakon_seal.decrypt(env_a, bad_priv, expected_ad=ostrakon_id_a)
+            raise AssertionError(f"{name}: tampered hybrid key decrypted")
+        except ostrakon_seal.DecryptionError:
+            pass
+        r = _rec(name, "decrypt_should_fail", env_a, ostrakon_id_a, {"error_kind": "DECRYPT_FAILED"})
+        r["private_key_seed_hex"] = _hex(bad_seed)
+        r["private_key_hex"] = _expanded_sk_hex(bad_priv)
+        records.append(r)
     _write(VECTORS_DIR / "hybrid_ad_binding.json", records)
 
 
@@ -1125,6 +1291,24 @@ def make_key_interchange_vectors():
         "pkcs8_hex": _hex(pkcs8),
         "expected_public_key_hex": _hex(pub.to_bytes()),
     })
+
+    # TSEAL-00067 (remediation T7.2): a hybrid seed presented with a public key
+    # whose ML-KEM-1024 half is its own but whose X25519 half belongs to a
+    # different scalar. A check that compares only the ML-KEM half accepts it.
+    hyb_pk = pubs["seed_to_public_key_hybrid"].to_bytes()
+    _, other_hyb = ostrakon_seal.generate_keypair_from_seed(
+        _hybrid_seed(1001), suite=ostrakon_seal.SUITE_HYBRID_X25519_MLKEM1024_AESGCM
+    )
+    spliced = hyb_pk[: ostrakon_seal.MLKEM1024_PK_BYTES] + other_hyb.to_bytes()[ostrakon_seal.MLKEM1024_PK_BYTES:]
+    assert spliced != hyb_pk and len(spliced) == ostrakon_seal.HYBRID_PK_BYTES
+    records.append({
+        "name": "mismatched_x25519_half_rejected_hybrid",
+        "op": "keypair_import_should_fail",
+        "suite": ostrakon_seal.SUITE_HYBRID_X25519_MLKEM1024_AESGCM,
+        "private_key_seed_hex": _hex(s_hyb),
+        "public_key_hex": _hex(spliced),
+        "error_kind": "BAD_KEY",
+    })
     _write(VECTORS_DIR / "key_interchange.json", records)
 
 
@@ -1249,6 +1433,30 @@ def _coefficient_ge_q(pk: bytes) -> bytes:
     return bytes(b)
 
 
+MLKEM_Q = 3329
+
+
+def _coefficient_eq_q_first(pk: bytes) -> bytes:
+    """Return `pk` with its first 12-bit coefficient set to exactly q = 3329,
+    the smallest value the FIPS 203 section 7.2 modulus check must refuse
+    (TSEAL-00067). Coefficient 0 is the low 12 bits of bytes 0..1."""
+    b = bytearray(pk)
+    b[0] = MLKEM_Q & 0xFF
+    b[1] = (b[1] & 0xF0) | (MLKEM_Q >> 8)
+    return bytes(b)
+
+
+def _coefficient_ge_q_last(pk: bytes) -> bytes:
+    """Return `pk` with the LAST 12-bit coefficient of t (index 1023, the high
+    12 bits of bytes 1534..1535, just before rho) set to q = 3329
+    (TSEAL-00067): a check that stops early, or forgets the final polynomial,
+    passes the first-coefficient records but not this one."""
+    b = bytearray(pk)
+    b[1534] = (b[1534] & 0x0F) | ((MLKEM_Q & 0x0F) << 4)
+    b[1535] = MLKEM_Q >> 4
+    return bytes(b)
+
+
 def _expect_encrypt_error(pub_bytes, pub_suite, suite, pt, ad, ts, ctr, kind):
     """Assert the reference refuses this encryption with error class `kind`."""
     classes = {
@@ -1350,6 +1558,12 @@ def make_encrypt_vectors():
                              ENCRYPT_TS_MS, 0, "BAD_KEY"),
         _encrypt_fail_record("encrypt_coefficient_ge_q_chacha", chacha, chacha, _coefficient_ge_q(pk), pt, b"",
                              ENCRYPT_TS_MS, 0, "BAD_KEY"),
+        # TSEAL-00067 (T7.2): the modulus-check boundary (coefficient == q)
+        # and the last coefficient of t. Appended; earlier records unchanged.
+        _encrypt_fail_record("encrypt_coefficient_eq_q_aesgcm", aes, aes, _coefficient_eq_q_first(pk), pt, b"",
+                             ENCRYPT_TS_MS, 0, "BAD_KEY"),
+        _encrypt_fail_record("encrypt_last_coefficient_eq_q_chacha", chacha, chacha, _coefficient_ge_q_last(pk),
+                             pt, b"", ENCRYPT_TS_MS, 0, "BAD_KEY"),
     ]
     _write(VECTORS_DIR / "encrypt.json", records)
 
@@ -1388,6 +1602,12 @@ def make_hybrid_encrypt_vectors():
         _encrypt_fail_record("hybrid_encrypt_coefficient_ge_q", hyb, hyb, _coefficient_ge_q(ml) + pk[len(ml):], pt, b"",
                              ENCRYPT_TS_MS, 0, "BAD_KEY"),
         _encrypt_fail_record("hybrid_encrypt_ad_over_max", hyb, hyb, pk, pt, over, ENCRYPT_TS_MS, 0, "INVALID_LEN"),
+        # TSEAL-00067 (T7.2): modulus-check boundary in the ML-KEM half of a
+        # hybrid key (coefficient == q, first and last coefficient). Appended.
+        _encrypt_fail_record("hybrid_encrypt_coefficient_eq_q", hyb, hyb, _coefficient_eq_q_first(ml) + pk[len(ml):],
+                             pt, b"", ENCRYPT_TS_MS, 0, "BAD_KEY"),
+        _encrypt_fail_record("hybrid_encrypt_last_coefficient_eq_q", hyb, hyb,
+                             _coefficient_ge_q_last(ml) + pk[len(ml):], pt, b"", ENCRYPT_TS_MS, 0, "BAD_KEY"),
     ]
     _write(VECTORS_DIR / "hybrid_encrypt.json", records)
 

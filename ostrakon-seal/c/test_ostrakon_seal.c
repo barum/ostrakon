@@ -1688,6 +1688,94 @@ static void test_kat_encrypt_byte_exact(void) {
     }
 }
 
+/* commitment.json through the library's utc_commit (TSEAL-00067, remediation
+ * T7.2, finding harness-seal-scripts-11). The conformance runner computes the
+ * HMAC itself, so without this test a broken assembly in utc_commit (wrong
+ * input order, wrong header length) was caught only indirectly. utc_commit
+ * takes a fixed 16-byte header; the message it MACs is the concatenation
+ * header || KEM_CT || AD || AEAD_CT, so a record whose header_hex is not 16
+ * bytes is re-split (first 16 message bytes as the header, the rest as
+ * KEM_CT) when the message is at least 16 bytes long. Only a message shorter
+ * than 16 bytes (zero_key_empty_msg) cannot be fed and is skipped. */
+int ostrakon_seal_test_utc_commit(const uint8_t k_commit[32],
+                                  const uint8_t header_bytes[OSTRAKON_SEAL_HEADER_BYTES],
+                                  const uint8_t *kem_ct, size_t kem_ct_len,
+                                  const uint8_t *ad, size_t ad_len,
+                                  const uint8_t *aead_ct, size_t aead_ct_len,
+                                  uint8_t commit_out[OSTRAKON_SEAL_COMMIT_BYTES]);
+
+static void test_kat_commitment_through_library(void) {
+    const char *name = "kat_commitment_through_library";
+    const char *path = "../conformance/vectors/commitment.json";
+    size_t buf_len = 0;
+    char *buf = read_file(path, &buf_len);
+    if (!buf) {
+        fprintf(stderr, "FAIL %s: cannot read %s\n", name, path);
+        g_fail++;
+        return;
+    }
+    int records = 0, header16 = 0;
+    const char *rec = strstr(buf, "\"name\": ");
+    while (rec) {
+        const char *next = strstr(rec + 1, "\"name\": ");
+        size_t rec_len = next ? (size_t)(next - rec) : strlen(rec);
+        char rec_name[128] = "?";
+        const char *nv = rec_field(rec, rec_len, "name");
+        if (nv && *nv == '"') {
+            const char *ne = strchr(nv + 1, '"');
+            size_t nl = ne ? (size_t)(ne - nv - 1) : 0;
+            if (nl >= sizeof(rec_name)) nl = sizeof(rec_name) - 1;
+            memcpy(rec_name, nv + 1, nl);
+            rec_name[nl] = '\0';
+        }
+        uint8_t *k = NULL, *hdr = NULL, *kem = NULL, *ad = NULL, *ct = NULL, *want = NULL, *msg = NULL;
+        size_t k_len = 0, hdr_len = 0, kem_len = 0, ad_len = 0, ct_len = 0, want_len = 0;
+        if (rec_hex(rec, rec_len, "k_commit_hex", &k, &k_len) != 0 || k_len != 32
+            || rec_hex(rec, rec_len, "header_hex", &hdr, &hdr_len) != 0
+            || rec_hex(rec, rec_len, "kem_ct_hex", &kem, &kem_len) != 0
+            || rec_hex(rec, rec_len, "ad_hex", &ad, &ad_len) != 0
+            || rec_hex(rec, rec_len, "aead_ct_hex", &ct, &ct_len) != 0
+            || rec_hex(rec, rec_len, "expected_commit_hex", &want, &want_len) != 0 || want_len != 32) {
+            fprintf(stderr, "FAIL kat-commit:%s: malformed record\n", rec_name); g_fail++;
+            goto next_rec;
+        }
+        uint8_t got[OSTRAKON_SEAL_COMMIT_BYTES];
+        int rc;
+        if (hdr_len == OSTRAKON_SEAL_HEADER_BYTES) {
+            header16++;
+            rc = ostrakon_seal_test_utc_commit(k, hdr, kem, kem_len, ad, ad_len, ct, ct_len, got);
+        } else {
+            size_t pre = hdr_len + kem_len;
+            if (pre < OSTRAKON_SEAL_HEADER_BYTES) {
+                printf("SKIP kat-commit:%s: message prefix shorter than a header\n", rec_name);
+                goto next_rec;
+            }
+            msg = malloc(pre);
+            if (!msg) { fprintf(stderr, "FAIL kat-commit:%s: oom\n", rec_name); g_fail++; goto next_rec; }
+            if (hdr_len) memcpy(msg, hdr, hdr_len);
+            if (kem_len) memcpy(msg + hdr_len, kem, kem_len);
+            rc = ostrakon_seal_test_utc_commit(k, msg, msg + OSTRAKON_SEAL_HEADER_BYTES,
+                                               pre - OSTRAKON_SEAL_HEADER_BYTES, ad, ad_len, ct, ct_len, got);
+        }
+        if (rc != 0) {
+            fprintf(stderr, "FAIL kat-commit:%s: utc_commit rc=%d\n", rec_name, rc); g_fail++;
+        } else if (memcmp(got, want, 32) != 0) {
+            fprintf(stderr, "FAIL kat-commit:%s: commit differs from the Python reference\n", rec_name);
+            g_fail++;
+        } else {
+            printf("PASS kat-commit:%s\n", rec_name); g_pass++; records++;
+        }
+    next_rec:
+        free(k); free(hdr); free(kem); free(ad); free(ct); free(want); free(msg);
+        rec = next;
+    }
+    free(buf);
+    if (records < 5 || header16 < 3) {
+        fprintf(stderr, "FAIL %s: %d records consumed (%d with a 16-byte header)\n", name, records, header16);
+        g_fail++;
+    }
+}
+
 /* A hybrid recipient whose X25519 half is a low-order point is BAD_KEY
  * (OpenSSL refuses the all-zero X25519 result; TSEAL-00063). */
 static void test_hybrid_low_order_x25519_bad_key(void) {
@@ -1743,6 +1831,7 @@ int main(void) {
     test_output_size_caps();
     test_encrypt_over_max_rejected_first();
     test_kat_encrypt_byte_exact();
+    test_kat_commitment_through_library();
     test_hybrid_low_order_x25519_bad_key();
 #ifdef HAVE_64BIT_SIZE
     test_decrypt_over_max_rejected_first();
