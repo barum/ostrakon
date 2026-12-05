@@ -112,9 +112,9 @@ for production use (no level is claimed until the V2.12 freeze):
 
 | v2 port | Code | Scope today | Primitives | Checked by |
 |---------|------|-------------|------------|------------|
-| Python | [ostrakon-seal/python/ostrakon_seal_v2.py](ostrakon-seal/python/ostrakon_seal_v2.py) (TSEAL-00065), not packaged | profiles `0x01`/`0x02`; no `0x02` seed import/export, no epoch bundles, no decapsulator identities, no random-access opening | `cryptography` ≥ 51 + stdlib | unit tests; draft vectors through the harness (`v2_*` ops, TSEAL-00070); cross-port seal/open matrix (TSEAL-00073) |
-| Go | [ostrakon-seal/go/v2/](ostrakon-seal/go/v2/) (TSEAL-00068) | profiles `0x01`/`0x02` incl. `0x02` seed import and decapsulator identities (P-384 point validated before any custodian call, issue I2); no epoch bundles, no random-access opening | Go stdlib only (`crypto/hpke`, `crypto/mlkem`, `crypto/ecdh`, `crypto/mldsa`, `crypto/hkdf`, …) | unit tests, Wycheproof chunked subset, interop test against Python (required in `all.sh matrix`); draft vectors through the harness and the cross-port matrix (TSEAL-00073) |
-| Rust | `ostrakon_seal::v2`, [ostrakon-seal/rust/src/v2/](ostrakon-seal/rust/src/v2/) (TSEAL-00069), not published | profile `0x01` only (`0x02` sealing `Unsupported`, opening `BadKey`); no epoch bundles, no decapsulator identities, no random-access opening | pinned `ml-kem`, `hkdf`, `hmac`, `sha2`, `aes-gcm`, `ml-dsa` =0.1.2, `getrandom`; dev-only `miniz_oxide` =0.9.1 | unit tests, Wycheproof HPKE and chunked subsets, Python ↔ Rust interop fixtures; draft vectors through the harness (profile `0x02` records SKIP) and the cross-port matrix (TSEAL-00073) |
+| Python | [ostrakon-seal/python/ostrakon_seal_v2.py](ostrakon-seal/python/ostrakon_seal_v2.py) (TSEAL-00065), not packaged | profiles `0x01`/`0x02`; epoch bundles (TSEAL-00078); no `0x02` seed import/export, no decapsulator identities, no random-access opening | `cryptography` ≥ 51 + stdlib | unit tests; draft vectors through the harness (`v2_*` ops, TSEAL-00070); cross-port seal/open matrix (TSEAL-00073) |
+| Go | [ostrakon-seal/go/v2/](ostrakon-seal/go/v2/) (TSEAL-00068) | profiles `0x01`/`0x02` incl. `0x02` seed import and decapsulator identities (P-384 point validated before any custodian call, issue I2); epoch bundles (TSEAL-00078); no random-access opening | Go stdlib only (`crypto/hpke`, `crypto/mlkem`, `crypto/ecdh`, `crypto/mldsa`, `crypto/hkdf`, …) | unit tests, Wycheproof chunked subset, interop test against Python (required in `all.sh matrix`); draft vectors through the harness and the cross-port matrix (TSEAL-00073) |
+| Rust | `ostrakon_seal::v2`, [ostrakon-seal/rust/src/v2/](ostrakon-seal/rust/src/v2/) (TSEAL-00069), not published | profile `0x01` only (`0x02` sealing `Unsupported`, opening `BadKey`); no epoch bundles yet (follow-up; its runner SKIPs `epoch.json`), no decapsulator identities, no random-access opening | pinned `ml-kem`, `hkdf`, `hmac`, `sha2`, `aes-gcm`, `ml-dsa` =0.1.2, `getrandom`; dev-only `miniz_oxide` =0.9.1 | unit tests, Wycheproof HPKE and chunked subsets, Python ↔ Rust interop fixtures; draft vectors through the harness (profile `0x02` records SKIP) and the cross-port matrix (TSEAL-00073) |
 
 None of the three is verified constant-time ([v2-security-argument.md](ostrakon-seal/docs/v2-security-argument.md)).
 
@@ -122,10 +122,10 @@ None of the three is verified constant-time ([v2-security-argument.md](ostrakon-
 
 | Language | Tier | Platforms | Minimum toolchain | Seal runner | Hybrid | Last line-by-line review |
 |----------|------|-----------|-------------------|-------------|--------|--------------------------|
-| Python | **Tier 1** (reference) | Linux gate (unit suite only; not in the harness yet, T4.8) | CPython 3.11 (repo floor; no `pyproject.toml`) | n/a | n/a | none |
-| Rust | **Tier 1** (spec v0.2, TMARK-00010) | Linux gate (unit suite only; not in the harness yet, T4.8) | Rust 1.85 (edition 2024 floor); `sha3` 0.10 | n/a | n/a | none |
+| Python | **Tier 1** (reference) | Linux gate (unit suite and harness, TMARK-00015; statistical tests in `mark-slow`) | CPython 3.11 (repo floor; no `pyproject.toml`) | n/a | n/a | none |
+| Rust | **Tier 1** (spec v0.2, TMARK-00010) | Linux gate (unit suite and harness, TMARK-00015) | Rust 1.85 (edition 2024 floor); `sha3` 0.10 | n/a | n/a | none |
 | Go | **Tier 1** — port not yet written (T4.10) | — | — | n/a | n/a | — |
-| TypeScript | Conformance-only (spec v0.2, TMARK-00011) | Linux gate (unit suite only; not in the harness yet, T4.8) | Node.js 22 | n/a | n/a | none |
+| TypeScript | Conformance-only (spec v0.2, TMARK-00011) | Linux gate (unit suite and harness, TMARK-00015) | Node.js 22 | n/a | n/a | none |
 
 OstrakonMark is **experimental, pre-1.0**: the v0 accusation math is known invalid (`mark-design-0`,
 `mark-design-1`, remediation Phase 4) and no port implements it any more; the Python reference

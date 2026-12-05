@@ -8,7 +8,8 @@
 # ostrakon — sortable identifiers, a content-hash wrapper, a sealed-envelope format and a forensic mark, defined by test vectors
 
 > **Experimental, not externally reviewed.** No format here has had an independent cryptographic
-> or security review, none has a tagged release, and wire formats may still change. Do not use
+> or security review, none has a tagged release (packages are 0.9.x, OstrakonMark 0.1.0; see
+> [docs/versioning.md](docs/versioning.md)), and wire formats may still change. Do not use
 > them to protect anything that matters. For production work, use the established tools in
 > [Use this instead](#use-this-instead). Claims withdrawn from earlier revisions are listed in
 > [ERRATA.md](ERRATA.md).
@@ -101,8 +102,8 @@ OstrakonHash makes no post-quantum claim.
 > accusation. The Python reference, the Rust port and the TypeScript port implement the spec v0.2
 > draft (no port implements v0, whose accusation probability, §5.2, is invalid); v0.2 is not yet
 > externally reviewed. The wire may still change,
-> the packages are unpublishable, and the project is not yet in the conformance harness (its unit
-> suites run in CI). It is being redesigned under remediation Phase 4
+> the packages are unpublishable. Its vectors run through the conformance harness for Python, Rust
+> and TypeScript (TMARK-00015), and its unit suites run in CI. It is being redesigned under remediation Phase 4
 > ([admission record](docs/decisions/2026-12-04-tesseramark-admission.md)).
 
 A short **keyed code** for low-bandwidth forensic channels (A/B segment watermarks, audio, image,
@@ -234,7 +235,7 @@ See each project's CLAUDE.md for the canonical command per language:
 - [ostrakon-id/CLAUDE.md](ostrakon-id/CLAUDE.md)
 - [ostrakon-hash/CLAUDE.md](ostrakon-hash/CLAUDE.md)
 - [ostrakon-seal/CLAUDE.md](ostrakon-seal/CLAUDE.md)
-- [ostrakon-mark/CLAUDE.md](ostrakon-mark/CLAUDE.md) (Rust, TypeScript, Python; not in the harness yet)
+- [ostrakon-mark/CLAUDE.md](ostrakon-mark/CLAUDE.md) (Rust, TypeScript, Python; in the harness since TMARK-00015)
 
 ## Contributing
 

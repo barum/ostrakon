@@ -11,7 +11,8 @@ byte-identical polyglot reference implementations:
 - **[ostrakon-seal/](ostrakon-seal/)** — a post-quantum encryption envelope (ML-KEM-1024 + AES-256-GCM + UtC commit).
 - **[ostrakon-mark/](ostrakon-mark/)** — a keyed compact forensic mark (16-byte storage record, variant `0x05`).
   **Experimental, pre-1.0**: its accusation probability is invalid and a decoded mark MUST NOT be used
-  as the basis of an accusation; not in the harness or CI yet (remediation Phase 4).
+  as the basis of an accusation; in the conformance harness and CI since TMARK-00015 (Python, Rust,
+  TypeScript); still experimental until remediation Phase 4 exits.
 
 Repo-wide conventions and the full security-invariant list live in [CLAUDE.md](CLAUDE.md);
 per-project invariants live in each project's `CLAUDE.md`
@@ -86,10 +87,10 @@ Per-language test/bench commands live in each project's `CLAUDE.md`. Examples:
 - OstrakonID Python: `cd ostrakon-id/python && python3 -m pytest test_ostrakon_id.py -v`
 - OstrakonHash Python: `cd ostrakon-hash/python && python3 -m pytest test_ostrakon_hash.py -v`
 - OstrakonSeal Python: `cd ostrakon-seal/python && python3 -m pytest test_ostrakon_seal.py -v`
-- OstrakonMark (not in the harness yet): `cargo test -p ostrakon-mark`;
+- OstrakonMark (in the harness since TMARK-00015): `cargo test -p ostrakon-mark`;
   `cd ostrakon-mark/typescript && npm ci && npm test`;
   `cd ostrakon-mark/python && python3 -m unittest test_ostrakon_mark`
-- Conformance harness (all languages × all 3 projects): `bash tools/conformance/run.sh`
+- Conformance harness (all languages × all 4 projects): `bash tools/conformance/run.sh`
 
 ## Testing Signals
 
