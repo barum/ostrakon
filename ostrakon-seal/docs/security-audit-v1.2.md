@@ -8,8 +8,10 @@
 >   synthetic AEAD verify on structural failures, and TSEAL-00064 dropped the timing-pad requirement. Structural
 >   errors return early by design; the constant-time rule and the evidence that can fail (`tools/ct/memcheck.sh`,
 >   C only) are in whitepaper §9.
-> - *OS CSPRNG only — C: `common/c/random.{h,c}`*: the C library takes all randomness from OpenSSL (`RAND_bytes`
->   and the ML-KEM provider), not from `common/c/random.c`.
+> - *OS CSPRNG only — C: `common/c/random.{h,c}`*: the C library takes all randomness from OpenSSL (`RAND_priv_bytes`
+>   for every secret key draw since TSEAL-00093, and the ML-KEM provider), not from `common/c/random.c`. Owner
+>   decision `seal-c-family-13` ([record](../../docs/decisions/2026-12-05-owner-decisions-v2-and-custody.md)): an
+>   OS-seeded DRBG inside the pinned crypto library satisfies the OS-CSPRNG rule.
 > - *Multi-recipient AEAD-key confusion — UtC (Bellare-Hoang 2022)*: the commitment is an encrypt-then-HMAC tag,
 >   not the Bellare–Hoang UtC transform (whitepaper §6).
 > - *TypeScript — browser path uses WebCrypto*: the port imports `node:crypto` and takes its AEADs from

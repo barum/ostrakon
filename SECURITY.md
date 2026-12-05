@@ -45,8 +45,10 @@ it here.
   [docs/decisions/](docs/decisions/), never left red. Security support is **best-effort**: security
   fixes are applied when practical, after the Tier 1 ports.
 
-Tier 1 sets: **OstrakonID and OstrakonHash** — Python, Go, Rust, C. **OstrakonSeal** — Python, Go,
-Rust (v2 is being built in exactly these three, Phase 3A: draft code exists in all three, see below). **OstrakonMark** — Python (reference), Rust,
+Tier 1 sets: **OstrakonID and OstrakonHash** — Python, Go, Rust, C. **OstrakonSeal v1** — Python, Go,
+Rust. **OstrakonSeal v2** (draft, Phase 3A) — Python, Go, Rust, and for profile `0x01` also C,
+TypeScript and Java, with C++ wrapping C (D4 amendment, TSEAL-00093,
+[decision record](docs/decisions/2026-12-05-owner-decisions-v2-and-custody.md); see below). **OstrakonMark** — Python (reference), Rust,
 Go (port not yet written, T4.10). Every other port is conformance-only.
 
 **Column key.** *Platforms*: where the port is actually checked, and whether that check gates merges.
@@ -121,9 +123,23 @@ maintainer's own threat-model walk-through, not a line-by-line review.
 | Java | Conformance-only | Linux gate (in-suite tests only) | JDK 24 (SunJCE JEP 452; CI on 24 and 27) | no | **no** — rejects `0x06` as `UNKNOWN_SUITE`; port not planned ([docs/NOT-DOING.md](docs/NOT-DOING.md)) | none |
 | CPython ext | Conformance-only — **wraps the C library** (compiles `../c/ostrakon_seal.c`) | Linux gate (in-suite tests only); macOS | CPython 3.11 + C11 compiler + OpenSSL 3.5 | no | yes (in-suite KAT only) | none |
 
-OstrakonSeal v2 (draft, Phase 3A) is built only in the three Tier 1 ports; conformance-only ports keep
-rejecting variant byte `0x06` until a decision record says otherwise. v2 status, none of it supported
-for production use (no level is claimed until the V2.12 freeze):
+OstrakonSeal v2 (draft, Phase 3A) tiers, per the D4 amendment of 2026-12-05 (TSEAL-00093,
+[decision record](docs/decisions/2026-12-05-owner-decisions-v2-and-custody.md)):
+
+| v2 port | v2 tier | Scope required | Minimum toolchain |
+|---------|---------|----------------|-------------------|
+| Python | **Tier 1** (reference) | profiles `0x01`/`0x02` | CPython 3.11 + `cryptography` ≥ 51 |
+| Go | **Tier 1** | profiles `0x01`/`0x02` | Go 1.27.4 |
+| Rust | **Tier 1** | profile `0x01`; `0x02` follows the D15 gate | Rust 1.85 |
+| C | **Tier 1** — no v2 code yet | profile `0x01` in full (seal, open, rewrap, inspect, signer, epoch keys); `0x02` follows the D15 gate | C11 + OpenSSL 3.5; secret draws via `RAND_priv_bytes` |
+| TypeScript | **Tier 1** — no v2 code yet | as C | Node.js 22 |
+| Java | **Tier 1** — v2 draft code for profile `0x01` (TSEAL-00096, `java/src/v2/`) | as C | **JDK 25** for the v2 module (KDF API, JEP 510); v1 stays JDK 24–27 |
+| C++ | wraps the C v2 API — no code yet | whatever the C v2 API offers | C++20 + the C library + OpenSSL 3.5 |
+| CPython ext | **no v2 surface** unless a measured need appears | — | — |
+
+Every v2 port stays draft until the V2.12 freeze. The v1 tiers above are unchanged, and every v1
+decoder keeps rejecting variant byte `0x06`. v2 code status, none of it supported for production use
+(no level is claimed until the V2.12 freeze):
 
 | v2 port | Code | Scope today | Primitives | Checked by |
 |---------|------|-------------|------------|------------|
