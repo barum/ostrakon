@@ -33,12 +33,14 @@ Wraps a plaintext into an envelope that **only the intended recipient's ML-KEM-1
 - **Not a general-purpose replacement for age, HPKE or CMS.** See
   [docs/hpke-pq-comparison.md](docs/hpke-pq-comparison.md) for when to use which.
 - **v2 is a draft.** [SPEC-v2.md](SPEC-v2.md) (multi-recipient HPKE-PQ stanzas, chunked
-  payload, ML-DSA-87 signer trailer, epoch keys, KMS recipients) on draft variant byte `0x06`. The only
-  code is the Python draft reference [python/ostrakon_seal_v2.py](python/ostrakon_seal_v2.py)
-  (TSEAL-00065; not packaged), with draft, unfrozen vectors in
+  payload, ML-DSA-87 signer trailer, epoch keys, KMS recipients) on draft variant byte `0x06`. Draft
+  code: the Python reference [python/ostrakon_seal_v2.py](python/ostrakon_seal_v2.py) (TSEAL-00065),
+  the Go port [go/v2/](go/v2/) (TSEAL-00068) and the Rust port `ostrakon_seal::v2` (TSEAL-00069,
+  profile `0x01` only), none packaged, with draft, unfrozen vectors in
   [conformance/vectors-v2-draft/](conformance/vectors-v2-draft/) consumed by the Python runner
   (TSEAL-00070). The format may still change, v1 decoders reject it, and nothing you need to keep
-  should be sealed with it.
+  should be sealed with it. Migrating from v1: [docs/migration-v1-to-v2.md](docs/migration-v1-to-v2.md)
+  (TSEAL-00074; Python helper `reseal_v1_to_v2`; keep every v1 original until the freeze).
 
 ## Status and support tiers
 

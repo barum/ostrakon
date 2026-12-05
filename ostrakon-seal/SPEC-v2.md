@@ -742,7 +742,8 @@ marked proof, sketch, cited or heuristic). Its structure:
   vectors stay append-only and its decoders keep rejecting variant `0x06`. No new v1 suites.
 - v2 is a new variant byte, not a new v1 suite: a v1 decoder cannot misread a v2 envelope and vice
   versa. A v2 decoder MUST reject every variant byte other than `0x06`.
-- v1 users migrate with `reseal_v1_to_v2` (V2.10); v1 suite `0x06` users move to profile `0x02`.
+- v1 users migrate with `reseal_v1_to_v2` (V2.10; Python helper `python/ostrakon_seal_migrate.py`,
+  guide [docs/migration-v1-to-v2.md](docs/migration-v1-to-v2.md)); v1 suite `0x06` users move to profile `0x02`.
 - Using the same ML-KEM-1024 key pair for v1 suite `0x01`/`0x02` and v2 profile `0x01` is NOT
   RECOMMENDED (open question Q5). The key identifiers differ by construction (section 5).
 
