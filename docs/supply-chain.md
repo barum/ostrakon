@@ -49,7 +49,7 @@ uv pip compile requirements-ci.in --universal --python-version 3.11 \
 
 - **Dependabot** ([`.github/dependabot.yml`](../.github/dependabot.yml)) opens daily version-update
   PRs for cargo, gomod, npm, pip, maven and github-actions, one grouped PR per ecosystem, plus a
-  separate `crypto` group per ecosystem for the invariant-7 sources. A 3-day cooldown applies to
+  separate `crypto` group in each ecosystem that has them (cargo, gomod, npm, pip) for the invariant-7 sources. A 3-day cooldown applies to
   version updates (not to security updates). Every update PR runs the `verdict` gate; nothing
   auto-merges. Dependabot titles cannot carry the repo's `<type>(<TICKET>) - ...` form, so
   maintainers retitle on squash merge (`chore(...)`, or `sec(...)` for a crypto group).
