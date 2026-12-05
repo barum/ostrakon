@@ -1,0 +1,461 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+
+/*
+ * ostrakon_seal_v2.h — C API for the OstrakonSeal v2 DRAFT, profile 0x01
+ * (TSEAL-00094, remediation task V2.13).
+ *
+ * DRAFT. Do not seal data you need to keep with this API. It implements
+ * ../SPEC-v2.md (draft-00 with the TSEAL-00065 / TSEAL-00072 amendments);
+ * variant byte 0x06 is *draft* in ../../REGISTRY.md and the wire format may
+ * change until the V2.12 freeze. Until then SPEC-v2.md outranks this code,
+ * then the Python reference (../python/ostrakon_seal_v2.py).
+ *
+ * This header is separate from ostrakon_seal.h: the v1 ABI (ostrakon_seal_*)
+ * is unchanged, and nothing here touches a v1 envelope. Every symbol is
+ * prefixed ostrakon_seal_v2_.
+ *
+ * Scope:
+ *   - profile 0x01 (HPKE KEM 0x0042 ML-KEM-1024, KDF 0x0002 HKDF-SHA384,
+ *     AEAD 0x0002 AES-256-GCM), with the RFC 9180 base-mode key schedule
+ *     written over OpenSSL EVP (OpenSSL's own HPKE has no ML-KEM KEM ids);
+ *   - the fixed header, stanzas, tags, ANONYMOUS, the 64-byte header MAC
+ *     (checked in constant time before any payload byte), the
+ *     c2sp.org/chunked-encryption@v1 Cobblestone-256 payload, Padme, the
+ *     ML-DSA-87 signer trailer, seal / open / rewrap / inspect, epoch
+ *     bundles, decapsulator (KMS/HSM) identities and key identifiers;
+ *   - streaming in constant memory through read/write callbacks, plus
+ *     one-shot wrappers over memory buffers.
+ *
+ * Not here: profile 0x02 (HPKE KEM 0x0051). Its envelopes parse (inspect
+ * works, and an identity list without a profile 0x02 identity is BAD_KEY on
+ * open), but every call that needs a profile 0x02 key returns
+ * OSTRAKON_SEAL_V2_E_UNSUPPORTED. Random-access opening is not implemented.
+ *
+ * Primitives: OpenSSL >= 3.5 only (EVP ML-KEM-1024, EVP ML-DSA-87, SHA-384,
+ * SHA-512, HMAC, AES-256-GCM, CRYPTO_memcmp). No other dependency.
+ *
+ * Randomness: every secret draw (file key, recipient / epoch / signer seeds)
+ * comes from RAND_priv_bytes (decision TSEAL-00093); the payload salt and the
+ * stanza shuffle from RAND_bytes; ML-KEM encapsulation and hedged ML-DSA-87
+ * signing draw inside the OpenSSL provider. OpenSSL's DRBGs are seeded from
+ * the OS. There is no exported or runner-reachable way to fix any of them;
+ * the derandomised entry points below exist only when the library is built
+ * with OSTRAKON_SEAL_TEST_SEAMS (the unit-test build), as in v1.
+ *
+ * Errors follow SPEC-v2 section 15, in its precedence order:
+ * INVALID_FORMAT -> BAD_KEY -> NO_MATCHING_RECIPIENT -> CUSTODY ->
+ * DECRYPT_FAILED -> SIGNER. DECRYPT_FAILED is one class for every
+ * authentication failure and is never split. The other codes (UNSUPPORTED,
+ * RNG, INTERNAL, IO, INVALID_ARG) are local to this C port.
+ *
+ * Thread safety: objects are immutable after creation and may be shared
+ * between threads for reading; each call allocates its own OpenSSL contexts.
+ */
+#ifndef OSTRAKON_SEAL_V2_H
+#define OSTRAKON_SEAL_V2_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* ----- Wire constants (SPEC-v2 sections 3, 4, 16) ----- */
+#define OSTRAKON_SEAL_V2_VARIANT              0x06
+#define OSTRAKON_SEAL_V2_PROFILE_MLKEM1024    0x01   /* the only profile this port seals and opens */
+
+#define OSTRAKON_SEAL_V2_FLAG_SIGNED          0x0001
+#define OSTRAKON_SEAL_V2_FLAG_ANONYMOUS       0x0002
+#define OSTRAKON_SEAL_V2_FLAG_PADDED          0x0004
+
+#define OSTRAKON_SEAL_V2_FIXED_BYTES          16
+#define OSTRAKON_SEAL_V2_PREFIX_BYTES         14
+#define OSTRAKON_SEAL_V2_TAG_BYTES            4
+#define OSTRAKON_SEAL_V2_HPKE_CT_BYTES        48
+#define OSTRAKON_SEAL_V2_HEADER_MAC_BYTES     64
+#define OSTRAKON_SEAL_V2_SALT_BYTES           24
+#define OSTRAKON_SEAL_V2_COMMITMENT_BYTES     32
+#define OSTRAKON_SEAL_V2_CHUNK_BYTES          16384
+#define OSTRAKON_SEAL_V2_AEAD_TAG_BYTES       16
+#define OSTRAKON_SEAL_V2_MAX_AD_BYTES         65536
+#define OSTRAKON_SEAL_V2_MAX_RECIPIENTS       1024
+#define OSTRAKON_SEAL_V2_KEY_ID_BYTES         48
+
+#define OSTRAKON_SEAL_V2_P1_PUBLIC_KEY_BYTES  1568   /* ML-KEM-1024 encapsulation key */
+#define OSTRAKON_SEAL_V2_P1_SEED_BYTES        64     /* FIPS 203 d || z: the only private-key form */
+#define OSTRAKON_SEAL_V2_P1_ENC_BYTES         1568
+#define OSTRAKON_SEAL_V2_P1_STANZA_BYTES      1620
+#define OSTRAKON_SEAL_V2_KEM_SS_BYTES         32     /* decapsulator reply */
+
+#define OSTRAKON_SEAL_V2_MLDSA87_SEED_BYTES   32
+#define OSTRAKON_SEAL_V2_MLDSA87_PK_BYTES     2592
+#define OSTRAKON_SEAL_V2_MLDSA87_SIG_BYTES    4627
+#define OSTRAKON_SEAL_V2_TRAILER_MAX_BYTES    53829  /* 4 677 + 48 x 1 024 */
+
+/* Payload limit of this port: 2^38 chunks (c2sp.org/chunked-encryption). */
+#define OSTRAKON_SEAL_V2_MAX_CHUNKS           (UINT64_C(1) << 38)
+
+/* Epoch bundles (section 13). */
+#define OSTRAKON_SEAL_V2_EPOCH_BUNDLE_VERSION 0x01
+#define OSTRAKON_SEAL_V2_EPOCH_PERIOD         (7u * 86400u)
+#define OSTRAKON_SEAL_V2_EPOCH_OVERLAP        86400u
+#define OSTRAKON_SEAL_V2_EPOCH_MAX_LIFETIME   (OSTRAKON_SEAL_V2_EPOCH_PERIOD + OSTRAKON_SEAL_V2_EPOCH_OVERLAP)
+#define OSTRAKON_SEAL_V2_P1_EPOCH_BUNDLE_BYTES (74 + OSTRAKON_SEAL_V2_P1_PUBLIC_KEY_BYTES + OSTRAKON_SEAL_V2_MLDSA87_SIG_BYTES)
+
+/* Sentinels. */
+#define OSTRAKON_SEAL_V2_NOW                  UINT64_MAX  /* ts_ms / not_before / now: read the clock */
+#define OSTRAKON_SEAL_V2_LENGTH_UNKNOWN       UINT64_MAX  /* seal: message length not known up front */
+
+/* ----- Status codes ----- */
+#define OSTRAKON_SEAL_V2_OK                       0
+#define OSTRAKON_SEAL_V2_E_INVALID_FORMAT      (-101) /* header structure / limits; unknown profile; bad seal arguments */
+#define OSTRAKON_SEAL_V2_E_BAD_KEY             (-102) /* key of the wrong profile / malformed / duplicate; bad epoch bundle */
+#define OSTRAKON_SEAL_V2_E_NO_MATCHING_RECIPIENT (-103) /* tagged envelope: no stanza tag matches (public data only) */
+#define OSTRAKON_SEAL_V2_E_CUSTODY             (-104) /* a decapsulator failed or returned != 32 bytes; retryable */
+#define OSTRAKON_SEAL_V2_E_DECRYPT_FAILED      (-105) /* every authentication failure; one class, never split */
+#define OSTRAKON_SEAL_V2_E_SIGNER              (-106) /* signer trailer / require_signer, after the payload authenticated */
+#define OSTRAKON_SEAL_V2_E_UNSUPPORTED         (-107) /* profile 0x02 (not in this port) */
+#define OSTRAKON_SEAL_V2_E_RNG                 (-108) /* the random generator failed; no output */
+#define OSTRAKON_SEAL_V2_E_INTERNAL            (-109) /* allocation or OpenSSL failure not caused by the input */
+#define OSTRAKON_SEAL_V2_E_IO                  (-110) /* a read or write callback reported an error */
+#define OSTRAKON_SEAL_V2_E_INVALID_ARG         (-111) /* NULL pointer or similar programming error */
+
+/* A fixed, check-neutral message per code ("envelope failed authentication"
+ * for DECRYPT_FAILED). Never NULL. */
+const char *ostrakon_seal_v2_strerror(int status);
+
+/* ----- Streaming I/O ----- */
+
+/* Read up to `cap` bytes into `buf`. Return 0 and set *got to the number of
+ * bytes read (0 only at the end of the stream; short reads are fine), or a
+ * non-zero value on error (reported as OSTRAKON_SEAL_V2_E_IO). */
+typedef int (*ostrakon_seal_v2_read_fn)(void *ctx, uint8_t *buf, size_t cap, size_t *got);
+/* Write all `len` bytes. Return 0, or non-zero on error (E_IO). */
+typedef int (*ostrakon_seal_v2_write_fn)(void *ctx, const uint8_t *buf, size_t len);
+
+/* Release a buffer returned by a one-shot call (wipes it first). */
+void ostrakon_seal_v2_free_buffer(uint8_t *buf, size_t len);
+
+/* ----- Keys ----- */
+typedef struct ostrakon_seal_v2_recipient_st     ostrakon_seal_v2_recipient;      /* recipient public key */
+typedef struct ostrakon_seal_v2_identity_st      ostrakon_seal_v2_identity;       /* what an opener supplies */
+typedef struct ostrakon_seal_v2_signer_key_st    ostrakon_seal_v2_signer_key;     /* ML-DSA-87 signing key */
+typedef struct ostrakon_seal_v2_signer_public_st ostrakon_seal_v2_signer_public;  /* ML-DSA-87 public key */
+
+/* A recipient public key: profile 0x01 is the 1 568-byte ML-KEM-1024
+ * encapsulation key; the FIPS 203 encapsulation-key check runs here. Wrong
+ * length or a coefficient >= q: BAD_KEY. Unknown profile: INVALID_FORMAT.
+ * Profile 0x02: UNSUPPORTED. */
+int ostrakon_seal_v2_recipient_from_bytes(uint8_t profile, const uint8_t *data, size_t len,
+                                          ostrakon_seal_v2_recipient **out);
+void ostrakon_seal_v2_recipient_free(ostrakon_seal_v2_recipient *r);
+uint8_t ostrakon_seal_v2_recipient_profile(const ostrakon_seal_v2_recipient *r);
+/* The encoded key (borrowed; *len set to its length). */
+const uint8_t *ostrakon_seal_v2_recipient_bytes(const ostrakon_seal_v2_recipient *r, size_t *len);
+/* kid(profile, pk), section 5. */
+void ostrakon_seal_v2_recipient_key_id(const ostrakon_seal_v2_recipient *r,
+                                       uint8_t out[OSTRAKON_SEAL_V2_KEY_ID_BYTES]);
+/* 1 and the bundle's IDENTITY_KID for a key returned by
+ * ostrakon_seal_v2_epoch_recipient, else 0. */
+int ostrakon_seal_v2_recipient_epoch_identity_kid(const ostrakon_seal_v2_recipient *r,
+                                                  uint8_t out[OSTRAKON_SEAL_V2_KEY_ID_BYTES]);
+
+/* An identity from the 64-byte FIPS 203 seed (the only interchange form;
+ * any other length, e.g. a 3 168-byte expanded key, is BAD_KEY). */
+int ostrakon_seal_v2_identity_from_seed(uint8_t profile, const uint8_t *seed, size_t seed_len,
+                                        ostrakon_seal_v2_identity **out);
+/* A fresh identity from RAND_priv_bytes. */
+int ostrakon_seal_v2_identity_generate(uint8_t profile, ostrakon_seal_v2_identity **out);
+
+/* Decapsulator (custodian) callback, section 14: ML-KEM-1024 Decaps with
+ * implicit rejection, 1 568-byte ciphertext in, 32-byte shared secret out.
+ * Return 0 and set *ss_len, or non-zero on failure. A non-zero return or a
+ * reply that is not 32 bytes makes opening stop with E_CUSTODY (retryable).
+ * A custodian that rejects a well-formed ciphertext is non-conforming. */
+typedef int (*ostrakon_seal_v2_decapsulate_fn)(void *ctx, const uint8_t *enc, size_t enc_len,
+                                               uint8_t *ss, size_t ss_cap, size_t *ss_len);
+/* An identity whose private key stays with a custodian (KMS, HSM). The
+ * public key is copied; `ctx` is borrowed and must outlive the identity.
+ * A v1 decapsulator (TSEAL-00059) serves profile 0x01 unchanged. */
+int ostrakon_seal_v2_identity_from_decapsulator(const ostrakon_seal_v2_recipient *public_key,
+                                                ostrakon_seal_v2_decapsulate_fn decapsulate, void *ctx,
+                                                ostrakon_seal_v2_identity **out);
+void ostrakon_seal_v2_identity_free(ostrakon_seal_v2_identity *id);
+uint8_t ostrakon_seal_v2_identity_profile(const ostrakon_seal_v2_identity *id);
+/* Borrowed; valid while the identity lives. */
+const ostrakon_seal_v2_recipient *ostrakon_seal_v2_identity_public_key(const ostrakon_seal_v2_identity *id);
+/* Copies the 64-byte seed. BAD_KEY for a decapsulator identity. */
+int ostrakon_seal_v2_identity_seed(const ostrakon_seal_v2_identity *id,
+                                   uint8_t out[OSTRAKON_SEAL_V2_P1_SEED_BYTES]);
+/* The kid this identity is checked under in a signer trailer (9.3 step 3):
+ * the bundle's IDENTITY_KID for an epoch identity, its own kid otherwise.
+ * A recipient that re-wraps to an archive key records this value. */
+void ostrakon_seal_v2_identity_recipient_kid(const ostrakon_seal_v2_identity *id,
+                                             uint8_t out[OSTRAKON_SEAL_V2_KEY_ID_BYTES]);
+int ostrakon_seal_v2_identity_is_epoch(const ostrakon_seal_v2_identity *id);
+
+/* ML-DSA-87 keys (section 3.3): 32-byte FIPS 204 seed; pure, hedged,
+ * empty context string. */
+int ostrakon_seal_v2_signer_key_from_seed(const uint8_t *seed, size_t seed_len,
+                                          ostrakon_seal_v2_signer_key **out);
+int ostrakon_seal_v2_signer_key_generate(ostrakon_seal_v2_signer_key **out);
+void ostrakon_seal_v2_signer_key_free(ostrakon_seal_v2_signer_key *k);
+int ostrakon_seal_v2_signer_key_seed(const ostrakon_seal_v2_signer_key *k,
+                                     uint8_t out[OSTRAKON_SEAL_V2_MLDSA87_SEED_BYTES]);
+/* Borrowed; valid while the signer key lives. */
+const ostrakon_seal_v2_signer_public *ostrakon_seal_v2_signer_key_public(const ostrakon_seal_v2_signer_key *k);
+
+int ostrakon_seal_v2_signer_public_from_bytes(const uint8_t *data, size_t len,
+                                              ostrakon_seal_v2_signer_public **out);
+void ostrakon_seal_v2_signer_public_free(ostrakon_seal_v2_signer_public *p);
+const uint8_t *ostrakon_seal_v2_signer_public_bytes(const ostrakon_seal_v2_signer_public *p);  /* 2 592 bytes */
+/* kid(0x81, pk). */
+void ostrakon_seal_v2_signer_public_key_id(const ostrakon_seal_v2_signer_public *p,
+                                           uint8_t out[OSTRAKON_SEAL_V2_KEY_ID_BYTES]);
+
+/* ----- Small helpers ----- */
+uint64_t ostrakon_seal_v2_padme(uint64_t length);
+/* SPEC-v2 4.6 for a payload plaintext of `payload_plaintext_len` bytes;
+ * 0 for an unsupported profile or on overflow. */
+uint64_t ostrakon_seal_v2_envelope_size(uint8_t profile, size_t nrecip, size_t ad_len,
+                                        uint64_t payload_plaintext_len);
+
+/* ----- Sealing (section 10) ----- */
+typedef struct {
+    uint64_t ts_ms;        /* OSTRAKON_SEAL_V2_NOW (default): wall clock; 0 hides the time; < 2^48 */
+    int pad;               /* FLAGS.PADDED: needs `length` */
+    int anonymous;         /* FLAGS.ANONYMOUS: every tag zero */
+    uint64_t length;       /* message length, or OSTRAKON_SEAL_V2_LENGTH_UNKNOWN */
+    const ostrakon_seal_v2_signer_key *signer;   /* NULL: unsigned */
+    /* Trailer recipient kids, concatenated (48 x N bytes, sorted here).
+     * NULL: the kids of the recipients (an epoch recipient's IDENTITY_KID). */
+    const uint8_t *signer_recipient_kids;
+    size_t signer_recipient_kids_len;
+} ostrakon_seal_v2_seal_options;
+
+/* Defaults: ts_ms = NOW, length = UNKNOWN, everything else 0 / NULL. */
+void ostrakon_seal_v2_seal_options_init(ostrakon_seal_v2_seal_options *opts);
+
+/* Seal the message read from `rd` to `recipients`, writing the envelope to
+ * `wr`, in constant memory. All argument checks (section 10 step 1) run
+ * before anything is written. A source that yields more or fewer bytes than
+ * a declared `length`, or more than the payload limit, aborts with
+ * INVALID_FORMAT after a partial, unopenable envelope was written. */
+int ostrakon_seal_v2_seal_stream(ostrakon_seal_v2_read_fn rd, void *rd_ctx,
+                                 ostrakon_seal_v2_write_fn wr, void *wr_ctx,
+                                 const ostrakon_seal_v2_recipient *const *recipients, size_t n_recipients,
+                                 const uint8_t *ad, size_t ad_len, uint8_t profile,
+                                 const ostrakon_seal_v2_seal_options *opts);
+/* One shot over memory. On success *out is a malloc'd envelope (free with
+ * ostrakon_seal_v2_free_buffer); on failure *out is NULL. `opts` may be NULL. */
+int ostrakon_seal_v2_seal(const uint8_t *msg, size_t msg_len,
+                          const ostrakon_seal_v2_recipient *const *recipients, size_t n_recipients,
+                          const uint8_t *ad, size_t ad_len, uint8_t profile,
+                          const ostrakon_seal_v2_seal_options *opts,
+                          uint8_t **out, size_t *out_len);
+
+/* ----- Opening (section 11) ----- */
+typedef struct {
+    const ostrakon_seal_v2_signer_public *const *trusted_signers;
+    size_t n_trusted_signers;
+    int require_signer;
+    /* Archive-key path only (9.3 step 3): the recipient kid from the
+     * opener's OWN archive record. TRUSTED INPUT: never take it from
+     * anything received with the envelope or from its sender; pass only the
+     * one identity it belongs to. Refused (INVALID_FORMAT) together with an
+     * epoch identity, and when its length is not 48. NULL: derived. */
+    const uint8_t *recipient_kid;
+    size_t recipient_kid_len;
+    size_t max_anonymous_stanzas;   /* 0: 1 024 (the format maximum) */
+} ostrakon_seal_v2_open_options;
+
+void ostrakon_seal_v2_open_options_init(ostrakon_seal_v2_open_options *opts);
+
+typedef enum {
+    OSTRAKON_SEAL_V2_UNSIGNED = 0,
+    OSTRAKON_SEAL_V2_SIGNER_VERIFIED = 1,     /* signed, verified by signer_kid */
+    OSTRAKON_SEAL_V2_SIGNER_UNVERIFIED = 2    /* signed by signer_kid, not trusted: never treat as authenticated */
+} ostrakon_seal_v2_signer_status;
+
+typedef struct {
+    uint8_t profile;
+    uint16_t flags;
+    uint64_t ts_ms;                   /* sender's clock as written; never a trusted time */
+    uint16_t nrecip;
+    uint8_t recipient_kid[OSTRAKON_SEAL_V2_KEY_ID_BYTES];
+    uint64_t message_length;
+    ostrakon_seal_v2_signer_status signer;
+    uint8_t signer_kid[OSTRAKON_SEAL_V2_KEY_ID_BYTES];   /* zero when unsigned */
+} ostrakon_seal_v2_open_result;
+
+/* Open an envelope read from `rd`, streaming the message to `wr`.
+ *
+ * WARNING (SPEC-v2 11, "Release of plaintext"): message bytes reach `wr` as
+ * soon as their chunk's tag verified, after the header MAC (checked in
+ * constant time before any payload byte), the AD and the payload commitment.
+ * A failure at a later chunk, in the padding or in the signer trailer
+ * returns an error and INVALIDATES everything already written; the caller
+ * must discard it. With FLAGS.SIGNED the last 53 829 message bytes are held
+ * back until the signature verified. ostrakon_seal_v2_open (one shot)
+ * returns nothing on failure.
+ *
+ * `identities` are tried in the caller's order within each candidate stanza
+ * (section 11 step 3). `expected_ad` is compared in constant time.
+ * `result` may be NULL. */
+int ostrakon_seal_v2_open_stream(ostrakon_seal_v2_read_fn rd, void *rd_ctx,
+                                 ostrakon_seal_v2_write_fn wr, void *wr_ctx,
+                                 const ostrakon_seal_v2_identity *const *identities, size_t n_identities,
+                                 const uint8_t *expected_ad, size_t expected_ad_len,
+                                 const ostrakon_seal_v2_open_options *opts,
+                                 ostrakon_seal_v2_open_result *result);
+/* One shot. On success *msg is malloc'd (free with
+ * ostrakon_seal_v2_free_buffer; never NULL, even for an empty message); on
+ * failure *msg is NULL and no plaintext is returned. `opts` may be NULL. */
+int ostrakon_seal_v2_open(const uint8_t *envelope, size_t envelope_len,
+                          const ostrakon_seal_v2_identity *const *identities, size_t n_identities,
+                          const uint8_t *expected_ad, size_t expected_ad_len,
+                          const ostrakon_seal_v2_open_options *opts,
+                          uint8_t **msg, size_t *msg_len,
+                          ostrakon_seal_v2_open_result *result);
+
+/* ----- Re-wrapping (section 12) ----- */
+
+/* Opening steps 1-5 plus the payload commitment (step 7), then the same file
+ * key wrapped to `new_recipients` under FIXED' (only NRECIP changes; the
+ * ANONYMOUS flag is kept) and the payload copied byte for byte.
+ * `max_anonymous_stanzas` 0 means 1 024. */
+int ostrakon_seal_v2_rewrap_stream(ostrakon_seal_v2_read_fn rd, void *rd_ctx,
+                                   ostrakon_seal_v2_write_fn wr, void *wr_ctx,
+                                   const ostrakon_seal_v2_identity *const *identities, size_t n_identities,
+                                   const ostrakon_seal_v2_recipient *const *new_recipients, size_t n_new,
+                                   size_t max_anonymous_stanzas);
+int ostrakon_seal_v2_rewrap(const uint8_t *envelope, size_t envelope_len,
+                            const ostrakon_seal_v2_identity *const *identities, size_t n_identities,
+                            const ostrakon_seal_v2_recipient *const *new_recipients, size_t n_new,
+                            uint8_t **out, size_t *out_len);
+
+/* ----- Inspection (no secrets; NOTHING here is authenticated) ----- */
+typedef struct {
+    uint64_t ts_ms;
+    uint8_t profile;
+    uint16_t flags;
+    int is_signed, is_anonymous, is_padded;
+    uint16_t nrecip;
+    const uint8_t (*tags)[OSTRAKON_SEAL_V2_TAG_BYTES];   /* nrecip entries */
+    const uint8_t *ad;
+    size_t ad_len;
+    size_t header_length;
+    size_t payload_length;            /* envelope length minus header_length */
+    /* Stanza indices whose tag matches each given recipient (what anyone
+     * holding that public key learns, section 19): match[r * nrecip + k] is
+     * 1 when stanza k matches recipient r. n_match_recipients is 0 for an
+     * ANONYMOUS envelope (no tags to match). */
+    size_t n_match_recipients;
+    const uint8_t *match;
+} ostrakon_seal_v2_inspection;
+
+/* Parse the header of `envelope`. Profile 0x02 headers parse too. `out` is
+ * allocated; free with ostrakon_seal_v2_inspection_free. Errors:
+ * INVALID_FORMAT (section 11 step 1). */
+int ostrakon_seal_v2_inspect(const uint8_t *envelope, size_t envelope_len,
+                             const ostrakon_seal_v2_recipient *const *recipients, size_t n_recipients,
+                             ostrakon_seal_v2_inspection **out);
+void ostrakon_seal_v2_inspection_free(ostrakon_seal_v2_inspection *insp);
+
+/* ----- Epoch recipient keys (section 13) ----- */
+typedef struct {
+    uint8_t version;
+    uint8_t profile;
+    uint8_t identity_kid[OSTRAKON_SEAL_V2_KEY_ID_BYTES];
+    uint64_t not_before, not_after, seq;          /* Unix seconds; SEQ */
+    uint8_t epoch_public_key[OSTRAKON_SEAL_V2_P1_PUBLIC_KEY_BYTES];
+} ostrakon_seal_v2_epoch_bundle_info;
+
+/* Structural parse only (every failure BAD_KEY; profile 0x02 UNSUPPORTED).
+ * Verify with ostrakon_seal_v2_epoch_recipient before trusting it. */
+int ostrakon_seal_v2_epoch_bundle_parse(const uint8_t *bundle, size_t bundle_len,
+                                        ostrakon_seal_v2_epoch_bundle_info *out);
+
+typedef struct {
+    const ostrakon_seal_v2_signer_public *const *pinned;   /* pinned identity keys */
+    size_t n_pinned;
+    uint64_t now_unix;        /* OSTRAKON_SEAL_V2_NOW (default): the clock */
+    uint64_t max_lifetime;    /* 0 (default): 8 days */
+    uint64_t min_seq;         /* highest SEQ seen for this identity (default 0) */
+} ostrakon_seal_v2_epoch_policy;
+
+void ostrakon_seal_v2_epoch_policy_init(ostrakon_seal_v2_epoch_policy *policy);
+
+/* Verify a bundle as a sender must before sealing to it: BVER, PROFILE =
+ * `profile`, IDENTITY_KID pinned and BSIG verifies under it, NOT_BEFORE <=
+ * now < NOT_AFTER, 0 < NOT_AFTER - NOT_BEFORE <= max_lifetime, SEQ >=
+ * min_seq. Any failure is BAD_KEY; never fall back to another key. The
+ * returned key carries the IDENTITY_KID (listed in a signer trailer). */
+int ostrakon_seal_v2_epoch_recipient(const uint8_t *bundle, size_t bundle_len, uint8_t profile,
+                                     const ostrakon_seal_v2_epoch_policy *policy,
+                                     ostrakon_seal_v2_recipient **out);
+
+/* An epoch identity: the epoch seed bound to its bundle, verified against
+ * `pinned` (signature, version, IDENTITY_KID; not the validity window) and
+ * required to derive the bundle's EPOCH_PK. Any failure is BAD_KEY. Its
+ * recipient kid is the bundle's IDENTITY_KID, derived here, never supplied. */
+int ostrakon_seal_v2_identity_from_epoch_seed(const uint8_t *seed, size_t seed_len,
+                                              const uint8_t *bundle, size_t bundle_len,
+                                              const ostrakon_seal_v2_signer_public *const *pinned,
+                                              size_t n_pinned,
+                                              ostrakon_seal_v2_identity **out);
+
+/* Issue a new epoch key: a FRESH seed from RAND_priv_bytes (never derived
+ * from a long-term secret, issue I1) and its bundle signed by
+ * `identity_key`. `not_before` OSTRAKON_SEAL_V2_NOW reads the clock;
+ * `lifetime` 0 means 8 days. *bundle is malloc'd (free with
+ * ostrakon_seal_v2_free_buffer). Keep the epoch seed only until NOT_AFTER
+ * plus a grace period; re-wrap what must stay readable first. */
+int ostrakon_seal_v2_issue_epoch_key(const ostrakon_seal_v2_signer_key *identity_key, uint8_t profile,
+                                     uint64_t seq, uint64_t not_before, uint64_t lifetime,
+                                     ostrakon_seal_v2_identity **epoch_identity,
+                                     uint8_t **bundle, size_t *bundle_len);
+
+#ifdef OSTRAKON_SEAL_TEST_SEAMS
+/* ----- Test seams (unit-test build only; never in the shipped library) -----
+ *
+ * Byte-exact sealing KATs (conformance/vectors-v2-draft/unit/seal_kat.json),
+ * the Wycheproof HPKE and Cobblestone-256 subsets. With fixed randomness two
+ * messages would share keys and nonces; nothing shipped reaches these.
+ */
+typedef struct {
+    const uint8_t *file_key;            /* 32 bytes */
+    const uint8_t *salt;                /* 24 bytes */
+    const size_t *order;                /* stanza order: order[i] = recipient index */
+    const uint8_t *const *stanzas;      /* NULL, or one full stanza per position */
+    const uint8_t *signature;           /* NULL, or the 4 627-byte signature to write */
+} ostrakon_seal_v2_test_fixed;
+int ostrakon_seal_v2_test_seal_fixed(const uint8_t *msg, size_t msg_len,
+                                     const ostrakon_seal_v2_recipient *const *recipients, size_t n_recipients,
+                                     const uint8_t *ad, size_t ad_len, uint8_t profile,
+                                     const ostrakon_seal_v2_seal_options *opts,
+                                     const ostrakon_seal_v2_test_fixed *fixed,
+                                     uint8_t **out, size_t *out_len);
+/* RFC 9180 SealBase with ML-KEM encapsulation randomness `ikme` (32 bytes);
+ * out = enc || ct. Returns OK or an error code. */
+int ostrakon_seal_v2_test_hpke_seal(const uint8_t *pk, size_t pk_len, const uint8_t ikme[32],
+                                    const uint8_t *info, size_t info_len, const uint8_t *aad, size_t aad_len,
+                                    const uint8_t *pt, size_t pt_len, uint8_t *out, size_t out_cap, size_t *out_len);
+/* RFC 9180 OpenBase from a 64-byte seed. Returns OK, DECRYPT_FAILED, or another code. */
+int ostrakon_seal_v2_test_hpke_open(const uint8_t *seed, size_t seed_len,
+                                    const uint8_t *enc, size_t enc_len,
+                                    const uint8_t *info, size_t info_len, const uint8_t *aad, size_t aad_len,
+                                    const uint8_t *ct, size_t ct_len, uint8_t *pt, size_t pt_cap, size_t *pt_len);
+/* c2sp.org/chunked-encryption Cobblestone-256 open of `ct` (salt ||
+ * commitment || chunks) under `key` (32 bytes) and `context`. *pt is
+ * malloc'd on success. Returns OK or DECRYPT_FAILED. */
+int ostrakon_seal_v2_test_chunked_open(const uint8_t *key, const uint8_t *context, size_t context_len,
+                                       const uint8_t *ct, size_t ct_len, uint8_t **pt, size_t *pt_len);
+#endif
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* OSTRAKON_SEAL_V2_H */

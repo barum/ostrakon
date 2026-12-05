@@ -10,13 +10,26 @@
 # what measures its effect (whether the AEAD tag failed is a failure class,
 # and failure classes are determined by the bytes the sender chose).
 #
-# The frame anchor `fun:EVP_DecryptFinal_ex` called from `fun:aead_decrypt`
-# keeps the suppression from hiding anything in this repository's code: a
-# branch in aead_decrypt itself, or anywhere else, is still reported.
+# The frame anchor `fun:EVP_DecryptFinal_ex` called from this repository's
+# AEAD-open helper keeps the suppression from hiding anything in this
+# repository's code: a branch in the helper itself, or anywhere else, is still
+# reported. The helpers are aead_open in ostrakon-seal/c/ostrakon_seal.c (v1;
+# it was aead_decrypt before TSEAL-00075, which renamed it without updating
+# this file, so the v1 run was red until TSEAL-00094) and gcm_open in
+# ostrakon-seal/c/ostrakon_seal_v2.c (v2: the HPKE open of a candidate stanza
+# and each Cobblestone-256 chunk, TSEAL-00094; `gcm_open*` because GCC emits
+# it as a clone such as gcm_open.part.0.constprop.0 at -O3).
 {
-   openssl-aead-final-tag-verdict
+   openssl-aead-final-tag-verdict-v1
    Memcheck:Cond
    ...
    fun:EVP_DecryptFinal_ex
-   fun:aead_decrypt
+   fun:aead_open
+}
+{
+   openssl-aead-final-tag-verdict-v2
+   Memcheck:Cond
+   ...
+   fun:EVP_DecryptFinal_ex
+   fun:gcm_open*
 }

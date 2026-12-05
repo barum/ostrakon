@@ -21,11 +21,13 @@
 > [conformance/vectors-v2-draft/](conformance/vectors-v2-draft/) (V2.3, TSEAL-00070); the
 > Python, Go and Rust runners consume them (TSEAL-00073). The Java port
 > ([java/src/v2/](java/src/v2/), V2.13, TSEAL-00096) implements profile `0x01`, adds decapsulator
-> identities, and passes those vectors in its own test suite (it has no seal runner). Random-access
-> opening (section 11, "Random access") is implemented in Python, Go and Rust since TSEAL-00099
-> (Python `open_random_access`, Go `OpenRandomAccess`, Rust `open_random_access`), with range-open
-> draft vectors in `conformance/vectors-v2-draft/range.json`; the Java port opens the payload front
-> to back. Where an implementation and
+> identities, and passes those vectors in its own test suite (it has no seal runner). The C port
+> [c/ostrakon_seal_v2.h](c/ostrakon_seal_v2.h) (V2.13, TSEAL-00094) implements profile `0x01` (no
+> profile `0x02`), including epoch bundles and decapsulator identities; its seal runner consumes the
+> same vectors. Random-access opening (section 11, "Random access") is implemented in Python, Go and
+> Rust since TSEAL-00099 (Python `open_random_access`, Go `OpenRandomAccess`, Rust
+> `open_random_access`), with range-open draft vectors in `conformance/vectors-v2-draft/range.json`;
+> the Java and C ports open the payload front to back. Where an implementation and
 > this text disagree, this text wins until the freeze; after the freeze the rule in
 > [CLAUDE.md](CLAUDE.md) (whitepaper, then Python) applies, and the whitepaper chapter is generated
 > from this file.

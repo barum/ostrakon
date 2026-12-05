@@ -1,6 +1,7 @@
 # ostrakon-seal/c
 
-C implementation of OstrakonSeal v1. C is a **conformance-only** port for OstrakonSeal (owner decision D4;
+C implementation of OstrakonSeal v1, and of the OstrakonSeal v2 **draft** for profile `0x01`
+(`ostrakon_seal_v2.h`, TSEAL-00094; see [below](#ostrakonseal-v2-draft-profile-0x01-tseal-00094)). C is a **conformance-only** port for OstrakonSeal (owner decision D4;
 see the [support table](../../SECURITY.md#support-table)): `ostrakon_seal.h` defines the C port's own ABI, which
 the C++ and CPython wrappers bind, and has **no authority** over the Tier 1 ports (Python, Go, Rust). See the
 authority order in [`../CLAUDE.md`](../CLAUDE.md).
@@ -111,7 +112,62 @@ may be used from several threads at once. `make bench` prints the one-shot and c
 | `ostrakon_seal.h` | C port ABI: constants, error codes, function signatures, key types |
 | `ostrakon_seal.c` | Implementation: ML-KEM Encaps/Decaps via OpenSSL EVP, AEAD via `EVP_aes_256_gcm`/`EVP_chacha20_poly1305`, KDF via `common/c/hkdf_sha3`, deterministic nonce derivation, UtC commit, constant-time decrypt path |
 | `test_ostrakon_seal.c` | Self-contained tests + KAT consumption (one-shot and through a decryption context) + allocation-failure injection |
+| `ostrakon_seal_v2.h` | v2 draft API (TSEAL-00094): keys, streaming seal/open/rewrap over read/write callbacks, one-shot wrappers, inspect, epoch bundles, decapsulator identities, status codes `OSTRAKON_SEAL_V2_*` |
+| `ostrakon_seal_v2.c` | v2 draft implementation over OpenSSL EVP only (RFC 9180 key schedule by hand, header MAC, Cobblestone-256, Padmé, ML-DSA-87 trailer) |
+| `test_ostrakon_seal_v2.c` | v2 unit tests: Wycheproof HPKE ML-KEM-1024 and Cobblestone-256, byte-exact `unit/seal_kat.json` replay through the test seams, behaviour and error classes (links zlib for the compressed Wycheproof ciphertexts) |
 | `Makefile` | Build orchestration with OpenSSL auto-detection |
+
+## OstrakonSeal v2 draft, profile 0x01 (TSEAL-00094)
+
+**Draft: do not seal data you need to keep.** `ostrakon_seal_v2.h` implements
+[../SPEC-v2.md](../SPEC-v2.md) for profile `0x01` (HPKE KEM `0x0042` ML-KEM-1024, HKDF-SHA384,
+AES-256-GCM) in its own header and object; the v1 ABI above is untouched and the C++ / CPython
+wrappers do not bind v2. OpenSSL's HPKE has no ML-KEM KEM ids, so the RFC 9180 base-mode key schedule
+is written by hand over EVP (checked against Wycheproof `hpke_mlkem1024_*`).
+
+```c
+#include "ostrakon_seal_v2.h"
+
+ostrakon_seal_v2_identity *alice = NULL;
+ostrakon_seal_v2_identity_from_seed(OSTRAKON_SEAL_V2_PROFILE_MLKEM1024, seed64, 64, &alice);
+const ostrakon_seal_v2_recipient *to[1] = { ostrakon_seal_v2_identity_public_key(alice) };
+
+uint8_t *env = NULL; size_t env_len = 0;
+int rc = ostrakon_seal_v2_seal(msg, msg_len, to, 1, ad, ad_len, OSTRAKON_SEAL_V2_PROFILE_MLKEM1024,
+                               NULL /* defaults */, &env, &env_len);
+
+const ostrakon_seal_v2_identity *ids[1] = { alice };
+uint8_t *pt = NULL; size_t pt_len = 0;
+ostrakon_seal_v2_open_result res;
+rc = ostrakon_seal_v2_open(env, env_len, ids, 1, ad, ad_len, NULL, &pt, &pt_len, &res);
+/* rc == OSTRAKON_SEAL_V2_E_DECRYPT_FAILED for every authentication failure */
+ostrakon_seal_v2_free_buffer(pt, pt_len);
+ostrakon_seal_v2_free_buffer(env, env_len);
+ostrakon_seal_v2_identity_free(alice);
+```
+
+- **Streaming:** `ostrakon_seal_v2_seal_stream` / `_open_stream` / `_rewrap_stream` take read and
+  write callbacks and run in constant memory. `_open_stream` writes a chunk only after its tag
+  verified and after the header MAC (compared in constant time before any payload byte), the AD and
+  the payload commitment; a later failure **invalidates everything already written** (discard it), and
+  with `FLAGS.SIGNED` the last 53 829 bytes are held back until the signature verified. The one-shot
+  `_open` returns nothing on failure.
+- **Errors** in SPEC-v2 §15 order: `OSTRAKON_SEAL_V2_E_INVALID_FORMAT`, `_BAD_KEY`,
+  `_NO_MATCHING_RECIPIENT`, `_CUSTODY`, `_DECRYPT_FAILED` (one code, never split), `_SIGNER`; local
+  codes `_UNSUPPORTED` (profile `0x02`), `_RNG`, `_INTERNAL`, `_IO`, `_INVALID_ARG`.
+- **Keys:** recipient private keys are the 64-byte seed only; ML-DSA-87 signer keys the 32-byte seed.
+  `ostrakon_seal_v2_identity_from_decapsulator` takes a custodian callback (a v1 KMS decapsulator
+  serves profile `0x01` unchanged); `ostrakon_seal_v2_issue_epoch_key`,
+  `ostrakon_seal_v2_epoch_recipient` and `ostrakon_seal_v2_identity_from_epoch_seed` implement epoch
+  bundles. A supplied recipient kid (`ostrakon_seal_v2_open_options.recipient_kid`) is trusted input.
+- **Randomness:** secret draws from `RAND_priv_bytes`, salt and stanza order from `RAND_bytes`, KEM
+  encapsulation and hedged signing inside OpenSSL. Derandomised entry points exist only in the
+  `OSTRAKON_SEAL_TEST_SEAMS` build of the unit test.
+- **Not here:** profile `0x02` (envelopes parse; every `0x02` key is `UNSUPPORTED`), random-access
+  opening.
+- **Tests:** `make test` runs `test_ostrakon_seal_v2`; the C seal runner runs every draft vector
+  (`v2_*` ops); `tools/conformance/seal_v2_matrix.py` cross-opens with Python, Go and Rust;
+  `tools/ct/memcheck.sh` checks the open path with Memcheck.
 
 ## Keys: the seed is the interchange form (TSEAL-00056)
 

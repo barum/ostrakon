@@ -76,7 +76,8 @@ profile/key consistency, encrypted signer trailer, fresh epoch seeds, derived re
 
 Python, Go and Rust are **Tier 1**: they receive new behaviour, including all of v2. C, C++, TypeScript,
 Java and the CPython extension are **conformance-only**: they implement suites `0x01`/`0x02` and must keep
-passing the frozen vectors, but gain nothing new. C, C++, TypeScript and the CPython extension also
+passing the frozen vectors, but gain nothing new. Exception: the C port has the v2 **draft** for profile
+`0x01` (`c/ostrakon_seal_v2.h`, TSEAL-00094, remediation V2.13; its v2 tier is an open owner decision). C, C++, TypeScript and the CPython extension also
 implement hybrid suite `0x06`; Java rejects it and its hybrid port is not planned
 ([docs/NOT-DOING.md](../docs/NOT-DOING.md)). C++ and the CPython extension wrap the C library. Only
 Python, C, Go and Rust have an OstrakonSeal conformance runner. Per-port platforms, minimum toolchains,

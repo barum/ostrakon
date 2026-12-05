@@ -40,23 +40,29 @@ stays v1.
 
 ## 3. What exists today
 
-| Piece | Python | Go | Rust |
-|-------|--------|----|------|
-| v1 encrypt/decrypt | `ostrakon_seal` | root package | `ostrakon_seal` |
-| v2 draft seal/open/rewrap/inspect | `ostrakon_seal_v2` (TSEAL-00065) | `go/v2`, package `sealv2` (TSEAL-00068) | `ostrakon_seal::v2` (TSEAL-00069) |
-| v2 profile `0x01` | yes | yes | yes |
-| v2 profile `0x02` | yes, including the 32-byte seed import and export (TSEAL-00098) | yes, including seed import | **deferred**: sealing is `Unsupported`, opening is `BadKey` |
-| v2 decapsulator (KMS/HSM) identities | no | yes (`NewDecapsulatorIdentity`, `NewHybridDecapsulatorIdentity`) | no |
-| v2 epoch bundles (forward secrecy) | no | no | no |
-| `reseal_v1_to_v2` | **yes** (`ostrakon_seal_migrate`, this task) | not yet | not yet |
+| Piece | Python | Go | Rust | C |
+|-------|--------|----|------|---|
+| v1 encrypt/decrypt | `ostrakon_seal` | root package | `ostrakon_seal` | `ostrakon_seal.h` |
+| v2 draft seal/open/rewrap/inspect | `ostrakon_seal_v2` (TSEAL-00065) | `go/v2`, package `sealv2` (TSEAL-00068) | `ostrakon_seal::v2` (TSEAL-00069) | `ostrakon_seal_v2.h` (TSEAL-00094), streaming callbacks |
+| v2 profile `0x01` | yes | yes | yes | yes |
+| v2 profile `0x02` | yes, including the 32-byte seed import and export (TSEAL-00098) | yes, including seed import | yes, including seed import (TSEAL-00097) | **not implemented**: envelopes parse, every `0x02` key is `UNSUPPORTED` |
+| v2 decapsulator (KMS/HSM) identities | yes (`Identity.from_decapsulator`, TSEAL-00081) | yes (`NewDecapsulatorIdentity`, `NewHybridDecapsulatorIdentity`) | yes (`Identity::from_decapsulator`, TSEAL-00097) | yes, profile `0x01` (`ostrakon_seal_v2_identity_from_decapsulator`) |
+| v2 epoch bundles (forward secrecy) | yes (TSEAL-00078) | yes (TSEAL-00078) | yes (TSEAL-00082) | yes, profile `0x01` |
+| v2 random-access opening | yes (TSEAL-00099) | yes (TSEAL-00099) | yes (TSEAL-00099) | no |
+| `reseal_v1_to_v2` | **yes** (`ostrakon_seal_migrate`, this task) | not yet | not yet | no |
 
-The conformance-only ports (C, C++, TypeScript, Java, CPython ext) do not get v2 (owner decision D4,
-remediation V2.13 after the freeze; feasibility and order in [v2-tier2-plan.md](v2-tier2-plan.md))
-and keep rejecting variant `0x06`. Packages: none of the v2 code
+(TSEAL-00074 wrote the Python, Go and Rust columns; their later rows are brought up to date here and
+in their release notes. The C column is TSEAL-00094.)
+
+C has the v2 draft for profile `0x01` since TSEAL-00094 (remediation V2.13; v2 Tier 1 for profile
+`0x01` under the owner decision of TSEAL-00093). C++, TypeScript and the CPython ext have no v2 code
+yet (TypeScript is v2 Tier 1 for profile `0x01` under TSEAL-00093, C++ will wrap the C v2 API, the
+CPython ext gets no v2 surface; [v2-tier2-plan.md](v2-tier2-plan.md)) and keep rejecting variant
+`0x06`; the v1 C entry points reject it too. Packages: none of the v2 code
 is packaged or published; `ostrakon_seal_v2.py` and `ostrakon_seal_migrate.py` are not in
 `pyproject.toml`.
 
-Java is the first of those ports with v2 code (TSEAL-00096, V2.13, JDK 25+): `OstrakonSealV2` in
+Java also has v2 code (TSEAL-00096, V2.13, JDK 25+): `OstrakonSealV2` in
 [../java/](../java/README.md) seals, opens, re-wraps and inspects profile `0x01`, with the signer
 trailer, epoch keys and `KEM.Decapsulator` identities; profile `0x02` keys parse, but sealing to
 them and profile `0x02` identities are `Unsupported`. It is a draft like the others, not packaged,
