@@ -289,3 +289,10 @@ When the job was written (2026-12-05) a local run of the same probe saw
 endpoints, and `SecP384r1MLKEM1024` on the AWS FIPS endpoints. The probe
 checks the key exchange only. Calling the KMS APIs with real credentials is
 not part of the job.
+
+Measured 2026-12-05 (TSEAL-00100, OpenSSL 4.1.0 client, rerun of the same probe): Google Cloud KMS
+and all nine AWS regional endpoints negotiate `X25519MLKEM768` (hybrid, NIST category 3); the AWS FIPS
+endpoints `kms-fips.us-east-1` and `kms-fips.us-west-2` negotiate `SecP384r1MLKEM1024` (hybrid,
+category 5, the category this format targets). **Recommendation:** on AWS, point the custodian at a
+`kms-fips.*` endpoint so the custody hop matches the format's category; elsewhere the category-3
+hybrid is the best available today and is accepted (decision TSEAL-00093 (d)).
