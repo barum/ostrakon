@@ -412,7 +412,8 @@ it. On opening, an envelope with `PADDED` set MUST satisfy: `len(P) ≥ 8`, `8 +
 
 ### 9.3 Signer trailer (FLAGS bit 0)
 
-This section is the draft that remediation task V2.7 implements.
+Remediation task V2.7 implements this section in Python, Go and Rust; the byte-exact signed-envelope
+vectors are `conformance/vectors-v2-draft/signed_kat.json` (TSEAL-00077).
 
 ```text
 TRAILER = SIGNER_KID(48) ‖ RECIPIENT_KIDS(48·N) ‖ N(2) ‖ SIG(4 627)
@@ -476,6 +477,13 @@ What the trailer gives and does not give:
 - A recipient can always decrypt and re-sign the content as itself.
 - A recipient can re-encrypt the same `M`, `AD` and trailer to another listed recipient; that
   recipient was intended, so this is accepted.
+- A recipient can strip the signature by re-sealing `M` unsigned. The result opens and is reported
+  as unsigned; only `require_signer` (or a caller that insists on a trusted signer) rejects it.
+- A re-signed result verifies under the re-signer's kid, never the original signer's: callers MUST
+  act on the reported signer kid, not on "verified" alone.
+- Archival re-wrap (section 12) keeps the payload, so the trailer and its signature survive.
+  Recipient binding after the re-wrap needs the original recipient kid, which the re-wrapping
+  identity records in its own archive record (step 3, archive-key path; trusted input).
 
 ## 10. Sealing
 
@@ -894,6 +902,14 @@ paid review scoped to this file and V2.11).
 - [docs/remediation-plan-2026-12-04.md](../docs/remediation-plan-2026-12-04.md), Phase 3A.
 
 ## 24. Change log
+
+**TSEAL-00077 (2026-12-05), signer trailer vectors (remediation V2.7).** No byte of the format
+changes. Section 9.3 now states three limits that were implicit: an insider can strip the signature
+by re-sealing unsigned (only `require_signer` catches it), a re-signed result verifies under the
+re-signer's kid (callers MUST act on the reported kid), and archival re-wrap keeps the trailer but
+needs the original recipient kid from the archive record. The byte-exact signed-envelope vectors
+`conformance/vectors-v2-draft/signed_kat.json` (FIPS 204 deterministic signatures from a Rust
+`cfg(test)` seam, recomputed by Go) pin these cases and the forwarded-signature rejects.
 
 **TSEAL-00072 (2026-12-05), spec issues I1–I7 of the composition argument.** No byte of the format
 changes and the draft vectors are unchanged. Decisions, one per issue of

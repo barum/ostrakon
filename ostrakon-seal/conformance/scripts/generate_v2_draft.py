@@ -44,6 +44,17 @@ prefix so they never collide with v1 ops in the same runner):
   upstream_hpke.json     v2_recipient_key, v2_recipient_key_should_fail from the pinned
                          Wycheproof hpke_mlkem1024_encap subset
 
+NOT written by this script but checked by --check (file set + Python runner):
+
+  signed_kat.json        v2_open, v2_open_should_fail: byte-exact signed envelopes
+                         (TSEAL-00077, V2.7) with FIPS 204 deterministic ML-DSA-87
+                         signatures, written by the Rust port's cfg(test) seam
+                         (OSTRAKON_SEAL_V2_WRITE_SIGNED_KAT=1 cargo test --lib signed_kat
+                         in ostrakon-seal/rust) because `cryptography` cannot fix HPKE
+                         or ML-DSA randomness; forwarded-, stripped- and swapped-
+                         signature rejects; signatures recomputed by Go's
+                         go/v2/signed_kat_test.go
+
 and, NOT harness input (run.sh reads only the top level):
 
   unit/seal_kat.json     v2_seal_kat: byte-exact sealing with a fixed file key, salt,
@@ -1142,6 +1153,9 @@ def gen_seal_kat(keys: Keys, slow: bool, old: dict) -> list:
 
 FILES = ["open.json", "open_should_fail.json", "inspect.json", "rewrap.json", "seal.json", "keys.json",
          "padme.json", "upstream_hpke.json", "unit/seal_kat.json"]
+# Written elsewhere (see the module docstring); --check runs the Python runner
+# over them, --write leaves them alone.
+EXTERNAL = ["signed_kat.json"]
 
 
 def _doc(fname: str) -> dict:
@@ -1185,15 +1199,16 @@ def check(slow: bool) -> int:
     bad = 0
     want = generate(slow=False)
     present = sorted(str(p.relative_to(OUT)) for p in OUT.rglob("*.json"))
-    if present != sorted(FILES):
-        print(f"FAIL file set: {present} != {sorted(FILES)}")
+    if present != sorted(FILES + EXTERNAL):
+        print(f"FAIL file set: {present} != {sorted(FILES + EXTERNAL)}")
         bad += 1
-    for f in FILES:
+    for f in FILES + EXTERNAL:
         p = OUT / f
         if not p.exists():
             continue
         shipped = json.loads(p.read_text())
-        sn, wn = [r["name"] for r in shipped], [r["name"] for r in want[f]]
+        sn = [r["name"] for r in shipped]
+        wn = sn if f in EXTERNAL else [r["name"] for r in want[f]]
         if f == "unit/seal_kat.json":
             wn = wn + [n for n in sn if n not in wn and n.startswith("synthetic")]
         if sn != wn:
