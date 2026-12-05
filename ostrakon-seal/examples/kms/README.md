@@ -12,9 +12,14 @@ in [../../docs/kms-decapsulator.md](../../docs/kms-decapsulator.md).
 Tests run against a local fake only (`test_kms_examples.py`, `all.sh` check
 `unit:python:ostrakon-seal-kms-examples`); they skip unless Python is 3.15 or
 later on OpenSSL 3.5 or later. `probe_endpoint.py` is an opt-in handshake
-probe for real endpoints and is never run in CI.
+probe for real endpoints; no required CI check runs it. The documented
+endpoints are in `endpoints.txt`, and the dispatch-only `kms-endpoint-probe`
+job of `ostrakon-seal.yml` (run it with `kms_probe` = true) probes them all and
+reports each negotiated TLS group (TSEAL-00090; how to read the result:
+[../../docs/kms-decapsulator.md#opt-in-endpoint-probe-tseal-00090](../../docs/kms-decapsulator.md#opt-in-endpoint-probe-tseal-00090)).
 
 ```bash
 cd ostrakon-seal/examples/kms && python3 -m pytest -q test_kms_examples.py
 python3 probe_endpoint.py cloudkms.googleapis.com     # opt-in, sends no request
+python3 probe_endpoint.py $(grep -v '^#' endpoints.txt)   # every documented endpoint
 ```
