@@ -80,6 +80,12 @@ API: `seal_stream(src, dst, recipients, ad, profile, *, signer=None, pad=False, 
 `inspect` (no secrets, nothing authenticated), one-shot `seal` / `open_envelope`, `key_id`.
 Keys: `Identity.generate(profile)` / `Identity.from_seed(0x01, seed64)`, `SignerKey` (32-byte ML-DSA-87 seed),
 `RecipientPublicKey.from_bytes(profile, data)`, `SignerPublicKey.from_bytes(data)`.
+Epoch keys (SPEC-v2 §13, TSEAL-00078): `issue_epoch_key(identity_key, profile, *, seq, not_before=None, lifetime=8 days)`
+returns `(epoch_identity, EpochBundle)` with a fresh CSPRNG epoch seed; `epoch_recipient(bundle, pinned, profile, *, now=None, max_lifetime=8 days, min_seq=0)`
+verifies a bundle against pinned identity keys and returns the key to seal to (expired, unpinned or badly
+signed bundles are `BadKey`); `Identity.from_epoch_seed(seed, bundle, pinned)` rebuilds the epoch identity,
+whose `recipient_kid` is the bundle's identity kid. Re-wrap on receipt to an archive key and destroy the
+epoch seed after `NOT_AFTER` plus a grace period ([../docs/forward-secrecy.md](../docs/forward-secrecy.md)).
 
 - `open_stream` writes each chunk's plaintext once it verifies; a later failure invalidates what was
   written (the caller must discard it). Signed envelopes hold back the last 53 829 bytes until the
@@ -87,15 +93,17 @@ Keys: `Identity.generate(profile)` / `Identity.from_seed(0x01, seed64)`, `Signer
 - Anonymous envelopes: this opener refuses more than `max_anonymous_stanzas` stanzas (default 1 024,
   the format maximum) with `InvalidFormat`.
 - `recipient_kid` is **trusted input** (SPEC-v2 §9.3 step 3, TSEAL-00072): supply it only from your own
-  archive record, written when you re-wrapped an envelope you opened yourself, never from anything
-  received with the envelope; pass only the one identity it belongs to.
+  archive record, written when you re-wrapped an envelope you opened yourself (record
+  `identity.recipient_kid`), never from anything received with the envelope; pass only the one
+  identity it belongs to. It is refused (`InvalidFormat`) together with an epoch identity, whose kid
+  is derived from its bundle, and when it is not 48 bytes.
 - Profile `0x02`: an invalid P-384 point in a stanza is a failed candidate, checked from public bytes
   before the KEM step (SPEC-v2 §11 step 4).
 - Payload limit: the format's 2^38 chunks; no lower limit. The payload's distinguishing advantage is
   data-dependent (SPEC-v2 §16, about 2^-33 at 4 PiB); apply your own lower limit if you need less.
 - Not implemented: importing or exporting a profile `0x02` private key as its 32-byte seed
   (`cryptography` 51 exposes no MLKEM1024-P384 DeriveKeyPair, so profile `0x02` identities exist only in
-  memory), epoch bundles (V2.8), decapsulator identities (V2.9: the library's HPKE takes no
+  memory), decapsulator identities (V2.9: the library's HPKE takes no
   decapsulation hook; `CustodyError` exists for the API shape), random-access opening.
 - Not verified constant-time (Python); secret comparisons use `hmac.compare_digest`.
 

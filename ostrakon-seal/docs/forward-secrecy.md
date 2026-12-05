@@ -26,8 +26,8 @@ ephemeral material is discarded, but the recipient's private key can always reco
 - **Deleting an envelope does not help** if a copy was harvested; only destroying the private key ends exposure.
 
 Protocols with forward secrecy (TLS 1.3, Signal, MLS) get it from interactive or ratcheting key exchange. A
-one-shot envelope to a static key cannot. OstrakonSeal v2 plans signed, expiring epoch recipient keys with
-re-wrap on receipt (remediation plan item V2.8); that bounds exposure to one epoch but is **not** a v1 property.
+one-shot envelope to a static key cannot. OstrakonSeal v2 (draft) has signed, expiring epoch recipient keys with
+re-wrap on receipt (section 3 below); that bounds exposure to one epoch but is **not** a v1 property.
 
 ### What an operator can do with v1
 
@@ -62,6 +62,55 @@ plans ML-DSA sender authentication inside the envelope (remediation plan item V2
 
 The [chunking recipe](chunking-recipe.md) is the most common place this matters: binding chunk positions into the AD
 keeps genuine chunks in order but does not stop a forger from supplying replacement chunks.
+
+## 3. OstrakonSeal v2 (draft): epoch recipient keys
+
+**Status:** draft, not frozen ([SPEC-v2.md](../SPEC-v2.md) section 13; remediation V2.8, TSEAL-00078). Implemented
+in the Python reference (`issue_epoch_key`, `epoch_recipient`, `Identity.from_epoch_seed`) and the Go port
+(`IssueEpochKey`, `EpochRecipient`, `NewEpochIdentityFromSeed`); not yet in Rust. Do not rely on it for data you
+need to keep until v2 is frozen (V2.12).
+
+**What it is.** The recipient keeps a long-term ML-DSA-87 **identity key** and publishes short-lived **epoch
+bundles**: an ML-DSA-87 signature by the identity key over `"ostrakon-seal v2 epoch\0"`, the bundle version, the
+profile, the identity kid, `NOT_BEFORE`, `NOT_AFTER`, `SEQ` and the **epoch public key**. Each epoch key is
+generated from a fresh seed drawn from the OS CSPRNG, never derived from the identity key, the archive key or
+any other secret, so destroying the seed leaves nothing from which it can be recomputed.
+
+**What the sender does.** Sealing to an epoch bundle first verifies it against an identity key the sender has
+**pinned**: the signature, the version, the profile, that the identity kid is the pinned key's, and
+`NOT_BEFORE ≤ now < NOT_AFTER`, with `NOT_AFTER − NOT_BEFORE` at most the configured maximum lifetime (default
+**7 days plus 1 day of overlap** with the next epoch: 8 days). An expired, not-yet-valid, wrongly signed or
+unpinned bundle is refused with `BadKey`, and the sender never falls back to another key. A sender should also
+remember the highest `SEQ` seen per identity and refuse a lower one (the `min_seq` / `MinSeq` argument).
+
+**What the recipient does.** On receipt it calls `rewrap` to move each envelope to an **archive key** (or a KMS
+key behind a decapsulator, [kms-decapsulator.md](kms-decapsulator.md)), records in its own archive record the
+recipient kid the epoch identity opened under (the bundle's identity kid, needed later to check a signed
+envelope's recipient list), and **destroys the epoch seed at `NOT_AFTER` plus a grace period**.
+
+**What that buys, exactly.**
+
+- Copies of envelopes captured **in transit** become unopenable once the epoch seed is destroyed: a later
+  compromise of the identity key, of other epoch keys, or of the archive key does not open them (provided the
+  adversary does not also hold the archived copy; see the next point).
+- The **archived copy is protected by the archive key only.** It carries the same file key and the same payload
+  bytes as the transit copy, so whoever obtains the archive key and the archived copy reads the message (and
+  can then open the transit copy too). Epoch keys move the long-term exposure from the recipient's keys to the
+  archive; they do not remove it.
+- Exposure is bounded to one epoch: whoever steals a live epoch seed opens what was sealed to that epoch key
+  and not yet destroyed, nothing else.
+
+**Deletion is only as good as backups and snapshots allow.** "Destroying the seed" means destroying **every**
+copy of it: in backups, VM and storage snapshots, replicas, swap and hibernation files, crash dumps, logs, and
+any key store that keeps old versions. A seed that survives in any of these restores the adversary's ability to
+open every captured envelope of that epoch, and forward secrecy is gone for it. Keep epoch seeds out of backed-up
+storage (or in a KMS/HSM with real deletion), and treat their destruction as an audited operation.
+
+**What it does not give.** No post-compromise security: an adversary holding the identity key can issue bundles
+for keys it controls, and senders will encrypt to it until the compromise is detected and the pin changes.
+No protection for envelopes an adversary captures and opens while the epoch seed still exists. No forward
+secrecy for v1 envelopes or for v2 envelopes sealed to a static key. The composition argument is
+[v2-security-argument.md](v2-security-argument.md) section 11 (claim C12, a sketch pending external review).
 
 ## Related documents
 

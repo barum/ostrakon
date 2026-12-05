@@ -10,10 +10,11 @@
 > seal data you need to keep with an implementation of this draft.
 >
 > The Python reference [python/ostrakon_seal_v2.py](python/ostrakon_seal_v2.py) (V2.2, TSEAL-00065)
-> implements this text except profile `0x02` seed import, epoch bundles (section 13) and
+> implements this text except profile `0x02` seed import and
 > decapsulator identities (section 14); see its module docstring. The Go port
-> [go/v2/](go/v2/) (V2.4, TSEAL-00068) implements this text except epoch bundles and interoperates
-> with the Python reference. The Rust port [rust/src/v2/](rust/src/v2/) (V2.5, TSEAL-00069)
+> [go/v2/](go/v2/) (V2.4, TSEAL-00068) implements this text and interoperates with the Python
+> reference. Epoch bundles (section 13) are implemented in Python and Go since TSEAL-00078 (V2.8),
+> not yet in Rust. The Rust port [rust/src/v2/](rust/src/v2/) (V2.5, TSEAL-00069)
 > implements the Python reference's subset for profile `0x01` only (profile `0x02` deferred in
 > Rust) and interoperates with the Python reference in both directions. Draft, unfrozen
 > conformance vectors generated from the Python reference are in
@@ -589,7 +590,8 @@ recipients.
 
 ## 13. Epoch recipient keys (forward secrecy)
 
-This section is the draft that remediation task V2.8 implements.
+Remediation task V2.8 implements this section in the Python reference and the Go port (TSEAL-00078;
+not yet Rust).
 
 An **identity key** is a long-term ML-DSA-87 key. An **epoch bundle** publishes a short-lived
 recipient public key signed by it:
@@ -623,7 +625,11 @@ The recipient, on receipt, re-wraps (section 12) each envelope to an archive key
 destroys the epoch seed at `NOT_AFTER` plus a grace period. Envelopes captured in transit then cannot
 be opened by anyone who later obtains the recipient's keys; the archived copy is protected only by
 the archive key. Deletion is only as good as backups, snapshots and swap allow.
-[docs/forward-secrecy.md](docs/forward-secrecy.md) is updated with this text when V2.8 lands.
+[docs/forward-secrecy.md](docs/forward-secrecy.md) section 3 states this for operators (TSEAL-00078).
+
+An opener MUST NOT accept a supplied recipient kid (section 9.3 step 3, archive path) together with an
+epoch identity: the epoch path's kid is derived from the bundle. Implementations reject the combination
+with `InvalidFormat` before any secret is used (TSEAL-00078).
 
 The bundle is not part of the envelope; an envelope sealed to an epoch key is indistinguishable on
 the wire from one sealed to any other key of the profile.
@@ -902,6 +908,16 @@ paid review scoped to this file and V2.11).
 - [docs/remediation-plan-2026-12-04.md](../docs/remediation-plan-2026-12-04.md), Phase 3A.
 
 ## 24. Change log
+
+**TSEAL-00078 (2026-12-05), epoch bundles implemented (V2.8).** No byte of the format changes.
+Python and Go implement section 13 as written (I1: epoch seeds are fresh CSPRNG draws; I7: the epoch
+identity carries the bundle's `IDENTITY_KID` as its recipient kid). One statement is added to
+section 13, a consequence of the existing text: a supplied recipient kid cannot be combined with an
+epoch identity (`InvalidFormat`); the operator text is in
+[docs/forward-secrecy.md](docs/forward-secrecy.md) section 3. The draft vectors gain `epoch.json`
+(expired, not-yet-valid, wrong-identity and tampered bundles; epoch opens; re-wrap to an archive
+key). Python's `recipient_kid` now refuses a kid that is not 48 bytes (`InvalidFormat`), as Go's
+`RecipientKID` already did.
 
 **TSEAL-00077 (2026-12-05), signer trailer vectors (remediation V2.7).** No byte of the format
 changes. Section 9.3 now states three limits that were implicit: an insider can strip the signature
