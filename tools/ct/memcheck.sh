@@ -61,6 +61,8 @@ command -v "${VALGRIND_CMD[0]}" >/dev/null 2>&1 || {
 if [ -z "${VALGRIND_INCLUDE:-}" ]; then
   if command -v pkg-config >/dev/null 2>&1 && pkg-config --exists valgrind; then
     VALGRIND_INCLUDE="$(pkg-config --variable=includedir valgrind)"
+    # Debian/Ubuntu valgrind.pc sets includedir to <prefix>/include/valgrind; we include <valgrind/memcheck.h>.
+    [ -f "$VALGRIND_INCLUDE/memcheck.h" ] && VALGRIND_INCLUDE="$(dirname "$VALGRIND_INCLUDE")"
   else
     VALGRIND_INCLUDE="$(cd "$(dirname "$(command -v "${VALGRIND_CMD[0]}")")/.." && pwd)/include"
   fi

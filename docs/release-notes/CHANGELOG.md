@@ -8,6 +8,7 @@ whitepaper, repo-wide doc/git hygiene. Per-project changes live in
 reference the former PQToolkit / PQID / PQHash / PQCrypt names are a historical
 ledger — kept verbatim; see TESS-00001 for the rename.)
 
+- 2026-12-05 — [TESS-00056 — LaTeX reference check reads `lstlisting` label options (OstrakonID build unblocked); memcheck.sh finds Ubuntu's Valgrind header (fix)](2026-12-05-tess-00056-latex-refs-valgrind.md)
 - 2026-12-04 — [TESS-00054 — Generators never stall: one clock read per call, `last_ts + 1` on counter exhaustion instead of a spin, `ClockRangeError` with state unchanged for readings outside [0, 2^48), `lead_ms()`; spec erratum in the OstrakonID/OstrakonHash/OstrakonSeal LaTeX and the Python references; per-port follow-ups listed (sec)](2026-12-04-tess-00054-generators-never-stall.md)
 - 2026-12-04 — [TESS-00053 — Upstream vector sets: NIST ACVP SHA3-256/SHAKE-256 and Wycheproof HMAC-SHA3-256/ML-KEM-1024/X25519 pinned by commit and SHA-256 in `tools/upstream-vectors/`; KAT targets in `common/c` and `common/java`; OstrakonSeal `upstream_import.json` (52 records); low-order X25519 recipient keys are `BadKey` in Python, Go and Rust (fix)](2026-12-04-tess-00053-upstream-vectors.md)
 - 2026-12-04 — [TESS-00052 — Canary mutants for the Tier 1 ports (`tools/invariants/canaries.toml`, 30 entries, `all.sh canaries`, CI job `canaries` in `verdict`); two-IDs-have-different-tails and commit-flip/suite-key killer tests; non-CSPRNG API ban (fix)](2026-12-04-tess-00052-canaries.md)

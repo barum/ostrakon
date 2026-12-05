@@ -16,6 +16,8 @@ import sys
 DEFAULT_DIRS = ["ostrakon-id/latex", "ostrakon-hash/latex", "ostrakon-seal/latex"]
 INPUT_RE = re.compile(r"\\input\{([^}]+)\}")
 LABEL_RE = re.compile(r"\\label\{([^}]+)\}")
+# Environments such as lstlisting take their label as an option: label={lst:x} or label=lst:x.
+LABEL_OPT_RE = re.compile(r"[\[,]\s*label\s*=\s*\{?([^,}\]]+)\}?")
 REF_RE = re.compile(r"\\(?:ref|cref|Cref|autoref|pageref|eqref|nameref)\{([^}]+)\}")
 
 
@@ -35,6 +37,7 @@ def check(paper_dir):
             continue
         text = strip_comments(open(path, encoding="utf-8").read())
         labels.update(LABEL_RE.findall(text))
+        labels.update(m.strip() for m in LABEL_OPT_RE.findall(text))
         for match in REF_RE.finditer(text):
             refs.extend((name, r.strip()) for r in match.group(1).split(","))
     for name, ref in refs:
