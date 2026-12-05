@@ -79,8 +79,9 @@ var crockfordDecode = func() [256]int8 {
 	return t
 }()
 
-// SetNowMSForTesting overrides the OstrakonHash clock source.
-func SetNowMSForTesting(fn func() int64) func() int64 {
+// setNowMSForTesting overrides the OstrakonHash clock source. Unexported:
+// only this package's own tests reach it (TESS-00062).
+func setNowMSForTesting(fn func() int64) func() int64 {
 	prev := nowMS
 	nowMS = fn
 	return prev

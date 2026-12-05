@@ -35,7 +35,6 @@ python3 test_ostrakon_seal_ext.py
 | `peek_ad(envelope) -> bytes` | Structural AD peek (TSEAL-00047); UNAUTHENTICATED until `decrypt()` — routing/lookup only |
 | `validate(envelope) -> bool` | Structural; does NOT authenticate |
 | `validate_min_timestamp(envelope, min_ms) -> bool` | |
-| `set_now_ms_for_testing(value \| None)` | KAT reproducibility hook |
 
 Because the binding passes raw key bytes with no suite tag, `decrypt()` peeks the envelope header
 and sets the private-key suite from it before calling the C library (the same ML-KEM-1024 keypair

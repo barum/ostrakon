@@ -8,7 +8,8 @@ repository = "https://github.com/barum/ostrakon"
 publish = false
 
 [dependencies]
-ostrakon-id   = { path = "../../../ostrakon-id/rust" }
+# test-hooks: the HLC drift records pin the clock (TESS-00062).
+ostrakon-id   = { path = "../../../ostrakon-id/rust", features = ["test-hooks"] }
 ostrakon-hash = { path = "../../../ostrakon-hash/rust" }
 ostrakon-seal = { path = "../../../ostrakon-seal/rust" }
 serde   = { version = "1", features = ["derive"] }

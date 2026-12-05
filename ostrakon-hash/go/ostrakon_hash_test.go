@@ -146,8 +146,8 @@ func TestOstrakonHashTextDecodeUnknownVariant(t *testing.T) {
 
 func TestOstrakonHashGeneratorClockRegressionClamps(t *testing.T) {
 	const T = uint64(1_750_000_000_000)
-	prev := SetNowMSForTesting(func() int64 { return int64(T - 10) })
-	defer SetNowMSForTesting(prev)
+	prev := setNowMSForTesting(func() int64 { return int64(T - 10) })
+	defer setNowMSForTesting(prev)
 
 	g := &Generator{}
 	g.SetStateForTesting(T, 7)
@@ -180,11 +180,11 @@ func mustNew(t *testing.T, g *Generator, content []byte) [SizeBytes]byte {
 func TestOstrakonHashGeneratorClockRegressionCounterExhaustBorrows(t *testing.T) {
 	const T = uint64(1_750_000_000_000)
 	reads := 0
-	prev := SetNowMSForTesting(func() int64 {
+	prev := setNowMSForTesting(func() int64 {
 		reads++
 		return int64(T - 5)
 	})
-	defer SetNowMSForTesting(prev)
+	defer setNowMSForTesting(prev)
 
 	g := &Generator{}
 	g.SetStateForTesting(T, 0xFFFF)
@@ -213,8 +213,8 @@ func TestOstrakonHashGeneratorClockRegressionCounterExhaustBorrows(t *testing.T)
 // A frozen clock never stalls the generator; order stays strict.
 func TestOstrakonHashGeneratorFrozenClockNeverStalls(t *testing.T) {
 	const T = int64(1_750_000_000_000)
-	prev := SetNowMSForTesting(func() int64 { return T })
-	defer SetNowMSForTesting(prev)
+	prev := setNowMSForTesting(func() int64 { return T })
+	defer setNowMSForTesting(prev)
 
 	g := &Generator{}
 	last := mustNew(t, g, []byte("x"))
@@ -240,8 +240,8 @@ func TestOstrakonHashGeneratorFrozenClockNeverStalls(t *testing.T) {
 func TestOstrakonHashGeneratorClockRange(t *testing.T) {
 	const T = int64(1_750_000_000_000)
 	clock := T
-	prev := SetNowMSForTesting(func() int64 { return clock })
-	defer SetNowMSForTesting(prev)
+	prev := setNowMSForTesting(func() int64 { return clock })
+	defer setNowMSForTesting(prev)
 
 	g := &Generator{}
 	mustNew(t, g, []byte("a"))

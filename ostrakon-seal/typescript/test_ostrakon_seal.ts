@@ -14,7 +14,7 @@ import {
     encrypt, decrypt, generateKeypair, generateKeypairFromSeed,
     privateKeyFromBytes, privateKeyToBytes, privateKeyFromExpandedLegacy, publicKeyFromBytes,
     peekAd, peekHeader, validate, validateMinTimestamp, envelopeSize, envelopeSizeForSuite,
-    setNowMsForTesting, SenderContext,
+    SenderContext,
     UnknownVariant, UnknownSuite, InvalidLength, DecryptionError, BadKeyError,
     OstrakonSealError,
     OSTRAKON_SEAL_VARIANT,
@@ -23,6 +23,8 @@ import {
     HYBRID_CT_BYTES, HYBRID_PK_BYTES, HYBRID_SEED_BYTES,
     AEAD_NONCE_BYTES, AEAD_TAG_BYTES, COMMIT_BYTES,
 } from "./ostrakon_seal.js";
+// Clock hook from the internal module, not the public entry (TESS-00062).
+import { setNowMsForTesting } from "./clock.js";
 
 const KAT_DIR = "../conformance/vectors";
 

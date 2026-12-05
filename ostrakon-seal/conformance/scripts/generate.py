@@ -169,9 +169,9 @@ def _expanded_sk_hex(priv) -> str:
 def _freeze_kat_clock() -> None:
     """Freeze the timestamp source to KAT_TS_MS so the header bytes are
     stable across runs. (The ML-KEM DRBG is reseeded via _reset_kat_drbg
-    independently.) Pair this call with set_now_ms_for_testing(None) in a
+    independently.) Pair this call with _set_now_ms_for_testing(None) in a
     finally-block at the caller."""
-    ostrakon_seal.set_now_ms_for_testing(KAT_TS_MS)
+    ostrakon_seal._set_now_ms_for_testing(KAT_TS_MS)
 
 
 def _hex(b: bytes) -> str:
@@ -1464,7 +1464,7 @@ def _expect_encrypt_error(pub_bytes, pub_suite, suite, pt, ad, ts, ctr, kind):
         "UNKNOWN_SUITE": ostrakon_seal.UnknownSuite,
         "INVALID_LEN": ostrakon_seal.InvalidLength,
     }
-    ostrakon_seal.set_now_ms_for_testing(ts)
+    ostrakon_seal._set_now_ms_for_testing(ts)
     try:
         pub = ostrakon_seal.PublicKey(pub_bytes, suite=pub_suite)
         ostrakon_seal.encrypt(pt, pub, suite=suite, associated_data=ad, sender_counter=ctr)
@@ -1473,17 +1473,17 @@ def _expect_encrypt_error(pub_bytes, pub_suite, suite, pt, ad, ts, ctr, kind):
     else:
         raise AssertionError(f"reference accepted a must-fail encryption ({kind})")
     finally:
-        ostrakon_seal.set_now_ms_for_testing(KAT_TS_MS)
+        ostrakon_seal._set_now_ms_for_testing(KAT_TS_MS)
 
 
 def _encrypt_record(name, suite, seed, pt, ad, ts, ctr):
     priv, pub = ostrakon_seal.generate_keypair_from_seed(seed, suite=suite)
     # Sanity: the reference round-trips these inputs with OS randomness.
-    ostrakon_seal.set_now_ms_for_testing(ts)
+    ostrakon_seal._set_now_ms_for_testing(ts)
     try:
         env = ostrakon_seal.encrypt(pt, pub, suite=suite, associated_data=ad, sender_counter=ctr)
     finally:
-        ostrakon_seal.set_now_ms_for_testing(KAT_TS_MS)
+        ostrakon_seal._set_now_ms_for_testing(KAT_TS_MS)
     h = ostrakon_seal.peek_header(env)
     assert (h.timestamp_ms, h.suite, h.counter, h.ad_len) == (ts, suite, ctr, len(ad))
     assert ostrakon_seal.decrypt(env, priv, expected_ad=ad) == pt
@@ -1658,7 +1658,7 @@ def make_encrypt_kat_vectors():
                 ostrakon_seal._x25519_ephemeral = lambda eph=eph: X25519PrivateKey.from_private_bytes(eph)
             else:
                 ostrakon_seal._x25519_ephemeral = real_eph
-            ostrakon_seal.set_now_ms_for_testing(ts)
+            ostrakon_seal._set_now_ms_for_testing(ts)
             env = ostrakon_seal.encrypt(pt, pub, suite=suite, associated_data=ad, sender_counter=ctr)
             # Deterministic under fixed inputs, and opens under the runtime backend.
             assert env == ostrakon_seal.encrypt(pt, pub, suite=suite, associated_data=ad, sender_counter=ctr)
@@ -1681,7 +1681,7 @@ def make_encrypt_kat_vectors():
             records.append(rec)
     finally:
         ostrakon_seal._mlkem_encaps, ostrakon_seal._x25519_ephemeral = real_mlkem, real_eph
-        ostrakon_seal.set_now_ms_for_testing(KAT_TS_MS)
+        ostrakon_seal._set_now_ms_for_testing(KAT_TS_MS)
     _write(VECTORS_DIR / "unit" / "encrypt_kat.json", records)
 # Pinned upstream subsets (TESS-00053): tools/upstream-vectors/data/, derived
 # by tools/upstream-vectors/extract.py from Wycheproof at a pinned commit.
@@ -1881,7 +1881,7 @@ def main(argv=None):
 
     if not _CHECK:
         VECTORS_DIR.mkdir(parents=True, exist_ok=True)
-    ostrakon_seal.set_now_ms_for_testing(KAT_TS_MS)
+    ostrakon_seal._set_now_ms_for_testing(KAT_TS_MS)
     try:
         make_decrypt_vectors()
         make_peek_header_vectors()
@@ -1905,7 +1905,7 @@ def main(argv=None):
         # Wycheproof key-import cases (TESS-00053)
         make_upstream_import_vectors()
     finally:
-        ostrakon_seal.set_now_ms_for_testing(None)
+        ostrakon_seal._set_now_ms_for_testing(None)
     if _CHECK:
         return _report_check()
     if _WRITE:

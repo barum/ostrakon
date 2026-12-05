@@ -58,8 +58,11 @@ static int ostrakon_id_getrandom(uint8_t *buf, size_t len) {
  * Test hook (TID-00031): ostrakon_id_set_clock_for_testing(fn, ctx) routes
  * every read through an opaque function-pointer call, which the optimiser
  * cannot fold into a constant; ostrakon_id_set_now_ms_for_testing(v) is a
- * frozen clock built on the same hook.
+ * frozen clock built on the same hook. The hook exists only when
+ * OSTRAKON_ID_TEST_HOOKS is defined (the unit-test builds, TESS-00062); the
+ * shipped library reads the wall clock and nothing else.
  */
+#ifdef OSTRAKON_ID_TEST_HOOKS
 static ostrakon_id_clock_fn ostrakon_id_test_clock_fn = NULL;
 static void *ostrakon_id_test_clock_ctx = NULL;
 static int64_t ostrakon_id_test_frozen_ms = 0;
@@ -83,11 +86,14 @@ void ostrakon_id_set_now_ms_for_testing(uint64_t value_ms) {
     ostrakon_id_set_clock_for_testing(ostrakon_id_frozen_clock,
                                       &ostrakon_id_test_frozen_ms);
 }
+#endif
 
 static int64_t ostrakon_id_now_ms(void) {
+#ifdef OSTRAKON_ID_TEST_HOOKS
     if (ostrakon_id_test_clock_fn != NULL) {
         return ostrakon_id_test_clock_fn(ostrakon_id_test_clock_ctx);
     }
+#endif
     struct timespec ts;
     if (clock_gettime(CLOCK_REALTIME, &ts) != 0) {
         return -1;  /* no clock: out of range, never a silent timestamp 0 */

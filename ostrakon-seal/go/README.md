@@ -82,8 +82,9 @@ Consequence: in Go you cannot explicitly request an envelope timestamp of
 `0` (1970-01-01T00:00:00.000Z) — passing `0` yields the current time instead.
 This is API-surface-only; the wire format itself can carry `TS = 0`, and Go
 decodes such envelopes (e.g. cross-language KATs) fine. For deterministic
-timestamps in tests, pass any nonzero `tsMs` (the KAT vectors do), or use
-`SetNowMsForTesting`.
+timestamps in tests, pass any nonzero `tsMs` (the KAT vectors do). The package's
+own tests can also pin the clock with the unexported `setNowMsForTesting`; there
+is no exported clock override (TESS-00062).
 
 ## Decapsulator interface (TSEAL-00059)
 

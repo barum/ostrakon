@@ -12,5 +12,5 @@
     "forceConsistentCasingInFileNames": true,
     "types": ["node"]
   },
-  "include": ["ostrakon_seal.ts", "test_ostrakon_seal.ts"]
+  "include": ["ostrakon_seal.ts", "clock.ts", "test_ostrakon_seal.ts"]
 }

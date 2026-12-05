@@ -456,7 +456,7 @@ def run_ostrakon_seal_key_id_route(rec):
 # prints `ENC <name> <text>`.
 
 def _seal_encrypt(rec, pub):
-    ostrakon_seal.set_now_ms_for_testing(rec["timestamp_ms"])
+    ostrakon_seal._set_now_ms_for_testing(rec["timestamp_ms"])
     try:
         return ostrakon_seal.encrypt(
             bytes.fromhex(rec["plaintext_hex"]), pub, suite=rec["suite"],
@@ -464,7 +464,7 @@ def _seal_encrypt(rec, pub):
             sender_counter=rec["counter"],
         )
     finally:
-        ostrakon_seal.set_now_ms_for_testing(None)
+        ostrakon_seal._set_now_ms_for_testing(None)
 
 
 def run_ostrakon_seal_encrypt(rec):

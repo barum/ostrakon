@@ -304,14 +304,23 @@ fn write_header(out: &mut [u8], ts: i64, variant: u8, counter: u16) {
     out[8] = counter as u8;
 }
 
+#[cfg(any(test, feature = "test-hooks"))]
 use std::sync::atomic::{AtomicI64, Ordering};
 
 /// Test-only clock override. When `OVERRIDE_NOW_MS` is non-negative,
 /// `now_ms()` returns its value; otherwise it returns the real wall clock.
-/// Conformance tests use this to drive HLC overflow scenarios.
+/// Conformance tests use this to drive HLC overflow scenarios. Compiled only
+/// for this crate's own unit tests or with the `test-hooks` Cargo feature
+/// (TESS-00062): a default build has no clock override at all.
+#[cfg(any(test, feature = "test-hooks"))]
 static OVERRIDE_NOW_MS: AtomicI64 = AtomicI64::new(-1);
 
-/// Override the clock source. Test-only. Pass `-1` to restore the real clock.
+/// Override the clock source. Pass `-1` to restore the real clock.
+///
+/// Test hook, not part of the production API: it exists only with the
+/// `test-hooks` Cargo feature (TESS-00062), which the conformance runner and
+/// this crate's own tests enable. Never enable it in a production build.
+#[cfg(any(test, feature = "test-hooks"))]
 pub fn set_now_ms_for_testing(value_ms: i64) {
     OVERRIDE_NOW_MS.store(value_ms, Ordering::SeqCst);
 }
@@ -330,9 +339,12 @@ thread_local! {
 fn now_ms() -> i64 {
     #[cfg(test)]
     CLOCK_READS.with(|c| c.set(c.get() + 1));
-    let override_val = OVERRIDE_NOW_MS.load(Ordering::SeqCst);
-    if override_val >= 0 {
-        return override_val;
+    #[cfg(any(test, feature = "test-hooks"))]
+    {
+        let override_val = OVERRIDE_NOW_MS.load(Ordering::SeqCst);
+        if override_val >= 0 {
+            return override_val;
+        }
     }
     match SystemTime::now().duration_since(UNIX_EPOCH) {
         Ok(d) => i64::try_from(d.as_millis()).unwrap_or(i64::MAX),

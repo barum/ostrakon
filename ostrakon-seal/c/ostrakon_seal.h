@@ -514,14 +514,16 @@ int ostrakon_seal_decrypt_hybrid(const uint8_t *env, size_t env_len,
 /* ----- Hybrid key zeroization ----- */
 void ostrakon_seal_zeroize_priv_hybrid(ostrakon_seal_priv_hybrid_t *priv);
 
-/* ----- Test-only clock override -----
+#ifdef OSTRAKON_SEAL_TEST_SEAMS
+/* ----- Test-only clock override (TESS-00062) -----
  *
  * Overrides the wall-clock source for KAT-vector reproducibility. Pass
- * UINT64_MAX to restore the real clock. Production callers MUST NOT
- * invoke this — there is no enforcement; the contract is documentation
- * only.
+ * UINT64_MAX to restore the real clock. Declared and defined only when
+ * OSTRAKON_SEAL_TEST_SEAMS is defined (the unit-test build); the shipped
+ * library does not contain it.
  */
 void ostrakon_seal_set_now_ms_for_testing(uint64_t value);
+#endif
 
 #ifdef __cplusplus
 }

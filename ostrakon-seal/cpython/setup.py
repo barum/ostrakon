@@ -65,6 +65,11 @@ ext = Extension(
         "-D_POSIX_C_SOURCE=200809L",
         "-D_DEFAULT_SOURCE",
         "-DNDEBUG",
+        # Export only PyInit_* (PyMODINIT_FUNC carries default visibility):
+        # the C library symbols, including test hooks and ostrakon_csprng,
+        # stay internal to the .so and bind locally, not through the PLT
+        # (TESS-00062).
+        "-fvisibility=hidden",
     ],
 )
 

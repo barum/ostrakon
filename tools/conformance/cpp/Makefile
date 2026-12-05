@@ -14,6 +14,9 @@ OSTRAKON_HASH_DIR := $(REPO_ROOT)/ostrakon-hash/cpp
 COMMON          := $(REPO_ROOT)/common/c
 
 CXXFLAGS += -I$(OSTRAKON_ID_DIR) -I$(OSTRAKON_HASH_DIR) -I$(COMMON)
+# The HLC drift/overflow records pin the clock: enable the OstrakonID test hook
+# (set_now_ms_for_testing exists only with this macro; TESS-00062).
+CXXFLAGS += -DOSTRAKON_ID_TEST_HOOKS
 
 all: conformance_runner
 

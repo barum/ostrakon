@@ -105,9 +105,9 @@ plant() {
 import sys
 p = sys.argv[1]
 s = open(p).read()
-old = 'go build -o "$BIN/go_conformance_runner" . &&'
+old = 'go build -tags ostrakon_testhooks -o "$BIN/go_conformance_runner" . &&'
 assert s.count(old) == 1, "run.sh no longer has the chained Go build this fault edits"
-open(p, "w").write(s.replace(old, 'go build -o "$BIN/go_conformance_runner" . ;'))
+open(p, "w").write(s.replace(old, 'go build -tags ostrakon_testhooks -o "$BIN/go_conformance_runner" . ;'))
 PY
                      printf '\nfunc selftestPlanted( {\n' >>"$S/tools/conformance/go/main.go" ;;
     red-unit-suite)  printf '\nfunc TestSelftestPlanted(t *testing.T) { t.Fatal("planted by tools/check/selftest.sh") }\n' \

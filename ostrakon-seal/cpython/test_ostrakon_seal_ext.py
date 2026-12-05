@@ -179,11 +179,7 @@ def main():
 
     # --- peek_header ----------------------------------------------------------
     try:
-        tseal.set_now_ms_for_testing(1_700_000_000_000)
-        try:
-            env4 = tseal.encrypt(b"x", pk, counter=7)
-        finally:
-            tseal.set_now_ms_for_testing(None)
+        env4 = tseal.encrypt(b"x", pk, ts_ms=1_700_000_000_000, counter=7)
         h = tseal.peek_header(env4)
         fails += assert_eq(h["timestamp_ms"], 1_700_000_000_000, "peek_ts")
         fails += assert_eq(h["variant"], 0x04, "peek_variant")
@@ -191,6 +187,20 @@ def main():
         fails += assert_eq(h["kem_ct_len"], 1568, "peek_kem_ct_len")
     except Exception as e:
         print(f"FAIL peek_header: {type(e).__name__}: {e}"); fails += 1
+
+    # --- export surface (TESS-00062) -----------------------------------------
+    # No clock hook on the module; the .so exports only PyInit_* (built with
+    # -fvisibility=hidden), so no C library symbol is reachable via dlsym.
+    try:
+        import ctypes
+        fails += assert_eq(hasattr(tseal, "set_now_ms_for_testing"), False, "no_clock_hook_method")
+        lib = ctypes.CDLL(tseal.__file__)
+        fails += assert_eq(hasattr(lib, "PyInit_ostrakon_seal_ext"), True, "pyinit_exported")
+        for sym in ("ostrakon_seal_set_now_ms_for_testing", "ostrakon_seal_encrypt",
+                    "ostrakon_seal_decrypt"):
+            fails += assert_eq(hasattr(lib, sym), False, f"{sym}_not_exported")
+    except Exception as e:
+        print(f"FAIL export_surface: {type(e).__name__}: {e}"); fails += 1
 
     # --- peek_ad (TSEAL-00047 / TP-081) ---------------------------------------
     # Structural AD peek: unauthenticated until decrypt; every returned byte

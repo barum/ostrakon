@@ -433,6 +433,20 @@ public final class ConformanceRunner {
         return new Result(true, "");
     }
 
+    // HLCGenerator.setNowMsForTesting is package-private: the clock hook is
+    // not public API (TESS-00062). The runner is a test harness and reaches it
+    // reflectively; a missing hook fails the record loudly.
+    private static void setHlcNowMs(long valueMs) {
+        try {
+            java.lang.reflect.Method m =
+                HLCGenerator.class.getDeclaredMethod("setNowMsForTesting", long.class);
+            m.setAccessible(true);
+            m.invoke(null, valueMs);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("HLCGenerator clock hook unavailable", e);
+        }
+    }
+
     // Two record shapes share this op (hlc_overflow.json and hlc_drift.json,
     // TESS-00009 / TP-043): records with "expected" assert the resulting
     // (l_new, c_new); records with "expects_error": "HLC_DRIFT" assert that
@@ -458,7 +472,7 @@ public final class ConformanceRunner {
 
         HLCGenerator g = new HLCGenerator();
         g.setStateForTesting(lOld, (int) cOld);
-        HLCGenerator.setNowMsForTesting(pt);
+        setHlcNowMs(pt);
 
         OstrakonId out;
         try {
@@ -476,7 +490,7 @@ public final class ConformanceRunner {
         } catch (Exception ex) {
             return new Result(false, "exception: " + ex.getMessage());
         } finally {
-            HLCGenerator.setNowMsForTesting(Long.MIN_VALUE);
+            setHlcNowMs(Long.MIN_VALUE);
         }
 
         if (expectsError != null) {

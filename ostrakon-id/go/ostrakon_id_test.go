@@ -132,8 +132,8 @@ func tsOf(id [SizeBytes]byte) int64 { return readTimestamp(id[:]) }
 func TestCounterExhaustClockRegression(t *testing.T) {
 	const t0 int64 = 1_800_000_000_000
 	now := t0
-	prev := SetNowMSForTesting(func() int64 { return now })
-	defer SetNowMSForTesting(prev)
+	prev := setNowMSForTesting(func() int64 { return now })
+	defer setNowMSForTesting(prev)
 
 	var g StandardGenerator
 	a, err := g.New()
@@ -168,8 +168,8 @@ func TestCounterExhaustClockRegression(t *testing.T) {
 func TestClockStepBackStaysOnLastTS(t *testing.T) {
 	const t0 int64 = 1_800_000_000_000
 	now := t0
-	prev := SetNowMSForTesting(func() int64 { return now })
-	defer SetNowMSForTesting(prev)
+	prev := setNowMSForTesting(func() int64 { return now })
+	defer setNowMSForTesting(prev)
 
 	var g StandardGenerator
 	a, err := g.New()
@@ -202,8 +202,8 @@ func TestClockStepBackStaysOnLastTS(t *testing.T) {
 func TestGeneratorNeverStalls(t *testing.T) {
 	const t0 int64 = 1_800_000_000_000
 	reads := 0
-	prev := SetNowMSForTesting(func() int64 { reads++; return t0 })
-	defer SetNowMSForTesting(prev)
+	prev := setNowMSForTesting(func() int64 { reads++; return t0 })
+	defer setNowMSForTesting(prev)
 
 	var g StandardGenerator
 	last, err := g.New()
@@ -241,8 +241,8 @@ func TestGeneratorNeverStalls(t *testing.T) {
 func TestClockRangeError(t *testing.T) {
 	const t0 int64 = 1_800_000_000_000
 	now := t0
-	prev := SetNowMSForTesting(func() int64 { return now })
-	defer SetNowMSForTesting(prev)
+	prev := setNowMSForTesting(func() int64 { return now })
+	defer setNowMSForTesting(prev)
 
 	if MaxTimestampMS != 1<<48-1 {
 		t.Fatalf("MaxTimestampMS = %d", MaxTimestampMS)
@@ -362,8 +362,8 @@ func TestStringDecodeUnknownVariant(t *testing.T) {
 // (TID-00032, seed_id-8).
 func TestHLCObserveRejectsNonHLCVariant(t *testing.T) {
 	const pt int64 = 1_800_000_000_000
-	prev := SetNowMSForTesting(func() int64 { return pt })
-	defer SetNowMSForTesting(prev)
+	prev := setNowMSForTesting(func() int64 { return pt })
+	defer setNowMSForTesting(prev)
 
 	var g HLCGenerator
 	g.SetHLCStateForTesting(pt, 5)

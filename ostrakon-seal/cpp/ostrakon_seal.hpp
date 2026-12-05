@@ -539,9 +539,13 @@ inline std::size_t envelope_size(std::size_t pt_len, std::size_t ad_len) noexcep
     return ostrakon_seal_encrypt_output_size(pt_len, ad_len);
 }
 
+#ifdef OSTRAKON_SEAL_TEST_SEAMS
+// Test-only clock override (TESS-00062): exists only when the translation unit
+// defines OSTRAKON_SEAL_TEST_SEAMS and links the C test-seams object.
 inline void set_now_ms_for_testing(std::uint64_t value) noexcept {
     ostrakon_seal_set_now_ms_for_testing(value);
 }
+#endif
 
 // ---------------------------------------------------------------------------
 // SenderContext (TSEAL-00047, parity with Go/Rust/Python/TS)

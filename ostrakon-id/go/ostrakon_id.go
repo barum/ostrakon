@@ -75,10 +75,12 @@ var (
 // Indirected through a variable for testability.
 var nowMS = func() int64 { return time.Now().UnixMilli() }
 
-// SetNowMSForTesting overrides the clock source. Returns the previous source
-// so callers can restore it. Conformance tests use this to drive HLC overflow
-// scenarios deterministically.
-func SetNowMSForTesting(fn func() int64) func() int64 {
+// setNowMSForTesting overrides the clock source. Returns the previous source
+// so callers can restore it. Unit tests use this to drive HLC overflow
+// scenarios deterministically. Unexported (TESS-00062): the conformance runner
+// reaches it only through SetNowMSForTesting in testhooks.go, which exists
+// only in builds with -tags ostrakon_testhooks.
+func setNowMSForTesting(fn func() int64) func() int64 {
 	prev := nowMS
 	nowMS = fn
 	return prev

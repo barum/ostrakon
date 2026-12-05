@@ -53,9 +53,11 @@ public final class OstrakonSeal {
     private static final byte[] INFO_COMMIT_KEY= "pqcrypt v1 commit".getBytes();     // frozen v1 wire tag — not a rebrandable name
     private static final byte[] INFO_TIMING_PAD= "pqcrypt v1 timing pad".getBytes(); // frozen v1 wire tag — not a rebrandable name
 
+    // Test-only clock override (null = wall clock). Package-private
+    // (TESS-00062): only the unit tests in this package can set it.
     private static volatile Long clockOverride = null;
 
-    public static void setNowMsForTesting(Long value) {
+    static void setNowMsForTesting(Long value) {
         clockOverride = value;
     }
 

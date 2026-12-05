@@ -256,6 +256,16 @@ def main():
     check(a != b and a == expected_hash_at(b"x", 5, 1) and b == expected_hash_at(b"x", 6, 1),
           "consecutive hash_at calls return their own results")
 
+    # TESS-00062: the .so exports only PyInit_* (-fvisibility=hidden). The C
+    # library symbols, including the test clock hooks and the CSPRNG, must
+    # not be reachable through the dynamic symbol table.
+    import ctypes
+    lib = ctypes.CDLL(ostrakon_id_ext.__file__)
+    check(hasattr(lib, "PyInit_ostrakon_id_ext"), "PyInit_ostrakon_id_ext is exported")
+    for sym in ("ostrakon_id_set_now_ms_for_testing", "ostrakon_hash_set_now_ms_for_testing",
+                "ostrakon_csprng", "ostrakon_id_std_new", "ostrakon_hash_new"):
+        check(not hasattr(lib, sym), f"{sym} is not exported")
+
     print(f"\n{passes} passed, {failures} failed.")
     return 0 if failures == 0 else 1
 

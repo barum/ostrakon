@@ -438,6 +438,7 @@ dependencies = [
  "base64",
  "getrandom",
  "hex",
+ "ostrakon-id",
  "serde",
  "serde_json",
 ]
@@ -464,6 +465,7 @@ dependencies = [
  "hkdf",
  "hmac",
  "ml-kem",
+ "ostrakon-seal",
  "serde",
  "serde_json",
  "sha2",

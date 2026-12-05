@@ -120,7 +120,10 @@ void            ostrakon_hash_encode_crockford(const uint8_t in[OSTRAKON_HASH_SI
 ostrakon_hash_status_t ostrakon_hash_decode_crockford(const char in[OSTRAKON_HASH_ENCODED_LEN_B32],
                                         uint8_t out[OSTRAKON_HASH_SIZE_BYTES]);
 
-/* Test-only clock hooks (ostrakon_hash_new and ostrakon_hash_lead_ms).
+#ifdef OSTRAKON_HASH_TEST_HOOKS
+/* Test-only clock hooks (ostrakon_hash_new and ostrakon_hash_lead_ms),
+ * declared and defined only when OSTRAKON_HASH_TEST_HOOKS is defined (the
+ * unit-test build; TESS-00062). The shipped library does not contain them.
  *
  * ostrakon_hash_set_clock_for_testing(fn, ctx): every clock read calls
  * fn(ctx) through a function pointer and uses its signed millisecond result
@@ -134,13 +137,14 @@ ostrakon_hash_status_t ostrakon_hash_decode_crockford(const char in[OSTRAKON_HAS
  * Also resets the step below to 0.
  *
  * ostrakon_hash_set_now_ms_step_for_testing(step): advance the frozen clock
- * by step ms after every read (0 = frozen). Kept for ABI compatibility; the
- * generator no longer spins, so it only models a moving clock. No effect
- * while the real clock or a custom fn is active. */
+ * by step ms after every read (0 = frozen). The generator no longer spins,
+ * so it only models a moving clock. No effect while the real clock or a
+ * custom fn is active. */
 typedef int64_t (*ostrakon_hash_clock_fn)(void *ctx);
 void ostrakon_hash_set_clock_for_testing(ostrakon_hash_clock_fn fn, void *ctx);
 void ostrakon_hash_set_now_ms_for_testing(uint64_t value_ms);
 void ostrakon_hash_set_now_ms_step_for_testing(uint64_t step_ms);
+#endif
 
 #ifdef __cplusplus
 }

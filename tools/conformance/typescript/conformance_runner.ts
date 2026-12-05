@@ -5,7 +5,6 @@ import {
   encodeBase64URL, decodeBase64URL,
   encodeCrockford, decodeCrockford,
   decode, HLCGenerator, HLCDriftError,
-  setNowMsForTesting,
   validateMinTimestamp,
 } from "ostrakon-id";
 import {
@@ -14,6 +13,14 @@ import {
   encodeBase64URL as hashEncodeBase64URL, decodeBase64URL as hashDecodeBase64URL,
   encodeCrockford as hashEncodeCrockford, decodeCrockford as hashDecodeCrockford,
 } from "ostrakon-hash";
+// The clock hook is not exported from "ostrakon-id" (TESS-00062). Load the
+// package's internal clock module (dist/clock.js, next to the entry point) by
+// URL; the loader resolves the file: dependency's symlink, so this is the same
+// module instance the library reads its clock from.
+import type * as IdClock from "../../../ostrakon-id/typescript/dist/clock.js";
+const { setNowMsForTesting } = (await import(
+  new URL("./clock.js", import.meta.resolve("ostrakon-id")).href
+)) as typeof IdClock;
 
 interface Record {
   name: string;

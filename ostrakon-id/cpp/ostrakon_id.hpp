@@ -141,26 +141,33 @@ inline void getrandom(std::uint8_t* buf, std::size_t n) {
 #endif
 }
 
-// Test-only clock override. UINT64_MAX means "use real clock".
-// Set via ostrakon_id::set_now_ms_for_testing in tests.
+#ifdef OSTRAKON_ID_TEST_HOOKS
+// Test-only clock override. UINT64_MAX means "use real clock". Compiled only
+// when the translation unit defines OSTRAKON_ID_TEST_HOOKS (TESS-00062).
 inline std::uint64_t& test_now_ms_override() noexcept {
     static std::uint64_t v = UINT64_MAX;
     return v;
 }
+#endif
 
 inline std::uint64_t now_ms() noexcept {
+#ifdef OSTRAKON_ID_TEST_HOOKS
     auto override_v = test_now_ms_override();
     if (override_v != UINT64_MAX) return override_v;
+#endif
     using namespace std::chrono;
     return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
 }
 
 } // namespace detail
 
-// Test-only: override the clock source. Pass UINT64_MAX to restore.
+#ifdef OSTRAKON_ID_TEST_HOOKS
+// Test-only: override the clock source. Pass UINT64_MAX to restore. Exists
+// only with OSTRAKON_ID_TEST_HOOKS defined (the conformance runner; TESS-00062).
 inline void set_now_ms_for_testing(std::uint64_t value_ms) noexcept {
     detail::test_now_ms_override() = value_ms;
 }
+#endif
 
 namespace detail {
 
