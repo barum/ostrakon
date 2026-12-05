@@ -20,7 +20,7 @@ Suites \code{0x01}/\code{0x02} carry the unambiguous post-quantum confidentialit
 \begin{calloutinfo}[At a glance]
 \begin{itemize}
 \item \textbf{Three suites, three explicit promises.} No agility within a suite, no negotiation, no downgrade. A suite byte \emph{is} a version.
-\item \textbf{Key-committing.} Every envelope carries a 32-byte UtC commitment tag (HMAC-SHA3-256) --- one envelope cannot open to two different plaintexts under two different keys.
+\item \textbf{Key-committing.} Every envelope carries a 32-byte UtC commitment tag (HMAC-SHA3-256) --- one envelope cannot open to two different plaintexts under two different keys. Its strength is 128-bit collision resistance (NIST category 2), below ML-KEM-1024's category 5 (\cref{sec:aead-commitment:strength}).
 \item \textbf{Deterministic AEAD nonce} derived from a per-envelope-fresh session key. No CSPRNG dependency on the encrypt path beyond ML-KEM's internal \code{Encaps} randomness (and the X25519 ephemeral keygen in hybrid).
 \item \textbf{Single \texttt{DecryptionError}} for every authentication-class failure. No distinguishing oracle. Structural errors (truncation, unknown variant/suite, suite/key mismatch) are distinguishable safely.
 \item \textbf{Binds \pqid{} as AD} by convention. Envelope rebinding fails closed (\cref{sec:ad-binding}).

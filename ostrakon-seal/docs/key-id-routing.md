@@ -81,4 +81,4 @@ for a collision when enrolling a key and use the full 48-byte identifier if one 
 
 Seal new data to the new key; keep the old key in the routing table only as long as envelopes
 sealed to it must stay readable; re-seal long-lived data to the new key and destroy the old seed
-(the key-rotation guidance of remediation task TPQ.8 uses this recipe to route).
+([key-rotation.md](key-rotation.md) gives the full procedure, TSEAL-00083).

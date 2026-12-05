@@ -29,7 +29,7 @@ v2 closes gaps that v1 cannot close without a new format (SPEC-v2.md section 21)
 | One recipient per envelope | 1–1 024 recipient stanzas |
 | One-shot, 4 GiB cap, plaintext in memory | Chunked payload (c2sp.org/chunked-encryption, Cobblestone-256), up to 4 PiB, constant memory |
 | No key id; wrong key looks like corruption; rotation means re-encrypting | Per-envelope stanza tags, `NoMatchingRecipient`, header-only `rewrap` |
-| 32-byte commitment under a category-5 KEM | 64-byte HMAC-SHA-512 header MAC |
+| 32-byte commitment (128-bit collision resistance, category 2) under a category-5 KEM | 64-byte HMAC-SHA-512 header MAC |
 | Bespoke key schedule, SHA3-256 KDF (not on the CNSA 2.0 list) | HPKE (RFC 9180) and chunked-encryption used verbatim; profile `0x01` uses SHA-384/512 and AES-256 only outside ML-KEM |
 | Project-specific X25519 hybrid combiner (suite `0x06`) | Standard MLKEM1024-P384 hybrid (profile `0x02`) |
 | **No sender authentication** | Optional ML-DSA-87 signer trailer inside the encrypted stream |
