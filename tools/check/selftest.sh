@@ -27,6 +27,7 @@
 #   pq-classical      an ECDSA use added to a non-hybrid source file               -> validators
 #   csprng-ban        `import random` added to the OstrakonID Python reference     -> validators
 #   canary-anchor     the code a canary anchors on edited, so the anchor is gone   -> validators
+#   unpinned-action   a workflow `uses:` moved from a commit SHA to a tag          -> validators
 #
 # Usage: bash tools/check/selftest.sh            (needs python3, go, a C++ compiler,
 #                                                 actionlint and shellcheck, like all.sh)
@@ -124,6 +125,9 @@ PY
     canary-anchor)   sed -i.bak 's/return hmac.compare_digest(raw\[9:73\], expected)/return hmac.compare_digest(expected, raw[9:73])/' \
                        "$S/ostrakon-hash/python/ostrakon_hash.py" && rm -f "$S/ostrakon-hash/python/ostrakon_hash.py.bak"
                      grep -q 'compare_digest(expected, raw\[9:73\])' "$S/ostrakon-hash/python/ostrakon_hash.py" ;;
+    unpinned-action) sed -i.bak -E '0,/uses: actions\/checkout@[0-9a-f]{40}/s//uses: actions\/checkout@v7/' \
+                       "$S/.github/workflows/conformance.yml" && rm -f "$S/.github/workflows/conformance.yml.bak"
+                     grep -q 'uses: actions/checkout@v7 ' "$S/.github/workflows/conformance.yml" ;;
     *) echo "unknown fault $1" >&2; return 1 ;;
   esac
 }
@@ -131,7 +135,7 @@ PY
 stages_for() {
   case "$1" in
     doc-rename|empty-vectors|flipped-byte) echo "--langs python harness" ;;
-    freeze-edit|known-red-bad|known-red-stale|pq-classical|csprng-ban|canary-anchor) echo "validators" ;;
+    freeze-edit|known-red-bad|known-red-stale|pq-classical|csprng-ban|canary-anchor|unpinned-action) echo "validators" ;;
     go-syntax|run-sh-and) echo "--langs go harness" ;;
     cpp-accept-all) echo "--langs cpp harness" ;;
     red-unit-suite) echo "--langs go unit" ;;
@@ -141,7 +145,7 @@ stages_for() {
 
 FAULTS="doc-rename empty-vectors flipped-byte freeze-edit go-syntax cpp-accept-all run-sh-and
         red-unit-suite workflow-lint shell-lint known-red-bad known-red-stale pq-classical
-        csprng-ban canary-anchor"
+        csprng-ban canary-anchor unpinned-action"
 
 echo
 echo "=== planted faults: all.sh must exit 1 for each ==="

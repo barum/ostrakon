@@ -1,0 +1,17 @@
+# Input for the hash-pinned Python lock every conformance.yml job installs
+# (TESS-00065 / T10.4: "Python lockfile for CI"). It unions what the gate needs:
+# the OstrakonSeal runtime + vector generator, the OstrakonMark runtime, every
+# project's test-only requirements, and setuptools for the CPython extensions.
+#
+# Regenerate (public PyPI only) and review the diff as a dependency change:
+#   cd tools/check/python && uv pip compile requirements-ci.in --universal \
+#     --python-version 3.11 --generate-hashes --emit-index-annotation \
+#     -o requirements-ci-lock.txt
+# Dependabot (.github/dependabot.yml, pip ecosystem) refreshes the pins in the
+# lock; tools/scripts/check-latest.sh reports any that lag PyPI.
+-r ../../../ostrakon-seal/python/requirements-generator.txt
+-r ../../../ostrakon-mark/python/requirements.txt
+-r ../../../ostrakon-id/python/requirements-dev.txt
+-r ../../../ostrakon-hash/python/requirements-dev.txt
+-r ../../../ostrakon-seal/python/requirements-dev.txt
+setuptools>=84.2.1
