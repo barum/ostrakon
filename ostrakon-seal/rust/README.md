@@ -144,7 +144,12 @@ recipient keys of SPEC-v2 section 13 (`issue_epoch_key`, `epoch_recipient`, `ver
   (`seed()` is empty, `is_decapsulator()` is true). `Error::Unsupported` is gone (nothing is
   unsupported any more); exhaustive `match`es on `v2::Error` must replace that arm with
   `CustodyFailed`.
-- Not yet: random-access opening.
+- Random-access opening (TSEAL-00099, SPEC-v2 §11, [src/v2/random_access.rs](src/v2/random_access.rs)):
+  `open_random_access(src: impl Read + Seek, identities, expected_ad, &RandomAccessOptions)` verifies
+  the header MAC, AD, commitment and final chunk up front; `RandomAccessReader::read_at(offset, len)`
+  verifies only the chunks a range touches. No signer is ever reported and there are no signer
+  options; a failed read spends the reader. Profile `0x02` envelopes open as with `open`
+  (TSEAL-00097). Tests: `src/v2/random_access_tests.rs`, the random-access checks in `tests/v2_interop.rs`.
 - Interop with Go, profile `0x02`: `tests/v2_go_p384.rs` imports the seeds of the Go-made
   `tests/data/v2_interop_go_p384.json` (labelled and random), requires Go's public keys and kids byte
   for byte and opens Go's envelopes; Go's `TestRustP384Interop` does the same with

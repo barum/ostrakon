@@ -587,6 +587,22 @@ def _v2_epoch_handler(op: str):
 for _op in _V2_EPOCH_OPS:
     DISPATCH[_op] = _v2_epoch_handler(_op)
 
+# Random-access ops (SPEC-v2.md 11; TSEAL-00099), in seal_v2_range_ops.py.
+_V2_RANGE_OPS = ("v2_open_range", "v2_open_range_should_fail")
+
+
+def _v2_range_handler(op: str):
+    def run(rec):
+        import seal_v2_range_ops
+
+        return seal_v2_range_ops.DISPATCH[op](rec)
+
+    return run
+
+
+for _op in _V2_RANGE_OPS:
+    DISPATCH[_op] = _v2_range_handler(_op)
+
 
 def seal_v2_matrix(path: str) -> int:
     """`--v2-seal <cases.json>`: the sealing side of the OstrakonSeal v2

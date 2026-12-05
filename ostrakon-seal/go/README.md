@@ -70,7 +70,13 @@ failures are `ErrCustody`. Epoch recipient keys for forward secrecy (SPEC-v2 §1
 &EpochPolicy{Pinned, NowUnix, MaxLifetime, MinSeq})` (the only way to seal to an epoch key: expired,
 wrongly signed or unpinned bundles are `ErrBadKey`), `NewEpochIdentityFromSeed(seed, bundle, pinned)`
 (its `RecipientKID()` is the bundle's identity kid; `OpenOptions.RecipientKID` is refused for it).
-See [../docs/forward-secrecy.md](../docs/forward-secrecy.md). Not yet: random-access opening.
+See [../docs/forward-secrecy.md](../docs/forward-secrecy.md). Random-access opening (TSEAL-00099,
+SPEC-v2 §11): `OpenRandomAccess(src io.ReaderAt, size, identities, expectedAD, *RandomAccessOptions)`
+returns a `*RandomAccessReader` (an `io.ReaderAt` over the message, safe for concurrent use; `Close`
+wipes the payload key). It verifies the header MAC, AD, commitment and final chunk up front and only
+the touched chunks per read; it never reports a signer and has no signer options, so a signed
+envelope read this way has no sender authentication or forwarding detection. A failed read spends the
+reader.
 
 ```bash
 cd ostrakon-seal/go && go test ./v2/

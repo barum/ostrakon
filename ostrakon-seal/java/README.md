@@ -165,7 +165,8 @@ Tests (`make test-v2`, [src/test-v2/](src/test-v2/java/com/ostrakon/seal/)):
 
 - every record of [../conformance/vectors-v2-draft/](../conformance/vectors-v2-draft/) with the Python
   runner's record semantics, through the public API; the one profile-`0x02` sealing record
-  (`seal.json` `p2_seal_only`) is an allow-listed SKIP, and any other SKIP fails the suite;
+  (`seal.json` `p2_seal_only`) is an allow-listed SKIP, as is every `range.json` record (random-access
+  opening, TSEAL-00099, is not implemented here; skipped by op), and any other SKIP fails the suite;
 - the byte-exact sealing KATs of `vectors-v2-draft/unit/seal_kat.json`, replayed through the
   package-private `Seams` interface (never public; a test checks that no public method takes it);
   the 2^32 + 17-byte record runs with `OSTRAKON_SEAL_V2_LARGE=1`;

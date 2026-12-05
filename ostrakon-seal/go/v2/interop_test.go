@@ -198,6 +198,19 @@ func TestInteropPython(t *testing.T) {
 				if err != nil || ins.Padded != fs.pad || ins.Anonymous != fs.anon || ins.Signed != fs.signed {
 					t.Fatalf("%s: inspect %+v %v", name("py->go"), ins, err)
 				}
+				// Random access (TSEAL-00099) on Python's envelope.
+				spans := [][2]int{{0, 3}, {len(m) / 2, chunk + 5}, {max(len(m)-2, 0), 10}}
+				ra, err := OpenRandomAccess(bytes.NewReader(env), int64(len(env)), []*Identity{goID}, ad, nil)
+				if err != nil || ra.MessageLength() != uint64(len(m)) || ra.Signed() != fs.signed {
+					t.Fatalf("%s: random access: %v", name("py->go"), err)
+				}
+				for _, sp := range spans {
+					got := make([]byte, sp[1])
+					k, _ := ra.ReadAt(got, int64(sp[0]))
+					if !bytes.Equal(got[:k], clamp(m, sp[0], sp[1])) {
+						t.Fatalf("%s: random-access read %v", name("py->go"), sp)
+					}
+				}
 				if bad := flip(env, len(env)-1, 1); true {
 					if _, _, err := Open(bad, []*Identity{goID}, ad, trusted); err != ErrDecrypt {
 						t.Fatalf("%s: tampered envelope: %v", name("py->go"), err)
@@ -223,6 +236,16 @@ func TestInteropPython(t *testing.T) {
 				}
 				if !bytes.Equal(unhx(t, r["recipient_kid"]), pyPK.KeyID()) {
 					t.Fatalf("%s: recipient kid", name("go->py"))
+				}
+				// Python random access on Go's envelope (TSEAL-00099).
+				r = py.must(map[string]any{"op": "range", "env": hx(genv), "handles": []string{pyHandle}, "ad": hx(ad), "reads": spans})
+				if int(r["message_length"].(float64)) != len(m) || r["signed"] != fs.signed {
+					t.Fatalf("%s: Python random access: %v", name("go->py"), r)
+				}
+				for k, sp := range spans {
+					if !bytes.Equal(unhx(t, r["reads"].([]any)[k]), clamp(m, sp[0], sp[1])) {
+						t.Fatalf("%s: Python random-access read %v", name("go->py"), sp)
+					}
 				}
 				r = py.call(map[string]any{"op": "open", "env": hx(flip(genv, len(genv)-1, 1)), "handles": []string{pyHandle}, "ad": hx(ad)})
 				if r["error"] != "DecryptionError" {

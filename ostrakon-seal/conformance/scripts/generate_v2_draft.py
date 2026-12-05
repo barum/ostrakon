@@ -51,6 +51,12 @@ prefix so they never collide with v1 ops in the same runner):
                          v2_epoch_open_should_fail, v2_epoch_rewrap_then_open
                          (SPEC-v2.md 13, TSEAL-00078); epoch-specific inputs sit
                          under each record's "epoch" object
+  range.json             v2_open_range, v2_open_range_should_fail: random-access
+                         opening (SPEC-v2.md 11, TSEAL-00099): reads inside, across
+                         and past chunk boundaries, padded and signed messages,
+                         truncation and extension at open, a tampered middle chunk
+                         that fails only the read touching it; reads and fail_read
+                         sit under each record's "range" object
 
 NOT written by this script but checked by --check (file set + Python runner):
 
@@ -1337,11 +1343,128 @@ def gen_epoch(keys: Keys) -> list:
 
 
 # ---------------------------------------------------------------------------
+# range.json (random-access opening, SPEC-v2.md 11; TSEAL-00099)
+# ---------------------------------------------------------------------------
+
+
+def _range_reads(m: bytes, spans) -> list:
+    """Expected reads of message `m`; a span past the end is clamped."""
+    out = []
+    for off, ln in spans:
+        out.append({"offset": off, "length": ln, **expected_plaintext(m[off: off + ln])})
+    return out
+
+
+def gen_range(keys: Keys) -> list:
+    A, B = keys.ids["A"], keys.ids["B"]
+    S = keys.signers["S"]
+    pk, kid = keys.pk, keys.kid
+    recs = []
+
+    def ok(name, desc, env, m, opener, spans):
+        r = v.open_random_access(env, [opener], AD)
+        reads = _range_reads(m, spans)
+        for rd in reads:
+            got = r.read_at(rd["offset"], rd["length"])
+            assert got == m[rd["offset"]: rd["offset"] + rd["length"]], (name, rd["offset"])
+        recs.append({"name": name, "op": "v2_open_range", "description": desc, "envelope_hex": env.hex(),
+                     "identities": [ident(opener)], "expected_ad_hex": AD.hex(), "range": {"reads": reads},
+                     "expected": {"message_length": r.message_length, "signed": r.signed, "profile": r.profile,
+                                  "flags": r.flags, "nrecip": r.nrecip,
+                                  "recipient_kid_hex": r.recipient_kid.hex()}})
+
+    def bad(name, desc, env, kind, opener=A, ad=AD, m=None, spans=(), fail_read=None):
+        rec = {"name": name, "op": "v2_open_range_should_fail", "description": desc, "envelope_hex": env.hex(),
+               "identities": [ident(opener)], "expected_ad_hex": ad.hex(), "error_kind": kind}
+        if fail_read is None:
+            try:
+                v.open_random_access(env, [opener], ad)
+                raise SystemExit(f"generator bug: {name} opens")
+            except v.SealV2Error as e:
+                assert ERROR_KIND[type(e).__name__] == kind, (name, type(e).__name__)
+        else:
+            r = v.open_random_access(env, [opener], ad)
+            reads = _range_reads(m, spans)
+            for rd in reads:
+                assert r.read_at(rd["offset"], rd["length"]) == m[rd["offset"]: rd["offset"] + rd["length"]]
+            try:
+                r.read_at(*fail_read)
+                raise SystemExit(f"generator bug: {name} read succeeds")
+            except v.SealV2Error as e:
+                assert ERROR_KIND[type(e).__name__] == kind, (name, type(e).__name__)
+            rec["range"] = {"reads": reads, "fail_read": {"offset": fail_read[0], "length": fail_read[1]}}
+        segs = segments(env, {"unsigned_4_chunks": env_big}) if len(env) > 2 * E else None
+        if segs is not None:
+            del rec["envelope_hex"]
+            rec = {k: rec[k] for k in ("name", "op", "description")} | {"envelope_segments": segs} | rec
+        recs.append(rec)
+
+    big = msg(3 * CHUNK + 100, "range big")
+    env_big = v.seal(big, [pk("A")], AD, ts_ms=TS)
+    spans_big = [(0, 0), (0, 7), (CHUNK - 3, 6), (2 * CHUNK + 50, 100), (len(big) - 10, 50), (len(big) + 1, 5),
+                 (CHUNK, CHUNK)]
+    ok("unsigned_4_chunks", "3 x 16 KiB + 100-byte message: reads inside, across and past chunk boundaries",
+       env_big, big, A, spans_big)
+    ok("empty_message", "empty message: length 0, every read empty",
+       v.seal(b"", [pk("A")], AD, ts_ms=TS), b"", A, [(0, 0), (0, 10), (5, 1)])
+    m = msg(CHUNK + 50, "range padded")
+    ok("padded", "FLAGS.PADDED: message located after the 8-byte prefix, padding excluded",
+       v.seal(m, [pk("A")], AD, ts_ms=TS, pad=True), m, A, [(0, 9), (CHUNK - 8, 16), (len(m) - 4, 10)])
+    m = msg(CHUNK + 77, "range signed")
+    env_signed = v.seal(m, [pk("A")], AD, ts_ms=TS, signer=S)
+    ok("signed", "FLAGS.SIGNED: trailer excluded from the message, signed = true, no signer reported",
+       env_signed, m, A, [(0, 5), (len(m) - 3, 100)])
+    ok("signed_padded", "SIGNED and PADDED: trailer found through the length prefix",
+       v.seal(m, [pk("A")], AD, ts_ms=TS, signer=S, pad=True), m, A, [(0, 5), (len(m) - 3, 100)])
+    ok("signed_not_listed", "signed for B only, opened by A: random access cannot detect forwarding "
+       "(SPEC-v2.md 11) and still reads; a full open is SIGNER_ERROR",
+       signed_raw(keys, m, [kid("B")], [pk("A")]), m, A, [(0, 5)])
+    m = msg(500, "range anon")
+    ok("anonymous_second_recipient", "ANONYMOUS, two recipients, opened by B",
+       v.seal(m, [pk("A"), pk("B")], AD, ts_ms=TS, anonymous=True), m, B, [(10, 20)])
+
+    hl = v.inspect(env_big).header_length
+    pay = hl + v.SALT_LEN + v.COMMITMENT_LEN
+    bad("truncated_one_byte", "final chunk one byte short", env_big[:-1], "DECRYPT_FAILED")
+    bad("cut_at_chunk_boundary", "payload cut after chunk 2: a full chunk cannot be the final one",
+        env_big[:pay + 3 * E], "DECRYPT_FAILED")
+    bad("cut_inside_final_tag", "15 bytes after the last full chunk", env_big[:pay + 3 * E + 15], "DECRYPT_FAILED")
+    bad("no_chunks", "header, salt and commitment only", env_big[:pay], "DECRYPT_FAILED")
+    bad("extended_one_byte", "one byte appended", env_big + b"\x00", "DECRYPT_FAILED")
+    bad("extended_one_chunk", "16 400 zero bytes appended", env_big + bytes(E), "DECRYPT_FAILED")
+    bad("header_mac_flip", "header MAC bit flipped", _flip(env_big, hl - len(AD) - 1), "DECRYPT_FAILED")
+    bad("ad_mismatch", "expected AD differs", env_big, "DECRYPT_FAILED", ad=AD + b"!")
+    bad("commitment_flip", "payload commitment bit flipped", _flip(env_big, hl + v.SALT_LEN), "DECRYPT_FAILED")
+    bad("final_chunk_flip", "final chunk bit flipped (checked at open)", _flip(env_big, len(env_big) - 1),
+        "DECRYPT_FAILED")
+    bad("no_matching_recipient", "tagged envelope for A opened by B", env_big, "NO_MATCHING_RECIPIENT", opener=B)
+    bad("middle_chunk_flip", "chunk 1 bit flipped: open and chunk-0 reads succeed, a read touching chunk 1 "
+        "fails, and the reader is spent", _flip(env_big, pay + E + 5), "DECRYPT_FAILED",
+        m=big, spans=[(0, 100)], fail_read=(CHUNK + 1, 10))
+    body = msg(CHUNK + 500, "range pad body")
+    bad("padded_nonzero_final_padding", "non-zero padding byte in the final chunk (checked at open)",
+        raw_envelope(padded_plaintext(body, pad_byte=1), [pk("A")], AD, flags=v.FLAG_PADDED, ts=TS),
+        "DECRYPT_FAILED")
+    bad("padded_length_too_big", "length prefix larger than the payload",
+        raw_envelope((len(body) + 1_000_000).to_bytes(8, "big") + padded_plaintext(body)[8:], [pk("A")], AD,
+                     flags=v.FLAG_PADDED, ts=TS), "DECRYPT_FAILED")
+    bad("padded_not_padme", "length prefix 0: the payload is not padme(8 + LEN) long",
+        raw_envelope(bytes(8) + padded_plaintext(body)[8:], [pk("A")], AD, flags=v.FLAG_PADDED, ts=TS),
+        "DECRYPT_FAILED")
+    bad("signed_count_zero", "trailer N = 0", signed_raw(keys, m, [kid("A")], [pk("A")],
+                                                       tweak=lambda t: t[:-v.MLDSA87_SIG_LEN - 2] + b"\x00\x00"
+                                                       + t[-v.MLDSA87_SIG_LEN:]), "SIGNER_ERROR")
+    bad("signed_body_too_short", "SIGNED with a body shorter than the minimum trailer",
+        raw_envelope(bytes(v.TRAILER_MIN_LEN - 1), [pk("A")], AD, flags=v.FLAG_SIGNED, ts=TS), "SIGNER_ERROR")
+    return recs
+
+
+# ---------------------------------------------------------------------------
 # Driver
 # ---------------------------------------------------------------------------
 
 FILES = ["open.json", "open_should_fail.json", "inspect.json", "rewrap.json", "seal.json", "keys.json",
-         "padme.json", "upstream_hpke.json", "epoch.json", "unit/seal_kat.json"]
+         "padme.json", "upstream_hpke.json", "epoch.json", "range.json", "unit/seal_kat.json"]
 # Written elsewhere (see the module docstring); --check runs the Python runner
 # over them, --write leaves them alone.
 EXTERNAL = ["signed_kat.json"]
@@ -1372,6 +1495,7 @@ def generate(slow: bool) -> dict:
         "padme.json": gen_padme(),
         "upstream_hpke.json": gen_upstream_hpke(),
         "epoch.json": gen_epoch(keys),
+        "range.json": gen_range(keys),
         "unit/seal_kat.json": gen_seal_kat(keys, slow, old),
     }
     for f, recs in out.items():

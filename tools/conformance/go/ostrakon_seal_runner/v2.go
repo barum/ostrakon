@@ -79,6 +79,7 @@ type v2Record struct {
 	SignerRecipientKIDsHex *[]string       `json:"signer_recipient_kids_hex"`
 	Length                 uint64          `json:"length"`
 	Epoch                  json.RawMessage `json:"epoch"` // epoch-bundle inputs, v2_epoch.go
+	Range                  json.RawMessage `json:"range"` // random-access inputs, v2_range.go
 }
 
 // v2ErrorKind maps the v2 error classes to the draft vectors' error_kind enum.

@@ -156,6 +156,7 @@ record. The byte-exact *open* direction is what every record pins.
 | `padme.json` | `v2_padme` | Padmé lengths |
 | `upstream_hpke.json` | `v2_recipient_key`, `v2_recipient_key_should_fail` | Every Wycheproof `hpke_mlkem1024_encap` key (`source`, `tc_id`, `flags`): valid keys import (with their key id), ModulusOverflow and wrong-length keys are `BAD_KEY` |
 | `epoch.json` | `v2_epoch_recipient`, `v2_epoch_recipient_should_fail`, `v2_epoch_identity_should_fail`, `v2_epoch_open`, `v2_epoch_open_should_fail`, `v2_epoch_rewrap_then_open` | Epoch bundles (SPEC-v2.md §13, TSEAL-00078): bundles a sender accepts (profiles `0x01`/`0x02`, window boundaries, SEQ floor); `BAD_KEY` for **expired** (now = NOT_AFTER, a year later), not yet valid, **wrong identity** (other key pinned, IDENTITY_KID claiming another pinned key, a valid bundle of an unpinned identity, nothing pinned), flipped signature / NOT_AFTER / swapped EPOCH_PK, BVER 2, profile mismatch or unknown, lifetime over the 8-day default or the sender's maximum, SEQ rollback, truncated / trailing byte; epoch identities that must not import (seed of another epoch, wrong pin, bad signature); opens whose recipient kid is the bundle's IDENTITY_KID (a trailer listing only the epoch key's own kid is `SIGNER_ERROR`; a supplied kid is `INVALID_FORMAT`); re-wrap to an archive key opened with the archived kid. Inputs under `"epoch"`: `bundle_hex`, `pinned_hex`, `now` (Unix s), optional `max_lifetime`, `min_seq`, `seed_hex`, `archive` |
+| `range.json` | `v2_open_range`, `v2_open_range_should_fail` | Random-access opening (SPEC-v2.md §11, TSEAL-00099): reads inside, across and past chunk boundaries of an unsigned 4-chunk message, an empty message, padded, signed, signed and padded, a signed envelope that does not list the opener (random access cannot detect forwarding and still reads), anonymous; `DECRYPT_FAILED` at open for truncation, a cut at a chunk boundary or inside the final tag, extension by a byte or a chunk, header MAC, AD, commitment, final chunk and padding framing; `NO_MATCHING_RECIPIENT`; `SIGNER_ERROR` for a malformed trailer count; a tampered middle chunk that fails only the read touching it and spends the reader. Inputs under `"range"`: `reads`, `fail_read` |
 | `signed_kat.json` | `v2_open`, `v2_open_should_fail` | **Byte-exact signed envelopes (TSEAL-00077, V2.7), not written by `generate_v2_draft.py`.** Written by the Rust port's `cfg(test)` derandomisation seam (`rust/src/v2/signed_kat_tests.rs`; every random draw from a per-record SHA-512 stream, ML-DSA-87 with `rnd = 0^32`, the FIPS 204 deterministic variant), so the file is reproducible byte for byte: `cargo test --lib signed_kat` fails if it drifts, `OSTRAKON_SEAL_V2_WRITE_SIGNED_KAT=1 cargo test --lib signed_kat` rewrites it. Opens: verified (`require_signer`), unverified, padded multi-chunk, anonymous, forwarded to a listed recipient, re-wrapped with the archive `recipient_kid`, stripped and re-sealed unsigned (reported unsigned), re-signed by a co-recipient (verified under its own kid). Rejects: forwarded to an unlisted recipient (trusted, untrusted, `require_signer`), recipient list extended under the original signature, re-wrap without `recipient_kid`, stripped + `require_signer`, trailer or only its signature removed with `FLAGS.SIGNED` kept, `FLAGS.SIGNED` cleared on the wire (`DECRYPT_FAILED`), swapped AD, swapped message, substituted signer kid. Records with a `signature_kat` object (signer seed and public key, AD, recipient kids, message SHA-512 and length, signature) are recomputed by `go/v2/signed_kat_test.go` with `crypto/mldsa` `SignDeterministic` and verified by `python/test_ostrakon_seal_v2.py::TestSignedKAT` over the Python `SIGMSG`; `generate_v2_draft.py --check` runs the Python runner over the file |
 | `unit/seal_kat.json` | `v2_seal_kat` | **Not harness input.** Byte-exact sealing with a fixed file key, salt and stanza order, the recorded stanzas and the recorded ML-DSA-87 signature; replayed by `python/test_ostrakon_seal_v2.py::TestSealKAT` through the module-private seams `_random_file_key`, `_random_salt`, `_shuffle`, `_make_stanza`, `SignerKey._sign`. Includes a synthetic 2^32 + 17-byte stream (message generated, envelope pinned by length and SHA-512), replayed only with `OSTRAKON_SEAL_V2_SLOW=1` (about 40 s) and rewritten only with `generate_v2_draft.py --write --slow` |
 
@@ -173,9 +174,19 @@ return nothing. An envelope is `envelope_hex` or `envelope_segments`, a list of
 `{"from": <record name in the same file>, "start", "end"}` slices of that record's `envelope_hex` and
 `{"hex"}` literals, concatenated (the tamper matrix uses it to stay small).
 
+Random access (`range.json`, TSEAL-00099, SPEC-v2.md §11): `v2_open_range` opens with the port's
+random-access API (`open_random_access` / `OpenRandomAccess`), compares `message_length`, `signed`,
+`profile`, `flags`, `nrecip` and `recipient_kid_hex`, then performs every read in `range.reads`
+(`{offset, length}` plus `plaintext_hex` or `plaintext_sha512`; a range past the end is clamped).
+`v2_open_range_should_fail` either fails at open with `error_kind` (truncation, extension, header
+MAC, AD, commitment, final chunk, padding framing, malformed trailer count) or, with
+`range.fail_read`, opens, performs `range.reads`, fails that read with `error_kind`, and must then
+refuse a read of offset 0 with `DECRYPT_FAILED` (the reader is spent). No record expects a signer:
+random access never reports one.
+
 Not covered yet (each waits for its reference code): opening profile `0x02` envelopes (no seed
 import for MLKEM1024-P384 in `cryptography` 51), decapsulator identities
-(V2.9), random access, and byte-exact sealing KATs with fixed HPKE encapsulation randomness (from the
+(V2.9), and byte-exact sealing KATs with fixed HPKE encapsulation randomness (from the
 Go port's `crypto/mlkem/mlkemtest` seam, V2.4). Runners: Python (TSEAL-00070), Go and Rust
 (TSEAL-00073), listed in `v2_draft_supported()` in `tools/conformance/run.sh`; the Rust runner runs
 the profile `0x02` records since TSEAL-00097 and SKIPs only the one wrong-length signer-kid record
@@ -185,7 +196,8 @@ rewrites one file without re-sealing the others. The cross-port matrix of V2.6 (
 port seals, every port opens, profile `0x01`) is `tools/conformance/seal_v2_matrix.py`, run by
 `tools/check/all.sh matrix` and the CI job `seal-v2-matrix`. The Java v2 draft port (TSEAL-00096)
 has no seal runner: its unit suite (`make -C ostrakon-seal/java test-v2`) reads every file here with
-the Python runner's record semantics, SKIPs only `seal.json` `p2_seal_only` (allow-listed in the
+the Python runner's record semantics, SKIPs only `seal.json` `p2_seal_only` and, by op, every
+`range.json` record (random-access opening, TSEAL-00099, is not in the Java port; both allow-listed in the
 test), and replays `unit/seal_kat.json` through package-private seams.
 
 ## Running

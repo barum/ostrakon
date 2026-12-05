@@ -19,6 +19,9 @@ Requests (field "op"):
                                                  | {ok: false, error}
   rewrap   {env, handles[], recipients[]}     -> {env} | {error}
   inspect  {env}                              -> {header_length, nrecip, flags}
+  range    {env, handles[], ad, reads[[offset, length], ...]}
+                                              -> {message_length, signed, reads[hex, ...]}
+                                                 (random access, TSEAL-00099)
 Any exception is reported as {error: <class name>, detail}.
 
 Run only by the Go test; not a CLI and not shipped.
@@ -85,6 +88,10 @@ def _op(req):
     if op == "inspect":
         ins = v.inspect(_h(req["env"]))
         return {"header_length": ins.header_length, "nrecip": ins.nrecip, "flags": ins.flags}
+    if op == "range":
+        r = v.open_random_access(_h(req["env"]), [_ids[h] for h in req["handles"]], _h(req["ad"]))
+        return {"message_length": r.message_length, "signed": r.signed,
+                "reads": [_x(r.read_at(off, ln)) for off, ln in req["reads"]]}
     raise ValueError(f"unknown op {op!r}")
 
 
