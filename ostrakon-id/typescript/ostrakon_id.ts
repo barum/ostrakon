@@ -27,7 +27,10 @@ export const VARIANT_STANDARD = 0x01 as const;
 export const VARIANT_HLC = 0x02 as const;
 
 const MAX_COUNTER = 0xffff;
-const HLC_MAX_DRIFT_MS = 60_000;
+/** Normative HLC drift bound (spec sec03 `HLC_MAX_DRIFT_MS`, exported per the
+ * spec MUST — TID-00032). An observation more than this many ms ahead of the
+ * local physical clock is rejected with HLCDriftError, never clamped. */
+export const HLC_MAX_DRIFT_MS = 60_000 as const;
 
 /** Project epoch — optional, non-normative defensive bound. The standard
  *  decoder accepts all timestamps; validateMinTimestamp() returns true
@@ -226,6 +229,8 @@ export class HLCGenerator {
       if (observe.length !== SIZE_BYTES) {
         throw new InvalidEncodingError(`observe must be ${SIZE_BYTES} bytes`);
       }
+      // TID-00032: only HLC IDs (variant 0x02) are observations.
+      if (observe[6] !== VARIANT_HLC) throw new UnknownVariantError(observe[6]);
       const lMsg = readTimestamp(observe);
       const cMsg = (observe[7] << 8) | observe[8];
 

@@ -49,5 +49,15 @@ clock. A clock reading outside `[0, 2^48 - 1]` (for example a pre-1970 clock) re
 `StandardGenerator::lead_ms()` returns `max(0, last_ts - now)` so callers can alarm when the generator runs
 ahead of the clock. `OstrakonId::new()` panics on either error; use `OstrakonId::try_new()` to handle them.
 
+## HLC rules (TID-00032)
+
+- `HLC_MAX_DRIFT_MS` (60 000) is public.
+- `OstrakonId::new_hlc` uses one **process-wide** `Mutex<HlcGenerator>`, as Python and Go do: an observation
+  merged on one thread advances the clock every other thread stamps with. (It was thread-local before; the
+  Standard default behind `OstrakonId::new` stays thread-local.)
+- `HlcGenerator::new_id(Some(&peer))` returns `Error::UnknownVariant(v)` unless `peer` carries variant
+  `0x02`, before the drift check and without touching the state (the `OstrakonId` tuple field is public, so
+  any 41 bytes can reach it).
+
 This crate is a member of the repo-root Cargo workspace; the shared `[profile.release]` lives in the root
 `Cargo.toml`.

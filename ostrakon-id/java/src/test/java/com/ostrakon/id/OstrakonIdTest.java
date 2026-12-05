@@ -198,6 +198,16 @@ public class OstrakonIdTest {
             a.nextObserving((OstrakonId) null);
             throw new AssertionError("expected null-observation rejection");
         } catch (IllegalArgumentException expected) { }
+        // TID-00032: a Standard (0x01) ID is not an HLC observation.
+        OstrakonId standard = new StandardGenerator().next();
+        long[] before = a.currentHLC();
+        try {
+            a.nextObserving(standard);
+            throw new AssertionError("expected Standard-variant observation rejection");
+        } catch (IllegalArgumentException expected) { }
+        long[] after = a.currentHLC();
+        assertTrue(before[0] == after[0] && before[1] == after[1],
+                   "rejected observation moved the HLC state");
     }
 
     private static void testHLCObserveDecodedDriftRejected() {

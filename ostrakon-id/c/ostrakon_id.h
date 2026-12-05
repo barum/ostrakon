@@ -62,7 +62,14 @@ typedef struct {
     uint16_t counter;     /* per-ms monotonic counter */
 } ostrakon_id_std_generator_t;
 
-/* HLC generator (variant 0x02). Caller serializes access externally.
+/* HLC generator (variant 0x02). Internally serialized (TID-00032): one
+ * generator MAY be shared by many threads; every ostrakon_id_hlc_new() call
+ * on it holds a library mutex (chosen by the generator's address) across the
+ * whole (l, c) read-modify-write. Before TID-00032 the caller had to
+ * serialize, and a shared generator raced. The lock covers the library's own
+ * accesses only: initialise the generator and set max_drift_ms before
+ * sharing it, and do not read or write l / c directly while other threads
+ * generate. Build and link with -pthread.
  *
  * max_drift_ms: per-generator drift bound, CLAMPED to the normative maximum
  * (TID-00020). A caller MAY set a STRICTER (smaller) bound; 0 means the
@@ -99,7 +106,11 @@ uint64_t ostrakon_id_std_lead_ms(const ostrakon_id_std_generator_t *g);
 
 /* Generate an HLC (0x02) OstrakonID. If observe is non-NULL, treat it as a peer's
  * 9-byte clock prefix (6-byte ts || 1-byte variant=0x02 || 2-byte counter)
- * and update local HLC accordingly. Returns OSTRAKON_ID_OK / OSTRAKON_ID_E_RNG / OSTRAKON_ID_E_HLC_DRIFT.
+ * and update local HLC accordingly. Returns OSTRAKON_ID_OK / OSTRAKON_ID_E_RNG / OSTRAKON_ID_E_HLC_DRIFT
+ * / OSTRAKON_ID_E_UNKNOWN_VARIANT. The prefix's variant byte (observe9[6])
+ * MUST be 0x02; anything else, Standard 0x01 included, is rejected with
+ * OSTRAKON_ID_E_UNKNOWN_VARIANT (TID-00032). Every error leaves the
+ * generator state unchanged and produces no output.
  * Also returns OSTRAKON_ID_E_HLC_DRIFT (without generating) when
  * g->max_drift_ms exceeds OSTRAKON_ID_HLC_MAX_DRIFT_MS — the drift bound is
  * clamped to the normative maximum; only stricter (smaller) bounds are

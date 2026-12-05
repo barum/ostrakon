@@ -27,6 +27,9 @@ build/
 ostrakon-id/c/test_ostrakon_id
 ostrakon-id/c/bench_ostrakon_id
 ostrakon-id/c/fuzz_decode
+ostrakon-id/c/test_hlc
+ostrakon-id/c/test_hlc_tsan
+ostrakon-id/cpp/test_hlc_threads_tsan
 ostrakon-hash/c/test_ostrakon_hash
 ostrakon-seal/c/test_ostrakon_seal
 ostrakon-seal/c/bench_ostrakon_seal

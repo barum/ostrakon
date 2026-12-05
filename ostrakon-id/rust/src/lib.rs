@@ -37,7 +37,12 @@ pub const VARIANT_HLC: u8 = 0x02;
 const MAX_COUNTER: u16 = u16::MAX;
 /// Largest timestamp the 48-bit field can carry (`2^48 - 1` ms).
 pub const MAX_TIMESTAMP_MS: i64 = (1i64 << 48) - 1;
-const HLC_MAX_DRIFT_MS: i64 = 60_000;
+/// Normative outer drift bound for HLC observations (spec sec03,
+/// `HLC_MAX_DRIFT_MS`). An observation whose logical time is more than this
+/// many milliseconds ahead of the local physical clock is rejected with
+/// [`Error::HlcDrift`] and never clamped. Exported per the spec MUST
+/// (TID-00032).
+pub const HLC_MAX_DRIFT_MS: i64 = 60_000;
 
 /// Project epoch for the optional, non-normative validate_min_timestamp
 /// helper. The standard decoder accepts all timestamps.
@@ -117,10 +122,20 @@ impl OstrakonId {
         DEFAULT_STANDARD.with(|g| g.lock().unwrap().new_id())
     }
 
-    /// Generate an HLC OstrakonID, optionally observing a peer.
+    /// Generate an HLC OstrakonID, optionally observing a peer, using the
+    /// **process-wide** default HLC generator (one `Mutex<HlcGenerator>`
+    /// shared by every thread, as in Python and Go — TID-00032). An
+    /// observation merged on one thread advances the clock every other
+    /// thread stamps with. The observed ID must carry variant 0x02
+    /// ([`Error::UnknownVariant`] otherwise).
     #[inline]
     pub fn new_hlc(observe: Option<&OstrakonId>) -> Result<Self, Error> {
-        DEFAULT_HLC.with(|g| g.lock().unwrap().new_id(observe))
+        // A poisoned lock cannot hold a torn (l, c): new_id only writes the
+        // state after every fallible step, so recover the guard.
+        DEFAULT_HLC
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .new_id(observe)
     }
 
     #[inline] pub fn variant(&self) -> u8 { self.0[6] }
@@ -419,6 +434,10 @@ impl StandardGenerator {
 }
 
 /// Stateful generator for HLC OstrakonIDs.
+///
+/// Locking: `new_id` takes `&mut self`, so the compiler enforces exclusive
+/// access; share one generator across threads by wrapping it in a
+/// `Mutex` (as [`OstrakonId::new_hlc`] does with its process-wide default).
 #[derive(Default)]
 pub struct HlcGenerator {
     l: i64,
@@ -437,7 +456,19 @@ impl HlcGenerator {
         self.c = c;
     }
 
+    /// Generate an HLC OstrakonID, merging `observe` first when given.
+    ///
+    /// Errors (each leaves the (l, c) state unchanged):
+    /// [`Error::UnknownVariant`] when `observe` does not carry variant 0x02
+    /// (TID-00032; the tuple field is `pub`, so any 41 bytes can arrive here),
+    /// [`Error::HlcDrift`] when it is more than [`HLC_MAX_DRIFT_MS`] ahead of
+    /// the physical clock, and an RNG failure.
     pub fn new_id(&mut self, observe: Option<&OstrakonId>) -> Result<OstrakonId, Error> {
+        if let Some(peer) = observe {
+            if peer.variant() != VARIANT_HLC {
+                return Err(Error::UnknownVariant(peer.variant()));
+            }
+        }
         let mut out = [0u8; SIZE_BYTES];
         let mut rnd = [0u8; RANDOM_FIELD_BYTES];
         getrandom::fill(&mut rnd)?;
@@ -495,8 +526,13 @@ impl HlcGenerator {
 
 thread_local! {
     static DEFAULT_STANDARD: Mutex<StandardGenerator> = Mutex::new(StandardGenerator::new());
-    static DEFAULT_HLC: Mutex<HlcGenerator> = Mutex::new(HlcGenerator::new());
 }
+
+/// Process-wide default HLC generator (TID-00032): one logical clock per
+/// process, like Python's `_default_hlc` and Go's `defaultHLC`. It used to be
+/// thread-local, so an observation merged on one thread did not advance the
+/// clock other threads stamped with (seed_id-2).
+static DEFAULT_HLC: Mutex<HlcGenerator> = Mutex::new(HlcGenerator::new());
 
 #[cfg(test)]
 mod tests {
@@ -739,5 +775,51 @@ mod tests {
         write_header(&mut peer, bad_ts, VARIANT_HLC, 0);
         let peer = OstrakonId(peer);
         assert!(matches!(g.new_id(Some(&peer)), Err(Error::HlcDrift { .. })));
+    }
+
+    /// TID-00032 (seed_id-8): only variant 0x02 may be observed; every other
+    /// byte is UnknownVariant and leaves (l, c) unchanged.
+    #[test]
+    fn hlc_observe_rejects_non_hlc_variant() {
+        let _guard = CLOCK_TEST_LOCK.lock().unwrap();
+        let pt: i64 = 1_800_000_000_000;
+        set_now_ms_for_testing(pt);
+        let mut g = HlcGenerator::new();
+        g.set_state_for_testing(pt, 5);
+        let mut peer = [0u8; SIZE_BYTES];
+        write_header(&mut peer, pt + 30_000, 0, 0x1234);
+        for v in [0x00u8, 0x01, 0x03, 0x04, 0x05, 0x7f, 0xfe, 0xff] {
+            peer[6] = v;
+            let r = g.new_id(Some(&OstrakonId(peer)));
+            assert!(matches!(r, Err(Error::UnknownVariant(b)) if b == v), "variant 0x{v:02x}");
+            assert_eq!((g.l, g.c), (pt, 5), "variant 0x{v:02x} moved the state");
+        }
+        peer[6] = VARIANT_HLC;
+        let id = g.new_id(Some(&OstrakonId(peer))).unwrap();
+        set_now_ms_for_testing(-1);
+        assert_eq!((id.timestamp_ms(), id.counter()), (pt + 30_000, 0x1235));
+    }
+
+    /// TID-00032 (seed_id-2): the default HLC is process-wide. An observation
+    /// merged on one thread advances the clock another thread stamps with.
+    #[test]
+    fn default_hlc_is_process_wide() {
+        let _guard = CLOCK_TEST_LOCK.lock().unwrap();
+        let mut peer = [0u8; SIZE_BYTES];
+        let l_msg = now_ms() + 30_000;
+        write_header(&mut peer, l_msg, VARIANT_HLC, 10);
+        let peer = OstrakonId(peer);
+        let a = std::thread::spawn(move || OstrakonId::new_hlc(Some(&peer)).unwrap())
+            .join()
+            .unwrap();
+        assert!(a > peer);
+        let b = std::thread::spawn(|| OstrakonId::new_hlc(None).unwrap()).join().unwrap();
+        assert!(b.timestamp_ms() >= l_msg, "thread B stamped behind thread A's observation");
+        assert!((b.timestamp_ms(), b.counter()) > (a.timestamp_ms(), a.counter()));
+    }
+
+    #[test]
+    fn hlc_max_drift_ms_is_exported() {
+        assert_eq!(crate::HLC_MAX_DRIFT_MS, 60_000);
     }
 }

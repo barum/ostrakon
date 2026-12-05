@@ -108,6 +108,44 @@ def main():
         threw = True
     check(threw, "HLC rejects out-of-drift peer with HLCDriftError")
 
+    # HLC observe accepts only variant 0x02 (TID-00032, seed_id-8)
+    check(ostrakon_id_ext.HLC_MAX_DRIFT_MS == 60_000, "HLC_MAX_DRIFT_MS exported (60000)")
+    before = ostrakon_id_ext.timestamp_ms(ostrakon_id_ext.new_hlc())
+    all_rejected = True
+    for v in (0x00, 0x01, 0x03, 0x04, 0x05, 0x7F, 0xFE, 0xFF):
+        peer9 = (now + 30_000).to_bytes(6, "big") + bytes([v, 0x12, 0x34])
+        try:
+            ostrakon_id_ext.new_hlc(observe=peer9)
+            all_rejected = False
+        except ostrakon_id_ext.UnknownVariantError:
+            pass
+    check(all_rejected, "HLC observe rejects every variant but 0x02 with UnknownVariantError")
+    after = ostrakon_id_ext.timestamp_ms(ostrakon_id_ext.new_hlc())
+    check(after < now + 30_000 and after >= before,
+          "rejected observations leave the module HLC state unmoved")
+
+    # Module generators are process-wide and locked (TID-00032): 8 threads
+    # share them and every (l, c) / every Standard ID is unique.
+    import threading
+    hlc_out: list = []
+    std_out: list = []
+    out_lock = threading.Lock()
+
+    def worker() -> None:
+        hs = [ostrakon_id_ext.new_hlc() for _ in range(2000)]
+        ss = [ostrakon_id_ext.new() for _ in range(2000)]
+        with out_lock:
+            hlc_out.extend((ostrakon_id_ext.timestamp_ms(h), ostrakon_id_ext.counter(h)) for h in hs)
+            std_out.extend(ss)
+
+    threads = [threading.Thread(target=worker) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    check(len(set(hlc_out)) == len(hlc_out) == 16_000, "shared module HLC: every (l, c) unique")
+    check(len(set(std_out)) == len(std_out) == 16_000, "shared module Standard: every ID unique")
+
     # Decoder rejects malformed input — typed as InvalidEncodingError
     threw = False
     try:

@@ -11,6 +11,8 @@ LDFLAGS ?=
 
 COMMON  := ../../common/c
 CFLAGS  += -I$(COMMON)
+# The HLC generator is internally locked with pthread mutexes (TID-00032).
+CFLAGS  += -pthread
 
 # Install layout (TESS-00014). Override PREFIX and/or DESTDIR as needed:
 #   make install PREFIX=/opt/ostrakon
@@ -21,7 +23,7 @@ INCLUDEDIR  = $(PREFIX)/include/ostrakon
 LIBDIR      = $(PREFIX)/lib
 PCDIR       = $(LIBDIR)/pkgconfig
 
-all: test_ostrakon_id bench_ostrakon_id
+all: test_ostrakon_id test_hlc bench_ostrakon_id
 
 ostrakon_id.o: ostrakon_id.c ostrakon_id.h $(COMMON)/random.h
 	$(CC) $(CFLAGS) -c ostrakon_id.c -o ostrakon_id.o
@@ -31,6 +33,9 @@ random.o: $(COMMON)/random.c $(COMMON)/random.h
 
 test_ostrakon_id: test_ostrakon_id.c ostrakon_id.o random.o
 	$(CC) $(CFLAGS) test_ostrakon_id.c ostrakon_id.o random.o -o test_ostrakon_id $(LDFLAGS)
+
+test_hlc: test_hlc.c ostrakon_id.o random.o
+	$(CC) $(CFLAGS) test_hlc.c ostrakon_id.o random.o -o test_hlc $(LDFLAGS)
 
 bench_ostrakon_id: bench_ostrakon_id.c ostrakon_id.o random.o
 	$(CC) $(CFLAGS) bench_ostrakon_id.c ostrakon_id.o random.o -o bench_ostrakon_id $(LDFLAGS)
@@ -45,13 +50,26 @@ fuzz: fuzz_decode
 # AddressSanitizer + UBSan build (TID-00027) that traps any decoder read past
 # the terminator of a short string or past an _n length. `make test-plain`
 # runs only the first, for toolchains without sanitizer runtimes.
-test: test-plain asan-test
+#
+# `make test` also runs the HLC rules test (test_hlc.c, TID-00032) plainly and
+# under ThreadSanitizer: one HLC generator shared by 8 threads must be
+# race-free. TSan needs a non-randomised address layout on recent Linux
+# kernels, hence `setarch -R` where it works.
+test: test-plain asan-test tsan-test
 
-test-plain: test_ostrakon_id
+test-plain: test_ostrakon_id test_hlc
 	./test_ostrakon_id
+	./test_hlc
+
+tsan-test:
+	$(CC) -O1 -g -fsanitize=thread -fno-omit-frame-pointer -pthread -Wall -Wextra -std=c11 \
+	    -I$(COMMON) test_hlc.c ostrakon_id.c $(COMMON)/random.c -o test_hlc_tsan
+	if command -v setarch >/dev/null 2>&1 && setarch "$$(uname -m)" -R true 2>/dev/null; then \
+	    TSAN_OPTIONS=halt_on_error=1 setarch "$$(uname -m)" -R ./test_hlc_tsan; \
+	else TSAN_OPTIONS=halt_on_error=1 ./test_hlc_tsan; fi; rc=$$?; rm -f test_hlc_tsan; exit $$rc
 
 asan-test:
-	$(CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -Wall -Wextra -std=c11 \
+	$(CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -pthread -Wall -Wextra -std=c11 \
 	    -I$(COMMON) test_ostrakon_id.c ostrakon_id.c $(COMMON)/random.c -o test_ostrakon_id_asan
 	./test_ostrakon_id_asan; rc=$$?; rm -f test_ostrakon_id_asan; exit $$rc
 
@@ -71,6 +89,6 @@ install: libostrakon_id.a ostrakon-id.pc
 	install -m 644 ostrakon-id.pc $(DESTDIR)$(PCDIR)/
 
 clean:
-	rm -f *.o *.a ostrakon-id.pc test_ostrakon_id test_ostrakon_id_asan bench_ostrakon_id fuzz_decode
+	rm -f *.o *.a ostrakon-id.pc test_ostrakon_id test_ostrakon_id_asan test_hlc test_hlc_tsan bench_ostrakon_id fuzz_decode
 
-.PHONY: all test test-plain asan-test bench clean fuzz install
+.PHONY: all test test-plain asan-test tsan-test bench clean fuzz install

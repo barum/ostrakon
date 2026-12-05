@@ -66,7 +66,8 @@ CockroachDB's `cluster_logical_timestamp()` returns a `DECIMAL` whose integer pa
 nanoseconds and whose 10-digit fractional part is the logical counter
 (<https://www.cockroachlabs.com/docs/stable/functions-and-operators>). To make an OstrakonID-HLC causally dominate
 that timestamp, build a synthetic 41-byte ID carrying the mapped `(l, c)` and pass it to `new_hlc(observe=…)` —
-`observe()` only reads the timestamp (bytes 0–6) and counter (bytes 7–9) fields.
+`observe()` checks that the variant byte (byte 6) is `0x02` — anything else is rejected as an unknown variant
+(TID-00032) — and merges only the timestamp (bytes 0–5) and counter (bytes 7–8) fields.
 
 Lossiness to accept before using this (one-directional ingest only — do not round-trip):
 
@@ -90,8 +91,9 @@ def crdb_to_observe(crdb_ts: str) -> bytes:
     """Build a synthetic 41-byte OstrakonID carrying CockroachDB HLC state.
 
     cluster_logical_timestamp() format: DECIMAL "<wall_ns>.<logical, 10 digits>".
-    Only bytes 0-6 (timestamp) and 7-9 (counter) are read by observe(); the
-    random tail is irrelevant here and left zeroed (never emit this value).
+    observe() requires variant 0x02 at byte 6 and merges only bytes 0-5
+    (timestamp) and 7-8 (counter); the random tail is irrelevant here and
+    left zeroed (never emit this value).
     """
     wall_ns_str, _, frac = crdb_ts.partition(".")
     logical = int(frac or "0")

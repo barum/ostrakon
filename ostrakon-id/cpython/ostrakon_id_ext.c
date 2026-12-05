@@ -6,8 +6,10 @@
  * the same .so works across CPython 3.7+ minor versions.
  *
  * Functions:
- *   ostrakon_id.new()                 -> bytes (41-byte Standard OstrakonID, default thread-local generator)
- *   ostrakon_id.new_hlc(observe=None) -> bytes (41-byte HLC OstrakonID; observe is 9-byte peer prefix or None)
+ *   ostrakon_id.new()                 -> bytes (41-byte Standard OstrakonID, process-wide locked generator)
+ *   ostrakon_id.new_hlc(observe=None) -> bytes (41-byte HLC OstrakonID, process-wide locked generator;
+ *                                        observe is a 9-byte peer prefix whose byte 6 MUST be 0x02,
+ *                                        else UnknownVariantError — TID-00032 — or None)
  *   ostrakon_id.encode_b64(b)         -> str  (55-char Base64URL)
  *   ostrakon_id.encode_b32(b)         -> str  (66-char Crockford Base32)
  *   ostrakon_id.decode_b64(s)         -> bytes (rejects unknown variant bytes)
@@ -26,19 +28,30 @@
  *   ostrakon_id.VARIANT_HLC           0x02
  *   ostrakon_id.ENCODED_LEN_B64       55
  *   ostrakon_id.ENCODED_LEN_B32       66
+ *   ostrakon_id.HLC_MAX_DRIFT_MS      60000
  */
 #define PY_SSIZE_T_CLEAN
 #include <Python.h>
 #include "ostrakon_id.h"
 #include "ostrakon_hash.h"
 
-/* Module-level singleton generators (for the convenience API).
- * For multi-threaded use, allocate explicit generators in user code via
- * the future StandardGenerator / HLCGenerator types (not in this minimal
- * extension; one-line workaround: instantiate the module per thread).
+/* Module-level singleton generators (for the convenience API). They are
+ * PROCESS-WIDE (one per interpreter process, shared by every thread), and
+ * each is locked (TID-00032, generators-concurrency-4): it used to rely on
+ * the GIL alone, which a free-threaded build does not provide.
+ *   g_std  — Standard generator; serialized by g_std_lock below (the C
+ *            Standard generator itself is not internally locked).
+ *   g_hlc  — HLC generator; the C library locks every ostrakon_id_hlc_new()
+ *            call internally (TID-00032), so no extra lock is needed here.
+ *   g_ostrakon_hash — OstrakonHash generator; serialized by g_hash_lock.
+ * The critical sections never release the GIL or call back into Python, so
+ * the locks cannot deadlock against the GIL on a default build.
  */
+#include <pthread.h>
 static ostrakon_id_std_generator_t g_std;
 static ostrakon_id_hlc_generator_t g_hlc;
+static pthread_mutex_t g_std_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t g_hash_lock = PTHREAD_MUTEX_INITIALIZER;
 
 /* Typed exception taxonomy (TID-00020), mirroring the C status enum and the
  * Python reference (ostrakon_id.py). OstrakonIdError stays the catch-all base;
@@ -84,7 +97,9 @@ static int raise_status(ostrakon_id_status_t s, const char *prefix) {
 static PyObject *py_new(PyObject *self, PyObject *args) {
     (void)self; (void)args;
     uint8_t out[OSTRAKON_ID_SIZE_BYTES];
+    (void)pthread_mutex_lock(&g_std_lock);
     ostrakon_id_status_t s = ostrakon_id_std_new(&g_std, out);
+    (void)pthread_mutex_unlock(&g_std_lock);
     if (s != OSTRAKON_ID_OK) { raise_status(s, "ostrakon_id.new"); return NULL; }
     return PyBytes_FromStringAndSize((const char *)out, OSTRAKON_ID_SIZE_BYTES);
 }
@@ -328,8 +343,10 @@ static PyObject *py_ostrakon_hash_new(PyObject *self, PyObject *arg) {
     Py_buffer buf;
     if (PyObject_GetBuffer(arg, &buf, PyBUF_SIMPLE) < 0) return NULL;
     uint8_t out[OSTRAKON_HASH_SIZE_BYTES];
+    (void)pthread_mutex_lock(&g_hash_lock);
     ostrakon_hash_status_t st = ostrakon_hash_new(&g_ostrakon_hash, (const uint8_t *)buf.buf,
                                                 (size_t)buf.len, out);
+    (void)pthread_mutex_unlock(&g_hash_lock);
     PyBuffer_Release(&buf);
     if (st != OSTRAKON_HASH_OK) {
         PyErr_SetString(OstrakonIdError, "ostrakon_hash_new failed");
@@ -511,6 +528,8 @@ PyMODINIT_FUNC PyInit_ostrakon_id_ext(void) {
     PyModule_AddIntConstant(m, "VARIANT_HLC",      OSTRAKON_ID_VARIANT_HLC);
     PyModule_AddIntConstant(m, "ENCODED_LEN_B64",  OSTRAKON_ID_ENCODED_LEN_B64);
     PyModule_AddIntConstant(m, "ENCODED_LEN_B32",  OSTRAKON_ID_ENCODED_LEN_B32);
+    /* Spec sec03 MUST: expose the drift bound (TID-00032, seed_id-9). */
+    PyModule_AddIntConstant(m, "HLC_MAX_DRIFT_MS", OSTRAKON_ID_HLC_MAX_DRIFT_MS);
     PyModule_AddIntConstant(m, "OSTRAKON_HASH_SIZE_BYTES",     OSTRAKON_HASH_SIZE_BYTES);
     PyModule_AddIntConstant(m, "OSTRAKON_HASH_VARIANT",        OSTRAKON_HASH_VARIANT);
     PyModule_AddIntConstant(m, "OSTRAKON_HASH_ENCODED_LEN_B64",OSTRAKON_HASH_ENCODED_LEN_B64);

@@ -218,13 +218,21 @@ type HLCGenerator struct {
 }
 
 // New generates a new HLC OstrakonID, optionally observing a peer's OstrakonID.
-// Pass nil for observe in single-node or initial cases.
+// Pass nil for observe in single-node or initial cases. An observation must
+// carry the HLC variant byte 0x02; any other byte (including Standard 0x01,
+// whose counter is not an HLC counter) returns ErrUnknownVariant (TID-00032).
+// Every error leaves the generator state unchanged.
 func (g *HLCGenerator) New(observe *[SizeBytes]byte) ([SizeBytes]byte, error) {
 	var out [SizeBytes]byte
 
 	var rnd [RandomFieldBytes]byte
 	if _, err := rand.Read(rnd[:]); err != nil {
 		return out, err
+	}
+
+	if observe != nil && observe[6] != VariantHLC {
+		return out, fmt.Errorf("%w: observe must carry the HLC variant 0x02, got 0x%02x",
+			ErrUnknownVariant, observe[6])
 	}
 
 	g.mu.Lock()

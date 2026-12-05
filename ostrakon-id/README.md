@@ -191,9 +191,48 @@ no userspace PRNG fallback is permitted (see normative §3 in the whitepaper).
   exactly 66 chars (case-insensitive, confusable-folded; the 2 stream-trailing pad
   bits — the low 2 bits of the final character — must be zero on decode).
 - **Locking**: `StandardGenerator` is **not** internally locked (per-thread or
-  caller-wrapped); `HLCGenerator` **is** internally locked.
-- **HLC drift bound**: 60 000 ms. Peer HLC more than 60 s ahead of local physical
-  time is a hard error, not a silent clamp.
+  caller-wrapped); `HLCGenerator` **is** internally locked. Per port, see
+  [Locking per port](#locking-per-port) below.
+- **HLC drift bound**: `HLC_MAX_DRIFT_MS` = 60 000 ms, exported by every port.
+  Peer HLC more than 60 s ahead of local physical time is a hard error, not a
+  silent clamp.
+- **HLC observations** must carry variant `0x02`; any other variant byte
+  (Standard `0x01` included) is rejected as an unknown variant with the HLC
+  state unchanged (TID-00032). APIs that take a bare `(l, c)` pair (C++,
+  Java's raw overload) have no variant byte to check.
+
+### Locking per port
+
+As of TID-00032. "Module default" is the generator behind the module-level
+`new()` / `new_hlc()` convenience functions.
+
+| Port | `StandardGenerator` | Standard module default | `HLCGenerator` | HLC module default |
+|------|---------------------|-------------------------|----------------|--------------------|
+| Python (`ostrakon_id`, `_fast`) | unlocked | process-wide, `threading.Lock` | `threading.Lock` | process-wide |
+| Go | unlocked | process-wide, `sync.Mutex` | `sync.Mutex` | process-wide |
+| Rust | `&mut self` (compiler-enforced) | **thread-local** | `&mut self` (compiler-enforced) | process-wide `Mutex` (was thread-local before TID-00032) |
+| C | caller-synchronized (one per thread) | — | library mutex chosen by the generator's address (caller-synchronized before TID-00032; build with `-pthread`) | — |
+| C++ | unlocked | — | `std::mutex` (incl. `set_max_drift_ms`, TID-00032) | — |
+| Java | unsynchronized; `SynchronizedStandardGenerator` wrapper | — | `synchronized` | — |
+| TypeScript | unlocked (no shared-memory threads) | one per isolate / worker | unlocked (no shared-memory threads) | one per isolate / worker |
+| CPython ext | — | process-wide, module mutex | — | process-wide, C library lock |
+
+The C lock covers the library's own accesses: initialise a shared C HLC
+generator and set `max_drift_ms` before sharing it, and do not touch `l` / `c`
+directly while other threads generate.
+
+### HLC boundary behaviour (decision D6)
+
+The drift check runs on the observation before the counter-overflow carry, so
+observing `(pt + 60 000, 0xFFFF)` is accepted and lands on `(pt + 60 001, 0)`
+(pinned by `conformance/vectors/hlc_merge.json`). A peer whose clock equals
+this node's rejects that ID as 60 001 ms ahead, and peers whose clocks lag
+reject anything more than 60 s ahead of their own clock; the generator never
+bounds its own `l` against its clock, so after a near-boundary observation it
+stamps ahead of the clock until physical time catches up. The acceptance set is
+frozen. Nodes that re-emit observed HLC values to further peers should tighten
+their own bound with the per-generator override (C `max_drift_ms`, C++
+`set_max_drift_ms`, Java's `HLCGenerator(rng, maxDriftMs)`), e.g. to 30 000 ms.
 
 Changing any of those is a spec change: update [`latex/`](latex/) and
 [`docs/`](docs/), then port to every Tier 1 port in lockstep. See the repo-level
