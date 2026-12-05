@@ -1,9 +1,23 @@
-OstrakonID CPython extension benchmarks (single thread)
-------------------------------------------------------
-
-  Standard generation                      999,564 ops/sec   (  1000 ns/op)
-  HLC generation (no observe)              998,045 ops/sec   (  1002 ns/op)
-  encode Base64URL                      19,010,752 ops/sec   (    53 ns/op)
-  encode Crockford Base32               20,067,913 ops/sec   (    50 ns/op)
-  decode Base64URL                      20,133,248 ops/sec   (    50 ns/op)
-  decode Crockford Base32               21,506,272 ops/sec   (    46 ns/op)
+# capture: tools/bench/capture.sh (methodology: ostrakon-id/benchmarks/methodology.md)
+# date-utc: 2026-12-05T07:43:04Z
+# commit: 4fa4455a76c2
+# os: Linux 7.0.0-1018-aws x86_64
+# cpu: AMD EPYC 7R13 Processor
+# logical-cpus: 16
+# virtualisation: amazon
+# load-average-at-start: 19.71 15.02 12.29
+# tool: python3 --version => Python 3.15.2
+# tool: cc --version => cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0
+# harness: python3 bench_ostrakon_id_ext.py
+#
+OstrakonID CPython extension benchmarks (single thread, median of 5 trials)
+------------------------------------------------------------------------------
+  Standard generation                              753747 ops/sec      1326.7 ns/op
+  HLC generation (no observe)                      577286 ops/sec      1732.2 ns/op
+  encode Base64URL                                3522530 ops/sec       283.9 ns/op
+  encode Crockford Base32                         3988749 ops/sec       250.7 ns/op
+  decode Base64URL                                1836756 ops/sec       544.4 ns/op
+  decode Crockford Base32                         2322997 ops/sec       430.5 ns/op
+#
+# cpu-time: wall 30.367 s, user 16.760 s, sys 5.774 s
+# cpu-time: (user+sys)/wall = 0.74

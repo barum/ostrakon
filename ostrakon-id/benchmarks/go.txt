@@ -1,11 +1,24 @@
-goos: darwin
-goarch: arm64
-pkg: ostrakonid
-cpu: Apple M4 Max
-BenchmarkNew-14                	 4887074	       249.5 ns/op	       0 B/op	       0 allocs/op
-BenchmarkNewParallel-14        	 3607357	       341.5 ns/op	       0 B/op	       0 allocs/op
-BenchmarkNewHLC-14             	 4941030	       247.6 ns/op	       0 B/op	       0 allocs/op
-BenchmarkEncodeBase64URL-14    	29794387	        42.21 ns/op	     128 B/op	       2 allocs/op
-BenchmarkEncodeCrockford-14    	19067834	        60.69 ns/op	      80 B/op	       1 allocs/op
-PASS
-ok  	ostrakonid	7.323s
+# capture: tools/bench/capture.sh (methodology: ostrakon-id/benchmarks/methodology.md)
+# date-utc: 2026-12-05T07:44:04Z
+# commit: 4fa4455a76c2
+# os: Linux 7.0.0-1018-aws x86_64
+# cpu: AMD EPYC 7R13 Processor
+# logical-cpus: 16
+# virtualisation: amazon
+# load-average-at-start: 20.52 16.59 13.02
+# tool: go version => go version go1.27.4 linux/amd64
+# harness: /cache/tmp/tmp.0E2b0LBhbb/bench
+#
+OstrakonID Go benchmarks (single thread, median of 5 trials)
+Go go1.27.4 linux/amd64, GOMAXPROCS=16
+------------------------------------------------------------------------------
+  Standard generation (raw generator)             5598403 ops/sec       178.6 ns/op
+  Standard generation (package New)               5106234 ops/sec       195.8 ns/op
+  HLC generation (no observe)                     5630770 ops/sec       177.6 ns/op
+  encode Base64URL                               10511698 ops/sec        95.1 ns/op
+  encode Crockford Base32                         6048659 ops/sec       165.3 ns/op
+  decode Base64URL                                4411870 ops/sec       226.7 ns/op
+  decode Crockford Base32                         8254948 ops/sec       121.1 ns/op
+#
+# cpu-time: wall 18.744 s, user 19.733 s, sys 0.910 s
+# cpu-time: (user+sys)/wall = 1.10

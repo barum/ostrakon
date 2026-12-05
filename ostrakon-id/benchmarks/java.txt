@@ -1,10 +1,23 @@
-OstrakonID Java benchmark
-========================
-JVM: OpenJDK 64-Bit Server VM 26
-
-  Standard generation        1,000,000 ops in  0.23 s  ->        4,262,851 ops/sec
-  HLC generation             1,000,000 ops in  0.22 s  ->        4,447,027 ops/sec
-  Base64URL encode           5,000,000 ops in  0.21 s  ->       23,363,590 ops/sec
-  Base64URL decode           5,000,000 ops in  0.32 s  ->       15,637,447 ops/sec
-  Crockford encode           5,000,000 ops in  0.18 s  ->       28,561,684 ops/sec
-  Crockford decode           5,000,000 ops in  0.36 s  ->       13,794,634 ops/sec
+# capture: tools/bench/capture.sh (methodology: ostrakon-id/benchmarks/methodology.md)
+# date-utc: 2026-12-05T07:45:26Z
+# commit: 4fa4455a76c2
+# os: Linux 7.0.0-1018-aws x86_64
+# cpu: AMD EPYC 7R13 Processor
+# logical-cpus: 16
+# virtualisation: amazon
+# load-average-at-start: 34.64 20.27 14.52
+# tool: java -version => openjdk version "27.0.1.0.3" 2026-10-24
+# harness: java -cp build com.ostrakon.id.Bench
+#
+OstrakonID Java benchmarks (single thread, median of 5 trials)
+JVM: OpenJDK 64-Bit Server VM 27.0.1.0.3
+------------------------------------------------------------------------------
+  Standard generation                             1202968 ops/sec       831.3 ns/op
+  HLC generation (no observe)                     1144908 ops/sec       873.4 ns/op
+  encode Base64URL                                5937491 ops/sec       168.4 ns/op
+  encode Crockford Base32                         9446491 ops/sec       105.9 ns/op
+  decode Base64URL                                5316962 ops/sec       188.1 ns/op
+  decode Crockford Base32                         3070694 ops/sec       325.7 ns/op
+#
+# cpu-time: wall 29.428 s, user 22.491 s, sys 2.120 s
+# cpu-time: (user+sys)/wall = 0.84

@@ -3,10 +3,12 @@
 /*
  * bench_ostrakon_id.c — micro-benchmarks for the C reference implementation.
  * Reports ops/sec for std/hlc generation and encode/decode operations.
+ * Capture with tools/bench/capture.sh (host, toolchain, process CPU time).
  */
 #define _POSIX_C_SOURCE 200809L
 #include "ostrakon_id.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
@@ -16,20 +18,37 @@ static double now_seconds(void) {
     return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
 }
 
+/* Methodology shared by every OstrakonID and OstrakonHash harness
+ * (../benchmarks/methodology.md): single thread; per row, N/10 warm-up calls,
+ * then BENCH_TRIALS timed trials of N calls on the monotonic wall clock; the
+ * row reports the median trial. */
+#define BENCH_TRIALS 5
+
+static int cmp_double(const void *a, const void *b) {
+    double x = *(const double *)a, y = *(const double *)b;
+    return (x > y) - (x < y);
+}
+
+static void report(const char *name, double rates[BENCH_TRIALS]) {
+    qsort(rates, BENCH_TRIALS, sizeof rates[0], cmp_double);
+    double ops = rates[BENCH_TRIALS / 2];
+    printf("  %-40s %14.0f ops/sec  %10.1f ns/op\n", name, ops, 1e9 / ops);
+}
+
 #define BENCH(NAME, N, BLOCK) do {                                     \
-    /* warmup */                                                       \
-    for (int _w = 0; _w < 10000; _w++) { BLOCK; }                      \
-    double _t0 = now_seconds();                                        \
-    for (int _i = 0; _i < (N); _i++) { BLOCK; }                        \
-    double _t1 = now_seconds();                                        \
-    double _ops = (double)(N) / (_t1 - _t0);                           \
-    printf("  %-35s %12.0f ops/sec   (%6.0f ns/op)\n",                 \
-           NAME, _ops, 1e9 / _ops);                                    \
+    double _rates[BENCH_TRIALS];                                       \
+    for (long _w = 0; _w < (N) / 10; _w++) { BLOCK; }                  \
+    for (int _t = 0; _t < BENCH_TRIALS; _t++) {                        \
+        double _t0 = now_seconds();                                    \
+        for (long _i = 0; _i < (N); _i++) { BLOCK; }                   \
+        _rates[_t] = (double)(N) / (now_seconds() - _t0);              \
+    }                                                                  \
+    report(NAME, _rates);                                              \
 } while (0)
 
 int main(void) {
-    printf("OstrakonID C benchmarks (gcc -O3, single thread)\n");
-    printf("------------------------------------------\n\n");
+    printf("OstrakonID C benchmarks (-O3, single thread, median of 5 trials)\n");
+    printf("------------------------------------------------------------------------------\n");
 
     /* Std generation */
     ostrakon_id_std_generator_t g; ostrakon_id_std_init(&g);

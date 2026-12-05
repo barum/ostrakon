@@ -60,7 +60,7 @@ Per-language commands (run from repo root):
 | Lang        | Test                                                                  | Bench                          |
 |-------------|-----------------------------------------------------------------------|--------------------------------|
 | Python      | `cd ostrakon-id/python && python3 -m pytest test_ostrakon_id.py -v`                 | `cd ostrakon-id/python && python bench.py` |
-| Go          | `cd ostrakon-id/go && go test ./...`                                         | `cd ostrakon-id/go && go test -bench=.` |
+| Go          | `cd ostrakon-id/go && go test ./...`                                         | `cd ostrakon-id/go && go run ./cmd/bench` (`go test -bench=. -benchmem` for allocations; not a published figure) |
 | Rust        | `cd ostrakon-id/rust && cargo test --release`                                | `cd ostrakon-id/rust && cargo run --release --bin bench` (a `[[bin]]` target; `cargo bench` runs nothing) |
 | TypeScript  | `cd ostrakon-id/typescript && npm install && npm test`                       | `cd ostrakon-id/typescript && npm run bench` |
 | C           | `cd ostrakon-id/c && make test`                                              | `cd ostrakon-id/c && make bench`      |
@@ -72,7 +72,7 @@ Run a single Python test: `cd ostrakon-id/python && python3 -m pytest test_ostra
 Run a single Go test: `cd ostrakon-id/go && go test -run TestName ./...`.
 Run a single Rust test: `cd ostrakon-id/rust && cargo test --release test_name -- --nocapture`.
 
-Bench output is checked into [benchmarks/](benchmarks/) (one file per language) — refresh the matching file when you re-run benches that are meaningful to a change.
+Bench captures are checked into [benchmarks/](benchmarks/) (one file per language). **Every published number has a capture** (TID-00036): a figure may appear in the whitepaper, a README or release notes only if a capture file written by [../tools/bench/capture.sh](../tools/bench/capture.sh) prints it and the text names the file. Captures carry host, toolchain, commit, load average and process CPU time; never hand-edit them. All harnesses (and the OstrakonHash one) follow one protocol — N/10 warm-up, 5 trials, median — in [benchmarks/methodology.md](benchmarks/methodology.md); `bash benchmarks/capture-all.sh [langs]` re-captures. The 2026-06-10 Apple M4 Max captures are archived verbatim under `benchmarks/archive/`.
 
 ## Tests that must keep passing in every language
 

@@ -54,7 +54,7 @@ When changing hash/encoding/validation:
 
 Per-language commands (run from repo root):
 
-Benchmarks: only Python has one (`cd ostrakon-hash/benchmarks && python3 bench.py`); no other port has a bench target.
+Benchmarks: only Python has one (`cd ostrakon-hash/benchmarks && python3 bench.py`); no other port has a bench target. Published figures come only from the capture [benchmarks/python.txt](benchmarks/python.txt), written by `bash ../../tools/bench/capture.sh --out python.txt --tool 'python3 --version' -- python3 -B bench.py` from `benchmarks/`; the protocol (N/10 warm-up, 5 trials, median) is shared with OstrakonID ([../ostrakon-id/benchmarks/methodology.md](../ostrakon-id/benchmarks/methodology.md), TID-00036).
 
 | Lang        | Test                                                                  |
 |-------------|-----------------------------------------------------------------------|

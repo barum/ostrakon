@@ -64,27 +64,19 @@ def gen_uuid7() -> bytes:
     return bytes(b)
 
 
-# ULID: 48-bit ms + 80-bit random, total 128 bits
+# ULID: 48-bit ms + 80-bit random, total 128 bits.
+#
+# The baseline draws a fresh 80-bit random field from the OS CSPRNG for every
+# ID, as the ULID spec's basic algorithm does, so it pays the CSPRNG per ID like
+# every other row (TID-00036; the earlier baseline drew once per millisecond and
+# incremented inside it, which skipped the CSPRNG for most IDs). The spec's
+# optional monotonic mode (increment within a millisecond) is not measured: it
+# trades the per-ID draw for predictability, which is not like for like with
+# OstrakonID's per-ID 256-bit draw.
 class _ULIDGen:
-    def __init__(self):
-        self.last_ts = 0
-        self.last_rand = 0
-        self.lock = threading.Lock()
-
     def new(self) -> bytes:
-        with self.lock:
-            ts = time.time_ns() // 1_000_000
-            if ts == self.last_ts:
-                self.last_rand += 1
-                rand = self.last_rand
-            else:
-                rand = int.from_bytes(os.urandom(10), "big")
-                self.last_ts = ts
-                self.last_rand = rand
-        b = bytearray(16)
-        b[0:6] = ts.to_bytes(6, "big")
-        b[6:16] = rand.to_bytes(10, "big")
-        return bytes(b)
+        ts = time.time_ns() // 1_000_000
+        return ts.to_bytes(6, "big") + os.urandom(10)
 
 _ulid = _ULIDGen()
 def gen_ulid() -> bytes:
@@ -102,9 +94,10 @@ def gen_ksuid() -> bytes:
 # Benchmark framework
 # ---------------------------------------------------------------------------
 
-def measure_throughput(name, fn, n=200_000, warmup=10_000):
-    """Measure single-threaded ops/sec, with warmup and 5 trials."""
-    for _ in range(warmup):
+def measure_throughput(name, fn, n=200_000):
+    """Single-threaded ops/sec: n // 10 warm-up calls, then the median of 5
+    timed trials of n calls (methodology.md, shared by every harness)."""
+    for _ in range(n // 10):
         fn()
     times = []
     for _ in range(5):
@@ -124,12 +117,12 @@ def measure_concurrent(name, fn, n_per_thread=50_000, threads=8):
         for _ in range(n_per_thread):
             fn()
 
-    # Warmup
-    for _ in range(1000):
+    # Warm-up and trial count follow the shared methodology (n // 10, 5 trials).
+    for _ in range(n_per_thread // 10):
         fn()
 
     times = []
-    for _ in range(3):
+    for _ in range(5):
         t0 = time.perf_counter()
         with ThreadPoolExecutor(max_workers=threads) as ex:
             futs = [ex.submit(worker) for _ in range(threads)]
@@ -158,6 +151,7 @@ def hr(c="="):
 
 def main():
     print("OstrakonID Benchmarks")
+    print("(single thread unless stated; median of 5 trials; capture with tools/bench/capture.sh)")
     hr()
     print(f"Python {sys.version.split()[0]}")
     print(f"Platform: {sys.platform}")
@@ -183,7 +177,7 @@ def main():
     benches = [
         ("UUIDv4 (stdlib)",                gen_uuid4),
         ("UUIDv7 (manual)",                gen_uuid7),
-        ("ULID (manual)",                  gen_ulid),
+        ("ULID (manual, per-ID CSPRNG)",   gen_ulid),
         ("KSUID (manual)",                 gen_ksuid),
         ("OstrakonID Standard (canonical)",      ostrakon_id_std.new),
         ("OstrakonID Standard (fast)",           ostrakon_id_fast_std.new),
@@ -218,7 +212,7 @@ def main():
     mt_benches = [
         ("UUIDv4 (stdlib)",            gen_uuid4),
         ("UUIDv7 (manual)",            gen_uuid7),
-        ("ULID (manual, locked)",      gen_ulid),
+        ("ULID (manual, per-ID CSPRNG)", gen_ulid),
         ("KSUID (manual)",             gen_ksuid),
         ("OstrakonID Standard (locked)",     locked_std),
         ("OstrakonID Standard fast (locked)",locked_fast),

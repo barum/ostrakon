@@ -65,7 +65,7 @@ CPython ext & complete & \texttt{common/c} Keccak (via the C library)  & \texttt
 \subsection{Benchmark methodology and reference numbers}
 \label{sec:conformance:bench}
 
-Benchmarks live under \texttt{ostrakon-hash/benchmarks/}. Coverage is deliberately minimal today: only the Python reference has a harness (\texttt{bench.py}); no other language has a benchmark target. The harness measures:
+Benchmarks live under \texttt{ostrakon-hash/benchmarks/}. Coverage is deliberately minimal today: only the Python reference has a harness (\texttt{bench.py}); no other language has a benchmark target, and there is no C harness. The harness follows the methodology shared with \ostrakonid{} (\texttt{ostrakon-id/benchmarks/methodology.md}): one thread, $N/10$ warm-up calls, five timed trials of $N$ calls, the median trial reported. It measures:
 
 \begin{enumerate}
 \item \texttt{hash\_only(content)} on 64-byte, 1 KiB and 64 KiB content buffers.
@@ -74,4 +74,4 @@ Benchmarks live under \texttt{ostrakon-hash/benchmarks/}. Coverage is deliberate
 \item Crockford Base32 encode and decode of a 73-byte value.
 \end{enumerate}
 
-For content of a kilobyte or more, throughput is dominated by SHAKE-256 sponge cost and the header work (counter advance, packing) is small beside it. The text codecs are measured separately; in the pure-Python reference the Crockford codec is markedly slower than the Base64URL one. This paper intentionally publishes no point-in-time throughput numbers: consult the checked-in run outputs and methodology notes in \texttt{ostrakon-hash/benchmarks/} for measured figures, and treat any figure not accompanied by a checked-in run output as unverified.
+For content of a kilobyte or more, throughput is dominated by SHAKE-256 sponge cost and the header work (counter advance, packing) is small beside it. The text codecs are measured separately; in the pure-Python reference the Crockford codec is markedly slower than the Base64URL one. There is no \code{verify} row. This paper publishes no throughput figures: every measured figure lives in a capture file under \texttt{ostrakon-hash/benchmarks/} written by \texttt{tools/bench/capture.sh}, which records the host, the toolchain, the load and the process CPU time beside the harness output. Treat any figure without such a capture as unverified.
