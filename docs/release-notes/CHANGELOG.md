@@ -8,6 +8,7 @@ whitepaper, repo-wide doc/git hygiene. Per-project changes live in
 reference the former PQToolkit / PQID / PQHash / PQCrypt names are a historical
 ledger — kept verbatim; see TESS-00001 for the rename.)
 
+- 2026-12-05 — [TESS-00059 — `common/c` hygiene: HKDF-Expand rejects `out_len > 255 × 32` before any arithmetic (no wrap to a no-output success), `ostrakon_sha3_256(NULL, 0)` defined, HMAC/HKDF key material wiped with a non-elidable wipe, ASan+UBSan self-test run (sec)](2026-12-05-tess-00059-common-c-hygiene.md)
 - 2026-12-05 — [TESS-00057 — Root docs and skills catch up with wave 4: constant-time verdict rule and memcheck evidence, no key-on-disk surface, v2 draft pointer, canaries and upstream-vector checks in the CI table, encrypt/upstream vectors in the skills (docs)](2026-12-05-tess-00057-wave4-root-docs.md)
 - 2026-12-05 — [TESS-00056 — LaTeX reference check reads `lstlisting` label options (OstrakonID build unblocked); memcheck.sh finds Ubuntu's Valgrind header (fix)](2026-12-05-tess-00056-latex-refs-valgrind.md)
 - 2026-12-04 — [TESS-00054 — Generators never stall: one clock read per call, `last_ts + 1` on counter exhaustion instead of a spin, `ClockRangeError` with state unchanged for readings outside [0, 2^48), `lead_ms()`; spec erratum in the OstrakonID/OstrakonHash/OstrakonSeal LaTeX and the Python references; per-port follow-ups listed (sec)](2026-12-04-tess-00054-generators-never-stall.md)

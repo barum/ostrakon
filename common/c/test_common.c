@@ -75,6 +75,132 @@ int main(void) {
         }
     }
 
+    /* TESS-00059 (c-family-id-hash-6): SHA3-256 of a NULL pointer with
+     * length 0 is defined and equals the empty-string digest. */
+    {
+        memset(out, 0xAA, sizeof(out));
+        ostrakon_sha3_256(NULL, 0, out);
+        CHECK("sha3-256 NULL,0 == empty", out,
+              "a7ffc6f8bf1ed76651c14756a061d662f580ff4de43b49fa82d80a4b80f8434a");
+    }
+
+    /* TESS-00059 (c-family-id-hash-6): HKDF-Expand rejects every out_len
+     * above 255 * 32 before any arithmetic, including values near SIZE_MAX
+     * whose ceiling division used to wrap to N == 0 and return success with
+     * nothing written. Rejected calls leave `out` untouched. */
+    {
+        uint8_t prk[32], okm[64];
+        memset(prk, 0x42, sizeof(prk));
+        static const struct { size_t len; int want; const char *name; } cases[] = {
+            { (size_t)-1,                       -1, "SIZE_MAX" },
+            { (size_t)-1 - 30,                  -1, "SIZE_MAX-30 (old wrap to N=0)" },
+            { (size_t)-1 - 31,                  -1, "SIZE_MAX-31" },
+            { OSTRAKON_HKDF_SHA3_256_MAX_OUT + 1, -1, "255*32+1" },
+        };
+        for (size_t c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+            memset(okm, 0xAA, sizeof(okm));
+            int rc = ostrakon_hkdf_sha3_256_expand(prk, NULL, 0, okm, cases[c].len);
+            int untouched = 1;
+            for (size_t i = 0; i < sizeof(okm); i++) {
+                if (okm[i] != 0xAA) { untouched = 0; break; }
+            }
+            if (rc == cases[c].want && untouched) {
+                printf("PASS hkdf expand rejects out_len=%s\n", cases[c].name);
+            } else {
+                printf("FAIL hkdf expand out_len=%s rc=%d untouched=%d\n",
+                       cases[c].name, rc, untouched);
+                fails++;
+            }
+        }
+
+        /* The RFC limit itself is accepted and fully written. */
+        {
+            static uint8_t big[OSTRAKON_HKDF_SHA3_256_MAX_OUT];
+            memset(big, 0, sizeof(big));
+            int rc = ostrakon_hkdf_sha3_256_expand(prk, NULL, 0, big, sizeof(big));
+            int tail_written = 0;
+            for (size_t i = sizeof(big) - 32; i < sizeof(big); i++) {
+                if (big[i] != 0) { tail_written = 1; break; }
+            }
+            if (rc == 0 && tail_written) {
+                printf("PASS hkdf expand out_len=255*32 accepted\n");
+            } else {
+                printf("FAIL hkdf expand out_len=255*32 rc=%d tail_written=%d\n",
+                       rc, tail_written);
+                fails++;
+            }
+        }
+
+        /* Pointer contract: NULL with a non-zero length is rejected;
+         * out_len == 0 succeeds; info_len over the cap is rejected. */
+        {
+            static const uint8_t info[OSTRAKON_HKDF_SHA3_256_MAX_INFO + 1] = {0};
+            int ok = 1;
+            if (ostrakon_hkdf_sha3_256_expand(NULL, NULL, 0, okm, 32) != -1) ok = 0;
+            if (ostrakon_hkdf_sha3_256_expand(prk, NULL, 0, NULL, 32) != -1) ok = 0;
+            if (ostrakon_hkdf_sha3_256_expand(prk, NULL, 5, okm, 32) != -1) ok = 0;
+            if (ostrakon_hkdf_sha3_256_expand(prk, NULL, 0, NULL, 0) != 0) ok = 0;
+            if (ostrakon_hkdf_sha3_256_expand(prk, info, sizeof(info), okm, 32) != -1) ok = 0;
+            if (ostrakon_hkdf_sha3_256_expand(prk, info, sizeof(info) - 1, okm, 32) != 0) ok = 0;
+            if (ok) {
+                printf("PASS hkdf expand pointer/length contract\n");
+            } else {
+                printf("FAIL hkdf expand pointer/length contract\n");
+                fails++;
+            }
+        }
+
+        /* Wiping must not change results: two identical calls agree, and a
+         * prefix of a longer expansion equals the shorter expansion. */
+        {
+            uint8_t a[64], b[40];
+            int ok = ostrakon_hkdf_sha3_256_expand(prk, NULL, 0, a, sizeof(a)) == 0
+                  && ostrakon_hkdf_sha3_256_expand(prk, NULL, 0, b, sizeof(b)) == 0
+                  && memcmp(a, b, sizeof(b)) == 0;
+            if (ok) {
+                printf("PASS hkdf expand prefix-consistent\n");
+            } else {
+                printf("FAIL hkdf expand prefix-consistent\n");
+                fails++;
+            }
+        }
+    }
+
+    /* HMAC across the stack-buffer / streaming boundary (16384) and with a
+     * key longer than the block size: both paths now wipe their state, so
+     * pin them against Python's hmac + hashlib.sha3_256 (TESS-00059). */
+    {
+        static uint8_t msg[20000];
+        uint8_t key[200];
+        for (size_t i = 0; i < sizeof(msg); i++) msg[i] = (uint8_t)(i % 251);
+        for (size_t i = 0; i < sizeof(key); i++) key[i] = (uint8_t)i;
+        ostrakon_hmac_sha3_256(key, 32, msg, 16384, out);
+        CHECK("hmac-sha3-256 msg 16384 (stack path)", out,
+              "559d8a6abb7fa8b0bfcebfe148fc948cf0eb71b9e00045e8980cc8584b908682");
+        ostrakon_hmac_sha3_256(key, 32, msg, 16385, out);
+        CHECK("hmac-sha3-256 msg 16385 (streaming path)", out,
+              "1dcb5fbd40161906a8d0af425b574f829bc3262bd91228923c5ce57c34d86fcc");
+        ostrakon_hmac_sha3_256(key, 32, msg, 20000, out);
+        CHECK("hmac-sha3-256 msg 20000 (streaming path)", out,
+              "46ab0ca6b38689201de5531cb142ae39c9efd18a1727b3c05ed2e74df4dcf05d");
+        ostrakon_hmac_sha3_256(key, 200, (const uint8_t *)"abc", 3, out);
+        CHECK("hmac-sha3-256 200-byte key (hashed)", out,
+              "1f7dfd49a98b93988cd1c0ad6ab34f848063aca63e48b445c116442da812edb1");
+    }
+
+    /* HMAC with a NULL key/message of length 0 is defined (empty input). */
+    {
+        uint8_t a[32], b[32];
+        ostrakon_hmac_sha3_256(NULL, 0, NULL, 0, a);
+        ostrakon_hmac_sha3_256((const uint8_t *)"", 0, (const uint8_t *)"", 0, b);
+        if (memcmp(a, b, 32) == 0) {
+            printf("PASS hmac-sha3-256 NULL,0 == empty\n");
+        } else {
+            printf("FAIL hmac-sha3-256 NULL,0 != empty\n");
+            fails++;
+        }
+    }
+
     /* CSPRNG smoke test: ask for 64 bytes, verify they aren't all zero.
      * Statistical test only — proves the call path works on this host. */
     {
