@@ -74,7 +74,7 @@ seal and every one of them open: each seal runner seals the profile `0x01` `v2_s
 `seal.json` that name an identity (`<runner> --v2-seal <cases.json>` prints `SEALED <name> <hex>`), and
 the driver feeds each port's envelopes to every port's ordinary runner as `v2_open` records whose
 expected results (recipient kid, signer kid, header fields) it computes with the Python reference.
-Profile `0x02` is out of the matrix (Rust defers it; Python cannot import a `0x02` seed); the Go ↔
+Profile `0x02` is out of the matrix (Rust defers it); the Go ↔
 Python interop test covers it between those two. `bash tools/check/all.sh matrix` runs the matrix and
 that interop test with `OSTRAKON_SEAL_V2_INTEROP=require`; CI job `seal-v2-matrix` (in `verdict`) runs
 it on every dispatch of the gate (all workflows are manual-only, TESS-00081).

@@ -45,7 +45,7 @@ stays v1.
 | v1 encrypt/decrypt | `ostrakon_seal` | root package | `ostrakon_seal` |
 | v2 draft seal/open/rewrap/inspect | `ostrakon_seal_v2` (TSEAL-00065) | `go/v2`, package `sealv2` (TSEAL-00068) | `ostrakon_seal::v2` (TSEAL-00069) |
 | v2 profile `0x01` | yes | yes | yes |
-| v2 profile `0x02` | seal; open with in-memory identities only (**no seed import or export**) | yes, including seed import | **deferred**: sealing is `Unsupported`, opening is `BadKey` |
+| v2 profile `0x02` | yes, including the 32-byte seed import and export (TSEAL-00098) | yes, including seed import | **deferred**: sealing is `Unsupported`, opening is `BadKey` |
 | v2 decapsulator (KMS/HSM) identities | no | yes (`NewDecapsulatorIdentity`, `NewHybridDecapsulatorIdentity`) | no |
 | v2 epoch bundles (forward secrecy) | no | no | no |
 | `reseal_v1_to_v2` | **yes** (`ostrakon_seal_migrate`, this task) | not yet | not yet |
@@ -154,7 +154,7 @@ Things to decide per deployment:
 | `encrypt(pt, pub, suite=, associated_data=)` | `seal(pt, [pub, ...], ad, profile)` / `seal_stream` | Many recipients; streaming |
 | `decrypt(env, priv, expected_ad=)` | `open_envelope(env, identities, expected_ad)` / `open_stream` / `open_file` | `open_stream` releases verified chunks early; `open_file` renames only after everything verified |
 | `decrypt_with_decapsulator(...)` | Go `NewDecapsulatorIdentity` only | Python and Rust v2: not yet (V2.9) |
-| `PrivateKey` (64-byte seed; 96 for `0x06`) | `Identity.from_seed(0x01, seed64)` | Profile `0x02` seed: Go only |
+| `PrivateKey` (64-byte seed; 96 for `0x06`) | `Identity.from_seed(0x01, seed64)` | Profile `0x02` seed (32 bytes): Python and Go (Python since TSEAL-00098) |
 | `key_id(pub)` (`… ‖ suite ‖ pk`) | `key_id(pub)` (`… ‖ 0x06 ‖ ALG ‖ pk`) | Different value for the same key, by construction |
 | `peek_header`, `peek_ad` | `inspect(env, recipients)` | Nothing in `inspect` is authenticated |
 | `DecryptionError` | `DecryptionError` | Still one class for every authentication failure |

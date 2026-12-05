@@ -105,9 +105,12 @@ epoch seed after `NOT_AFTER` plus a grace period ([../docs/forward-secrecy.md](.
   before the KEM step (SPEC-v2 §11 step 4).
 - Payload limit: the format's 2^38 chunks; no lower limit. The payload's distinguishing advantage is
   data-dependent (SPEC-v2 §16, about 2^-33 at 4 PiB); apply your own lower limit if you need less.
-- Not implemented: importing or exporting a profile `0x02` private key as its 32-byte seed
-  (`cryptography` 51 exposes no MLKEM1024-P384 DeriveKeyPair, so profile `0x02` identities exist only in
-  memory), random-access opening.
+- Profile `0x02` private keys are the 32-byte draft-ietf-hpke-pq seed (TSEAL-00098):
+  `Identity.from_seed(0x02, seed32)` and `Identity.seed()`. `cryptography` 51 exposes no MLKEM1024-P384
+  DeriveKeyPair, so the module expands the seed as Go's `crypto/hpke` does (SHAKE-256 over the seed: 64
+  bytes for ML-KEM-1024, then 48-byte P-384 scalar candidates until one is in [1, n-1]); tests check it
+  against the draft-ietf-hpke-pq vector and byte for byte against Go for several hundred seeds.
+- Not implemented: random-access opening.
 - Decapsulator identities (TSEAL-00081, V2.9): `Identity.from_decapsulator(public_key, decapsulate,
   exchange=None)` opens and rewraps with a custodian (KMS, HSM) holding the key; profile `0x02` takes
   an ML-KEM-1024 `decapsulate` and a P-384 `exchange`. Any custodian failure is `CustodyError`

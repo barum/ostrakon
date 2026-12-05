@@ -156,15 +156,17 @@ func TestInteropPython(t *testing.T) {
 		if !bytes.Equal(unhx(t, r["kid"]), goID.PublicKey().KeyID()) {
 			t.Fatalf("profile %d: kid differs", profile)
 		}
-		// Profile 0x01 seeds are interchangeable.
-		if profile == ProfileMLKEM1024 {
+		// Seeds are interchangeable for both profiles (profile 0x02 since
+		// TSEAL-00098: the Python reference expands the 32-byte
+		// MLKEM1024-P384 seed itself, as crypto/hpke does).
+		{
 			r := py.must(map[string]any{"op": "import", "profile": profile, "seed": hx(goID.Seed())})
 			if !bytes.Equal(unhx(t, r["pk"]), goID.PublicKey().Bytes()) {
-				t.Fatal("profile 0x01 seed expands differently in Go and Python")
+				t.Fatalf("profile %d: seed expands differently in Go and Python", profile)
 			}
 			fromPy, err := NewIdentityFromSeed(profile, unhx(t, g["seed"]))
 			if err != nil || !fromPy.PublicKey().Equal(pyPK) {
-				t.Fatal("profile 0x01 Python seed expands differently in Go")
+				t.Fatalf("profile %d: Python seed expands differently in Go", profile)
 			}
 		}
 

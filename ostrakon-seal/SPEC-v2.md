@@ -10,8 +10,8 @@
 > seal data you need to keep with an implementation of this draft.
 >
 > The Python reference [python/ostrakon_seal_v2.py](python/ostrakon_seal_v2.py) (V2.2, TSEAL-00065)
-> implements this text except profile `0x02` seed import; decapsulator identities (section 14)
-> since TSEAL-00081 (V2.9); see its module docstring. The Go port
+> implements this text, including profile `0x02` seed import and export since TSEAL-00098;
+> decapsulator identities (section 14) since TSEAL-00081 (V2.9); see its module docstring. The Go port
 > [go/v2/](go/v2/) (V2.4, TSEAL-00068) implements this text and interoperates with the Python
 > reference. Epoch bundles (section 13) are implemented in Python and Go since TSEAL-00078 (V2.8)
 > and in Rust (profile `0x01`) since TSEAL-00082. The Rust port [rust/src/v2/](rust/src/v2/) (V2.5, TSEAL-00069)
