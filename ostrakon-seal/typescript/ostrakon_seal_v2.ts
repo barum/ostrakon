@@ -59,7 +59,12 @@
  * identity of that profile can exist). It waits for D15 (an RFC for
  * draft-ietf-hpke-pq) and a separate PR, as in ../docs/v2-tier2-plan.md.
  *
- * Not implemented: decapsulator identities [14], random-access opening.
+ *   - random-access opening [11, "Random access"] (TSEAL-00105):
+ *     openRandomAccess / RandomAccessReader.readAt, as Python
+ *     open_random_access, Go OpenRandomAccess and Rust open_random_access
+ *     (TSEAL-00099); no signer is verified or reported.
+ *
+ * Not implemented: decapsulator identities [14].
  *
  * Randomness: the file key, the payload salt and the stanza order come from
  * node:crypto (randomBytes / randomInt, the OS CSPRNG); ML-KEM encapsulation
@@ -95,7 +100,7 @@ import {
     SealV2Error, InvalidFormat, BadKey, NoMatchingRecipient, DecryptionError, SignerError, Unsupported,
     ByteQueue, ChunkOpener, ChunkWriter, beBigint, beBytes, beNumber, bytesEqual, canonical12,
     cobblestoneKeys, compareBytes, concat, copyBytes, ctEqual, headerMac, hpkeOpenBase, hpkeSealBase,
-    payloadContext, stanzaTag, wipe, epochNowUnix,
+    payloadContext, stanzaTag, wipe, epochNowUnix, SEALED_CHUNK, openChunk,
 } from "./ostrakon_seal_v2_core.js";
 
 export {
@@ -1479,6 +1484,367 @@ export async function openFile(srcPath: string, dstPath: string, identities: Ide
     } catch (e) {
         if (!closed) await fh.close().catch(() => {});
         await fsp.unlink(tmp).catch(() => {});
+        throw e;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Random-access opening (SPEC-v2.md 11, "Random access"; TSEAL-00105)
+// ---------------------------------------------------------------------------
+
+/**
+ * The most bytes one RandomAccessReader.readAt() call may request (16 MiB,
+ * the same bound as Rust's MAX_RANDOM_ACCESS_READ; SPEC-v2.md 11 lets a port
+ * bound a single read). A larger length is InvalidFormat, refused before any
+ * chunk is read; it does not spend the reader.
+ */
+export const MAX_RANDOM_ACCESS_READ = 1 << 24;
+
+/**
+ * A seekable source of known size for openRandomAccess(). `readAt(offset,
+ * length)` must return exactly `length` bytes starting at `offset` (fewer only
+ * if the source ended); the source must stay unchanged while a reader over it
+ * is in use. A source that returns a different number of bytes than asked is
+ * treated as having changed: DecryptionError. Errors the source throws itself
+ * (I/O errors) propagate unchanged.
+ */
+export interface RandomAccessSource {
+    /** Total envelope length in bytes (a non-negative safe integer). */
+    readonly size: number;
+    readAt(offset: number, length: number): Uint8Array | Promise<Uint8Array>;
+}
+
+/**
+ * Options of openRandomAccess(). There is deliberately no trustedSigners,
+ * requireSigner or recipientKid (SPEC-v2.md 11): a random-access reader
+ * cannot honour them, and passing one is a TypeError so a caller cannot
+ * believe it was honoured.
+ */
+export interface RandomAccessOptions {
+    /** As OpenOptions.maxAnonymousStanzas: undefined = 1 024, 0 refuses every
+     * anonymous envelope (InvalidFormat). */
+    maxAnonymousStanzas?: number;
+}
+
+const RA_CTOR = Symbol("random access constructor");
+const RA_SET = Symbol("random access locate");
+const RA_CHUNK = Symbol("random access chunk");
+const RA_PAD = Symbol("random access padding");
+const RA_READ_P = Symbol("random access payload read");
+
+/** Wraps a Node FileHandle (from fs.promises.open) as a RandomAccessSource;
+ * its size is taken once, now. The handle stays the caller's to close. */
+export async function randomAccessFileSource(handle: fsp.FileHandle): Promise<RandomAccessSource> {
+    const { size } = await handle.stat();
+    return {
+        size,
+        async readAt(offset: number, length: number): Promise<Uint8Array> {
+            const buf = new Uint8Array(length);
+            let got = 0;
+            while (got < length) {
+                const { bytesRead } = await handle.read(buf, got, length - got, offset + got);
+                if (bytesRead === 0) break;
+                got += bytesRead;
+            }
+            return buf.subarray(0, got);
+        },
+    };
+}
+
+/** Header bytes (opening step 1): a short answer is InvalidFormat, as a
+ * truncated header is in a full open. Returns a copy. */
+async function readHeaderPart(src: RandomAccessSource, offset: number, n: number, what: string): Promise<Uint8Array> {
+    const b = await src.readAt(offset, n);
+    if (!(b instanceof Uint8Array) || b.length !== n) throw new InvalidFormat(what);
+    return b.slice();
+}
+
+/** Reads exactly n bytes at offset; a short or long answer is DecryptionError
+ * (the source changed since its size was taken). */
+async function readExact(src: RandomAccessSource, offset: number, n: number): Promise<Uint8Array> {
+    if (n === 0) return new Uint8Array(0);
+    const b = await src.readAt(offset, n);
+    if (!(b instanceof Uint8Array) || b.length !== n) throw new DecryptionError();
+    return b;
+}
+
+/**
+ * A message opened for random access (SPEC-v2.md 11, "Random access").
+ *
+ * Built by openRandomAccess(), which has already run opening steps 1-7
+ * (header MAC, AD, payload commitment), verified the final chunk (which
+ * fixes the payload length) and located the message inside the payload
+ * plaintext (padding prefix, signer trailer length). readAt() then verifies
+ * and decrypts only the chunks a byte range touches.
+ *
+ * What it does NOT check, by design (SPEC-v2.md 11):
+ *   - the signer trailer: no signature, no recipient binding and no kid
+ *     order is verified, and no signer is reported (`signed` only says the
+ *     flag is set). A caller that needs sender authentication or forwarding
+ *     detection must use openEnvelope / openStream / openFile;
+ *   - padding bytes in chunks it never decrypts.
+ *
+ * After any failed read (DecryptionError) the reader is spent: every later
+ * read is DecryptionError too, and the caller must treat the envelope as
+ * invalid. Bytes already returned came from chunks whose tags verified.
+ * Calls are serialised internally, so concurrent readAt() calls are safe.
+ * close() wipes the payload key and base nonce (best effort in JavaScript).
+ *
+ * `recipientKid` is the kid of the identity that opened the stanza (for an
+ * epoch identity, its bundle's IDENTITY_KID). It is reported only: no
+ * recipient binding happened on this path.
+ */
+export class RandomAccessReader {
+    readonly profile: number;
+    readonly flags: number;
+    readonly tsMs: number;
+    readonly nrecip: number;
+    readonly signed: boolean;
+    private readonly adBytes: Uint8Array;
+    private readonly kid: Uint8Array;
+    private len = 0;
+    private msgStart = 0;
+    private padStart: number | null = null;
+    private failed = false;
+    private closed = false;
+    private queue: Promise<unknown> = Promise.resolve();
+
+    /** @internal Built only by openRandomAccess(). */
+    constructor(token: symbol, private readonly src: RandomAccessSource, h: Header, kid: Uint8Array,
+        private readonly key: Uint8Array, private readonly baseNonce: Uint8Array,
+        private readonly chunksStart: number, private readonly nChunks: number, private readonly finalLen: number) {
+        if (token !== RA_CTOR) throw new TypeError("use openRandomAccess()");
+        this.profile = h.profile;
+        this.flags = h.flags;
+        this.tsMs = h.tsMs;
+        this.nrecip = h.nrecip;
+        this.signed = (h.flags & FLAG_SIGNED) !== 0;
+        this.adBytes = h.ad.slice();
+        this.kid = kid.slice();
+    }
+
+    /** Length of the message (without padding and signer trailer). */
+    get messageLength(): number {
+        return this.len;
+    }
+
+    /** The envelope's AD (a copy). */
+    get ad(): Uint8Array {
+        return this.adBytes.slice();
+    }
+
+    /** The kid of the identity that opened the envelope (a copy). */
+    get recipientKid(): Uint8Array {
+        return this.kid.slice();
+    }
+
+    /** @internal */
+    [RA_SET](msgStart: number, msgLen: number, padStart: number | null): void {
+        this.msgStart = msgStart;
+        this.len = msgLen;
+        this.padStart = padStart;
+    }
+
+    /** @internal Verify and decrypt chunk i; padding bytes in it must be zero. */
+    async [RA_CHUNK](i: number): Promise<Uint8Array> {
+        const n = i === this.nChunks - 1 ? this.finalLen : SEALED_CHUNK;
+        const sealed = await readExact(this.src, this.chunksStart + i * SEALED_CHUNK, n);
+        const pt = openChunk(this.key, this.baseNonce, i, sealed);
+        this[RA_PAD](i, pt);
+        return pt;
+    }
+
+    /** @internal */
+    [RA_PAD](i: number, pt: Uint8Array): void {
+        if (this.padStart === null) return;
+        const lo = Math.max(this.padStart - i * CHUNK_SIZE, 0);
+        for (let k = lo; k < pt.length; k++) {
+            if (pt[k] !== 0) {
+                wipe(pt);
+                throw new DecryptionError();
+            }
+        }
+    }
+
+    /** @internal Payload plaintext bytes [start, end), every touched chunk verified. */
+    async [RA_READ_P](start: number, end: number): Promise<Uint8Array> {
+        if (start >= end) return new Uint8Array(0);
+        const parts: Uint8Array[] = [];
+        try {
+            for (let i = Math.floor(start / CHUNK_SIZE); i <= Math.floor((end - 1) / CHUNK_SIZE); i++) {
+                const pt = await this[RA_CHUNK](i);
+                const base = i * CHUNK_SIZE;
+                parts.push(pt.slice(Math.max(start - base, 0), Math.min(end - base, pt.length)));
+                wipe(pt);
+            }
+            return concat(...parts);
+        } finally {
+            wipe(...parts);
+        }
+    }
+
+    /**
+     * Message bytes [offset, offset + length), clamped to the end of the
+     * message (an offset at or past the end returns an empty array).
+     * `offset` is a non-negative integer (number or bigint), `length` a
+     * non-negative safe integer at most MAX_RANDOM_ACCESS_READ: otherwise
+     * InvalidFormat (TypeError for a non-integer), refused before any chunk
+     * is read and without spending the reader.
+     */
+    readAt(offset: number | bigint, length: number): Promise<Uint8Array> {
+        const run = async (): Promise<Uint8Array> => {
+            let off: bigint;
+            if (typeof offset === "bigint") off = offset;
+            else if (typeof offset === "number" && Number.isInteger(offset)) off = BigInt(offset);
+            else throw new TypeError("offset must be an integer");
+            if (typeof length !== "number" || !Number.isSafeInteger(length)) throw new TypeError("length must be a safe integer");
+            if (off < 0n || length < 0) throw new InvalidFormat("offset and length must be non-negative");
+            if (length > MAX_RANDOM_ACCESS_READ) {
+                throw new InvalidFormat(`readAt length above the ${MAX_RANDOM_ACCESS_READ}-byte cap`);
+            }
+            if (this.closed) throw new InvalidFormat("reader is closed");
+            if (this.failed) throw new DecryptionError();
+            const msgLen = BigInt(this.len);
+            const start = off < msgLen ? Number(off) : this.len;
+            const endBig = off + BigInt(length);
+            const end = endBig < msgLen ? Number(endBig) : this.len;
+            try {
+                return await this[RA_READ_P](this.msgStart + start, this.msgStart + end);
+            } catch (e) {
+                if (e instanceof DecryptionError) this.failed = true;
+                throw e;
+            }
+        };
+        const p = this.queue.then(run, run);
+        this.queue = p.catch(() => {});
+        return p;
+    }
+
+    /** Wipes the payload key and base nonce; every later read is InvalidFormat. */
+    close(): void {
+        this.closed = true;
+        wipe(this.key, this.baseNonce);
+    }
+}
+
+/**
+ * Open an envelope for random access (SPEC-v2.md 11, "Random access";
+ * TSEAL-00105, the TypeScript counterpart of Python open_random_access, Go
+ * OpenRandomAccess and Rust open_random_access).
+ *
+ * `src` is the whole envelope as a Uint8Array (copied) or a
+ * RandomAccessSource (see randomAccessFileSource for a Node FileHandle),
+ * which must stay unchanged while the reader is used. Before resolving, this
+ * runs opening steps 1-7 (structure, stanza, header MAC, AD, payload
+ * commitment), verifies the final chunk at the position the envelope length
+ * gives (which fixes the payload length and rejects truncation and
+ * extension), and locates the message: with FLAGS.PADDED the length prefix
+ * in chunk 0 and the Padmé length rule are verified; with FLAGS.SIGNED the
+ * trailer's recipient count is read from the end of the body so the message
+ * length excludes the trailer (a malformed count is SignerError). The
+ * signature itself is NOT verified and no signer is reported; see
+ * RandomAccessReader.
+ *
+ * Errors: as openStream steps 1-8 (InvalidFormat, BadKey,
+ * NoMatchingRecipient, DecryptionError), plus SignerError for a malformed
+ * trailer length. `opts` accepts only maxAnonymousStanzas; trustedSigners,
+ * requireSigner, recipientKid or any other key is a TypeError.
+ */
+export async function openRandomAccess(src: Uint8Array | RandomAccessSource, identities: Identity | readonly Identity[],
+    expectedAd: Uint8Array, opts: RandomAccessOptions = {}): Promise<RandomAccessReader> {
+    if (opts === null || typeof opts !== "object") throw new TypeError("opts must be an object");
+    for (const k of Object.keys(opts)) {
+        if (k !== "maxAnonymousStanzas") {
+            throw new TypeError(`openRandomAccess does not accept ${JSON.stringify(k)}: random access verifies no signer `
+                + "(SPEC-v2.md 11); use openEnvelope/openStream/openFile");
+        }
+    }
+    let source: RandomAccessSource;
+    if (src instanceof Uint8Array) {
+        const env = copyBytes(src);
+        source = { size: env.length, readAt: (o, n) => env.subarray(o, o + n) };
+    } else if (src !== null && typeof src === "object" && typeof src.readAt === "function") {
+        source = src;
+    } else {
+        throw new TypeError("src must be a Uint8Array or a RandomAccessSource");
+    }
+    const total = source.size;
+    if (typeof total !== "number" || !Number.isSafeInteger(total) || total < 0) {
+        throw new TypeError("src.size must be a non-negative safe integer");
+    }
+    const ids = asIdentities(identities);
+    const ad = copyBytes(requireBytes("expectedAd", expectedAd));
+    const bound = anonymousBound(opts.maxAnonymousStanzas);
+
+    // Step 1: structure (InvalidFormat on a short header, as in a full open).
+    if (total < FIXED_LEN) throw new InvalidFormat("truncated fixed header");
+    const fixed = await readHeaderPart(source, 0, FIXED_LEN, "truncated fixed header");
+    const need = parseFixed(fixed, bound);
+    if (total - FIXED_LEN < need) throw new InvalidFormat("truncated header");
+    const body = await readHeaderPart(source, FIXED_LEN, need, "truncated header");
+    const h = buildHeader(fixed, body);
+
+    const { fileKey, ident } = openHeader(h, ids);                                    // steps 2-5
+    let keys: { key: Uint8Array; baseNonce: Uint8Array; commitment: Uint8Array } | null = null;
+    try {
+        if (!ctEqual(h.ad, ad)) throw new DecryptionError();                            // step 6
+        if (total - h.length < SALT_LEN + COMMITMENT_LEN) throw new DecryptionError();  // step 7
+        const head = await readExact(source, h.length, SALT_LEN + COMMITMENT_LEN);
+        keys = cobblestoneKeys(fileKey, head.subarray(0, SALT_LEN), payloadContext(h.fixed.subarray(0, PREFIX_LEN), h.ad));
+        wipe(fileKey);
+        if (!ctEqual(head.subarray(SALT_LEN), keys.commitment)) throw new DecryptionError();
+    } catch (e) {
+        wipe(fileKey);
+        if (keys !== null) wipe(keys.key, keys.baseNonce);
+        throw e;
+    }
+
+    // Fix the payload length from the envelope length.
+    const chunksStart = h.length + SALT_LEN + COMMITMENT_LEN;
+    const cLen = total - chunksStart;
+    const full = Math.floor(cLen / SEALED_CHUNK);
+    const finalLen = cLen % SEALED_CHUNK;
+    const r = new RandomAccessReader(RA_CTOR, source, h, ident.recipientKid, keys.key, keys.baseNonce,
+        chunksStart, full + 1, finalLen);
+    try {
+        // No valid final chunk: empty payload, a cut at a chunk boundary, or
+        // a cut inside the final tag.
+        if (finalLen < AEAD_TAG_LEN || full >= MAX_CHUNKS) throw new DecryptionError();
+        const pLen = full * CHUNK_SIZE + finalLen - AEAD_TAG_LEN;
+        const final = await r[RA_CHUNK](full);                                            // the final chunk, first
+        let bodyStart = 0;
+        let bodyLen = pLen;
+        let padStart: number | null = null;
+        if (h.flags & FLAG_PADDED) {
+            if (pLen < 8) throw new DecryptionError();
+            const first = full === 0 ? final : await r[RA_CHUNK](0);
+            const blen = beBigint(first.subarray(0, 8));
+            // SPEC-v2.md 9.2 in bigint: LEN <= len(P) - 8, then len(P) = padme(8 + LEN).
+            const p = BigInt(pLen);
+            if (blen > p - 8n || p !== padmeBig(8n + blen)) throw new DecryptionError();
+            bodyStart = 8;
+            bodyLen = Number(blen);
+            padStart = 8 + bodyLen;
+            r[RA_SET](0, 0, padStart);
+            r[RA_PAD](0, first);                                                // padding in chunks already read
+            r[RA_PAD](full, final);
+            if (full !== 0) wipe(first);
+        }
+        wipe(final);
+        let msgLen = bodyLen;
+        if (r.signed) {
+            if (bodyLen < TRAILER_MIN_LEN) throw new SignerError("signer trailer too short");
+            const nAt = bodyStart + bodyLen - MLDSA87_SIG_LEN - 2;
+            const n = beNumber(await r[RA_READ_P](nAt, nAt + 2));
+            if (n < 1 || n > MAX_RECIPIENTS) throw new SignerError("signer trailer recipient count outside 1..1 024");
+            const tlen = TRAILER_FIXED_LEN + KEY_ID_LEN * n;
+            if (bodyLen < tlen) throw new SignerError("signer trailer too short");
+            msgLen = bodyLen - tlen;
+        }
+        r[RA_SET](bodyStart, msgLen, padStart);
+        return r;
+    } catch (e) {
+        r.close();
         throw e;
     }
 }

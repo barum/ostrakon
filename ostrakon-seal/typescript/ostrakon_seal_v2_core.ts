@@ -437,6 +437,16 @@ export function chunkNonce(base: Uint8Array, i: number): Uint8Array {
     return n;
 }
 
+/** Verifies and decrypts sealed chunk `i` (nonce = base XOR i); any failure
+ * is DecryptionError. Shared by ChunkOpener and random access (TSEAL-00105). */
+export function openChunk(key: Uint8Array, baseNonce: Uint8Array, i: number, sealed: Uint8Array): Uint8Array {
+    try {
+        return gcm(key, chunkNonce(baseNonce, i)).decrypt(sealed);
+    } catch {
+        throw new DecryptionError();
+    }
+}
+
 /** FIFO of byte chunks; take() copies out exactly n bytes. */
 export class ByteQueue {
     private parts: Uint8Array[] = [];
@@ -575,12 +585,7 @@ export class ChunkOpener {
 
     private open(sealed: Uint8Array): void {
         if (this.i >= MAX_CHUNKS) throw new DecryptionError();
-        let pt: Uint8Array;
-        try {
-            pt = gcm(this.keys!.key, chunkNonce(this.keys!.baseNonce, this.i)).decrypt(sealed);
-        } catch {
-            throw new DecryptionError();
-        }
+        const pt = openChunk(this.keys!.key, this.keys!.baseNonce, this.i, sealed);
         this.i++;
         this.sink(pt);
     }

@@ -132,7 +132,7 @@ OstrakonSeal v2 (draft, Phase 3A) tiers, per the D4 amendment of 2026-12-05 (TSE
 | Go | **Tier 1** | profiles `0x01`/`0x02` | Go 1.27.4 |
 | Rust | **Tier 1** | profiles `0x01`/`0x02` (`0x02` since TSEAL-00097) | Rust 1.85 |
 | C | **Tier 1** — v2 draft code for profile `0x01` (TSEAL-00094, `c/ostrakon_seal_v2.h`) | profile `0x01` in full (seal, open, rewrap, inspect, signer, epoch keys); `0x02` follows the D15 gate | C11 + OpenSSL 3.5; secret draws via `RAND_priv_bytes` |
-| TypeScript | **Tier 1** — no v2 code yet | as C | Node.js 22 |
+| TypeScript | **Tier 1** — v2 draft code for profile `0x01` (TSEAL-00095, `typescript/ostrakon_seal_v2.ts`) | as C | Node.js 22 |
 | Java | **Tier 1** — v2 draft code for profile `0x01` (TSEAL-00096, `java/src/v2/`) | as C | **JDK 25** for the v2 module (KDF API, JEP 510); v1 stays JDK 24–27 |
 | C++ | wraps the C v2 API — no code yet | whatever the C v2 API offers | C++20 + the C library + OpenSSL 3.5 |
 | CPython ext | **no v2 surface** unless a measured need appears | — | — |
@@ -147,8 +147,9 @@ decoder keeps rejecting variant byte `0x06`. v2 code status, none of it supporte
 | Go | [ostrakon-seal/go/v2/](ostrakon-seal/go/v2/) (TSEAL-00068) | profiles `0x01`/`0x02` incl. `0x02` seed import and decapsulator identities (P-384 point validated before any custodian call, issue I2); epoch bundles (TSEAL-00078); random-access opening (TSEAL-00099) | Go stdlib only (`crypto/hpke`, `crypto/mlkem`, `crypto/ecdh`, `crypto/mldsa`, `crypto/hkdf`, …) | unit tests, Wycheproof chunked subset, interop test against Python (required in `all.sh matrix`); draft vectors through the harness and the cross-port matrix (TSEAL-00073) |
 | Rust | `ostrakon_seal::v2`, [ostrakon-seal/rust/src/v2/](ostrakon-seal/rust/src/v2/) (TSEAL-00069), not published | profiles `0x01`/`0x02` (`0x02` since TSEAL-00097); epoch bundles (TSEAL-00082); decapsulator identities (TSEAL-00097); random-access opening (TSEAL-00099) | pinned `ml-kem`, `p384` (TSEAL-00097), `hkdf`, `hmac`, `sha2`, `aes-gcm`, `ml-dsa` =0.1.2, `getrandom`; dev-only `miniz_oxide` =0.9.1 | unit tests, Wycheproof HPKE and chunked subsets, Python ↔ Rust interop fixtures; draft vectors through the harness and the cross-port matrix (TSEAL-00073) |
 | C | [ostrakon-seal/c/ostrakon_seal_v2.h](ostrakon-seal/c/ostrakon_seal_v2.h) (TSEAL-00094), separate header and object; v1 ABI unchanged; not bound by C++ or CPython | profile `0x01` only (`0x02` is `OSTRAKON_SEAL_V2_E_UNSUPPORTED`; envelopes still parse); epoch bundles; decapsulator identities (callback, `E_CUSTODY`); signer trailer; streaming callbacks; no random-access opening | OpenSSL 3.5+ EVP only (ML-KEM-1024, ML-DSA-87, HKDF/HMAC, AES-256-GCM; RFC 9180 key schedule written by hand); secret draws from `RAND_priv_bytes` (TSEAL-00093) | unit tests incl. Wycheproof HPKE and chunked subsets; draft vectors through the harness (profile `0x02` and `range.json` records SKIP); cross-port matrix; `tools/ct/memcheck.sh` steps 1b/2b |
+| TypeScript | [ostrakon-seal/typescript/ostrakon_seal_v2.ts](ostrakon-seal/typescript/ostrakon_seal_v2.ts) (TSEAL-00095), not exported from the npm package | profile `0x01` only (`0x02` keys parse; sealing and identities `Unsupported`); epoch bundles; signer trailer; streaming and `openFile`; random-access opening (TSEAL-00105); no decapsulator identities | the pinned `@noble/post-quantum` 0.7.1, `@noble/hashes`, `@noble/ciphers`, `@noble/curves` + `node:crypto` (RFC 9180 key schedule written by hand) | in-suite test over every draft vector (profile `0x02` records SKIP), Wycheproof HPKE and chunked subsets, live interop with Python |
 
-None of the four is verified constant-time ([v2-security-argument.md](ostrakon-seal/docs/v2-security-argument.md)).
+None of them is verified constant-time ([v2-security-argument.md](ostrakon-seal/docs/v2-security-argument.md)).
 
 ### OstrakonMark (variant byte `0x05`, experimental)
 

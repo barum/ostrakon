@@ -109,7 +109,27 @@ loops), so long-term signer and epoch identity keys are the most exposed.
   on-curve check), key ids and `inspect` work; sealing, profile `0x02` identities and seed import throw
   `Unsupported`, so opening a profile `0x02` envelope is `BadKey`. It waits for D15 (an RFC for
   draft-ietf-hpke-pq) and a separate PR.
-- **Not implemented:** decapsulator (KMS/HSM) identities, random-access opening.
+- **Random-access opening** (TSEAL-00105, SPEC-v2 §11 "Random access"; as Python
+  `open_random_access`, Go `OpenRandomAccess` and Rust `open_random_access`, TSEAL-00099):
+  `await openRandomAccess(src, identities, expectedAd, { maxAnonymousStanzas })` returns a
+  `RandomAccessReader` with `readAt(offset, length)` (async, calls serialised), `messageLength`,
+  `signed`, `profile`, `flags`, `tsMs`, `ad`, `nrecip`, `recipientKid` and `close()` (wipes the payload
+  key, best effort). `src` is a `Uint8Array` (copied) or a `RandomAccessSource`
+  `{ size, readAt(offset, length) }`; `randomAccessFileSource(fileHandle)` wraps a
+  `fs.promises.FileHandle`. Before it resolves, opening steps 1–7 (header MAC, AD, payload commitment)
+  and the final chunk (its position from the envelope length, so truncation and extension fail) are
+  verified, the padding prefix is checked against the Padmé rule, and for a signed envelope the
+  trailer's recipient count is read so the message length excludes the trailer (`SignerError` if
+  malformed). Each read verifies only the chunks it touches (and the padding bytes in them) and
+  releases nothing from a range with a failing chunk; a failed read spends the reader (every later
+  read is `DecryptionError`). One read may ask for at most `MAX_RANDOM_ACCESS_READ` = 16 MiB (as
+  Rust); a larger length, a negative offset or length is `InvalidFormat` before any chunk is read and
+  does not spend the reader. **No signer:** the signature, recipient binding and kid order are not
+  checked and no signer is reported; options `trustedSigners`, `requireSigner` and `recipientKid` are a
+  `TypeError`. A signed envelope read this way has no sender authentication and no forwarding
+  detection; padding in chunks never read is not checked. Use `openEnvelope` / `openStream` /
+  `openFile` when either matters (open question Q19).
+- **Not implemented:** decapsulator (KMS/HSM) identities.
 - **Randomness:** file key, salt and stanza order from `node:crypto` (`randomBytes` / `randomInt`);
   ML-KEM encapsulation randomness and the ML-DSA-87 hedge from `@noble`'s `randomBytes`
   (`crypto.getRandomValues`). There is no derandomisation seam (TSEAL-00063), so this port proves
@@ -118,8 +138,8 @@ loops), so long-term signer and epoch identity keys are the most exposed.
 There is no TypeScript seal conformance runner. [`test_ostrakon_seal_v2.ts`](test_ostrakon_seal_v2.ts)
 is the conformance proof: every record of `../conformance/vectors-v2-draft/*.json` through the public
 API with the Python/Go/Rust runners' pass/fail rules (only the profile-`0x02` records, by name in
-`ALLOWED_SKIPS` (sealing and the TSEAL-00103 open records), and, by op, the `range.json` random-access
-records may SKIP), `unit/seal_kat.json` opened verify-only, Wycheproof `hpke_mlkem1024_decrypt` and Cobblestone-256
+`ALLOWED_SKIPS` (sealing and the TSEAL-00103 open records) may SKIP; `range.json` runs through
+`openRandomAccess` with the Python runner's rules, TSEAL-00105), random-access unit tests, `unit/seal_kat.json` opened verify-only, Wycheproof `hpke_mlkem1024_decrypt` and Cobblestone-256
 against the primitive layer, streaming / holdback / `openFile` tests, and a live interop test with the
 Python reference in both directions (through `../go/v2/testdata/py_interop.py`). The interop test needs
 a Python 3.11+ with `cryptography` >= 51 (`OSTRAKON_PYTHON`, else `python3`) and is skipped without one
