@@ -10,6 +10,11 @@ import java.util.Arrays;
  *
  * <p>Crockford Base32: 66 chars, case-insensitive on decode, with I/L→1 and O→0
  * confusables canonicalized. Final char carries 3 bits of value plus 2 pad bits.
+ *
+ * <p>Errors (TID-00033): malformed text throws {@link OstrakonId.InvalidEncodingError};
+ * well-formed text carrying a variant byte other than 0x01 / 0x02 throws
+ * {@link OstrakonId.UnknownVariantError}. Both extend {@link OstrakonId.OstrakonIdError}
+ * (an {@link IllegalArgumentException}).
  */
 public final class Codec {
 
@@ -57,7 +62,7 @@ public final class Codec {
 
     public static OstrakonId decodeBase64Url(String s) {
         if (s == null || s.length() != 55) {
-            throw new IllegalArgumentException("Base64URL OstrakonID must be exactly 55 characters");
+            throw new OstrakonId.InvalidEncodingError("Base64URL OstrakonID must be exactly 55 characters");
         }
         byte[] out = new byte[41];
         int oi = 0;
@@ -78,7 +83,7 @@ public final class Codec {
         int v1 = lookupB64(s.charAt(i+1));
         int v2 = lookupB64(s.charAt(i+2));
         if ((v2 & 0x03) != 0) {
-            throw new IllegalArgumentException("Non-zero padding bits in trailing Base64URL char");
+            throw new OstrakonId.InvalidEncodingError("Non-zero padding bits in trailing Base64URL char");
         }
         int v = (v0 << 10) | (v1 << 4) | (v2 >>> 2);  // 16 bits
         out[oi++] = (byte)((v >>> 8) & 0xFF);
@@ -88,7 +93,7 @@ public final class Codec {
 
     private static int lookupB64(char c) {
         if (c >= 128 || B64URL_INV[c] < 0) {
-            throw new IllegalArgumentException("Invalid Base64URL character: '" + c + "'");
+            throw new OstrakonId.InvalidEncodingError("Invalid Base64URL character: '" + c + "'");
         }
         return B64URL_INV[c];
     }
@@ -148,7 +153,7 @@ public final class Codec {
 
     public static OstrakonId decodeCrockford(String s) {
         if (s == null || s.length() != 66) {
-            throw new IllegalArgumentException("Crockford Base32 OstrakonID must be exactly 66 characters");
+            throw new OstrakonId.InvalidEncodingError("Crockford Base32 OstrakonID must be exactly 66 characters");
         }
         byte[] out = new byte[41];
         int oi = 0;
@@ -169,7 +174,7 @@ public final class Codec {
         int v0 = lookupCrockford(s.charAt(64));
         int v1 = lookupCrockford(s.charAt(65));
         if ((v1 & 0x03) != 0) {
-            throw new IllegalArgumentException("Non-zero padding bits in trailing Crockford char");
+            throw new OstrakonId.InvalidEncodingError("Non-zero padding bits in trailing Crockford char");
         }
         out[oi] = (byte)(((v0 << 3) | (v1 >>> 2)) & 0xFF);
         return new OstrakonId(out);
@@ -177,7 +182,7 @@ public final class Codec {
 
     private static int lookupCrockford(char c) {
         if (c >= 128 || CROCKFORD_INV[c] < 0) {
-            throw new IllegalArgumentException("Invalid Crockford Base32 character: '" + c + "'");
+            throw new OstrakonId.InvalidEncodingError("Invalid Crockford Base32 character: '" + c + "'");
         }
         return CROCKFORD_INV[c];
     }

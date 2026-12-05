@@ -33,13 +33,16 @@ public final class OstrakonId implements Comparable<OstrakonId> {
 
     public OstrakonId(byte[] bytes) {
         if (bytes == null || bytes.length != SIZE_BYTES) {
-            throw new IllegalArgumentException("OstrakonID must be exactly 41 bytes");
+            throw new InvalidEncodingError("OstrakonID must be exactly 41 bytes");
         }
-        byte v = bytes[6];
+        // Copy first, then validate the copy: a caller mutating its array
+        // concurrently cannot slip an unvalidated variant byte past the check.
+        byte[] copy = Arrays.copyOf(bytes, SIZE_BYTES);
+        byte v = copy[6];
         if (v != VARIANT_STANDARD && v != VARIANT_HLC) {
-            throw new IllegalArgumentException("Invalid variant byte: 0x" + String.format("%02X", v));
+            throw new UnknownVariantError("unknown variant byte 0x" + String.format("%02X", v & 0xFF));
         }
-        this.bytes = Arrays.copyOf(bytes, SIZE_BYTES);
+        this.bytes = copy;
     }
 
     /** Returns a defensive copy of the 41 wire bytes. */
@@ -47,8 +50,12 @@ public final class OstrakonId implements Comparable<OstrakonId> {
         return Arrays.copyOf(bytes, SIZE_BYTES);
     }
 
-    /** Internal accessor used by the codec and conformance tooling to avoid repeated copies. Length 41, do not mutate. */
-    public byte[] bytesNoCopy() {
+    /**
+     * Internal accessor used by the codec to avoid a copy. Package-private
+     * (TID-00033): a public accessor returning the internal array let callers
+     * rewrite the variant byte after validation. Length 41, never mutate.
+     */
+    byte[] bytesNoCopy() {
         return bytes;
     }
 
@@ -91,5 +98,35 @@ public final class OstrakonId implements Comparable<OstrakonId> {
     @Override
     public String toString() {
         return Codec.encodeBase64Url(this);
+    }
+
+    // ---- Errors (TID-00033) -------------------------------------------------
+    //
+    // Mirrors the Python reference's taxonomy (OstrakonIDError, InvalidEncoding,
+    // UnknownVariant). The base extends IllegalArgumentException so existing
+    // {@code catch (IllegalArgumentException e)} callers keep working.
+    // HLCGenerator.HLCDriftError is not part of this hierarchy: it extends
+    // RuntimeException, so a drift rejection is never mistaken for a bad
+    // argument.
+
+    /** Base class of every OstrakonID decode / validation failure. */
+    public static class OstrakonIdError extends IllegalArgumentException {
+        public OstrakonIdError(String msg) { super(msg); }
+    }
+
+    /**
+     * Malformed input: wrong length, a character outside the alphabet,
+     * non-ASCII input, or non-zero pad bits.
+     */
+    public static final class InvalidEncodingError extends OstrakonIdError {
+        public InvalidEncodingError(String msg) { super(msg); }
+    }
+
+    /**
+     * Well-formed input whose variant byte is not 0x01 or 0x02 (including the
+     * other projects' bytes 0x03, 0x04, 0x05 and the reserved 0x00 / 0xFF).
+     */
+    public static final class UnknownVariantError extends OstrakonIdError {
+        public UnknownVariantError(String msg) { super(msg); }
     }
 }

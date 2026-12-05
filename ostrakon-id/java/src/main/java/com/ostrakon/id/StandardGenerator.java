@@ -48,12 +48,14 @@ public class StandardGenerator {
     private long lastTs = 0L;
     private int  counter = 0;        // 16-bit unsigned, held in an int
 
+    /**
+     * The random tail always comes from a fresh platform {@link SecureRandom}
+     * (OS-seeded). There is deliberately no constructor taking a caller's
+     * {@code SecureRandom} (TID-00033): such an instance can be seeded into a
+     * deterministic stream, which the CSPRNG invariant forbids.
+     */
     public StandardGenerator() {
-        this(new SecureRandom());
-    }
-
-    public StandardGenerator(SecureRandom rng) {
-        this.rng = rng;
+        this.rng = new SecureRandom();
     }
 
     /**
