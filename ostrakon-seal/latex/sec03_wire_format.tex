@@ -9,7 +9,7 @@ Offset  Size  Field                                               AD?
 0       6     TS         (timestamp_ms; provenance, not auth)     yes
 6       1     VAR        (variant byte = 0x04 for v1)             yes
 7       1     SUITE      (algorithm suite id; see sec04)          yes
-8       2     CTR        (counter, monotonic per sender)          yes
+8       2     CTR        (counter within TS; see below)           yes
 10      2     KEM_CT_LEN (big-endian unsigned, <= 4096)            yes
 12      4     AD_LEN     (length of caller-supplied AD)           yes
 16      N     KEM_CT     (KEM ciphertext, N = KEM_CT_LEN)          yes

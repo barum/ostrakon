@@ -3,9 +3,9 @@
 
 \pqcrypt{} invokes ML-KEM-1024 unchanged from FIPS 203 \citep{fips203}: \code{KeyGen}, \code{Encaps(pk)} producing $(K, c)$, and \code{Decaps(sk, c)} producing $K$ (or an implicit-reject pseudorandom value on malformed $c$, per the Fujisaki--Okamoto wrapper). We do not modify the FO transform, do not add a combiner, and do not wrap ML-KEM in any further construction. The shared secret $K$ from \code{Decaps} is fed directly to \code{HKDF-Extract} as IKM (\cref{sec:kdf-nonce}).
 
-\subsection{Tight QROM proof}
+\subsection{Security reduction}
 
-ML-KEM-1024's IND-CCA2 security has a tight QROM proof under Module-LWE \citep{hofheinz2017fo,don2022qrom}. \pqcrypt{} inherits this directly. We make no assumption beyond what FIPS 203 already requires.
+ML-KEM-1024's IND-CCA2 security reduces to Module-LWE through the Fujisaki--Okamoto transform \citep{hofheinz2017fo,don2022qrom}. The reduction is tight in the classical random-oracle model; in the quantum random-oracle model the reduction from Module-LWE is non-tight, and the tight QROM reductions rest on a non-standard assumption. (An earlier revision of this section claimed a tight QROM proof under Module-LWE; that overstated it.) \pqcrypt{} uses ML-KEM-1024 as FIPS 203 specifies it and makes no assumption beyond what FIPS 203 already requires.
 
 \subsection{Implementation sources (v1.x, as shipped)}
 

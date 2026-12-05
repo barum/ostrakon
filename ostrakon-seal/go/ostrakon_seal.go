@@ -298,7 +298,10 @@ func PublicKeyFromBytes(pk []byte, suite uint8) (*PublicKey, error) {
 		out := &PublicKey{Suite: suite}
 		copy(out.pk[:], pk[:MLKem1024PKBytes])
 		out.xPub = append([]byte(nil), pk[MLKem1024PKBytes:]...)
-		// Validate the X25519 point by attempting to construct it.
+		// crypto/ecdh's NewPublicKey checks only the length; it accepts
+		// low-order points. A low-order X25519 half is refused later, at
+		// Encrypt, when ECDH returns the all-zero secret (BadKey,
+		// TSEAL-00063).
 		if _, err := ecdh.X25519().NewPublicKey(out.xPub); err != nil {
 			return nil, fmt.Errorf("%w: x25519 pub: %v", ErrBadKey, err)
 		}
@@ -639,8 +642,11 @@ func deriveSessionKeys(headerBytes, ssMLKEM []byte) (*sessionKeys, error) {
 	return &sessionKeys{kAEAD: kAEAD, nonce: nonce, kCommit: kCommit}, nil
 }
 
-// deriveSyntheticKeys: synthetic-key schedule for the structural-failure
-// timing pad. Independent of the real ML-KEM secret.
+// deriveSyntheticKeys: the optional "timing pad" key schedule (whitepaper
+// §9). Non-normative since TSEAL-00064: the spec no longer requires it, it is
+// not a timing defence (it adds work to failures only), and structural
+// failures return early without it. Independent of the real ML-KEM secret;
+// changes no output.
 func deriveSyntheticKeys(headerBytes []byte) *sessionKeys {
 	buf := make([]byte, 0, len(saltLabel)+HeaderBytes+len(infoTimingPad))
 	buf = append(buf, saltLabel...)

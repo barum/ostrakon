@@ -46,25 +46,29 @@ Earmarked future suites (not normative in v1.x):
 
 \subsection*{D. Test-vector schema}
 
-Each KAT file is a JSON array of records. Common fields:
+Each KAT file is a JSON array of flat records. Common fields (an earlier revision showed \code{input\_hex}, \code{input} and \code{should\_fail} fields and \code{encrypt}/\code{commit} ops that no shipped record uses):
 
 \begin{lstlisting}[language=Pseudocode]
 {
   "name":         "human-readable id, unique within the file",
-  "op":           "encrypt | decrypt | peek_header | commit | ...",
-  "input_hex":    "raw bytes for decode-from-binary ops",
-  "input":        { ... op-specific structured input },
-  "expected":     { ... op-specific structured output },
-  "should_fail":  false,
-  "error_kind":   "DECRYPT_FAILED | UNKNOWN_VARIANT | UNKNOWN_SUITE | INVALID_LEN"
+  "op":           "decrypt | decrypt_should_fail | peek_header |
+                   peek_header_should_fail | utc_commit |
+                   validate_min_timestamp | encrypt | encrypt_should_fail | ...",
+  "suite":        1,
+  "envelope_hex": "the envelope, for decrypt / peek_header ops",
+  "private_key_seed_hex": "64-byte (0x06: 96-byte) seed",
+  "expected_ad_hex":      "AD passed to decrypt",
+  "expected_plaintext_hex": "...",
+  "error_kind":   "DECRYPT_FAILED | UNKNOWN_VARIANT | UNKNOWN_SUITE |
+                   INVALID_LEN | BAD_KEY  (should_fail ops only)"
 }
 \end{lstlisting}
 
-Full schema in \texttt{ostrakon-seal/conformance/README.md}.
+\Cref{sec:conformance} lists every op and the key encodings; the per-field schema is in \texttt{ostrakon-seal/conformance/README.md}.
 
 \subsection*{E. Acknowledgments}
 
-\pqid{} and \pqhash{} for the polyglot-spec-first discipline this whitepaper inherits. Bellare and Hoang for the UtC construction \citep{bellare2022commitment}. The OpenSSL maintainers for the ML-KEM-1024 \texttt{EVP\_KEM} integration shipped in OpenSSL 3.5; the RustCrypto \texttt{ml-kem} authors for the pinned Rust source; the Go core team for landing \texttt{crypto/mlkem} in the 1.26 stdlib; the \texttt{cryptography} maintainers for the ML-KEM-1024 binding behind the Python reference (TSEAL-00055); the \texttt{kyber-py} maintainers for the readable ML-KEM implementation behind the KAT generator; and the Cryspen team for \texttt{mlkem-native} \citep{cryspen2025mlkem}, evaluated during the v1.0 drafts (the shipped C reference uses OpenSSL instead; \cref{sec:mlkem}). The X25519 sources used by hybrid suite \code{0x06}: \texttt{x25519-dalek} v2 (Rust), Go stdlib \texttt{crypto/ecdh}, and \texttt{cryptography} (Python). The X-Wing draft authors \citep{xwing-draft} for the combiner design idiom. The KyberSlash \citep{kyberslash}, PQShield \citep{pqshield2024}, SPA-CCA \citep{guo2024spa}, and GoFetch \citep{gofetch} disclosure teams, whose findings shape the side-channel disclaimer.
+\pqid{} and \pqhash{} for the polyglot-spec-first discipline this whitepaper inherits. Bellare and Hoang for the committing-AEAD framework \citep{bellare2022commitment} whose ``UtC'' name this project borrowed for its encrypt-then-HMAC commitment (\cref{sec:aead-commitment}; the construction is not their transform). The OpenSSL maintainers for the ML-KEM-1024 \texttt{EVP\_KEM} integration shipped in OpenSSL 3.5; the RustCrypto \texttt{ml-kem} authors for the pinned Rust source; the Go core team for landing \texttt{crypto/mlkem} in the 1.26 stdlib; the \texttt{cryptography} maintainers for the ML-KEM-1024 binding behind the Python reference (TSEAL-00055); the \texttt{kyber-py} maintainers for the readable ML-KEM implementation behind the KAT generator; and the Cryspen team for \texttt{mlkem-native} \citep{cryspen2025mlkem}, evaluated during the v1.0 drafts (the shipped C reference uses OpenSSL instead; \cref{sec:mlkem}). The X25519 sources used by hybrid suite \code{0x06}: \texttt{x25519-dalek} 3 (Rust), Go stdlib \texttt{crypto/ecdh}, and \texttt{cryptography} (Python). The X-Wing draft authors \citep{xwing-draft} for the combiner design idiom. The KyberSlash \citep{kyberslash}, PQShield \citep{pqshield2024}, SPA-CCA \citep{guo2024spa}, and GoFetch \citep{gofetch} disclosure teams, whose findings shape the side-channel disclaimer.
 
 \subsection*{F. Release timeline (v1.0 -- v1.3.x)}
 \label{sec:appendix:timeline}
@@ -84,7 +88,7 @@ v1.3 hardening & 2026-06-08--10 & TSEAL-00035--00045 & BadKey suite/key consiste
 \end{tabularx}
 \end{center}
 
-v1.4 backlog (not normative in this document): the hybrid suite \code{0x06} port to C landed (TSEAL-00030, 2026-06-13 --- a 4-way byte-identical KAT contract with Python/Rust/Go), and library-level hybrid then landed in C++ (TSEAL-00031), TypeScript (TSEAL-00032), and the CPython extension (TSEAL-00034) on the same day, each verified by an in-suite test that decodes the frozen \texttt{hybrid\_*.json} vectors byte-identically without an ostrakon-seal conformance runner; Java (TSEAL-00033) is the sole remaining hybrid port, pending a JDK 24+ build/verify environment. Also outstanding: adding ostrakon-seal conformance runners for C++, TypeScript, Java, and the CPython extension so their (already library-level) coverage is harness-enforced; and reopening the Rust AES-NI/ARMv8 intrinsics work deferred in PQCK-00027. The automated CI timing-histogram regression (\texttt{security-audit-v1.2.md} open item \#1) landed in TSEAL-00048 (an earlier revision listed it as PQCK-00035, a ticket number since consumed by the BadKey suite/key-consistency work released 2026-06-08). Ticket-prefix note: PQCK-\emph{NNNNN} identifiers are historical (pre-rename); the same numbering continues as TSEAL-\emph{NNNNN}, and \texttt{ostrakon-seal/CLAUDE.md} is the authoritative ticket registry where this document and it disagree.
+v1.4 backlog (not normative in this document): the hybrid suite \code{0x06} port to C landed (TSEAL-00030, 2026-06-13 --- a 4-way byte-identical KAT contract with Python/Rust/Go), and library-level hybrid then landed in C++ (TSEAL-00031), TypeScript (TSEAL-00032), and the CPython extension (TSEAL-00034) on the same day, each verified by an in-suite test that decodes the frozen \texttt{hybrid\_*.json} vectors byte-identically without an ostrakon-seal conformance runner; Java is the only port without hybrid, and its port (TSEAL-00033) is not planned: Java is conformance-only (owner decision D4, 2026-12-04; \texttt{docs/NOT-DOING.md}). Also outstanding: adding ostrakon-seal conformance runners for C++, TypeScript, Java, and the CPython extension so their (already library-level) coverage is harness-enforced; and reopening the Rust AES-NI/ARMv8 intrinsics work deferred in PQCK-00027. The automated CI timing-histogram regression (\texttt{security-audit-v1.2.md} open item \#1) landed in TSEAL-00048 (an earlier revision listed it as PQCK-00035, a ticket number since consumed by the BadKey suite/key-consistency work released 2026-06-08). Ticket-prefix note: PQCK-\emph{NNNNN} identifiers are historical (pre-rename); the same numbering continues as TSEAL-\emph{NNNNN}, and \texttt{ostrakon-seal/CLAUDE.md} is the authoritative ticket registry where this document and it disagree.
 
 The plugin protocol, the \texttt{.tseal-key-v1.1} keyfile (v1.1, v1.3 hardening) and the reference CLI (v1.2, v1.3 hardening) listed above were deleted by TSEAL-00062 (2026-12-04); key storage guidance is in \cref{sec:decapsulator}.
 
@@ -97,7 +101,7 @@ This document is built from LaTeX sources under \texttt{ostrakon-seal/latex/} (\
 
 \textbf{Authority order} (when sources disagree): this whitepaper, then the Python reference at \texttt{ostrakon-seal/python/ostrakon\_seal.py}, then the other Tier~1 ports (Go, Rust), then the conformance-only ports. The C header \texttt{ostrakon-seal/c/ostrakon\_seal.h} defines only the C port's own ABI (and the C++ and CPython wrappers over it); C is conformance-only for \pqcrypt{} (owner decision D4, 2026-12-04) and its header has no authority over the Tier~1 ports. A cross-language disagreement is never resolved by changing the spec to match an outlier; the outlier is fixed.
 
-\textbf{Threat-model checklist}: the internal pre-external-audit walk-through is at \texttt{ostrakon-seal/docs/security-audit-v1.2.md} (PQCK-00025). It enumerated six open items for an external auditor; of these, the CI timing histogram (automated in TSEAL-00048) and the hybrid C port (TSEAL-00030, 2026-06-13) have since landed, leaving four (FIPS 140-3 path, synthetic-key timing-pad invariant testing, plugin protocol fuzz harness, memory-zeroization audit).
+\textbf{Threat-model checklist}: the internal pre-external-audit walk-through is at \texttt{ostrakon-seal/docs/security-audit-v1.2.md} (PQCK-00025). That document is a dated snapshot (2026-05-21), superseded where later work changed the facts. Of the open items it listed for an external auditor, the CI timing histogram landed (TSEAL-00048; informational since TESS-00040), the hybrid C port landed (TSEAL-00030), the KyberSlash regression vector shipped (TSEAL-00050), the synthetic-key timing-pad item was withdrawn when TSEAL-00064 dropped the pad requirement and added constant-time evidence that can fail for the C decrypt path (\texttt{tools/ct/memcheck.sh}, \cref{sec:failure-modes}), the plugin-protocol fuzz harness was withdrawn when TSEAL-00062 deleted the plugin, and the Java hybrid port is not planned (D4). Two remain open: the FIPS 140-3 path and a memory-zeroization audit.
 
 \textbf{Side-channel posture}: this document and the companion \texttt{ostrakon-seal/docs/side-channel-disclaimer.md} are normative. v1.x mitigates software-timing side channels only; not power, EM, frequency-scaling, or prefetcher attacks.
 

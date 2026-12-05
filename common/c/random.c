@@ -3,7 +3,8 @@
  *
  * Extracted from ostrakon_id/c/ostrakon_id.c under PQCK-00002. ostrakon_id/c retains its own
  * ostrakon_id_getrandom() wrapper that delegates to ostrakon_csprng() for backward
- * compatibility; new code (ostrakon_seal/c) calls ostrakon_csprng() directly.
+ * compatibility. ostrakon-seal/c does not use this file: it takes all
+ * randomness from OpenSSL (RAND_bytes and the ML-KEM provider).
  */
 #if !defined(_POSIX_C_SOURCE)
 #  define _POSIX_C_SOURCE 200809L

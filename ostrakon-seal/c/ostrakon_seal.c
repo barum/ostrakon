@@ -10,9 +10,9 @@
  * Dependencies:
  *   - OpenSSL 3.5+   ML-KEM-1024, AES-256-GCM, ChaCha20-Poly1305
  *   - common/c/hkdf_sha3.{h,c}   HMAC-SHA3-256, HKDF-SHA3-256
- *   - common/c/random.{h,c}      OS CSPRNG wrapper (used indirectly via
- *                                 OpenSSL's RAND_bytes here; included so
- *                                 future ports can swap)
+ *   - randomness: OpenSSL only (RAND_bytes and the ML-KEM provider's
+ *     encapsulation, i.e. OpenSSL's default DRBG seeded from the OS);
+ *     common/c/random.{h,c} is not used by this library
  *
  * The "Kyber" token does not appear anywhere in the public surface; we
  * call into OpenSSL via the EVP_PKEY ML-KEM-1024 binding which uses the
@@ -1215,8 +1215,9 @@ int ostrakon_seal_generate_keypair_hybrid(ostrakon_seal_priv_hybrid_t *priv,
     uint8_t ml_sk[OSTRAKON_SEAL_MLKEM1024_SK_BYTES];
     if (mlkem_keygen(ml_pk, ml_sk) != 0) return OSTRAKON_SEAL_E_RNG;
 
-    /* X25519 half: fresh 32-byte scalar from the OS CSPRNG (same source as
-     * the rest of the C reference — OpenSSL RAND_bytes / getrandom). */
+    /* X25519 half: fresh 32-byte scalar from OpenSSL RAND_bytes (OpenSSL's
+     * default DRBG, seeded from the OS; same source as the rest of the C
+     * reference). */
     uint8_t x_scalar[OSTRAKON_SEAL_X25519_SK_BYTES];
     if (RAND_bytes(x_scalar, sizeof(x_scalar)) != 1) {
         OPENSSL_cleanse(ml_sk, sizeof(ml_sk));

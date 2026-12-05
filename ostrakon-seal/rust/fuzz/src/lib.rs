@@ -47,7 +47,8 @@ pub fn run_decrypt(data: &[u8]) {
     }
     // Pin variant/suite so the fuzzer spends its budget past the cheap
     // structural checks, inside the KEM_CT_LEN/AD_LEN offset arithmetic and
-    // the constant-time synthetic-key authentication path.
+    // the authentication checks that feed the single decrypt verdict
+    // (whitepaper §9, TSEAL-00064).
     if data.len() >= HEADER_BYTES {
         let mut mutant = data.to_vec();
         mutant[6] = VARIANT_OSTRAKON_SEAL;

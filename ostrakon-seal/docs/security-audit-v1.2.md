@@ -1,5 +1,28 @@
 # TesseraSeal v1.2 — Security Audit Notes
 
+> **Superseded — historical record (TSEAL-00071).** This is the 2026-05-21 snapshot and is kept as written
+> (pre-rename names included). Do not cite it for current behaviour; the whitepaper, [../CLAUDE.md](../CLAUDE.md)
+> and [side-channel-disclaimer.md](side-channel-disclaimer.md) are current. Rows that later work made untrue:
+>
+> - *Synthetic-key path on structural failure* / *Truncation — synthetic-key timing pad*: no port ever ran a
+>   synthetic AEAD verify on structural failures, and TSEAL-00064 dropped the timing-pad requirement. Structural
+>   errors return early by design; the constant-time rule and the evidence that can fail (`tools/ct/memcheck.sh`,
+>   C only) are in whitepaper §9.
+> - *OS CSPRNG only — C: `common/c/random.{h,c}`*: the C library takes all randomness from OpenSSL (`RAND_bytes`
+>   and the ML-KEM provider), not from `common/c/random.c`.
+> - *Multi-recipient AEAD-key confusion — UtC (Bellare-Hoang 2022)*: the commitment is an encrypt-then-HMAC tag,
+>   not the Bellare–Hoang UtC transform (whitepaper §6).
+> - *TypeScript — browser path uses WebCrypto*: the port imports `node:crypto` and takes its AEADs from
+>   `@noble/ciphers`; it never uses WebCrypto.
+> - *KyberSlash regression vector "planned, not yet shipped"*: shipped (`kyberslash_regression.json`, TSEAL-00050).
+> - *Plugin protocol injection*, *Keyfile theft*, open item 5 (plugin fuzz harness): the plugin, keyfile and CLI
+>   were deleted by TSEAL-00062.
+> - Open item 3 (synthetic-key pad testing): withdrawn with the pad requirement (TSEAL-00064).
+> - Open item 4 (Java hybrid): not planned; Java is conformance-only (D4, [../../docs/NOT-DOING.md](../../docs/NOT-DOING.md)).
+> - *CPython ext (v2) mirrors `tessera_seal_fast.py`*: the extension wraps the C library; no `_fast.py` exists.
+>
+> Still open from section 4: FIPS 140-3 module validation (item 2) and a memory-zeroization audit (item 6).
+
 **Status:** internal, pre-external-audit. Captures the maintainer's own
 threat-model walk-through after v1.0 → v1.2 work landed. Not a substitute
 for an independent third-party review.

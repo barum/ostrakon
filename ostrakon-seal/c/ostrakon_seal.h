@@ -38,8 +38,10 @@
  *
  * Implementation note: this reference is built on OpenSSL 3.5+ for
  * ML-KEM-1024, AES-256-GCM, ChaCha20-Poly1305, and SHA3-256. HKDF-SHA3-256
- * and HMAC-SHA3-256 come from ../../common/c/hkdf_sha3.{h,c}. CSPRNG comes
- * from ../../common/c/random.{h,c}.
+ * and HMAC-SHA3-256 come from ../../common/c/hkdf_sha3.{h,c}. All
+ * randomness (seeds, ML-KEM encapsulation, the X25519 ephemeral) comes from
+ * OpenSSL: RAND_bytes and the provider's ML-KEM encapsulation, i.e. OpenSSL's
+ * default DRBG seeded from the OS. common/c/random.{h,c} is not used.
  */
 #ifndef OSTRAKON_SEAL_H
 #define OSTRAKON_SEAL_H
@@ -396,8 +398,9 @@ typedef struct {
 } ostrakon_seal_sender_ctx_t;
 
 /* Initializes `ctx` for the given suite. Returns OSTRAKON_SEAL_OK, or
- * OSTRAKON_SEAL_E_UNKNOWN_SUITE for a suite this reference does not
- * implement (including hybrid 0x06 until TSEAL-00030 lands). */
+ * OSTRAKON_SEAL_E_UNKNOWN_SUITE for any suite other than 0x01/0x02. The
+ * sender context serves the non-hybrid entry points only; hybrid 0x06
+ * callers pass the timestamp and counter to ostrakon_seal_encrypt_hybrid. */
 int ostrakon_seal_sender_ctx_init(ostrakon_seal_sender_ctx_t *ctx, uint8_t suite);
 
 /* Produces the next monotonic (timestamp_ms, counter) pair: pass the

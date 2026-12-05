@@ -1,4 +1,4 @@
-# ostrakon_seal/c
+# ostrakon-seal/c
 
 C implementation of OstrakonSeal v1. C is a **conformance-only** port for OstrakonSeal (owner decision D4;
 see the [support table](../../SECURITY.md#support-table)): `ostrakon_seal.h` defines the C port's own ABI, which
@@ -8,7 +8,7 @@ authority order in [`../CLAUDE.md`](../CLAUDE.md).
 ## Status
 
 - Implementation: complete (PQCK-00005).
-- Tests: 20/20 pass (7 self-contained round-trip / structural tests + 13 KAT records consumed from the Python-generated vectors).
+- Tests: `make test` runs the self-contained round-trip / structural tests and the KAT records consumed from the Python-generated vectors; read the count from its output.
 - Cross-language interop: confirmed byte-identical in both directions (Python ↔ C).
 
 ## Dependencies
@@ -22,7 +22,7 @@ OpenSSL is discovered by the Makefile in this order: `OPENSSL_PREFIX` env var �
 ## Build
 
 ```bash
-cd ostrakon_seal/c
+cd ostrakon-seal/c
 make
 ```
 
@@ -49,7 +49,7 @@ make build-ilp32   # compiles the library and tests with -m32 (needs 32-bit libc
 `OSTRAKON_SEAL_MAX_PLAINTEXT` is `uint64_t`-typed (2^32 inclusive). `ostrakon_seal_encrypt_output_size()` and
 `ostrakon_seal_encrypt_hybrid_output_size()` return 0 for a length that encrypt rejects with `INVALID_LEN`.
 
-Run from `ostrakon_seal/c/`. The test binary reads `../conformance/vectors/decrypt.json` and `../conformance/vectors/ad_binding.json` at runtime, so the working directory matters.
+Run from `ostrakon-seal/c/`. The test binary reads `../conformance/vectors/decrypt.json` and `../conformance/vectors/ad_binding.json` at runtime, so the working directory matters.
 
 ## Install / consumption
 
@@ -93,13 +93,13 @@ Persist, back up and transmit the **seed** — 64 bytes (FIPS 203 `d || z`) for 
 uint8_t seed[OSTRAKON_SEAL_MLKEM1024_SEED_BYTES];
 ostrakon_seal_priv_t priv;
 ostrakon_seal_pub_t  pub;
-ostrakon_seal_generate_seed(OSTRAKON_SEAL_SUITE_MLKEM1024_AESGCM, seed, sizeof(seed));   /* OS CSPRNG */
+ostrakon_seal_generate_seed(OSTRAKON_SEAL_SUITE_MLKEM1024_AESGCM, seed, sizeof(seed));   /* OpenSSL RAND_bytes */
 ostrakon_seal_keypair_from_seed(OSTRAKON_SEAL_SUITE_MLKEM1024_AESGCM, seed, sizeof(seed), &priv, &pub);
 ```
 
 | Function | Notes |
 |----------|-------|
-| `ostrakon_seal_generate_seed(suite, seed, len)` | Fresh 64 / 96-byte seed from the OS CSPRNG |
+| `ostrakon_seal_generate_seed(suite, seed, len)` | Fresh 64 / 96-byte seed from OpenSSL `RAND_bytes` (OpenSSL's DRBG, seeded from the OS) |
 | `ostrakon_seal_keypair_from_seed(suite, seed, len, priv, pub)` | Suites `0x01`/`0x02`; `len != 64` (including a 3168-byte expanded key) is `OSTRAKON_SEAL_E_BAD_KEY` |
 | `ostrakon_seal_keypair_hybrid_from_seed(seed, len, priv, pub)` | Suite `0x06`; `len != 96` is `OSTRAKON_SEAL_E_BAD_KEY` |
 | `ostrakon_seal_priv_from_expanded_legacy(suite, sk, len, priv, pub)` | **Legacy only:** loads a 3168-byte key issued before TSEAL-00056 (FIPS 203 hash check enforced) to decrypt old envelopes |

@@ -27,7 +27,7 @@ Cargo workspace; the shared `[profile.release]` lives in the root `Cargo.toml`.
 ## Status
 
 - Implementation: complete (PQCK-00007).
-- Tests: 14/14 pass under default parallel runner.
+- Tests: run under the default parallel runner; read the count from `cargo test` output.
 - KAT consumption: all records from `../conformance/vectors/` decode byte-identical.
 - 4-way cross-language interop confirmed (Python ↔ C ↔ Go ↔ Rust).
 
@@ -41,7 +41,7 @@ Cargo workspace; the shared `[profile.release]` lives in the root `Cargo.toml`.
 - `hmac = "0.13"`, `hkdf = "0.13"` — HMAC-SHA3-256 and HKDF over SHA3-256.
 - `x25519-dalek = "3"` — X25519 for hybrid suite `0x06`.
 
-`#![forbid(unsafe_code)]` at the crate root. OS CSPRNG via direct `/dev/urandom` read; no userspace PRNG fallback per the umbrella security invariants.
+`#![forbid(unsafe_code)]` at the crate root. OS CSPRNG via `getrandom::fill` (getentropy / getrandom(2) / BCryptGenRandom per platform, TSEAL-00041; no direct `/dev/urandom` read); no userspace PRNG fallback per the umbrella security invariants.
 
 ## Build / test
 

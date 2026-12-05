@@ -23,8 +23,11 @@ authoritative table in [ostrakon-seal/CLAUDE.md](../CLAUDE.md):
 | Java | SunJCE JEP 452 (JDK 24+) | *Not* BouncyCastle. |
 | CPython ext | wraps the C reference | Inherits OpenSSL. |
 
-X25519 sources for the hybrid suite `0x06` (hybrid-capable languages only): `x25519-dalek` 2 (Rust), stdlib
-`crypto/ecdh` (Go), `cryptography` (Python).
+X25519 sources for the hybrid suite `0x06` (hybrid-capable ports only): `cryptography` (Python; OpenSSL-backed in
+the PyPI wheels), OpenSSL 3.5+ `EVP_PKEY_X25519` (C; the same pinned OpenSSL that supplies ML-KEM), stdlib
+`crypto/ecdh` (Go), `x25519-dalek` 3 (Rust), `@noble/curves` (TypeScript; exact pin in `typescript/package.json`),
+and the C library's OpenSSL source for the C++ and CPython-extension wrappers. Java rejects `0x06` and has no X25519
+source.
 
 **The decrypt-path rule (TSEAL-00064, whitepaper §9 "Constant-time discipline"):** no secret-dependent timing; the
 failure class is determined by attacker-chosen bytes. Secret-derived values (derived nonce, expected commitment tag,

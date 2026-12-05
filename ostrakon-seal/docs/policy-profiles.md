@@ -58,13 +58,13 @@ Per-port status: the [support table](../../SECURITY.md#support-table).
 
 ## Selection table
 
-| Your regulator / regime                  | Profile    | Suite  | Languages available today (2026-06-10)        |
+| Your regulator / regime                  | Profile    | Suite  | Languages available today (2026-12-05)        |
 |------------------------------------------|------------|--------|-----------------------------------------------|
 | NSA CNSA 2.0 / NSS pipeline (strict)     | —          | none   | No v1 suite qualifies — use CMS with ML-KEM-1024 (RFC 9936) |
 | Pure PQ, software-only AEAD, no mandate  | `pq-only`  | `0x02` | All 8 — note: ChaCha20-Poly1305 is not CNSA/FIPS |
-| BSI TR-02102-1 (Germany)                 | `eu-hybrid`| `0x06` | Python, Go, Rust (C/C++/TS/Java/ext: v1.4, TSEAL-00030..34) |
-| ANSSI (France)                           | `eu-hybrid`| `0x06` | Python, Go, Rust (C/C++/TS/Java/ext: v1.4, TSEAL-00030..34) |
-| No mandate; defense-in-depth preference  | `eu-hybrid`| `0x06` | Python, Go, Rust                               |
+| BSI TR-02102-1 (Germany)                 | `eu-hybrid`| `0x06` | Python, Go, Rust, C, C++, TypeScript, CPython ext (not Java) |
+| ANSSI (France)                           | `eu-hybrid`| `0x06` | Python, Go, Rust, C, C++, TypeScript, CPython ext (not Java) |
+| No mandate; defense-in-depth preference  | `eu-hybrid`| `0x06` | Python, Go, Rust, C, C++, TypeScript, CPython ext (not Java) |
 | No mandate; smallest envelope / simplest | `pq-only`  | `0x01` | All 8                                          |
 
 The profile names are documentation-level tags today. A machine-readable conformance gate per profile (filtering KAT
