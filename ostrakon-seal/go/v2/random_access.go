@@ -20,9 +20,11 @@ import (
 // is deliberately no TrustedSigners, RequireSigner or RecipientKID: a
 // random-access reader cannot honour them (SPEC-v2.md 11).
 type RandomAccessOptions struct {
-	// MaxAnonymousStanzas is this opener's bound for ANONYMOUS envelopes
-	// (SPEC-v2.md 6.3); 0 means the format maximum, 1 024.
-	MaxAnonymousStanzas int
+	// MaxAnonymousStanzas is this opener's bound for ANONYMOUS envelopes,
+	// with the meaning of OpenOptions.MaxAnonymousStanzas (SPEC-v2.md 6.3,
+	// TSEAL-00102): nil = 1 024, n >= 1 refuses NRECIP > n, 0 refuses every
+	// anonymous envelope, negative is ErrInvalidFormat.
+	MaxAnonymousStanzas *int
 }
 
 // RandomAccessReader is a message opened for random access. It implements
@@ -69,9 +71,15 @@ type RandomAccessReader struct {
 	closed bool
 }
 
-// Profile, Flags, TimestampMS, AD, NRecip and RecipientKID report the header
-// fields (authenticated by the header MAC) and the kid of the key that opened
-// the stanza. MessageLength is len(M). Signed reports FLAGS.SIGNED only.
+// Profile, Flags, TimestampMS, AD and NRecip report the header fields
+// (authenticated by the header MAC). MessageLength is len(M). Signed reports
+// FLAGS.SIGNED only.
+//
+// RecipientKID is the kid derived from the identity that opened the stanza
+// (Identity.RecipientKID; for an epoch identity the bundle's IDENTITY_KID).
+// It is UNCHECKED (TSEAL-00102, review B12): a random-access reader verifies
+// no recipient binding, so nothing says the sender addressed this kid; it
+// only reports which of the caller's identities opened the envelope.
 func (r *RandomAccessReader) Profile() byte         { return r.profile }
 func (r *RandomAccessReader) Flags() uint16         { return r.flags }
 func (r *RandomAccessReader) TimestampMS() uint64   { return r.ts }
@@ -267,7 +275,10 @@ func OpenRandomAccess(src io.ReaderAt, size int64, identities []*Identity, expec
 			defer clear(first)
 		}
 		blen := binary.BigEndian.Uint64(first[:8])
-		if blen > pLen-8 || pLen != Padme(8+blen) {
+		if blen > pLen-8 { // written so that 8 + blen cannot overflow
+			return nil, ErrDecrypt
+		}
+		if want, err := Padme(8 + blen); err != nil || pLen != want {
 			return nil, ErrDecrypt
 		}
 		bodyStart, bodyLen = 8, blen

@@ -13,6 +13,17 @@ below that quoted the old spec text (§5, §7, §10, §11, §13, §14) now quote
 argument's claims are unchanged except that C10 now also covers the epoch-key path, which the spec
 defines by derivation instead of a supplied kid.
 
+**Update TSEAL-00102 (2026-12-05).** An **internal AI adversarial review** of the v2 draft (AI agent
+sessions inside this project; **not** the external review this document is written for) led to
+SPEC-v2 changes recorded in its §24 and in
+[docs/reviews/2026-12-05-v2-internal-ai-review.md](../../docs/reviews/2026-12-05-v2-internal-ai-review.md).
+Where they touch this argument: SPEC-v2 §11 "Uniform failure" now says what §6 argues (the failing
+step may be observable, being a function of public data); recipient binding applies only to a trailer
+whose signer is trusted and verified (§10); epoch identities and epoch recipients come only from
+verified bundles in every port, `SEQ` is scoped per (identity, profile) and bundles have a stated
+unknown-key-share property (§10, §11); a tagged envelope costs at most 4 attempts per identity (§12,
+§13); and the hybrid-KEM references are pinned (§17). No claim's strength changes.
+
 **This is not a proof.** It is the skeleton of SPEC-v2 §20 filled in to the point where a reviewer can
 check each step. Every step carries one of these markers:
 
@@ -309,7 +320,10 @@ Argument, by the kind of `Open` query:
    So the failing step is fixed by where the query first differs from the challenge. **[SKETCH]**
 
 Hence a timing difference between failure steps leaks nothing beyond public data, which answers the
-"no candidate opens vs. header MAC fails" part of Q7, **provided** A13 holds for the secret-dependent
+"no candidate opens vs. header MAC fails" part of Q7. Since TSEAL-00102 SPEC-v2 §11 "Uniform failure"
+states exactly this: one error class and one message, the failing step may be observable, no dummy
+work; draft-00's wording ("no observable other than timing that depends only on public lengths")
+asked for more than C2 needs and more than any port did. This holds **provided** A13 holds for the secret-dependent
 operations themselves (ML-KEM decapsulation, `CT-EQ`, the GCM tag check). That proviso is not
 cryptographic: v2 has no constant-time evidence yet (none exists for any v2 code, since none exists),
 and Python is not verified constant-time for v1 either.
@@ -469,8 +483,26 @@ bundle the opener verified against a pinned identity key. A forwardee that opens
 key therefore uses its own identity kid, which is listed only if the signer intended that identity;
 making it carry a listed kid needs a bundle under a listed identity's key (an ML-DSA-87 forgery, A10)
 or a kid collision (A7). This relies on the opener holding only epoch keys from bundles it verified:
-in the Python and Go ports (TSEAL-00078, V2.8) an epoch identity is built only from a seed together
-with a bundle verified against a pinned identity key, and a supplied kid is refused for it.
+in every port that has epoch identities (Python and Go since TSEAL-00078, Rust TSEAL-00082, C, Java
+and TypeScript) an epoch identity is built only from a seed together with a bundle verified against a
+pinned identity key, and a supplied kid is refused for it. Since TSEAL-00102 SPEC-v2 §13 makes these
+opener-side checks normative, and a decapsulator identity over an epoch key carries the bundle's
+`IDENTITY_KID` too, through a constructor that verifies the bundle (before, a decapsulator identity
+built over an epoch key dropped the kid, so it opened on path (i) with the epoch key's own kid and
+accepted a supplied kid).
+
+**Scope of C10: verified trailers only (TSEAL-00102).** C10 is about an opener that verified the
+trailer under a trusted signer key (C9). For a signer kid the opener does not trust, the trailer is
+unauthenticated — anyone who can seal can write any recipient list under any signer kid — so a
+binding check there proves nothing in either direction. SPEC-v2 §9.3 step 3 now applies binding only
+after a trusted signature verified, and reports an untrusted trailer as "unverified" instead of
+raising `SignerError` from binding. No claim is lost: C10 never covered untrusted trailers.
+
+**Bundles and unknown-key share [HEURISTIC].** A bundle shows only that its identity key vouches for
+`EPOCH_PK`; identity `X` can publish `Y`'s epoch key. A sender that pins `X` then seals to `Y`. For a
+trailer signed by a signer `Y` trusts, path (i′) catches it: the trailer lists `X`'s kid, while `Y`'s
+epoch identity, built from `Y`'s own bundle, derives `Y`'s kid. Unsigned or untrusted envelopes have
+no such check (SPEC-v2 §18).
 
 **Path (ii) is not covered: the supplied kid is trusted input [no claim].** On path (ii) the kid is not
 derived from the opening key, so the check is only as good as whoever supplies it. SPEC-v2 now says
@@ -552,7 +584,13 @@ Compromise of the identity key **before** an epoch lets the adversary issue bund
 so senders encrypt to the adversary from then on. That is impersonation, not a forward-secrecy failure,
 and v2 claims no post-compromise security. `NOT_BEFORE`/`NOT_AFTER` and `SEQ` are checked against the
 sender's clock and memory; they are policy, with no cryptographic content beyond A10 (bundle
-signatures) **[HEURISTIC]** (Q13).
+signatures) **[HEURISTIC]** (Q13). Since TSEAL-00102 (SPEC-v2 §13): `SEQ` is scoped per (identity,
+profile); a sender that remembers the last accepted bundle refuses a lower `SEQ` and an equal `SEQ`
+whose signed part (everything but `BSIG`) differs (a hedged re-signature of identical content is
+accepted); a sender without memory has a rollback window of up to the maximum lifetime,
+which matters only if the adversary also holds the older epoch's seed; and the window is re-checked
+at sealing time against the real clock (never against a `now` given to verification), so a
+recipient object kept past `NOT_AFTER` is refused.
 
 ## 12. Stanza tags, anonymity and metadata
 
@@ -562,7 +600,12 @@ unknown high-entropy key, so tags do not link envelopes (A4/A5 applied to HMAC-S
 To an observer who knows `pk` the tag is a public test of "is `pk` a recipient", as SPEC-v2 §6.2 and §19
 state **[PROOF]**. The `2^-32` false match per (stanza, identity) costs one failed HPKE open and nothing
 else, because the opener stops only at a stanza that **opens**, and a stanza that opens with the wrong
-`fk` is caught by the MAC (C3) **[PROOF]**.
+`fk` is caught by the MAC (C3) **[PROOF]**. A **deliberate** match is free for anyone holding `pk`, so
+draft-00 let such a party make all 1 024 stanzas match and force 1 024 HPKE opens (custodian calls)
+per identity. SPEC-v2 §6.5 (TSEAL-00102) bounds the attempts to the first 4 tag-matching stanzas per
+identity; an honest envelope misses the recipient's stanza only if at least four other stanzas
+precede it and false-match, probability below `2^-91` **[PROOF]**. This is availability, not
+confidentiality: the attacker could corrupt the envelope anyway.
 
 **Recipient anonymity of the stanza body.** Even with `ANONYMOUS`, an observer sees `enc` and `ct`.
 Unlinkability then needs the KEM ciphertext to hide the recipient key (ANO-CCA, key privacy).
@@ -603,6 +646,13 @@ on attacker-chosen ciphertext content **[SKETCH]**:
   cannot fail on attacker-chosen content. Safe, by the same argument as profile `0x01`. (Go and,
   since TSEAL-00081, the Python reference check the point before calling a custodian, and before the
   KEM step for local keys; Rust has no profile-`0x02` identities.)
+
+Custodian replies have a fixed length per function (32 bytes from ML-KEM-1024 `Decaps`, the 48-byte
+x-coordinate from the P-384 exchange, SPEC-v2 §14 since TSEAL-00102); any other length is
+`CustodyError`. The number of custodian calls per open is bounded per identity: 4 for a tagged
+envelope (SPEC-v2 §6.5) and `max_anonymous_stanzas` (default 1 024, 0 refuses) for an anonymous one.
+The decapsulator identity's public key is trusted input: the library cannot check that the custodian
+holds the matching key, and SPEC-v2 §14 recommends a one-time seal-then-open self-test.
 
 The custodian learns the shared secret and so `fk`; it is inside the recipient's trust boundary. The
 channel to a remote custodian must use a post-quantum key exchange, otherwise the envelope's harvest
@@ -653,9 +703,9 @@ current answer.
 | Q10 | Trailer layout | No | Lemma 2 and C9 need only an injective parse; end-anchored parsing is injective given `N`. |
 | Q11 | Streaming padding | No | Changes only the length-hiding non-claim (§14). |
 | Q12 | Recipient-count leak, decoys | No | Decoys would have to be real encapsulations to fresh keys, not random bytes, to be indistinguishable (ML-KEM ciphertexts are compressed polynomials, not uniform bytes); their indistinguishability would depend on the same anonymity question as §12. |
-| Q13 | Epoch bundle policy | Partly (§11) | Lifetime and `SEQ` are policy; the cryptographic part is A10. Revocation would shorten exposure after an epoch key leaks but is outside FS-DEL as defined. |
+| Q13 | Epoch bundle policy | Partly (§11) | Lifetime and `SEQ` are policy; the cryptographic part is A10. Revocation would shorten exposure after an epoch key leaks but is outside FS-DEL as defined. TSEAL-00102 scoped `SEQ` per (identity, profile), refuses equal-`SEQ` equivocation and states the no-memory rollback window. |
 | Q14 | `TS` field | No | `TS` is authenticated (C7) and never trusted; dropping it changes only metadata (§12). |
-| Q15 | Anonymous-mode DoS bound | No | Availability, not covered. |
+| Q15 | DoS bounds | No | Availability, not covered. Since TSEAL-00102 tagged mode is capped at 4 attempts per identity (§12) and the anonymous bound has one meaning in every port (absent 1 024, 0 refuses). |
 | Q16 | chunked-encryption stability | **Yes** (A9, C6) | The payload claims rest on upstream's analysis of `@v1`. The upstream page carries no status line; the review should pin the page revision it relied on, and a change upstream re-opens A9. |
 | Q17 | Decapsulator for `0x0042` | **Yes** (§13) | draft-ietf-hpke-pq-05 §3 returns `ML-KEM.Decaps` unchanged, so v1 custodians serve v2 profile `0x01`. Re-check at each draft revision. |
 | Q18 | Multi-user, multi-challenge bound (issue I6, added by TSEAL-00072) | **Yes** (C1) | C1 is stated without a concrete bound; the loss over the `n + q_r` challenge-derived stanzas, the `u` honest keys and the number of challenges (§5) is what the review is asked to compute. |
@@ -689,7 +739,12 @@ Standards and specifications (exact sections as cited above):
 - **draft-irtf-cfrg-hybrid-kems-12** — D. Connolly, R. Barnes, P. Grubbs, *Hybrid PQ/T Key Encapsulation
   Mechanisms*, 2026-07-06.
 - **draft-irtf-cfrg-concrete-hybrid-kems-03** — D. Connolly, R. Barnes, *Concrete Hybrid PQ/T Key
-  Encapsulation Mechanisms*, 2026-03-02.
+  Encapsulation Mechanisms*, 2026-03-02 (the revision draft-ietf-hpke-pq-05 cites). Pinned for this
+  argument at **-04** (2026-07-06, latest on 2026-12-05; TSEAL-00102): §4.3 and Appendix B checked —
+  label `"MLKEM1024-P384"`, `Nseed = 32`, (PQ, T) concatenation order — unchanged from what SPEC-v2
+  §3.2 and the ports use. The combiner input order and seed split are defined in
+  draft-irtf-cfrg-hybrid-kems-12 (not re-read) and pinned by the draft-ietf-hpke-pq MLKEM1024-P384
+  test vector the ports replay.
 - **c2sp.org/chunked-encryption@v1** — sections "Key derivation", "Message chunking", "AEAD usage",
   "Security analysis" (128-bit commitment, single-file advantage table). Unversioned page; pin the
   revision at review time.

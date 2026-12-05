@@ -3,7 +3,7 @@ name: ostrakon-seal-impl
 description: This skill should be used when the user wants to "add an OstrakonSeal feature", "port OstrakonSeal across languages", "change the OstrakonSeal wire format", "add an OstrakonSeal suite", "modify ML-KEM-1024 binding", "port the hybrid suite 0x06 to a new language", "update OstrakonSeal encoders/decoders", "regenerate OstrakonSeal benchmarks", "fix an OstrakonSeal cross-language mismatch", "audit OstrakonSeal invariants", "add an AEAD construction to OstrakonSeal", "add a seal encrypt vector", "touch the seal encrypt judge", "run the constant-time evidence", "work on the OstrakonSeal v2 draft", "review the side-channel disclaimer", or any request that touches the OstrakonSeal 16-byte header, variant byte 0x04, suite bytes (0x01 / 0x02 / 0x06), ML-KEM-1024 + AES-256-GCM + UtC commit construction, X25519 hybrid combiner, the decapsulator contract, the encrypt op and judge, tools/ct/memcheck.sh, SPEC-v2.md, or polyglot reference implementations under ostrakon-seal/.
 version: 1.13.0
 created: 2026-05-20T00:00:00Z
-updated: 2026-12-05T10:43:56Z
+updated: 2026-12-05T11:46:12Z
 ---
 
 # ostrakon-seal-impl — Working on the OstrakonSeal reference implementations
@@ -83,6 +83,7 @@ v2 (variant `0x06`, [SPEC-v2.md](../../../ostrakon-seal/SPEC-v2.md)) stays **DRA
 7. **Epoch seeds fresh (I1):** a new CSPRNG draw per epoch key, never derived from a long-term secret; sealing to an epoch key only through the bundle-verifying `epoch_recipient` / `EpochRecipient` (any failure `BadKey`).
 8. **Kid derivation (I7):** `kid = SHA-384("ostrakon key id v1" ‖ 0x06 ‖ ALG ‖ pk)`; the recipient kid is derived (opening key, or the epoch bundle's `IDENTITY_KID`); only the archive-key path takes a supplied kid, trusted input from the opener's own archive record; a supplied kid with an epoch identity is `InvalidFormat`.
 9. **Labels and naming:** v2 labels are `"ostrakon-seal v2 …"`, never a `"pqcrypt v1 …"` tag; no "Kyber" (or "Dilithium") in any public name or doc string.
+10. **Opener bounds and review fixes (TSEAL-00102, SPEC-v2 §6.3, §6.5, §9.3, §13):** at most `MAX_TAGGED_CANDIDATES = 4` attempts per identity in a tagged envelope; `max_anonymous_stanzas` absent → 1 024, 0 → refuse (Go `*int`, C `const size_t *`, nil/NULL = default); recipient binding only after a trusted signature verified (untrusted → "unverified"); a supplied kid needs exactly one identity; epoch keys sealable only from `epoch_recipient` (parsed bundles expose bytes), window re-checked at seal and rewrap against the real clock (a verification `now` is never stored; tests use private seams only), `SEQ` per (identity, profile) with an optional previous bundle (equal `SEQ` with a different signed part → `BadKey`; identical signed part re-signed → accepted); Rust `read_at` above 16 MiB → `InvalidFormat`; epoch-decapsulator constructors carry `IDENTITY_KID`; final chunk released only after end of input; file-API temp files exclusive, 0600, fsynced. These came from an **internal AI adversarial review** (not the external review): [docs/reviews/2026-12-05-v2-internal-ai-review.md](../../../docs/reviews/2026-12-05-v2-internal-ai-review.md); its test-coverage gaps are TSEAL-00103.
 
 No canary in `tools/invariants/canaries.toml` covers v2 yet; the v2 unit suites, the draft vectors and the cross-port matrix pin these rules.
 

@@ -13,6 +13,17 @@ use ostrakon_seal::v2::{
 };
 
 const NB: u64 = 1_764_892_800; // 2025-12-05T00:00:00Z
+
+/// NOT_BEFORE for tests that seal to the epoch key: one hour before the
+/// current time, fixed once per process. Sealing re-checks the window against
+/// the system clock (TSEAL-00102), and integration tests cannot reach the
+/// crate's `cfg(test)` clock seam.
+fn cur_nb() -> u64 {
+    static NOW: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *NOW.get_or_init(|| {
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() - 3_600
+    })
+}
 const AD: &[u8] = b"epoch test ad";
 
 fn signer(tag: u8) -> SignerKey {
@@ -31,7 +42,7 @@ fn is_bad_key<T: std::fmt::Debug>(r: Result<T, Error>) -> bool {
 fn issue_seal_open_signed_lists_identity_kid() {
     let ik = signer(1);
     let sender = signer(2);
-    let (epoch, bundle) = v2::issue_epoch_key(&ik, PROFILE_MLKEM1024, Some(NB), None, 7).unwrap();
+    let (epoch, bundle) = v2::issue_epoch_key(&ik, PROFILE_MLKEM1024, Some(cur_nb()), None, 7).unwrap();
     assert_eq!(bundle.not_after - bundle.not_before, DEFAULT_EPOCH_MAX_LIFETIME);
     assert_eq!(bundle.seq, 7);
     assert_eq!(bundle.identity_kid, ik.key_id());
@@ -42,7 +53,7 @@ fn issue_seal_open_signed_lists_identity_kid() {
     assert_eq!(EpochBundle::from_bytes(&bytes).unwrap().to_bytes(), bytes);
 
     let pinned = [ik.public_key()];
-    let r = v2::epoch_recipient(&bytes, PROFILE_MLKEM1024, &policy(&pinned, NB + 3600)).unwrap();
+    let r = v2::epoch_recipient(&bytes, PROFILE_MLKEM1024, &policy(&pinned, cur_nb() + 3600)).unwrap();
     assert_eq!(r.epoch_identity_kid(), Some(ik.key_id()));
     assert_eq!(r.key_id(), epoch.key_id());
     let env = v2::seal(b"forward secret", &[&r], AD, PROFILE_MLKEM1024,
@@ -72,7 +83,7 @@ fn every_epoch_key_has_a_fresh_seed() {
     let (a, ba) = v2::issue_epoch_key(&ik, PROFILE_MLKEM1024, Some(NB), None, 1).unwrap();
     let (b, bb) = v2::issue_epoch_key(&ik, PROFILE_MLKEM1024, Some(NB), None, 1).unwrap();
     assert_ne!(a.seed(), b.seed());
-    assert_ne!(ba.epoch_public_key, bb.epoch_public_key);
+    assert_ne!(ba.epoch_public_key_bytes(), bb.epoch_public_key_bytes());
     // The seed of one epoch does not bind to the other's bundle.
     assert!(is_bad_key(Identity::from_epoch_seed(b.seed(), &ba.to_bytes(), &[ik.public_key()])));
 }
@@ -136,9 +147,9 @@ fn epoch_identity_refuses_supplied_recipient_kid() {
 fn rewrap_to_archive_then_open_with_record() {
     let ik = signer(1);
     let sender = signer(2);
-    let (epoch, bundle) = v2::issue_epoch_key(&ik, PROFILE_MLKEM1024, Some(NB), None, 1).unwrap();
+    let (epoch, bundle) = v2::issue_epoch_key(&ik, PROFILE_MLKEM1024, Some(cur_nb()), None, 1).unwrap();
     let pinned = [ik.public_key()];
-    let r = v2::epoch_recipient(&bundle.to_bytes(), PROFILE_MLKEM1024, &policy(&pinned, NB)).unwrap();
+    let r = v2::epoch_recipient(&bundle.to_bytes(), PROFILE_MLKEM1024, &policy(&pinned, cur_nb())).unwrap();
     let env = v2::seal(b"archive me", &[&r], AD, PROFILE_MLKEM1024,
                        &SealOptions { signer: Some(&sender), ..Default::default() }).unwrap();
     let archive = Identity::generate(PROFILE_MLKEM1024).unwrap();
@@ -162,10 +173,10 @@ fn issue_argument_checks() {
     assert!(matches!(v2::issue_epoch_key(&ik, PROFILE_MLKEM1024, Some(NB), Some(0), 1), Err(Error::InvalidFormat(_))));
     assert!(matches!(v2::issue_epoch_key(&ik, PROFILE_MLKEM1024, Some(u64::MAX), Some(2), 1), Err(Error::InvalidFormat(_))));
     // Profile 0x02 (TSEAL-00097): a 32-byte epoch seed, full round trip.
-    let (e2, b2) = v2::issue_epoch_key(&ik, PROFILE_MLKEM1024_P384, Some(NB), None, 1).unwrap();
+    let (e2, b2) = v2::issue_epoch_key(&ik, PROFILE_MLKEM1024_P384, Some(cur_nb()), None, 1).unwrap();
     assert_eq!(e2.seed().len(), 32);
     let pinned2 = [ik.public_key()];
-    let r2 = v2::epoch_recipient(&b2.to_bytes(), PROFILE_MLKEM1024_P384, &policy(&pinned2, NB)).unwrap();
+    let r2 = v2::epoch_recipient(&b2.to_bytes(), PROFILE_MLKEM1024_P384, &policy(&pinned2, cur_nb())).unwrap();
     assert!(is_bad_key(v2::epoch_recipient(&b2.to_bytes(), PROFILE_MLKEM1024, &policy(&pinned2, NB))));
     let env2 = v2::seal(b"p2 epoch", &[&r2], AD, PROFILE_MLKEM1024_P384, &SealOptions::default()).unwrap();
     let id2 = Identity::from_epoch_seed(e2.seed(), &b2.to_bytes(), &pinned2).unwrap();

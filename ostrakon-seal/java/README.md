@@ -126,15 +126,57 @@ What it has (the public API of the Python reference, `python/ostrakon_seal_v2.py
 - Epoch keys: `issueEpochKey` (fresh OS-CSPRNG epoch seed, never derived, issue I1),
   `verifyEpochBundle` / `epochRecipient` (pinned identity, signature, window, 8-day maximum lifetime,
   SEQ floor; any failure `BadKey`), `Identity.fromEpochSeed` (recipient kid = the bundle's
-  IDENTITY_KID; a supplied `OpenOptions.recipientKid` is refused for it, issue I7).
+  IDENTITY_KID; a supplied `OpenOptions.recipientKid` is refused for it, issue I7). Pass
+  `fromEpochSeed` only your own identity public key as `pinned` (opener side, SPEC-v2.md 13).
 - Decapsulator identities: `Identity.fromDecapsulator(publicKey, javax.crypto.KEM.Decapsulator)`, so
   an HSM provider can hold the ML-KEM-1024 key. The decapsulator must take 1 568-byte encapsulations
-  and return 32-byte secrets (else `BadKey`); at most one call per tag-matching stanza (one per stanza
-  for anonymous envelopes); any exception, or a secret that is `null` or not 32 bytes (a
-  non-extractable secret key included), is `CustodyError`. A v1 custodian serves profile `0x01`
-  unchanged.
+  and return 32-byte secrets (else `BadKey`); any exception, or a secret that is `null` or not 32 bytes
+  (a non-extractable secret key included), is `CustodyError`. A v1 custodian serves profile `0x01`
+  unchanged. The public key is **trusted input**: the library cannot check that the custodian holds
+  its private key; run a one-time self-test (seal to the key, open through the custodian) when you
+  configure one.
 - `OpenOptions.recipientKid` is **trusted input** (SPEC-v2.md 9.3 step 3): take it only from the
   identity's own archive record, never from anything received with the envelope.
+
+**TSEAL-00102** (fixes from an *internal AI adversarial review* of the v2 draft, not the external
+review; SPEC-v2.md §24):
+
+- **Tagged-mode bound** (SPEC-v2.md 6.5): `MAX_TAGGED_CANDIDATES = 4`. Tags are public, so in a
+  tagged envelope each identity attempts only its first four tag-matching stanzas (in stanza order);
+  the rest are never decapsulated (no custodian call). None opens: `DecryptionError`. Applies to
+  `open`, `openStream`, `openFile` and `rewrap`. Anonymous envelopes cost one call per stanza, bounded
+  by `OpenOptions.maxAnonymousStanzas`: default 1 024; `n` refuses an anonymous envelope with more
+  than `n` stanzas; **0 refuses every anonymous envelope** (`InvalidFormat`); negative is
+  `InvalidFormat`. `rewrapStream` takes the same bound as an `int`.
+- **Supplied recipient kid**: 48 bytes and exactly **one** identity (else `InvalidFormat`, before
+  any secret is used); still refused with an epoch identity.
+- **Unverified trailers**: a signer kid not in `trustedSigners` skips recipient binding and reports
+  `SignerStatus.UNVERIFIED` (`SignerError` only with `requireSigner`); binding is checked only after
+  a trusted signer's signature verified.
+- **Epoch keys**: `EpochBundle` exposes `EPOCH_PK` only as raw bytes (`epochPublicKeyBytes()`;
+  `epochPublicKey()` is gone), so only `epochRecipient` yields a sealable epoch key. That key carries
+  NOT_BEFORE/NOT_AFTER only, and every seal and rewrap re-checks the window against the real clock
+  (`BadKey`, nothing written); a `now` passed to `epochRecipient` applies to that verification only
+  and is never reused at sealing (tests move the seal-time clock only through the package-private
+  `setEpochNowForTesting`). `verifyEpochBundle` / `epochRecipient` take an optional `previous` bundle
+  (the last one you accepted for the same identity and profile): another (identity, profile) is
+  `InvalidFormat`; an unparsable one, a lower SEQ (rollback), or an equal SEQ whose **signed part**
+  (every byte but the trailing BSIG) differs (equivocation) is `BadKey`. An equal SEQ with the same
+  signed part and a different BSIG is accepted (an honest hedged re-signature). SEQ is scoped per (identity, profile); a sender that remembers nothing cannot detect a
+  rollback until the older bundle's NOT_AFTER (up to the maximum lifetime).
+  `Identity.fromEpochDecapsulator(bundle, pinned, decapsulator)` builds a decapsulator identity over
+  an epoch key after the opener-side bundle checks (signature, BVER, IDENTITY_KID pinned; public key
+  = EPOCH_PK); its recipient kid is IDENTITY_KID. `fromDecapsulator` over a key from
+  `epochRecipient` keeps the epoch flag too. `fromEpochSeed` wipes the refused seed copy on failure.
+- **Sealing limits**: a declared length (`SealOptions.length`, required by `pad`) whose payload
+  (`L + trailer`, or `padme(8 + L + trailer)`) overflows or exceeds `MAX_PAYLOAD_PLAINTEXT`
+  ((2^38 − 1) · 16 384) is `InvalidFormat` before any byte is written; `padme` uses checked arithmetic
+  (`ArithmeticException` on overflow).
+- **Streaming**: the final (short) chunk is released only after end of input is confirmed, so
+  trailing data releases nothing from it.
+- **`openFile`**: the temporary file is created once with `CREATE_NEW` and `NOFOLLOW_LINKS` (an
+  existing file or symbolic link is refused), mode `0600` where POSIX attributes exist, written through
+  that one channel and `force(true)`d before the rename.
 - Errors: `SealV2Error` and its subclasses `InvalidFormat`, `BadKey`, `NoMatchingRecipient`,
   `CustodyError`, `DecryptionError` (one class, one message for every authentication failure),
   `SignerError`, plus `Unsupported` for what this port does not do.
@@ -177,7 +219,15 @@ Tests (`make test-v2`, [src/test-v2/](src/test-v2/java/com/ostrakon/seal/)):
   `cryptography` >= 51; interpreter `$OSTRAKON_PYTHON` or `python3`; skipped without it unless
   `OSTRAKON_SEAL_V2_INTEROP=require`);
 - custody errors and call counts, a fake first-registered provider that must never be asked, hedged
-  signing, `openFile` clean-up, the epoch flow, profile `0x02` `Unsupported`.
+  signing, `openFile` clean-up, the epoch flow, profile `0x02` `Unsupported`;
+- the TSEAL-00102 fixes: tagged bound (custodian call counts with decoy stanzas), anonymous bound 0,
+  one identity with a supplied kid, unverified trailers, epoch decapsulator / previous bundle / window
+  at sealing, declared lengths refused before writing, no release of the final chunk before end of
+  input, and the `openFile` temporary file (exclusive, no symlink follow, mode `0600` checked where
+  POSIX attributes exist).
+
+`JAVA_TOOL_OPTIONS=-Djdk.mlkem.pkcs8.encoding=...` is not needed for v1 or v2 on JDK 27 (checked
+2026-12-05 on 27.0.1, TSEAL-00102).
 
 Java has no seal conformance runner, so the harness does not run the v2 vectors for it and
 `tools/conformance/expected.json` is unchanged.

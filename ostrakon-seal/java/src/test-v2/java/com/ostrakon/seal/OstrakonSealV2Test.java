@@ -18,7 +18,11 @@
  * 3. Wycheproof: hpke_mlkem1024 decrypt and encap, c2sp chunked-encryption
  *    (Cobblestone-256), from tools/upstream-vectors/data/.
  * 4. Unit tests: flags, tamper, decapsulator identities and custody errors,
- *    named providers, hedged ML-DSA-87, openFile, epoch keys, profile 0x02.
+ *    named providers, hedged ML-DSA-87, openFile, epoch keys, profile 0x02,
+ *    and the TSEAL-00102 fixes (internal AI adversarial review of the v2
+ *    draft): tagged-mode bound, anonymous bound, supplied recipient kid,
+ *    unverified trailers, epoch window/previous bundle/decapsulator, declared
+ *    lengths, end-of-input before the final chunk, the openFile temporary file.
  * 5. Interop with the Python reference through go/v2/testdata/py_interop.py
  *    (skipped without Python 3.11+ and cryptography >= 51 unless
  *    OSTRAKON_SEAL_V2_INTEROP=require; interpreter $OSTRAKON_PYTHON or python3).
@@ -86,6 +90,14 @@ public class OstrakonSealV2Test {
         testEpochFlow();
         testProfile2Unsupported();
         testSeamsNotPublic();
+        testTaggedBound();
+        testAnonymousBound();
+        testRecipientKidOneIdentity();
+        testUnverifiedTrailerSkipsBinding();
+        testEpochReviewFixes();
+        testDeclaredLength();
+        testFinalChunkHeldUntilEof();
+        testOpenFileTempFile();
         testInteropPython();
         System.out.println();
         System.out.println(gPass + " passed, " + gFail + " failed, " + gSkip + " skipped (allow-listed)");
@@ -557,8 +569,9 @@ public class OstrakonSealV2Test {
         Map<String, Object> ep = m(rec.get("epoch"));
         long maxLifetime = ep.containsKey("max_lifetime") ? (Long) ep.get("max_lifetime") : OstrakonSealV2.DEFAULT_EPOCH_MAX_LIFETIME;
         long minSeq = ep.containsKey("min_seq") ? (Long) ep.get("min_seq") : 0;
+        byte[] previous = ep.containsKey("previous_bundle_hex") ? hex(ep.get("previous_bundle_hex")) : null;
         return OstrakonSealV2.epochRecipient(hex(ep.get("bundle_hex")), signers(ep.get("pinned_hex")), i(rec.get("profile")),
-            (Long) ep.get("now"), maxLifetime, minSeq);
+            (Long) ep.get("now"), maxLifetime, minSeq, previous);
     }
 
     static Identity epochIdentity(Map<String, Object> ep) {
@@ -1276,6 +1289,333 @@ public class OstrakonSealV2Test {
         }
         for (java.lang.reflect.Field f : OstrakonSealV2.class.getFields()) ok &= f.getType() != OstrakonSealV2.Seams.class;
         expect(ok, "derandomisation_seams_not_public");
+    }
+
+    // ---- TSEAL-00102 (internal AI adversarial review of the v2 draft) ----------------
+
+    /** Seams that put {@code real} last and write a corrupted stanza (tag kept) to {@code real}'s key for every decoy. */
+    static OstrakonSealV2.Seams decoySeams(RecipientPublicKey real) {
+        return new OstrakonSealV2.Seams() {
+            @Override public byte[] fileKey() { return OstrakonSealV2.PRODUCTION.fileKey(); }
+            @Override public byte[] salt() { return OstrakonSealV2.PRODUCTION.salt(); }
+            @Override public void shuffle(List<RecipientPublicKey> order) {
+                order.remove(real);
+                order.add(real);
+            }
+            @Override public byte[] makeStanza(byte[] fk, RecipientPublicKey r, byte[] fixed, boolean anon) {
+                byte[] st = OstrakonSealV2.makeStanza(fk, real, fixed, anon);
+                if (!r.equals(real)) st[st.length - 1] ^= 1;   // HPKE_CT corrupted, TAG and HPKE_ENC kept
+                return st;
+            }
+            @Override public byte[] sign(SignerKey k, byte[] msg) { return k.sign(msg); }
+        };
+    }
+
+    static byte[] decoyEnvelope(RecipientPublicKey real, int decoys, byte[] msg, boolean anon) {
+        List<RecipientPublicKey> rs = new ArrayList<>();
+        for (int k = 0; k < decoys; k++) rs.add(Identity.generate(1).publicKey());
+        rs.add(real);
+        return OstrakonSealV2.sealWith(msg, rs, AD, 1, new SealOptions().anonymous(anon), decoySeams(real));
+    }
+
+    static void testTaggedBound() throws Exception {
+        boolean ok = OstrakonSealV2.MAX_TAGGED_CANDIDATES == 4;
+        OstrakonSeal.KeyPair kp = OstrakonSeal.generateKeypair(OstrakonSeal.SUITE_MLKEM1024_AESGCM);
+        REAL = KEM.getInstance("ML-KEM-1024", OstrakonSeal.sunJce()).newDecapsulator(OstrakonSeal.jdkKeyOf(kp.priv));
+        RecipientPublicKey pk = RecipientPublicKey.fromBytes(1, kp.pub.bytes);
+        Identity counted = Identity.fromDecapsulator(pk, testDecapsulator("real"));
+        Identity local = Identity.fromSeed(1, kp.priv.seed);
+        byte[] msg = rnd(1000);
+        // Real stanza fourth among the matching stanzas: opens after 4 calls.
+        byte[] four = decoyEnvelope(pk, 3, msg, false);
+        ok &= OstrakonSealV2.inspect(four, List.of(pk)).matchingStanzas().get(0).size() == 4;
+        CALLS[0] = 0;
+        ok &= Arrays.equals(OstrakonSealV2.open(four, List.of(counted), AD, null).message, msg) && CALLS[0] == 4;
+        // Real stanza fifth: never attempted, DecryptionError after exactly 4 calls.
+        byte[] five = decoyEnvelope(pk, 4, msg, false);
+        CALLS[0] = 0;
+        ok &= throwsKind(DecryptionError.class, () -> OstrakonSealV2.open(five, List.of(counted), AD, null)) && CALLS[0] == 4;
+        ok &= throwsKind(DecryptionError.class, () -> OstrakonSealV2.open(five, List.of(local), AD, null));
+        // Rewrap goes through the same header opener.
+        CALLS[0] = 0;
+        ok &= throwsKind(DecryptionError.class, () -> OstrakonSealV2.rewrap(five, List.of(counted),
+            List.of(Identity.generate(1).publicKey()))) && CALLS[0] == 4;
+        // 41 matching stanzas: still 4 calls.
+        byte[] many = decoyEnvelope(pk, 40, msg, false);
+        CALLS[0] = 0;
+        ok &= throwsKind(DecryptionError.class, () -> OstrakonSealV2.open(many, List.of(counted), AD, null)) && CALLS[0] == 4;
+        // Anonymous mode is bounded by the anonymous bound, not by this one.
+        byte[] anon = decoyEnvelope(pk, 5, msg, true);
+        CALLS[0] = 0;
+        ok &= Arrays.equals(OstrakonSealV2.open(anon, List.of(counted), AD, null).message, msg) && CALLS[0] == 6;
+        // The cap counts per identity-LIST INDEX: the same object passed twice is two identities.
+        CALLS[0] = 0;
+        ok &= throwsKind(DecryptionError.class, () -> OstrakonSealV2.open(five, List.of(counted, counted), AD, null)) && CALLS[0] == 8;
+        expect(ok, "tseal00102_tagged_bound_max_4_candidates_per_identity");
+    }
+
+    static void testAnonymousBound() {
+        Identity a = Identity.generate(1), b = Identity.generate(1);
+        byte[] anon = OstrakonSealV2.seal(rnd(10), List.of(a.publicKey(), b.publicKey()), AD, 1, new SealOptions().anonymous(true));
+        byte[] tagged = OstrakonSealV2.seal(rnd(10), List.of(a.publicKey(), b.publicKey()), AD, 1, null);
+        boolean ok = throwsKind(InvalidFormat.class, () -> OstrakonSealV2.open(anon, List.of(a), AD,
+            new OpenOptions().maxAnonymousStanzas(0)));
+        ok &= throwsKind(InvalidFormat.class, () -> OstrakonSealV2.open(anon, List.of(a), AD,
+            new OpenOptions().maxAnonymousStanzas(1)));
+        ok &= OstrakonSealV2.open(anon, List.of(a), AD, new OpenOptions().maxAnonymousStanzas(2)).message.length == 10;
+        ok &= OstrakonSealV2.open(anon, List.of(a), AD, null).message.length == 10;   // default 1 024
+        ok &= OstrakonSealV2.open(tagged, List.of(a), AD, new OpenOptions().maxAnonymousStanzas(0)).message.length == 10;
+        ok &= throwsKind(InvalidFormat.class, () -> new OpenOptions().maxAnonymousStanzas(-1));
+        ok &= throwsKind(InvalidFormat.class, () -> {
+            try {
+                OstrakonSealV2.rewrapStream(new ByteArrayInputStream(anon), new ByteArrayOutputStream(), List.of(a),
+                    List.of(b.publicKey()), 0);
+            } catch (IOException e) { throw new UncheckedIOException(e); }
+        });
+        expect(ok, "tseal00102_anonymous_bound_zero_refuses_every_anonymous_envelope");
+    }
+
+    static void testRecipientKidOneIdentity() throws Exception {
+        Identity a = Identity.generate(1), b = Identity.generate(1);
+        byte[] env = OstrakonSealV2.seal(rnd(10), List.of(a.publicKey()), AD, 1, null);
+        OpenOptions kid = new OpenOptions().recipientKid(a.recipientKid());
+        boolean ok = throwsKind(InvalidFormat.class, () -> OstrakonSealV2.open(env, List.of(a, b), AD, kid));
+        ok &= throwsKind(InvalidFormat.class, () -> OstrakonSealV2.open(env, List.of(), AD, kid));
+        ok &= throwsKind(InvalidFormat.class, () -> OstrakonSealV2.open(env, List.of(a), AD,
+            new OpenOptions().recipientKid(new byte[47])));
+        // Refused before any secret is used: no custodian call.
+        OstrakonSeal.KeyPair kp = OstrakonSeal.generateKeypair(OstrakonSeal.SUITE_MLKEM1024_AESGCM);
+        REAL = KEM.getInstance("ML-KEM-1024", OstrakonSeal.sunJce()).newDecapsulator(OstrakonSeal.jdkKeyOf(kp.priv));
+        Identity counted = Identity.fromDecapsulator(RecipientPublicKey.fromBytes(1, kp.pub.bytes), testDecapsulator("real"));
+        byte[] env2 = OstrakonSealV2.seal(rnd(10), List.of(counted.publicKey()), AD, 1, null);
+        CALLS[0] = 0;
+        ok &= throwsKind(InvalidFormat.class, () -> OstrakonSealV2.open(env2, List.of(counted, a), AD, kid)) && CALLS[0] == 0;
+        ok &= OstrakonSealV2.open(env, List.of(a), AD, kid).message.length == 10;
+        expect(ok, "tseal00102_supplied_recipient_kid_needs_exactly_one_identity");
+    }
+
+    static void testUnverifiedTrailerSkipsBinding() {
+        Identity a = Identity.generate(1), unlisted = Identity.generate(1);
+        SignerKey s = SignerKey.generate();
+        byte[] msg = rnd(500);
+        // Signed for kid(a) only, but wrapped to `unlisted` (a forwarded envelope).
+        byte[] env = OstrakonSealV2.seal(msg, List.of(unlisted.publicKey()), AD, 1,
+            new SealOptions().signer(s).signerRecipientKids(List.of(a.recipientKid())));
+        Opened o = OstrakonSealV2.open(env, List.of(unlisted), AD, null);
+        boolean ok = Arrays.equals(o.message, msg) && o.result.signer == SignerStatus.UNVERIFIED
+            && Arrays.equals(o.result.signerKid(), s.publicKey().keyId());
+        ok &= throwsKind(SignerError.class, () -> OstrakonSealV2.open(env, List.of(unlisted), AD, new OpenOptions().requireSigner(true)));
+        ok &= throwsKind(SignerError.class, () -> OstrakonSealV2.open(env, List.of(unlisted), AD,
+            new OpenOptions().trustedSigners(List.of(s.publicKey()))));
+        expect(ok, "tseal00102_unverified_trailer_skips_recipient_binding");
+    }
+
+    static void testEpochReviewFixes() throws Exception {
+        SignerKey idKey = SignerKey.generate(), sender = SignerKey.generate(), stranger = SignerKey.generate();
+        IssuedEpoch ie = OstrakonSealV2.issueEpochKey(idKey, 1, 5);
+        byte[] bundle = ie.bundle.toBytes();
+        List<SignerPublicKey> pinned = List.of(idKey.publicKey());
+        boolean ok = true;
+        // B5: a parsed bundle exposes no sealable key.
+        for (java.lang.reflect.Method meth : EpochBundle.class.getMethods()) ok &= meth.getReturnType() != RecipientPublicKey.class;
+        for (java.lang.reflect.Field f : EpochBundle.class.getFields()) ok &= f.getType() != RecipientPublicKey.class;
+        ok &= Arrays.equals(EpochBundle.fromBytes(bundle).epochPublicKeyBytes(), ie.identity.publicKey().toBytes());
+        // Opener side: a seed that does not derive EPOCH_PK, an unpinned key: BadKey.
+        ok &= throwsKind(BadKey.class, () -> Identity.fromEpochSeed(Identity.generate(1).seed(), bundle, pinned));
+        ok &= throwsKind(BadKey.class, () -> Identity.fromEpochSeed(ie.identity.seed(), bundle, List.of(stranger.publicKey())));
+        // B13: Identity.wipe (used on the refused throwaway identity) zeroes the seed copy.
+        Identity w = Identity.generate(1);
+        w.wipe();
+        ok &= Arrays.equals(w.seed(), new byte[64]);
+        // B10: decapsulator identity over the epoch key.
+        OstrakonSeal.KeyPair kp = OstrakonSeal.generateKeypairFromSeed(ie.identity.seed(), OstrakonSeal.SUITE_MLKEM1024_AESGCM);
+        KEM.Decapsulator d = KEM.getInstance("ML-KEM-1024", OstrakonSeal.sunJce()).newDecapsulator(OstrakonSeal.jdkKeyOf(kp.priv));
+        Identity ed = Identity.fromEpochDecapsulator(bundle, pinned, d);
+        ok &= ed.isDecapsulator() && Arrays.equals(ed.recipientKid(), idKey.publicKey().keyId())
+            && Arrays.equals(ed.epochIdentityKid(), idKey.publicKey().keyId());
+        ok &= throwsKind(BadKey.class, () -> Identity.fromEpochDecapsulator(bundle, List.of(stranger.publicKey()), d));
+        byte[] tampered = bundle.clone();
+        tampered[tampered.length - 1] ^= 1;
+        ok &= throwsKind(BadKey.class, () -> Identity.fromEpochDecapsulator(tampered, pinned, d));
+        RecipientPublicKey er = OstrakonSealV2.epochRecipient(bundle, pinned, 1);
+        byte[] msg = rnd(3000);
+        byte[] env = OstrakonSealV2.seal(msg, List.of(er), AD, 1, new SealOptions().signer(sender));
+        OpenOptions trusted = new OpenOptions().trustedSigners(List.of(sender.publicKey()));
+        Opened o = OstrakonSealV2.open(env, List.of(ed), AD, trusted);
+        ok &= Arrays.equals(o.message, msg) && o.result.signer == SignerStatus.VERIFIED
+            && Arrays.equals(o.result.recipientKid(), idKey.publicKey().keyId());
+        ok &= throwsKind(InvalidFormat.class, () -> OstrakonSealV2.open(env, List.of(ed), AD,
+            new OpenOptions().recipientKid(ed.recipientKid())));
+        // fromDecapsulator over a key from epochRecipient keeps the epoch flag.
+        Identity ed2 = Identity.fromDecapsulator(er, d);
+        ok &= Arrays.equals(ed2.recipientKid(), idKey.publicKey().keyId())
+            && throwsKind(InvalidFormat.class, () -> OstrakonSealV2.open(env, List.of(ed2), AD,
+                new OpenOptions().recipientKid(ed2.recipientKid())));
+        // Previous bundle (SEQ rules, scoped per identity and profile).
+        long nb = ie.bundle.notBefore, na = ie.bundle.notAfter, life = OstrakonSealV2.DEFAULT_EPOCH_MAX_LIFETIME;
+        byte[] resigned = OstrakonSealV2.signEpochBundle(idKey, er, nb, na, 5).toBytes();      // same signed part, new hedged BSIG
+        byte[] otherContent = OstrakonSealV2.signEpochBundle(idKey, er, nb, na - 1, 5).toBytes(); // same SEQ, other signed part
+        byte[] higher = OstrakonSealV2.signEpochBundle(idKey, er, nb, na, 6).toBytes();
+        byte[] otherId = OstrakonSealV2.issueEpochKey(stranger, 1, 1).bundle.toBytes();
+        Long now = nb;
+        ok &= OstrakonSealV2.epochRecipient(bundle, pinned, 1, now, life, 0, bundle) != null;
+        ok &= OstrakonSealV2.epochRecipient(higher, pinned, 1, now, life, 0, bundle) != null;
+        ok &= throwsKind(BadKey.class, () -> OstrakonSealV2.epochRecipient(bundle, pinned, 1, now, life, 0, higher));
+        ok &= !Arrays.equals(resigned, bundle)
+            && OstrakonSealV2.epochRecipient(resigned, pinned, 1, now, life, 0, bundle) != null;
+        try {
+            OstrakonSealV2.epochRecipient(otherContent, pinned, 1, now, life, 0, bundle);
+            ok = false;
+        } catch (BadKey e) {
+            ok &= e.getMessage().contains("(identity, profile)");
+        }
+        try {
+            OstrakonSealV2.epochRecipient(bundle, pinned, 1, now, life, 6, null);
+            ok = false;
+        } catch (BadKey e) {
+            ok &= e.getMessage().contains("(identity, profile)");
+        }
+        ok &= throwsKind(InvalidFormat.class, () -> OstrakonSealV2.epochRecipient(bundle, pinned, 1, now, life, 0, otherId));
+        ok &= throwsKind(BadKey.class, () -> OstrakonSealV2.epochRecipient(bundle, pinned, 1, now, life, 0, new byte[10]));
+        // B11: the window is checked again at sealing and rewrap against the real clock (or the
+        // package-private test seam); a `now` given to epochRecipient is never reused.
+        long t = System.currentTimeMillis() / 1000;
+        IssuedEpoch live = OstrakonSealV2.issueEpochKey(idKey, 1, 9, t - 10, 100);
+        RecipientPublicKey sr = OstrakonSealV2.epochRecipient(live.bundle.toBytes(), pinned, 1);
+        RecipientPublicKey verifiedAtT = OstrakonSealV2.epochRecipient(live.bundle.toBytes(), pinned, 1, t, life, 0);
+        ok &= OstrakonSealV2.seal(msg, List.of(sr), AD, 1, null).length > 0;
+        Identity plain = Identity.generate(1);
+        byte[] toPlain = OstrakonSealV2.seal(msg, List.of(plain.publicKey()), AD, 1, null);
+        OstrakonSealV2.setEpochNowForTesting(t + 1_000);   // past NOT_AFTER = t + 90
+        try {
+            for (RecipientPublicKey rk : List.of(sr, verifiedAtT)) {
+                ByteArrayOutputStream dst = new ByteArrayOutputStream();
+                ok &= throwsKind(BadKey.class, () -> {
+                    try {
+                        OstrakonSealV2.sealStream(new ByteArrayInputStream(msg), dst, List.of(rk), AD, 1, null);
+                    } catch (IOException e) { throw new UncheckedIOException(e); }
+                }) && dst.size() == 0;
+                ByteArrayOutputStream rdst = new ByteArrayOutputStream();
+                ok &= throwsKind(BadKey.class, () -> {
+                    try {
+                        OstrakonSealV2.rewrapStream(new ByteArrayInputStream(toPlain), rdst, List.of(plain), List.of(rk),
+                            OstrakonSealV2.MAX_RECIPIENTS);
+                    } catch (IOException e) { throw new UncheckedIOException(e); }
+                }) && rdst.size() == 0;
+            }
+        } finally {
+            OstrakonSealV2.setEpochNowForTesting(null);
+        }
+        // Real clock, no seam: a bundle whose window has passed, verified with a `now` inside it.
+        IssuedEpoch past = OstrakonSealV2.issueEpochKey(idKey, 1, 10, t - 1_000, 100);
+        RecipientPublicKey pr = OstrakonSealV2.epochRecipient(past.bundle.toBytes(), pinned, 1, t - 950, life, 0);
+        ok &= throwsKind(BadKey.class, () -> OstrakonSealV2.seal(msg, List.of(pr), AD, 1, null));
+        ok &= OstrakonSealV2.seal(msg, List.of(sr), AD, 1, null).length > 0;   // seam reset
+        expect(ok, "tseal00102_epoch_opener_side_decapsulator_previous_bundle_and_window");
+    }
+
+    static void testDeclaredLength() {
+        Identity a = Identity.generate(1);
+        List<RecipientPublicKey> r = List.of(a.publicKey());
+        SignerKey s = SignerKey.generate();
+        long max = OstrakonSealV2.MAX_PAYLOAD_PLAINTEXT;
+        boolean ok = max == ((1L << 38) - 1) * 16_384;
+        ok &= throwsKind(ArithmeticException.class, () -> OstrakonSealV2.padme(Long.MAX_VALUE));
+        ok &= OstrakonSealV2.padme(Long.MAX_VALUE >> 1) > 0;
+        long[][] bad = { { max + 1, 0 }, { Long.MAX_VALUE, 0 }, { Long.MAX_VALUE, 1 }, { max, 1 }, { max - 10, 1 } };
+        for (long[] c : bad) {
+            for (boolean signed : new boolean[] { false, true }) {
+                ByteArrayOutputStream dst = new ByteArrayOutputStream();
+                SealOptions so = new SealOptions().length(c[0]).pad(c[1] == 1);
+                if (signed) so.signer(s);
+                boolean refused = throwsKind(InvalidFormat.class, () -> {
+                    try {
+                        OstrakonSealV2.sealStream(new ByteArrayInputStream(new byte[0]), dst, r, AD, 1, so);
+                    } catch (IOException e) { throw new UncheckedIOException(e); }
+                });
+                if (!refused || dst.size() != 0) {
+                    System.out.println("  declared length " + c[0] + " pad=" + c[1] + " signed=" + signed + " not refused before writing");
+                    ok = false;
+                }
+            }
+        }
+        // L + trailer over the limit, unpadded.
+        ok &= throwsKind(InvalidFormat.class, () -> OstrakonSealV2.checkDeclaredLength(max - 10, OstrakonSealV2.TRAILER_MIN_LEN, false));
+        // Accepted at the limit (checked directly, without streaming 4 PiB).
+        OstrakonSealV2.checkDeclaredLength(max, 0, false);
+        OstrakonSealV2.checkDeclaredLength(max - OstrakonSealV2.TRAILER_MIN_LEN, OstrakonSealV2.TRAILER_MIN_LEN, false);
+        ok &= throwsKind(InvalidFormat.class, () -> OstrakonSealV2.checkDeclaredLength(max - 8, 0, true));
+        expect(ok, "tseal00102_declared_length_checked_before_writing");
+    }
+
+    static void testFinalChunkHeldUntilEof() throws Exception {
+        Identity a = Identity.generate(1);
+        boolean ok = true;
+        for (int len : new int[] { 0, 100, 16_384 + 100 }) {
+            byte[] env = SealV2Primitives.concat(OstrakonSealV2.seal(rnd(len), List.of(a.publicKey()), AD, 1, null), new byte[] { 0 });
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            ok &= throwsKind(DecryptionError.class, () -> {
+                try {
+                    OstrakonSealV2.openStream(new ByteArrayInputStream(env), out, List.of(a), AD, null);
+                } catch (IOException e) { throw new UncheckedIOException(e); }
+            });
+            ok &= out.size() == (len / 16_384) * 16_384;   // only full chunks, never the final one
+        }
+        expect(ok, "tseal00102_final_chunk_not_released_before_end_of_input");
+    }
+
+    static boolean refusesExisting(Path p) {
+        try (var c = OstrakonSealV2.createExclusive(p)) {
+            return false;
+        } catch (FileAlreadyExistsException e) {
+            return true;
+        } catch (IOException e) {
+            System.out.println("  createExclusive(" + p + "): " + e);
+            return false;
+        }
+    }
+
+    static void testOpenFileTempFile() throws Exception {
+        Path dir = Files.createTempDirectory("ostrakon-v2-java-tmp");
+        boolean posix = Files.getFileStore(dir).supportsFileAttributeView(java.nio.file.attribute.PosixFileAttributeView.class);
+        try {
+            Identity a = Identity.generate(1);
+            byte[] msg = rnd(40_000);
+            Path src = dir.resolve("env.bin"), dst = dir.resolve("out.bin");
+            Files.write(src, OstrakonSealV2.seal(msg, List.of(a.publicKey()), AD, 1, null));
+            OstrakonSealV2.openFile(src, dst, List.of(a), AD, null);
+            boolean ok = Arrays.equals(Files.readAllBytes(dst), msg);
+            if (posix) {
+                ok &= java.nio.file.attribute.PosixFilePermissions.toString(Files.getPosixFilePermissions(dst)).equals("rw-------");
+            }
+            // createExclusive refuses an existing file and an existing symbolic link (never follows it).
+            Path existing = dir.resolve("existing");
+            Files.write(existing, new byte[] { 1 });
+            ok &= refusesExisting(existing);
+            Path victim = dir.resolve("victim"), link = dir.resolve("link");
+            Files.write(victim, new byte[] { 7 });
+            boolean linked = true;
+            try {
+                Files.createSymbolicLink(link, victim);
+            } catch (UnsupportedOperationException | IOException e) {
+                linked = false;
+            }
+            if (linked) ok &= refusesExisting(link) && Arrays.equals(Files.readAllBytes(victim), new byte[] { 7 });
+            Path fresh = dir.resolve("fresh");
+            try (var c = OstrakonSealV2.createExclusive(fresh)) {
+                c.write(java.nio.ByteBuffer.wrap(new byte[] { 1, 2 }));
+            }
+            if (posix) {
+                ok &= java.nio.file.attribute.PosixFilePermissions.toString(Files.getPosixFilePermissions(fresh)).equals("rw-------");
+            }
+            System.out.println("  POSIX mode checked: " + posix + ", symlink case: " + linked);
+            expect(ok, "tseal00102_open_file_temp_exclusive_nofollow_0600");
+        } finally {
+            try (var ls = Files.list(dir)) {
+                for (Path p : ls.toList()) Files.delete(p);
+            }
+            Files.delete(dir);
+        }
     }
 
     // ---- 5. interop with the Python reference ----------------------------------------

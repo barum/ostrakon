@@ -58,16 +58,53 @@ loops), so long-term signer and epoch identity keys are the most exposed.
   memory), `openFile(src, dst, ...)`, `Identity` (64-byte seed only), `RecipientPublicKey`,
   `SignerKey` / `SignerPublicKey` (ML-DSA-87, 32-byte seed, hedged, empty context), `keyId`, `padme`,
   `envelopeSize`, epoch keys `issueEpochKey` / `epochRecipient` / `verifyEpochBundle` /
-  `Identity.fromEpochSeed`.
+  `Identity.fromEpochSeed`; constants `MAX_TAGGED_CANDIDATES`, `MAX_PAYLOAD_PLAINTEXT` (TSEAL-00102).
 - **Release after verify:** a chunk's plaintext is released only after its tag verified (and after the
   header MAC, AD and payload commitment); with `FLAGS.SIGNED` the last 53 829 message bytes are held
   back until the signature and recipient binding verified. A later failure rejects the
-  `openStream` promise and invalidates what was written. `openFile` writes to a temporary
-  `.<name>.<random>.partial` file (mode `0600`) in the destination directory and renames it only after
-  everything verified; on failure it removes the temporary file and leaves the destination untouched.
+  `openStream` promise and invalidates what was written. The short final chunk is opened only after
+  the source reported end of input, so an envelope with trailing bytes releases nothing from its final
+  chunk. `openFile` writes to a temporary `.<name>.<random>.partial` file in the destination directory
+  and renames it only after everything verified; on failure it removes the temporary file and leaves
+  the destination untouched. The temporary file is created exclusively (`O_CREAT | O_EXCL`, plus
+  `O_NOFOLLOW` where available: an existing file or symbolic link is an error), with mode `0600`,
+  written through that one handle and `fsync`ed before the rename.
 - **Errors:** `InvalidFormat`, `BadKey`, `NoMatchingRecipient`, `DecryptionError` (one class, one
   message), `SignerError`, all subclasses of `SealV2Error`; `Unsupported` for what this port does not
   do yet.
+- **Changes from TSEAL-00102** (fixes from an internal AI adversarial review of the v2 draft; this is
+  not the external review of V2.11/V2.12):
+  - *Tagged-mode bound:* an opener attempts at most `MAX_TAGGED_CANDIDATES = 4` tag-matching stanzas
+    per identity (the first four in stanza order); the rest are never opened. The count is per
+    position in the identity list (the same object listed twice counts twice). Applies to every opener
+    path (`openEnvelope`, `openStream`, `openFile`, `rewrap`).
+  - *Anonymous bound:* `maxAnonymousStanzas` undefined = 1 024; `n` refuses an anonymous envelope with
+    more than `n` stanzas; `0` refuses every anonymous envelope (`InvalidFormat`); a negative value is
+    `InvalidFormat` and a non-integer a `TypeError` (before, `0` was a `TypeError`).
+  - *Signer trailer:* recipient binding is checked only when the signer is in `trustedSigners` and its
+    signature verified; for an unknown signer it is skipped and the result is `"unverified"`
+    (`requireSigner` still refuses it).
+  - *Supplied `recipientKid`* (trusted input, archive path only): 48 bytes, exactly one identity, not an
+    epoch identity; otherwise `InvalidFormat` before any secret is used.
+  - *Epoch keys:* a parsed `EpochBundle` exposes its key only as `epochPublicKeyBytes()`; the only
+    sealable epoch key comes from `epochRecipient`, which records `NOT_BEFORE` / `NOT_AFTER`, and
+    `seal` / `rewrap` re-check the window (`BadKey`, nothing written) always against the real clock:
+    `policy.now` is used only to verify the bundle and is not stored (tests move the seal-time clock
+    only through the internal `setEpochNowForTesting` in `ostrakon_seal_v2_core.ts`, outside the
+    package `exports`). `EpochPolicy.previous` (an `EpochBundle` or bytes): the bundle last accepted
+    for this (identity, profile); a lower `SEQ`, or an equal `SEQ` with a different signed part
+    (everything but the 4 627-byte `BSIG`), is `BadKey`; an equal `SEQ` with the same signed part and a
+    different `BSIG` (a hedged re-signature) is accepted; a previous bundle for another identity or
+    profile is `InvalidFormat`. `SEQ` is scoped per (identity, profile); a sender that remembers
+    nothing cannot detect rollback within an old bundle's lifetime (up to `maxLifetime`, 8 days by
+    default). `Identity.fromEpochSeed` re-parses the bundle, verifies it against the pinned key and
+    requires the seed's public key to equal `EPOCH_PK` (`BadKey`).
+  - *Declared lengths:* a declared `length` beyond `MAX_PAYLOAD_PLAINTEXT` = (2^38 − 1) · 16 384, or
+    whose payload plaintext (plus trailer, Padmé-padded with `pad`) exceeds it, is `InvalidFormat`
+    before anything is written; the opener's padding check is `LEN ≤ len(P) − 8` in `bigint`.
+  - *Key wiping (best effort in JavaScript):* the HKDF output in `cobblestoneKeys`, the payload key on
+    every `ChunkOpener` path (success, every failure, a throwing sink, abandonment) and the
+    intermediate identity in `Identity.fromEpochSeed`.
 - **Profile `0x02`** (MLKEM1024-P384): recipient keys parse and validate (FIPS 203 check plus a P-384
   on-curve check), key ids and `inspect` work; sealing, profile `0x02` identities and seed import throw
   `Unsupported`, so opening a profile `0x02` envelope is `BadKey`. It waits for D15 (an RFC for

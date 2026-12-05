@@ -37,8 +37,10 @@ Cargo workspace; the shared `[profile.release]` lives in the root `Cargo.toml`.
 - `aes-gcm = "0.11"` — AES-256-GCM with constant-time tag verification.
 - `chacha20poly1305 = "0.11"` — optional ChaCha suite.
 - `sha3 = "0.11"` — SHA3-256 and SHAKE-256.
-- `sha2 = "0.11"` — SHA-384 for the key identifier helper only (TSEAL-00058).
-- `hmac = "0.13"`, `hkdf = "0.13"` — HMAC-SHA3-256 and HKDF over SHA3-256.
+- `sha2 = "0.11"` — SHA-384 for the key identifier helper only (TSEAL-00058). Feature `zeroize`
+  (TSEAL-00102): SHA-2 states, and so the v2 HMAC-SHA-512 and HKDF states keyed by a file key or
+  shared secret, are wiped on drop.
+- `hmac = "0.13"` (feature `zeroize`, TSEAL-00102), `hkdf = "0.13"` — HMAC-SHA3-256 and HKDF over SHA3-256.
 - `x25519-dalek = "3"` — X25519 for hybrid suite `0x06`.
 - `zeroize = "1"`, `subtle = "2.6"` — secret wiping and constant-time comparison (TSEAL-00085).
 - `ml-dsa = "=0.1.2"` — ML-DSA-87 for the v2 draft signer trailer only (exact pin, no default features,
@@ -150,6 +152,29 @@ recipient keys of SPEC-v2 section 13 (`issue_epoch_key`, `epoch_recipient`, `ver
   verifies only the chunks a range touches. No signer is ever reported and there are no signer
   options; a failed read spends the reader. Profile `0x02` envelopes open as with `open`
   (TSEAL-00097). Tests: `src/v2/random_access_tests.rs`, the random-access checks in `tests/v2_interop.rs`.
+- TSEAL-00102 (fixes from an internal AI adversarial review of the v2 draft, not the external review;
+  SPEC-v2 §24): in a tagged envelope at most `MAX_TAGGED_CANDIDATES = 4` tag-matching stanzas are
+  attempted per identity (every opener path: open, random access, rewrap); `max_anonymous_stanzas`
+  defaults to 1 024 and `0` refuses every anonymous envelope; recipient binding is checked only for a
+  trusted signer whose signature verified (an unknown signer is `SignerStatus::Unverified`, no
+  binding); `OpenOptions::recipient_kid` needs exactly one identity (`InvalidFormat`); the trailing-data
+  check runs before the final chunk is released; `open_file` creates its temporary file exclusively
+  with mode `0600` and syncs it before the rename; a declared `SealOptions::length` beyond
+  `MAX_PAYLOAD_LEN` (with trailer and padding) is `InvalidFormat` before anything is written, and
+  `padme` returns `Option<u64>` (checked arithmetic); `EpochBundle` exposes EPOCH_PK only as bytes
+  (`epoch_public_key_bytes()`), so only `epoch_recipient` yields a sealable epoch key, which carries
+  NOT_BEFORE / NOT_AFTER only and is re-checked at sealing and re-wrapping against the system clock
+  (`BadKey` once expired; `EpochPolicy::now_unix` applies to bundle verification only and is never
+  stored or reused; the only other clock is the `cfg(test)` seam `v2::seal_clock`, no Cargo feature,
+  not runner-reachable); `EpochPolicy::previous` adds the previous-bundle SEQ rules, scoped per
+  (identity, profile): a lower SEQ is `BadKey`, an equal SEQ is accepted only if the signed part
+  (everything but the 4 627-byte BSIG) is identical, so an honest hedged re-signature passes and other
+  signed content is `BadKey`; another identity or profile is `InvalidFormat`;
+  `Identity::from_epoch_decapsulator(bundle, pinned, decapsulate, exchange)` builds a custodian epoch
+  identity (recipient kid = IDENTITY_KID); `RandomAccessReader::read_at` accepts at most
+  `MAX_RANDOM_ACCESS_READ` (16 MiB) per call: a larger `len` is `Error::InvalidFormat`, refused before
+  any chunk is read and without spending the reader (read a large range in several calls);
+  comparisons use `subtle`.
 - Interop with Go, profile `0x02`: `tests/v2_go_p384.rs` imports the seeds of the Go-made
   `tests/data/v2_interop_go_p384.json` (labelled and random), requires Go's public keys and kids byte
   for byte and opens Go's envelopes; Go's `TestRustP384Interop` does the same with

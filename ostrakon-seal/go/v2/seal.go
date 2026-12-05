@@ -62,6 +62,14 @@ func checkRecipients(profile byte, recipients []*RecipientPublicKey) error {
 		}
 		seen[string(r.raw)] = struct{}{}
 	}
+	// An epoch recipient's window is checked again here, at sealing (or
+	// re-wrapping) time, before anything is written (SPEC-v2.md 10 step 1,
+	// TSEAL-00102).
+	for _, r := range recipients {
+		if err := r.checkEpochWindow(); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -216,6 +224,25 @@ func SealStream(dst io.Writer, src io.Reader, profile byte, recipients []*Recipi
 		return errf(ErrInvalidFormat, "negative length")
 	}
 	maxMsg := uint64((MaxChunks - 1) * ChunkSize)
+	// Declared-length checks (SPEC-v2.md 10 step 1, TSEAL-00102), before any
+	// byte is written. maxMsg < 2^52 and trailerLen < 2^16, so once length <=
+	// maxMsg the sums below cannot overflow; Padme is itself checked.
+	if known {
+		l := uint64(length)
+		if l > maxMsg {
+			return errf(ErrInvalidFormat, "declared length exceeds the payload limit")
+		}
+		plen := l + trailerLen
+		if opts.Pad {
+			var err error
+			if plen, err = Padme(8 + plen); err != nil {
+				return err
+			}
+		}
+		if plen > maxMsg {
+			return errf(ErrInvalidFormat, "payload for the declared length exceeds the payload limit")
+		}
+	}
 
 	var flags uint16
 	if kids != nil {
@@ -310,7 +337,11 @@ func SealStream(dst io.Writer, src io.Reader, profile byte, recipients []*Recipi
 	}
 	if opts.Pad {
 		plen := 8 + uint64(length) + trailerLen
-		zeros := Padme(plen) - plen
+		total, err := Padme(plen) // checked above; cannot fail here
+		if err != nil {
+			return err
+		}
+		zeros := total - plen
 		zb := make([]byte, min(zeros, ioBlock))
 		for zeros > 0 {
 			k := min(zeros, uint64(len(zb)))
@@ -414,11 +445,26 @@ type candidate struct {
 	stanza []byte
 }
 
+// anonymousBound resolves a MaxAnonymousStanzas setting (SPEC-v2.md 6.3,
+// TSEAL-00102): nil is the default (1 024), n >= 1 refuses an anonymous
+// envelope with NRECIP > n, 0 refuses every anonymous envelope, a negative
+// value is ErrInvalidFormat.
+func anonymousBound(p *int) (int, error) {
+	if p == nil {
+		return DefaultMaxAnonymousStanzas, nil
+	}
+	if *p < 0 {
+		return 0, errf(ErrInvalidFormat, "MaxAnonymousStanzas is negative")
+	}
+	return *p, nil
+}
+
 // openHeader runs opening steps 1-5 and returns the header, the file key and
 // the identity that opened it.
-func openHeader(src io.Reader, identities []*Identity, maxAnonymous int) (*header, []byte, *Identity, error) {
-	if maxAnonymous <= 0 {
-		maxAnonymous = MaxRecipients
+func openHeader(src io.Reader, identities []*Identity, maxAnonymousStanzas *int) (*header, []byte, *Identity, error) {
+	maxAnonymous, err := anonymousBound(maxAnonymousStanzas)
+	if err != nil {
+		return nil, nil, nil, err
 	}
 	h, err := readHeader(src, maxAnonymous) // step 1
 	if err != nil {
@@ -434,16 +480,34 @@ func openHeader(src io.Reader, identities []*Identity, maxAnonymous int) (*heade
 	if len(kept) == 0 {
 		return nil, nil, nil, errf(ErrBadKey, "no identity of profile 0x%02x", p.value)
 	}
-	var cands []candidate // step 3: stanza position first, then identity order
+	// Step 3: stanza position first, then identity order. Tagged mode keeps,
+	// per identity, only its first MaxTaggedCandidates matches (SPEC-v2.md
+	// 6.5); the rest are never attempted (no decapsulation, no custodian
+	// call). NoMatchingRecipient is decided before the bound applies. The
+	// count is kept per index in the identity list (perID[k]), so an
+	// identity listed twice counts twice, as in every other port.
+	anonymous := h.flags&FlagAnonymous != 0
+	var cands []candidate
+	matched := false
+	perID := make([]int, len(kept))
 	for _, s := range h.stanzas {
 		enc := s[TagLen : TagLen+p.nenc]
-		for _, id := range kept {
-			if h.flags&FlagAnonymous != 0 || bytes.Equal(s[:TagLen], stanzaTag(id.public.raw, enc)) {
+		for k, id := range kept {
+			if anonymous {
+				cands = append(cands, candidate{id, s})
+				continue
+			}
+			if !bytes.Equal(s[:TagLen], stanzaTag(id.public.raw, enc)) {
+				continue
+			}
+			matched = true
+			if perID[k] < MaxTaggedCandidates {
+				perID[k]++
 				cands = append(cands, candidate{id, s})
 			}
 		}
 	}
-	if len(cands) == 0 {
+	if !anonymous && !matched {
 		return nil, nil, nil, errf(ErrNoMatchingRecipient, "no stanza tag matches any identity")
 	}
 	info := append([]byte(wrapInfo), h.fixed...)
@@ -491,6 +555,8 @@ const (
 	// signature verified.
 	SignerVerified
 	// SignerUnverified: signed by SignerKID, which is not in TrustedSigners.
+	// Neither the signature nor the recipient binding was checked (the
+	// trailer is unauthenticated, SPEC-v2.md 9.3 step 3, TSEAL-00102).
 	// Never treat it as authenticated.
 	SignerUnverified
 )
@@ -516,17 +582,29 @@ type OpenOptions struct {
 	// recipient list (SPEC-v2.md 9.3 step 3: opening through an archive key
 	// after re-wrap). Without it the kid is derived from the identity that
 	// opened the stanza (Identity.RecipientKID: for an epoch identity the
-	// IDENTITY_KID of its verified bundle). It may not be combined with an
-	// epoch identity (ErrInvalidFormat: that path is derived, never supplied). It is TRUSTED INPUT: recipient binding on this path
-	// holds only for a kid from the opener's own records (an archive record
-	// this identity wrote when it re-wrapped its own envelope), never for one
-	// received with the envelope or from its sender (SPEC-v2.md 9.3,
-	// security-argument issue I7). Pass only the one identity the kid
-	// belongs to.
+	// IDENTITY_KID of its verified bundle). It is TRUSTED INPUT: recipient
+	// binding on this path holds only for a kid from the opener's own
+	// records (an archive record this identity wrote when it re-wrapped its
+	// own envelope), never for one received with the envelope or from its
+	// sender (SPEC-v2.md 9.3, security-argument issue I7).
+	//
+	// Since TSEAL-00102 it must be 48 bytes, exactly one identity must be
+	// passed (the one the kid belongs to), and that identity may not be an
+	// epoch identity (its kid is derived from the verified bundle, never
+	// supplied); anything else is ErrInvalidFormat, checked before any
+	// secret is used. Binding is checked only when the trailer's signer is
+	// in TrustedSigners and its signature verified (SPEC-v2.md 9.3 step 3).
 	RecipientKID []byte
 	// MaxAnonymousStanzas is this opener's bound for ANONYMOUS envelopes
-	// (SPEC-v2.md 6.3); 0 means the format maximum, 1 024.
-	MaxAnonymousStanzas int
+	// (SPEC-v2.md 6.3, TSEAL-00102). nil: the default, 1 024 (the format
+	// maximum). n >= 1: an anonymous envelope with NRECIP > n is refused,
+	// so each identity is tried against at most n stanzas. 0: every
+	// anonymous envelope is refused. Negative: ErrInvalidFormat. Refusals
+	// are ErrInvalidFormat at parse, before any secret is used. A
+	// deployment whose custodian is billed or rate-limited per call should
+	// set a low bound (or 0). Tagged envelopes are bounded separately by the
+	// constant MaxTaggedCandidates.
+	MaxAnonymousStanzas *int
 }
 
 // OpenResult is what a successful open reports.
@@ -622,9 +700,12 @@ func (f *framer) checkPadding() error {
 	if !f.padded {
 		return nil
 	}
-	ok := f.haveLen && f.pLen >= 8 && f.bodyLen <= f.pLen-8 &&
-		f.pLen == Padme(8+f.bodyLen) && f.padOK
-	if !ok {
+	// LEN <= len(P) - 8 is checked first, so 8 + LEN cannot overflow
+	// (SPEC-v2.md 9.2).
+	if !f.haveLen || f.pLen < 8 || f.bodyLen > f.pLen-8 || !f.padOK {
+		return ErrDecrypt
+	}
+	if want, err := Padme(8 + f.bodyLen); err != nil || f.pLen != want {
 		return ErrDecrypt
 	}
 	return nil
@@ -664,9 +745,12 @@ func (f *framer) finishTrailer(h *header, trusted map[string]*SignerPublicKey, m
 		if err := mldsa.Verify(pk.pk, sigMsg(h.profile.value, signerKID, h.ad, kids, mDigest, mLen), sig, nil); err != nil {
 			return 0, nil, errf(ErrSigner, "signature does not verify")
 		}
-	}
-	if !slices.ContainsFunc(kids, func(k []byte) bool { return bytes.Equal(k, myKID) }) {
-		return 0, nil, errf(ErrSigner, "this recipient is not in the signer's recipient list")
+		// Recipient binding only for a verified trailer (SPEC-v2.md 9.3 step
+		// 3, TSEAL-00102): for an unknown signer the trailer is
+		// unauthenticated, so binding proves nothing and is skipped.
+		if !slices.ContainsFunc(kids, func(k []byte) bool { return bytes.Equal(k, myKID) }) {
+			return 0, nil, errf(ErrSigner, "this recipient is not in the signer's recipient list")
+		}
 	}
 	if pk == nil && requireSigner {
 		return 0, nil, errf(ErrSigner, "signer is not trusted")
@@ -702,6 +786,9 @@ func OpenStream(dst io.Writer, src io.Reader, identities []*Identity, expectedAD
 	if opts.RecipientKID != nil {
 		if len(opts.RecipientKID) != KeyIDLen {
 			return nil, errf(ErrInvalidFormat, "RecipientKID must be 48 bytes")
+		}
+		if len(identities) != 1 {
+			return nil, errf(ErrInvalidFormat, "RecipientKID needs exactly one identity, the one it belongs to")
 		}
 		for _, id := range identities {
 			if id != nil && id.epochKID != nil {
@@ -769,6 +856,12 @@ func Open(envelope []byte, identities []*Identity, expectedAD []byte, opts *Open
 // destination directory and renamed to dstPath only after the final chunk
 // (and, if signed, the signature and recipient binding) verified; on any
 // failure the temporary file is removed and dstPath is untouched.
+//
+// The temporary file (SPEC-v2.md 11, "Release of plaintext"; TSEAL-00102) is
+// created exclusively (os.CreateTemp: O_CREATE|O_EXCL, so an existing name or
+// a symbolic link planted there is never followed), with mode 0600 on POSIX
+// systems, written only through the handle that created it, and flushed to
+// stable storage (File.Sync) before the rename.
 func OpenFile(srcPath, dstPath string, identities []*Identity, expectedAD []byte, opts *OpenOptions) (res *OpenResult, err error) {
 	in, err := os.Open(srcPath)
 	if err != nil {
@@ -779,6 +872,13 @@ func OpenFile(srcPath, dstPath string, identities []*Identity, expectedAD []byte
 	if err != nil {
 		return nil, err
 	}
+	// CreateTemp already uses 0600; Chmod through the same handle makes it
+	// explicit and independent of that implementation detail.
+	if err = tmp.Chmod(0o600); err != nil {
+		tmp.Close()
+		os.Remove(tmp.Name())
+		return nil, err
+	}
 	defer func() {
 		if err != nil {
 			tmp.Close()
@@ -786,6 +886,9 @@ func OpenFile(srcPath, dstPath string, identities []*Identity, expectedAD []byte
 		}
 	}()
 	if res, err = OpenStream(tmp, in, identities, expectedAD, opts); err != nil {
+		return nil, err
+	}
+	if err = tmp.Sync(); err != nil {
 		return nil, err
 	}
 	if err = tmp.Close(); err != nil {
@@ -805,15 +908,19 @@ func OpenFile(srcPath, dstPath string, identities []*Identity, expectedAD []byte
 // dst. It runs opening steps 1-5 and the payload-commitment check (step 7),
 // wraps the same file key to the new recipients under FIXED' (NRECIP changed,
 // every other field kept, ANONYMOUS included), and copies the payload byte
-// for byte. maxAnonymous is the opener's anonymous bound (0 = 1 024).
+// for byte. maxAnonymousStanzas is the opener's anonymous bound with the
+// meaning of OpenOptions.MaxAnonymousStanzas (nil = 1 024, 0 refuses every
+// anonymous envelope, negative is ErrInvalidFormat; TSEAL-00102); tagged
+// envelopes are bounded by MaxTaggedCandidates. An epoch recipient among
+// newRecipients has its validity window checked again, as in SealStream.
 //
 // Forward secrecy (SPEC-v2.md 13): a recipient re-wraps each envelope it
 // received under an epoch key to its archive key, records the epoch
 // identity's RecipientKID (the bundle's IDENTITY_KID) in its own archive
 // record for later signed opens, and destroys the epoch seed at NOT_AFTER
 // plus its grace period.
-func RewrapStream(dst io.Writer, src io.Reader, identities []*Identity, newRecipients []*RecipientPublicKey, maxAnonymous int) error {
-	h, fileKey, _, err := openHeader(src, identities, maxAnonymous)
+func RewrapStream(dst io.Writer, src io.Reader, identities []*Identity, newRecipients []*RecipientPublicKey, maxAnonymousStanzas *int) error {
+	h, fileKey, _, err := openHeader(src, identities, maxAnonymousStanzas)
 	if err != nil {
 		return err
 	}
@@ -848,10 +955,10 @@ func RewrapStream(dst io.Writer, src io.Reader, identities []*Identity, newRecip
 	return err
 }
 
-// Rewrap is the one-shot RewrapStream.
+// Rewrap is the one-shot RewrapStream with the default anonymous bound.
 func Rewrap(envelope []byte, identities []*Identity, newRecipients []*RecipientPublicKey) ([]byte, error) {
 	var out bytes.Buffer
-	if err := RewrapStream(&out, bytes.NewReader(envelope), identities, newRecipients, 0); err != nil {
+	if err := RewrapStream(&out, bytes.NewReader(envelope), identities, newRecipients, nil); err != nil {
 		return nil, err
 	}
 	return out.Bytes(), nil

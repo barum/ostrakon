@@ -172,6 +172,23 @@ static uint64_t now_unix(void) {
     return t < 0 ? 0 : (uint64_t)t;
 }
 
+#ifdef OSTRAKON_SEAL_TEST_SEAMS
+/* Test-seams build only (never in the shipped library or the runner): a
+ * fixed clock for the seal-time epoch window check and the default clock of
+ * ostrakon_seal_v2_epoch_recipient. Not thread-safe; tests only. */
+static uint64_t g_test_epoch_now = UINT64_MAX;
+
+void ostrakon_seal_v2_test_set_epoch_now(uint64_t now) { g_test_epoch_now = now; }
+#endif
+
+/* The clock the epoch window is checked against (SPEC-v2 10 step 1, 13). */
+static uint64_t epoch_now(void) {
+#ifdef OSTRAKON_SEAL_TEST_SEAMS
+    if (g_test_epoch_now != UINT64_MAX) return g_test_epoch_now;
+#endif
+    return now_unix();
+}
+
 void ostrakon_seal_v2_free_buffer(uint8_t *buf, size_t len) {
     if (buf) OPENSSL_clear_free(buf, len);
 }
@@ -452,6 +469,11 @@ struct ostrakon_seal_v2_recipient_st {
     EVP_PKEY *pkey;
     int has_epoch_kid;
     uint8_t epoch_kid[KID_LEN];
+    /* Epoch recipients only (TSEAL-00102, review B11): the verified bundle's
+     * window, and nothing else. Seal and rewrap re-check it against the real
+     * clock (epoch_now); a `now` given to the bundle verification is never
+     * stored or reused. */
+    uint64_t not_before, not_after;
 };
 
 struct ostrakon_seal_v2_identity_st {
@@ -626,7 +648,12 @@ int ostrakon_seal_v2_identity_from_decapsulator(const ostrakon_seal_v2_recipient
         OPENSSL_free(id);
         return OSTRAKON_SEAL_V2_E_INTERNAL;
     }
-    id->pub.has_epoch_kid = 0;
+    /* A key from ostrakon_seal_v2_epoch_recipient (its bundle verified
+     * against a pinned identity key) keeps its epoch flag and IDENTITY_KID,
+     * so the recipient kid is derived from the bundle and a supplied kid is
+     * refused (SPEC-v2 13, TSEAL-00102, review B10). */
+    id->has_epoch_kid = public_key->has_epoch_kid;
+    if (id->has_epoch_kid) memcpy(id->epoch_kid, public_key->epoch_kid, KID_LEN);
     id->decap = decapsulate;
     id->decap_ctx = ctx;
     *out = id;
@@ -1082,6 +1109,9 @@ static int hpke_open_with_ss(const uint8_t ss[SS_LEN], const uint8_t *info, size
  * *opened the index of the identity that opened its stanza. */
 static int open_header(src_t *s, const ostrakon_seal_v2_identity *const *ids, size_t n_ids,
                        size_t max_anonymous, header_t *h, uint8_t fk[FK_LEN], size_t *opened) {
+    memset(h, 0, sizeof(*h));
+    /* nrecip * n_ids below must not wrap (TSEAL-00102, review B9). */
+    if (n_ids > SIZE_MAX / MAX_RECIP) return OSTRAKON_SEAL_V2_E_INVALID_ARG;
     int rc = read_header(s, max_anonymous, h);                                      /* step 1 */
     if (rc) return rc;
     size_t kept = 0;                                                                 /* step 2 */
@@ -1117,6 +1147,22 @@ static int open_header(src_t *s, const ostrakon_seal_v2_identity *const *ids, si
         }
     }
     if (!anonymous && n_cand == 0) { rc = OSTRAKON_SEAL_V2_E_NO_MATCHING_RECIPIENT; goto out_cand; }
+    if (!anonymous) {
+        /* Section 6.5 (TSEAL-00102): per identity only its first
+         * MAX_TAGGED_CANDIDATES tag-matching stanzas, in stanza order, are
+         * attempted; the rest are never decapsulated or sent to a custodian.
+         * Decided from public tags only. Counted per position i in the
+         * caller's identity list: the same identity listed twice gets the
+         * bound once per entry, as in every port. */
+        for (size_t i = 0; i < n_ids; i++) {
+            size_t seen = 0;
+            for (size_t k = 0; k < h->nrecip; k++) {
+                if (!is_cand[k * n_ids + i]) continue;
+                if (seen < OSTRAKON_SEAL_V2_MAX_TAGGED_CANDIDATES) seen++;
+                else is_cand[k * n_ids + i] = 0;
+            }
+        }
+    }
 
     rc = OSTRAKON_SEAL_V2_E_DECRYPT_FAILED;                                         /* step 4 */
     for (size_t k = 0; k < h->nrecip; k++) {
@@ -1239,13 +1285,13 @@ static int framer_feed(framer_t *f, const uint8_t *p, size_t n) {
     return framer_body(f, p, take);
 }
 
-/* Section 9.2 on opening: len(P) >= 8, 8 + LEN <= len(P), len(P) =
+/* Section 9.2 on opening: len(P) >= 8, LEN <= len(P) - 8 (written so that
+ * 8 + LEN is never computed before it is known not to overflow), len(P) =
  * padme(8 + LEN), every padding byte zero. */
 static int framer_padding_ok(const framer_t *f) {
     if (!f->padded) return 1;
-    if (!f->have_body_len || f->body_len > UINT64_MAX - 8) return 0;
-    uint64_t need = 8 + f->body_len;
-    return need <= f->p_len && f->p_len == ostrakon_seal_v2_padme(need) && f->pad_nonzero == 0;
+    if (!f->have_body_len || f->p_len < 8 || f->body_len > f->p_len - 8) return 0;
+    return f->p_len == ostrakon_seal_v2_padme(8 + f->body_len) && f->pad_nonzero == 0;
 }
 
 /* ---------------------------------------------------------------------------
@@ -1263,7 +1309,7 @@ static int sigmsg_build(uint8_t profile, const uint8_t signer_kid[KID_LEN], cons
     memcpy(p, SIG_LABEL, sizeof(SIG_LABEL)); p += sizeof(SIG_LABEL);
     *p++ = profile;
     memcpy(p, signer_kid, KID_LEN); p += KID_LEN;
-    if (!sha512_1(ad, ad_len, p)) { OPENSSL_free(m); return OSTRAKON_SEAL_V2_E_INTERNAL; }
+    if (!sha512_1(ad, ad_len, p)) { OPENSSL_clear_free(m, len); return OSTRAKON_SEAL_V2_E_INTERNAL; }
     p += 64;
     put_be(p, n, 2); p += 2;
     if (n) memcpy(p, kids, KID_LEN * n);
@@ -1306,19 +1352,24 @@ static int finish_trailer(framer_t *f, const header_t *h, const trusted_t *trust
                  && (rest == 0 || EVP_DigestUpdate(c, hold, rest) == 1)
                  && EVP_DigestFinal_ex(c, m_sha, NULL) == 1;
         EVP_MD_CTX_free(c);
-        if (!ok) return OSTRAKON_SEAL_V2_E_INTERNAL;
+        if (!ok) { OPENSSL_cleanse(m_sha, sizeof(m_sha)); return OSTRAKON_SEAL_V2_E_INTERNAL; }
         uint8_t *msg = NULL;
         size_t msg_len = 0;
         int rc = sigmsg_build(h->profile, signer_kid, h->ad, h->ad_len, kids, n, m_sha, f->m_len + rest,
                               &msg, &msg_len);
+        OPENSSL_cleanse(m_sha, sizeof(m_sha));
         if (rc) return rc;
         int good = mldsa_verify(pk->pkey, sig, MLDSA_SIG, msg, msg_len);
-        OPENSSL_free(msg);
+        OPENSSL_clear_free(msg, msg_len);   /* SIGMSG holds SHA-512(M) and SHA-512(AD) (review B13) */
         if (!good) return OSTRAKON_SEAL_V2_E_SIGNER;
+        /* Recipient binding (9.3 step 3) only for a trusted signer whose
+         * signature verified. For an unknown signer kid the trailer is
+         * unauthenticated, binding proves nothing and is skipped; the
+         * result is "unverified" (TSEAL-00102). */
+        int listed = 0;
+        for (size_t k = 0; k < n; k++) listed |= memcmp(kids + k * KID_LEN, my_kid, KID_LEN) == 0;
+        if (!listed) return OSTRAKON_SEAL_V2_E_SIGNER;
     }
-    int listed = 0;                                                    /* recipient binding */
-    for (size_t k = 0; k < n; k++) listed |= memcmp(kids + k * KID_LEN, my_kid, KID_LEN) == 0;
-    if (!listed) return OSTRAKON_SEAL_V2_E_SIGNER;
     if (!pk && require_signer) return OSTRAKON_SEAL_V2_E_SIGNER;
     res->signer = pk ? OSTRAKON_SEAL_V2_SIGNER_VERIFIED : OSTRAKON_SEAL_V2_SIGNER_UNVERIFIED;
     memcpy(res->signer_kid, signer_kid, KID_LEN);
@@ -1365,13 +1416,17 @@ static int chunked_open(src_t *s, framer_t *f, const uint8_t fk[FK_LEN], const u
         /* Authenticated plaintext is the caller's message from here on:
          * padding and trailer parsing may branch on it. */
         OSTRAKON_CT_DECLASSIFY(pt, got - GCM_TAG);
-        if (f &&(rc = framer_feed(f, pt, got - GCM_TAG)) != 0) break;   /* released after its tag verified */
         if (got < SEALED_CHUNK) {                                         /* short chunk: the final one */
+            /* End of input is confirmed BEFORE the final chunk's plaintext is
+             * released, so trailing data releases nothing from it (11 step
+             * 8, TSEAL-00102, review B3). `buf` is free: pt holds the chunk. */
             size_t extra = 0;
             if ((rc = read_full(s, buf, 1, &extra)) != 0) break;
-            rc = extra ? OSTRAKON_SEAL_V2_E_DECRYPT_FAILED : OSTRAKON_SEAL_V2_OK;   /* trailing data */
+            if (extra) { rc = OSTRAKON_SEAL_V2_E_DECRYPT_FAILED; break; }   /* trailing data */
+            rc = f ? framer_feed(f, pt, got - GCM_TAG) : OSTRAKON_SEAL_V2_OK;
             break;
         }
+        if (f && (rc = framer_feed(f, pt, got - GCM_TAG)) != 0) break;  /* released after its tag verified */
     }
 done:
     if (pt) OPENSSL_clear_free(pt, CHUNK);
@@ -1387,21 +1442,25 @@ static int open_impl(src_t *s, dst_t *d, const ostrakon_seal_v2_identity *const 
     if (!o) { ostrakon_seal_v2_open_options_init(&defaults); o = &defaults; }
     if ((!ids && n_ids) || (!expected_ad && expected_ad_len) || (!o->trusted_signers && o->n_trusted_signers))
         return OSTRAKON_SEAL_V2_E_INVALID_ARG;
+    if (n_ids > SIZE_MAX / MAX_RECIP) return OSTRAKON_SEAL_V2_E_INVALID_ARG;   /* review B9 */
     for (size_t i = 0; i < n_ids; i++) if (!ids[i]) return OSTRAKON_SEAL_V2_E_INVALID_ARG;
     for (size_t i = 0; i < o->n_trusted_signers; i++) if (!o->trusted_signers[i]) return OSTRAKON_SEAL_V2_E_INVALID_ARG;
-    /* A supplied recipient kid (archive path, trusted input) is refused with
-     * an epoch identity: that path's kid is derived from the bundle. */
+    /* A supplied recipient kid (archive path, trusted input, 9.3 step 3) must
+     * be 48 bytes and applies to exactly one identity (TSEAL-00102); it is
+     * refused with an epoch identity, whose kid is derived from the bundle.
+     * All before any secret is used. */
     if (o->recipient_kid) {
-        if (o->recipient_kid_len != KID_LEN) return OSTRAKON_SEAL_V2_E_INVALID_FORMAT;
-        for (size_t i = 0; i < n_ids; i++) if (ids[i]->has_epoch_kid) return OSTRAKON_SEAL_V2_E_INVALID_FORMAT;
+        if (o->recipient_kid_len != KID_LEN || n_ids != 1) return OSTRAKON_SEAL_V2_E_INVALID_FORMAT;
+        if (ids[0]->has_epoch_kid) return OSTRAKON_SEAL_V2_E_INVALID_FORMAT;
     }
-    size_t max_anon = o->max_anonymous_stanzas ? o->max_anonymous_stanzas : MAX_RECIP;
+    /* Anonymous bound (6.3): NULL is the default 1 024; 0 refuses all. */
+    size_t max_anon = o->max_anonymous_stanzas ? *o->max_anonymous_stanzas : MAX_RECIP;
 
     header_t h;
     uint8_t fk[FK_LEN];
     size_t opened = 0;
     int rc = open_header(s, ids, n_ids, max_anon, &h, fk, &opened);                  /* steps 1-5 */
-    if (rc) return rc;
+    if (rc) return rc;   /* open_header wiped fk and freed h */
     framer_t f;
     memset(&f, 0, sizeof(f));
     /* Step 6: lengths are public; the bytes compared in constant time. */
@@ -1509,7 +1568,9 @@ typedef struct {
 
 /* Sealing step 1 for a recipient list (also rewrap step 3): 1..1 024
  * recipients (INVALID_FORMAT), every one of `profile` (BAD_KEY), no
- * duplicate (BAD_KEY). */
+ * duplicate (BAD_KEY), every epoch recipient inside its bundle's window
+ * NOT_BEFORE <= now < NOT_AFTER (BAD_KEY; TSEAL-00102, review B11), where now
+ * is always the real clock (a test-seams build can fix it). */
 static int check_recipients(uint8_t profile, const ostrakon_seal_v2_recipient *const *r, size_t n) {
     if (!r && n) return OSTRAKON_SEAL_V2_E_INVALID_ARG;
     if (n < 1 || n > MAX_RECIP) return OSTRAKON_SEAL_V2_E_INVALID_FORMAT;
@@ -1519,7 +1580,26 @@ static int check_recipients(uint8_t profile, const ostrakon_seal_v2_recipient *c
         for (size_t j = 0; j < i; j++)
             if (memcmp(r[i]->pk_hash, r[j]->pk_hash, 48) == 0 && memcmp(r[i]->pk, r[j]->pk, P1_PK) == 0)
                 return OSTRAKON_SEAL_V2_E_BAD_KEY;
+        if (r[i]->has_epoch_kid) {
+            uint64_t now = epoch_now();
+            if (!(r[i]->not_before <= now && now < r[i]->not_after)) return OSTRAKON_SEAL_V2_E_BAD_KEY;
+        }
     }
+    return OSTRAKON_SEAL_V2_OK;
+}
+
+/* Section 10 step 1 for a declared message length (TSEAL-00102, review B7):
+ * the payload plaintext, L + trailer or padme(8 + L + trailer) when padded,
+ * must not overflow or exceed (2^38 - 1) x 16 384 bytes. */
+static int check_declared_length(uint64_t length, uint64_t trailer_len, int pad) {
+    const uint64_t max_p = (OSTRAKON_SEAL_V2_MAX_CHUNKS - 1) * CHUNK;
+    if (length == OSTRAKON_SEAL_V2_LENGTH_UNKNOWN) return OSTRAKON_SEAL_V2_OK;
+    if (length > max_p || trailer_len > max_p - length) return OSTRAKON_SEAL_V2_E_INVALID_FORMAT;
+    uint64_t body = length + trailer_len;
+    if (!pad) return OSTRAKON_SEAL_V2_OK;
+    if (body > max_p - 8) return OSTRAKON_SEAL_V2_E_INVALID_FORMAT;
+    uint64_t padded = ostrakon_seal_v2_padme(8 + body);      /* 0 on overflow */
+    if (padded < 8 + body || padded > max_p) return OSTRAKON_SEAL_V2_E_INVALID_FORMAT;
     return OSTRAKON_SEAL_V2_OK;
 }
 
@@ -1676,6 +1756,10 @@ static int seal_impl(src_t *s, dst_t *d, const ostrakon_seal_v2_recipient *const
         OPENSSL_free(kids);
         return OSTRAKON_SEAL_V2_E_INVALID_FORMAT;   /* padding needs a source of known length */
     }
+    if ((rc = check_declared_length(o->length, trailer_len, o->pad)) != 0) {
+        OPENSSL_free(kids);
+        return rc;   /* before anything is written */
+    }
     const uint64_t max_msg = (OSTRAKON_SEAL_V2_MAX_CHUNKS - 1) * CHUNK;
     uint64_t length = o->length;
 
@@ -1761,12 +1845,14 @@ static int seal_impl(src_t *s, dst_t *d, const ostrakon_seal_v2_recipient *const
         } else {
             uint8_t *msg = NULL;
             size_t msg_len = 0;
-            if ((rc = sigmsg_build(profile, signer_kid, ad, ad_len, kids, n_kids, m_sha, m_len, &msg, &msg_len)) != 0)
-                goto done;
+            rc = sigmsg_build(profile, signer_kid, ad, ad_len, kids, n_kids, m_sha, m_len, &msg, &msg_len);
+            OPENSSL_cleanse(m_sha, sizeof(m_sha));
+            if (rc) goto done;
             rc = mldsa_sign(o->signer->pkey, msg, msg_len, sig);
-            OPENSSL_free(msg);
+            OPENSSL_clear_free(msg, msg_len);   /* review B13 */
             if (rc) goto done;
         }
+        OPENSSL_cleanse(m_sha, sizeof(m_sha));
         uint8_t nb[2];
         put_be(nb, n_kids, 2);
         if ((rc = chunkw_write(&w, signer_kid, KID_LEN)) || (rc = chunkw_write(&w, kids, KID_LEN * n_kids))
@@ -1839,13 +1925,14 @@ int ostrakon_seal_v2_seal(const uint8_t *msg, size_t msg_len,
  * ------------------------------------------------------------------------- */
 
 static int rewrap_impl(src_t *s, dst_t *d, const ostrakon_seal_v2_identity *const *ids, size_t n_ids,
-                       const ostrakon_seal_v2_recipient *const *newr, size_t n_new, size_t max_anon) {
+                       const ostrakon_seal_v2_recipient *const *newr, size_t n_new, const size_t *max_anon) {
     if (!ids && n_ids) return OSTRAKON_SEAL_V2_E_INVALID_ARG;
+    if (n_ids > SIZE_MAX / MAX_RECIP) return OSTRAKON_SEAL_V2_E_INVALID_ARG;   /* review B9 */
     for (size_t i = 0; i < n_ids; i++) if (!ids[i]) return OSTRAKON_SEAL_V2_E_INVALID_ARG;
     header_t h;
     uint8_t fk[FK_LEN];
     size_t opened = 0;
-    int rc = open_header(s, ids, n_ids, max_anon ? max_anon : MAX_RECIP, &h, fk, &opened);   /* steps 1-5 */
+    int rc = open_header(s, ids, n_ids, max_anon ? *max_anon : MAX_RECIP, &h, fk, &opened);   /* steps 1-5 */
     if (rc) return rc;
     uint8_t *stanzas = NULL, *buf = NULL;
     rc = check_recipients(h.profile, newr, n_new);
@@ -1896,7 +1983,7 @@ int ostrakon_seal_v2_rewrap_stream(ostrakon_seal_v2_read_fn rd, void *rd_ctx,
                                    ostrakon_seal_v2_write_fn wr, void *wr_ctx,
                                    const ostrakon_seal_v2_identity *const *identities, size_t n_identities,
                                    const ostrakon_seal_v2_recipient *const *new_recipients, size_t n_new,
-                                   size_t max_anonymous_stanzas) {
+                                   const size_t *max_anonymous_stanzas) {
     if (!rd || !wr) return OSTRAKON_SEAL_V2_E_INVALID_ARG;
     src_t s = { rd, rd_ctx };
     dst_t d = { wr, wr_ctx };
@@ -1913,11 +2000,12 @@ int ostrakon_seal_v2_rewrap(const uint8_t *envelope, size_t envelope_len,
     if (!envelope && envelope_len) return OSTRAKON_SEAL_V2_E_INVALID_ARG;
     memsrc_t ms = { envelope, envelope_len, 0 };
     memdst_t md;
-    if (memdst_reserve(&md, envelope_len + (size_t)OSTRAKON_SEAL_V2_P1_STANZA_BYTES * (n_new <= MAX_RECIP ? n_new : 0))
+    size_t extra = (size_t)OSTRAKON_SEAL_V2_P1_STANZA_BYTES * (n_new <= MAX_RECIP ? n_new : 0);
+    if (memdst_reserve(&md, envelope_len <= SIZE_MAX - extra ? envelope_len + extra : envelope_len)
         != OSTRAKON_SEAL_V2_OK) return OSTRAKON_SEAL_V2_E_INTERNAL;
     src_t s = { mem_read, &ms };
     dst_t d = { mem_write, &md };
-    int rc = rewrap_impl(&s, &d, identities, n_identities, new_recipients, n_new, 0);
+    int rc = rewrap_impl(&s, &d, identities, n_identities, new_recipients, n_new, NULL);
     if (rc) { memdst_free(&md); return oneshot_rc(rc, &md); }
     return memdst_take(&md, out, out_len);
 }
@@ -1934,6 +2022,10 @@ int ostrakon_seal_v2_inspect(const uint8_t *envelope, size_t envelope_len,
     if (!out) return OSTRAKON_SEAL_V2_E_INVALID_ARG;
     *out = NULL;
     if ((!envelope && envelope_len) || (!recipients && n_recipients)) return OSTRAKON_SEAL_V2_E_INVALID_ARG;
+    /* The allocation below is sizeof + 4 x NRECIP + AD_LEN + n x NRECIP with
+     * NRECIP <= 1 024 and AD_LEN <= 65 536: it must not wrap (review B9). */
+    if (n_recipients > (SIZE_MAX - sizeof(ostrakon_seal_v2_inspection) - (size_t)MAX_RECIP * TAG_LEN - MAX_AD) / MAX_RECIP)
+        return OSTRAKON_SEAL_V2_E_INVALID_ARG;
     for (size_t i = 0; i < n_recipients; i++) if (!recipients[i]) return OSTRAKON_SEAL_V2_E_INVALID_ARG;
     memsrc_t ms = { envelope, envelope_len, 0 };
     src_t s = { mem_read, &ms };
@@ -2035,7 +2127,7 @@ static int verify_bundle(const uint8_t *b, size_t len, const ostrakon_seal_v2_si
     memcpy(msg, EPOCH_LABEL, sizeof(EPOCH_LABEL));
     memcpy(msg + sizeof(EPOCH_LABEL), b, signed_len);
     int good = mldsa_verify(pk->pkey, b + signed_len, MLDSA_SIG, msg, sizeof(EPOCH_LABEL) + signed_len);
-    OPENSSL_free(msg);
+    OPENSSL_clear_free(msg, sizeof(EPOCH_LABEL) + signed_len);   /* review B13 */
     if (!good) return OSTRAKON_SEAL_V2_E_BAD_KEY;
     if (check_window) {
         if (!(info->not_before <= now && now < info->not_after)) return OSTRAKON_SEAL_V2_E_BAD_KEY;
@@ -2046,22 +2138,50 @@ static int verify_bundle(const uint8_t *b, size_t len, const ostrakon_seal_v2_si
     return OSTRAKON_SEAL_V2_OK;
 }
 
+/* SPEC-v2 13 "Rollback" (TSEAL-00102): the new bundle against the previous
+ * one this sender accepted for the same (IDENTITY_KID, PROFILE). */
+static int check_previous(const uint8_t *b, size_t len, const ostrakon_seal_v2_epoch_bundle_info *info,
+                          const uint8_t *prev, size_t prev_len) {
+    if (!prev) return prev_len ? OSTRAKON_SEAL_V2_E_INVALID_ARG : OSTRAKON_SEAL_V2_OK;
+    ostrakon_seal_v2_epoch_bundle_info pi;
+    int rc = ostrakon_seal_v2_epoch_bundle_parse(prev, prev_len, &pi);
+    if (rc == OSTRAKON_SEAL_V2_E_UNSUPPORTED) {
+        /* A well-formed profile 0x02 bundle: another profile than this one. */
+        return OSTRAKON_SEAL_V2_E_INVALID_FORMAT;
+    }
+    if (rc) return rc == OSTRAKON_SEAL_V2_E_INTERNAL ? rc : OSTRAKON_SEAL_V2_E_BAD_KEY;
+    if (pi.profile != info->profile || memcmp(pi.identity_kid, info->identity_kid, KID_LEN) != 0)
+        return OSTRAKON_SEAL_V2_E_INVALID_FORMAT;       /* a caller error: another (identity, profile) */
+    if (info->seq < pi.seq) return OSTRAKON_SEAL_V2_E_BAD_KEY;                     /* rollback */
+    /* Equal SEQ: compare the signed part only (every byte but BSIG). The same
+     * signed part with another BSIG is an honest hedged re-signature and is
+     * accepted; a different signed part is equivocation. Both bundles parsed
+     * with one profile, so they have one length. */
+    if (info->seq == pi.seq && (len != prev_len || memcmp(b, prev, len - MLDSA_SIG) != 0))
+        return OSTRAKON_SEAL_V2_E_BAD_KEY;
+    return OSTRAKON_SEAL_V2_OK;
+}
+
 int ostrakon_seal_v2_epoch_recipient(const uint8_t *bundle, size_t bundle_len, uint8_t profile,
                                      const ostrakon_seal_v2_epoch_policy *policy,
                                      ostrakon_seal_v2_recipient **out) {
     if (!out || !policy) return OSTRAKON_SEAL_V2_E_INVALID_ARG;
     *out = NULL;
-    uint64_t now = policy->now_unix == OSTRAKON_SEAL_V2_NOW ? now_unix() : policy->now_unix;
+    uint64_t now = policy->now_unix != OSTRAKON_SEAL_V2_NOW ? policy->now_unix : epoch_now();
     uint64_t max_life = policy->max_lifetime ? policy->max_lifetime : OSTRAKON_SEAL_V2_EPOCH_MAX_LIFETIME;
     ostrakon_seal_v2_epoch_bundle_info info;
     int rc = verify_bundle(bundle, bundle_len, policy->pinned, policy->n_pinned, 1, profile, 1, now, max_life,
                            policy->min_seq, &info);
+    if (rc) return rc;
+    rc = check_previous(bundle, bundle_len, &info, policy->previous_bundle, policy->previous_bundle_len);
     if (rc) return rc;
     ostrakon_seal_v2_recipient *r = NULL;
     rc = ostrakon_seal_v2_recipient_from_bytes(info.profile, info.epoch_public_key, P1_PK, &r);
     if (rc) return rc;
     r->has_epoch_kid = 1;
     memcpy(r->epoch_kid, info.identity_kid, KID_LEN);
+    r->not_before = info.not_before;
+    r->not_after = info.not_after;   /* `now` is not stored: seal reads the clock (TSEAL-00102) */
     *out = r;
     return OSTRAKON_SEAL_V2_OK;
 }
@@ -2082,6 +2202,31 @@ int ostrakon_seal_v2_identity_from_epoch_seed(const uint8_t *seed, size_t seed_l
         identity_wipe_free(id);
         return OSTRAKON_SEAL_V2_E_BAD_KEY;   /* the seed does not derive the bundle's EPOCH_PK */
     }
+    id->has_epoch_kid = 1;
+    memcpy(id->epoch_kid, info.identity_kid, KID_LEN);
+    *out = id;
+    return OSTRAKON_SEAL_V2_OK;
+}
+
+int ostrakon_seal_v2_identity_from_epoch_decapsulator(const ostrakon_seal_v2_recipient *public_key,
+                                                      ostrakon_seal_v2_decapsulate_fn decapsulate, void *ctx,
+                                                      const uint8_t *bundle, size_t bundle_len,
+                                                      const ostrakon_seal_v2_signer_public *const *pinned,
+                                                      size_t n_pinned,
+                                                      ostrakon_seal_v2_identity **out) {
+    if (!out) return OSTRAKON_SEAL_V2_E_INVALID_ARG;
+    *out = NULL;
+    if (!public_key) return OSTRAKON_SEAL_V2_E_INVALID_ARG;
+    /* SPEC-v2 13 opener side: signature under a pinned key, BVER, PROFILE
+     * equal to the key's, IDENTITY_KID pinned, the given key equal to
+     * EPOCH_PK. No validity window on this side. Any failure BAD_KEY. */
+    ostrakon_seal_v2_epoch_bundle_info info;
+    int rc = verify_bundle(bundle, bundle_len, pinned, n_pinned, 1, public_key->profile, 0, 0, 0, 0, &info);
+    if (rc) return rc;
+    if (memcmp(public_key->pk, info.epoch_public_key, P1_PK) != 0) return OSTRAKON_SEAL_V2_E_BAD_KEY;
+    ostrakon_seal_v2_identity *id = NULL;
+    rc = ostrakon_seal_v2_identity_from_decapsulator(public_key, decapsulate, ctx, &id);
+    if (rc) return rc;
     id->has_epoch_kid = 1;
     memcpy(id->epoch_kid, info.identity_kid, KID_LEN);
     *out = id;
@@ -2119,7 +2264,7 @@ int ostrakon_seal_v2_issue_epoch_key(const ostrakon_seal_v2_signer_key *identity
     memcpy(msg + sizeof(EPOCH_LABEL), b, len - MLDSA_SIG);
     rc = mldsa_sign(identity_key->pkey, msg, sizeof(EPOCH_LABEL) + len - MLDSA_SIG, b + len - MLDSA_SIG);
     if (rc) goto fail;
-    OPENSSL_free(msg);
+    OPENSSL_clear_free(msg, sizeof(EPOCH_LABEL) + len - MLDSA_SIG);   /* review B13 */
     id->has_epoch_kid = 1;
     memcpy(id->epoch_kid, identity_key->pub.kid, KID_LEN);
     *epoch_identity = id;
@@ -2128,7 +2273,7 @@ int ostrakon_seal_v2_issue_epoch_key(const ostrakon_seal_v2_signer_key *identity
     return OSTRAKON_SEAL_V2_OK;
 fail:
     OPENSSL_free(b);
-    OPENSSL_free(msg);
+    if (msg) OPENSSL_clear_free(msg, sizeof(EPOCH_LABEL) + len - MLDSA_SIG);
     identity_wipe_free(id);
     return rc;
 }

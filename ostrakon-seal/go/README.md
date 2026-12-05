@@ -75,8 +75,42 @@ SPEC-v2 §11): `OpenRandomAccess(src io.ReaderAt, size, identities, expectedAD, 
 returns a `*RandomAccessReader` (an `io.ReaderAt` over the message, safe for concurrent use; `Close`
 wipes the payload key). It verifies the header MAC, AD, commitment and final chunk up front and only
 the touched chunks per read; it never reports a signer and has no signer options, so a signed
-envelope read this way has no sender authentication or forwarding detection. A failed read spends the
-reader.
+envelope read this way has no sender authentication or forwarding detection, and its
+`RecipientKID()` is unchecked (no recipient binding). A failed read spends the reader.
+
+**TSEAL-00102** (fixes from an internal AI adversarial review of the v2 draft, not the external
+review):
+
+- **Tagged bound.** Per identity, at most `MaxTaggedCandidates = 4` tag-matching stanzas of a
+  tagged envelope are attempted (first four in stanza order; SPEC-v2 §6.5), in every opener path
+  (`OpenStream`, `OpenRandomAccess`, `RewrapStream`): at most four custodian calls per identity.
+  The count is per index in the identity list (the same identity passed twice counts twice).
+- **Anonymous bound.** `OpenOptions.MaxAnonymousStanzas`, `RandomAccessOptions.MaxAnonymousStanzas`
+  and the last argument of `RewrapStream` are `*int`: `nil` = 1 024 (the default), `n ≥ 1` refuses
+  `NRECIP > n`, `0` refuses every anonymous envelope, negative is `ErrInvalidFormat`.
+- **Signer trailer.** Recipient binding is checked only when the signer is in `TrustedSigners` and
+  its signature verified; an unknown signer is `SignerUnverified` without a binding check
+  (`ErrSigner` only with `RequireSigner`). `OpenOptions.RecipientKID` must be 48 bytes, needs
+  exactly one identity and no epoch identity (`ErrInvalidFormat`, before any secret is used).
+- **Epoch keys.** `EpochBundle` no longer exposes a sealable key: `EpochPublicKey()` returns raw
+  bytes, and `EpochRecipient` stays the only source of a sealable epoch key. That key carries the
+  bundle's NOT_BEFORE and NOT_AFTER only, and `SealStream` / `RewrapStream` check them again
+  against the **real clock** (`ErrBadKey`, nothing written). `EpochPolicy.NowUnix` applies to that
+  verification only and is never reused at sealing; tests reach the seal-time clock only through
+  an unexported package variable set from `_test.go`. `EpochPolicy.Previous` (the encoding of the
+  last accepted bundle for the same identity and profile) refuses rollback and equal-`SEQ`
+  equivocation (`ErrBadKey`); for an equal `SEQ` only the signed part (everything but the 4 627-byte
+  BSIG) is compared, so an honest hedged re-signature of the same content is accepted. A previous
+  bundle for another identity or profile is `ErrInvalidFormat`. A zero-value `EpochBundle` returns
+  nil from `EpochPublicKey()` and `Bytes()` instead of panicking. `NewEpochDecapsulatorIdentity(dec, bundle, pinned)` binds a decapsulator
+  identity over an epoch key to its verified bundle (recipient kid = `IDENTITY_KID`); a plain
+  `NewDecapsulatorIdentity` over an epoch key would bind to the wrong kid.
+- **Lengths.** `Padme` returns `(uint64, error)` (checked arithmetic). A declared length (`Length`,
+  or the source length for `Pad`) above `(2^38 − 1) · 16 384`, or whose payload (with trailer and
+  padding) exceeds it, is `ErrInvalidFormat` before any byte is written.
+- **Streaming and files.** `OpenStream` checks for end of input before releasing the final chunk.
+  `OpenFile`'s temporary file is created exclusively with mode 0600, written through one handle and
+  `Sync`ed before the rename.
 
 ```bash
 cd ostrakon-seal/go && go test ./v2/

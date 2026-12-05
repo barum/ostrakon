@@ -47,6 +47,16 @@ What this module implements (SPEC-v2.md section in brackets):
   library's HKDF and AES-256-GCM (as the Rust port does), calling the
   custodian once per candidate stanza. Every custodian exception and every
   reply of the wrong type or length is `CustodyError`.
+* fixes from an internal AI adversarial review (TSEAL-00102; not the
+  external review): the tagged-mode opener bound MAX_TAGGED_CANDIDATES = 4
+  [6.5], one meaning for `max_anonymous_stanzas` (0 refuses) [6.3],
+  recipient binding only for a verified trailer and a supplied recipient
+  kid only with exactly one identity [9.3], the end-of-input check before
+  the final chunk is released [11], declared-length checks and the
+  epoch-window re-check at sealing [10], `previous=` bundles and
+  `Identity.from_epoch_decapsulator` [13], an fsync'ed 0600 temporary file
+  in `open_file` [11], and a parsed EpochBundle exposes its key only as
+  raw bytes (`epoch_public_key_bytes`) [13];
 * random-access opening [11, "Random access"] (TSEAL-00099):
   `open_random_access` runs opening steps 1-7, verifies the final chunk and
   locates the message; `RandomAccessReader.read_at` verifies only the chunks
@@ -66,6 +76,7 @@ import io
 import os
 import secrets
 import tempfile
+import threading
 import time
 from dataclasses import dataclass
 from typing import BinaryIO, Iterable, Mapping, Optional, Sequence, Union
@@ -96,6 +107,7 @@ __all__ = [
     "seal_stream", "open_stream", "rewrap_stream", "open_file",
     "seal", "open_envelope", "rewrap", "inspect",
     "RandomAccessReader", "open_random_access",
+    "MAX_TAGGED_CANDIDATES", "MAX_RECIPIENTS",
 ]
 
 # ---------------------------------------------------------------------------
@@ -127,7 +139,12 @@ _SEALED_CHUNK = CHUNK_SIZE + AEAD_TAG_LEN
 
 MAX_AD_LEN = 65_536
 MAX_RECIPIENTS = 1_024
+# SPEC-v2.md 6.5 (TSEAL-00102): an opener of a tagged envelope attempts at
+# most this many tag-matching stanzas per identity, the first in stanza order.
+MAX_TAGGED_CANDIDATES = 4
 MAX_CHUNKS = 1 << 38            # c2sp.org/chunked-encryption; also our implementation limit
+# Largest payload plaintext (SPEC-v2.md 10 step 1, 16): (2^38 - 1) * 16 384.
+_PAYLOAD_LIMIT = (MAX_CHUNKS - 1) * (16 * 1024)
 
 KEY_ID_LEN = 48
 KEY_ID_ALG_ML_DSA_87 = 0x81
@@ -276,7 +293,7 @@ class RecipientPublicKey:
     draft-irtf-cfrg-concrete-hybrid-kems).
     """
 
-    __slots__ = ("profile", "_bytes", "_obj", "_epoch_kid")
+    __slots__ = ("profile", "_bytes", "_obj", "_epoch_kid", "_epoch_window")
 
     def __init__(self, profile: int, data: bytes, _obj=None) -> None:
         data = bytes(data)
@@ -286,12 +303,23 @@ class RecipientPublicKey:
         # Set only by epoch_recipient(): the IDENTITY_KID of the verified
         # bundle, used as this recipient's kid in a signer trailer (9.3).
         self._epoch_kid: Optional[bytes] = None
+        # Set only by epoch_recipient() (TSEAL-00102): (NOT_BEFORE,
+        # NOT_AFTER), re-checked against the real clock when sealing
+        # (10 step 1). No verification-time `now` is stored.
+        self._epoch_window: Optional[tuple] = None
 
     @property
     def epoch_identity_kid(self) -> Optional[bytes]:
         """The IDENTITY_KID of the verified epoch bundle this key came from
         (`epoch_recipient`), else None."""
         return self._epoch_kid
+
+    @property
+    def epoch_window(self) -> Optional[tuple]:
+        """(NOT_BEFORE, NOT_AFTER) of the verified epoch bundle this key came
+        from (`epoch_recipient`), else None. Sealing re-checks it
+        (SPEC-v2.md 10 step 1, TSEAL-00102)."""
+        return self._epoch_window
 
     @classmethod
     def from_bytes(cls, profile: int, data: bytes) -> "RecipientPublicKey":
@@ -403,11 +431,36 @@ class Identity:
         checks the point before any custodian call (issue I2) and computes
         the draft-ietf-hpke-pq combiner locally.
 
-        At most one `decapsulate` call (and, for 0x02, one `exchange` call)
-        is made per candidate stanza. Any exception from a custodian, or a
-        reply that is not bytes of the right length, makes opening stop with
-        CustodyError. The custodian sees the shared secret, so it is inside
-        the recipient's trust boundary. The identity has no seed.
+        Reply lengths (SPEC-v2.md 14): `decapsulate` returns the 32-byte
+        ML-KEM-1024 shared secret (both profiles); `exchange` returns the
+        48-byte P-384 x-coordinate. Any exception from a custodian, or a
+        reply that is not bytes-like of exactly that length, makes opening
+        stop with CustodyError.
+
+        Calls per open (SPEC-v2.md 6.5, 14; TSEAL-00102): at most one
+        `decapsulate` call (and, for 0x02, one `exchange` call) per
+        candidate stanza, and at most MAX_TAGGED_CANDIDATES = 4 candidates
+        per identity in a tagged envelope; in an anonymous envelope up to
+        `max_anonymous_stanzas` (default 1 024). A custodian billed or
+        rate-limited per call should be used with a low
+        `max_anonymous_stanzas` (0 refuses anonymous envelopes).
+
+        THE PUBLIC KEY IS TRUSTED INPUT: the library cannot check that the
+        custodian holds the matching private key. A wrong key makes every
+        open fail (DecryptionError or NoMatchingRecipient) and makes the
+        derived recipient kid wrong. Run a one-time self-test when you
+        configure the identity: seal a random message to `public_key` and
+        open it through the custodian.
+
+        The custodian sees the shared secret, so it is inside the
+        recipient's trust boundary. The identity has no seed.
+
+        Epoch keys (SPEC-v2.md 13): build a decapsulator identity over an
+        epoch key with `Identity.from_epoch_decapsulator`, which verifies
+        the bundle. A `public_key` returned by `epoch_recipient` (already
+        verified against a pinned identity key) keeps its bundle's
+        IDENTITY_KID here too, so the identity is an epoch identity either
+        way (recipient kid derived from the bundle, a supplied kid refused).
         """
         if not isinstance(public_key, RecipientPublicKey):
             raise TypeError("public_key must be a RecipientPublicKey")
@@ -424,6 +477,29 @@ class Identity:
         ident = cls(public_key.profile, None, public_key, None)
         ident._decap = decapsulate
         ident._exchange = exchange
+        # An epoch key from epoch_recipient carries its verified bundle's
+        # IDENTITY_KID; keep it (review B10, TSEAL-00102).
+        ident._epoch_kid = public_key._epoch_kid
+        return ident
+
+    @classmethod
+    def from_epoch_decapsulator(cls, bundle: Union["EpochBundle", bytes], pinned, decapsulate,
+                                exchange=None) -> "Identity":
+        """A decapsulator identity over an epoch key (SPEC-v2.md 13, 14;
+        TSEAL-00102, review B10): the custodian holds the epoch private key,
+        and the bundle that published the epoch public key is verified as
+        for `Identity.from_epoch_seed` (opener side): signature, BVER,
+        PROFILE, IDENTITY_KID the kid of a key in `pinned` (the opener's own
+        identity key). The identity's public key is the bundle's EPOCH_PK,
+        so the "public key given equals EPOCH_PK" rule holds by
+        construction. Any bundle failure is BadKey; no validity-window
+        check. The identity's recipient kid is the bundle's IDENTITY_KID and
+        a supplied `recipient_kid` is refused with it (InvalidFormat).
+        `decapsulate` / `exchange` as for `from_decapsulator`."""
+        b = _verify_bundle(bundle, pinned, profile=None, now=None, max_lifetime=None, min_seq=None)
+        pub = RecipientPublicKey(b.profile, b.epoch_public_key_bytes)
+        ident = cls.from_decapsulator(pub, decapsulate, exchange)
+        ident._epoch_kid = b.identity_kid
         return ident
 
     @property
@@ -484,7 +560,7 @@ class Identity:
         """
         b = _verify_bundle(bundle, pinned, profile=None, now=None, max_lifetime=None, min_seq=None)
         ident = cls.from_seed(b.profile, seed)
-        if ident.public_key.to_bytes() != b.epoch_public_key.to_bytes():
+        if not hmac.compare_digest(ident.public_key.to_bytes(), b.epoch_public_key_bytes):
             raise BadKey("epoch seed does not derive the bundle's epoch public key")
         ident._epoch_kid = b.identity_kid
         return ident
@@ -601,6 +677,12 @@ class EpochBundle:
     """A parsed epoch bundle (SPEC-v2.md 13). Parsing checks structure only;
     use `epoch_recipient` / `verify_epoch_bundle` before trusting it.
 
+    `epoch_public_key_bytes` is the raw EPOCH_PK (checked at parse as a
+    valid key of PROFILE). It is deliberately NOT a RecipientPublicKey
+    (TSEAL-00102, review B5): the key of a parsed but unverified bundle is
+    not a value the sealing functions accept. The only sealable epoch key
+    is the one `epoch_recipient` returns after verifying the bundle.
+
     EPOCH_BUNDLE = BVER(1)=0x01 || PROFILE(1) || IDENTITY_KID(48) ||
                    NOT_BEFORE(8) || NOT_AFTER(8) || SEQ(8) || EPOCH_PK(Npk) ||
                    BSIG(4 627)
@@ -612,13 +694,13 @@ class EpochBundle:
     not_before: int
     not_after: int
     seq: int
-    epoch_public_key: RecipientPublicKey
+    epoch_public_key_bytes: bytes
     signature: bytes
 
     def signed_part(self) -> bytes:
         return (bytes([self.version, self.profile]) + self.identity_kid
                 + self.not_before.to_bytes(8, "big") + self.not_after.to_bytes(8, "big")
-                + self.seq.to_bytes(8, "big") + self.epoch_public_key.to_bytes())
+                + self.seq.to_bytes(8, "big") + self.epoch_public_key_bytes)
 
     def to_bytes(self) -> bytes:
         return self.signed_part() + self.signature
@@ -643,7 +725,8 @@ class EpochBundle:
         o += KEY_ID_LEN
         nb, na, seq = (int.from_bytes(data[o + 8 * k: o + 8 * (k + 1)], "big") for k in range(3))
         o += 24
-        pk = RecipientPublicKey(profile, data[o: o + p.npk])   # FIPS 203 check: BadKey
+        pk = data[o: o + p.npk]
+        RecipientPublicKey(profile, pk)                        # FIPS 203 check: BadKey
         return cls(bver, profile, kid, nb, na, seq, pk, data[o + p.npk:])
 
 
@@ -665,12 +748,25 @@ def _pinned_map(pinned) -> dict:
     return out
 
 
+def _parse_bundle(bundle) -> EpochBundle:
+    """Structural parse of bytes or an EpochBundle. An EpochBundle object is
+    re-parsed from its bytes, so a hand-built object (BVER, PROFILE, key or
+    length) gets the same checks as wire bytes."""
+    if isinstance(bundle, EpochBundle):
+        bundle = bundle.to_bytes()
+    elif not isinstance(bundle, (bytes, bytearray, memoryview)):
+        raise TypeError("an epoch bundle is an EpochBundle or bytes")
+    return EpochBundle.from_bytes(bundle)
+
+
 def _verify_bundle(bundle, pinned, *, profile: Optional[int], now: Optional[int],
-                   max_lifetime: Optional[int], min_seq: Optional[int]) -> EpochBundle:
-    """Section 13 checks. `profile`, `now`, `max_lifetime` and `min_seq` of
-    None skip that check (Identity.from_epoch_seed skips the window: an
-    opener may use the seed until it destroys it)."""
-    b = bundle if isinstance(bundle, EpochBundle) else EpochBundle.from_bytes(bundle)
+                   max_lifetime: Optional[int], min_seq: Optional[int],
+                   previous=None) -> EpochBundle:
+    """Section 13 checks. `profile`, `now`, `max_lifetime`, `min_seq` and
+    `previous` of None skip that check (the opener side,
+    Identity.from_epoch_seed / from_epoch_decapsulator, skips the window
+    and SEQ: an opener may use the seed until it destroys it)."""
+    b = _parse_bundle(bundle)
     if profile is not None and b.profile != profile:
         raise BadKey(f"epoch bundle of profile 0x{b.profile:02x} under profile 0x{profile:02x}")
     pk = _pinned_map(pinned).get(b.identity_kid)
@@ -685,14 +781,38 @@ def _verify_bundle(bundle, pinned, *, profile: Optional[int], now: Optional[int]
     if max_lifetime is not None and not 0 < b.not_after - b.not_before <= max_lifetime:
         raise BadKey("epoch bundle lifetime exceeds the configured maximum")
     if min_seq is not None and b.seq < min_seq:
-        raise BadKey("epoch bundle SEQ is below the highest seen for this identity")
+        raise BadKey("epoch bundle SEQ is below the highest seen for this (identity, profile)")
+    if previous is not None:
+        _check_previous(b, previous)
     return b
+
+
+def _check_previous(b: EpochBundle, previous) -> None:
+    """SPEC-v2.md 13 "Rollback (SEQ)", TSEAL-00102: compare a verified bundle
+    with the previous bundle the caller remembers for the same (identity,
+    profile). The previous bundle is parsed structurally (BadKey if it does
+    not parse); it is the caller's own record, so its signature is not
+    checked again. Another (identity, profile) is a caller error
+    (InvalidFormat). A lower SEQ (rollback) is BadKey. With an equal SEQ
+    only the SIGNED PART (every byte but the trailing BSIG) is compared: a
+    different signed part (equivocation) is BadKey; the same signed part
+    under a different BSIG is an honest hedged re-signature and passes. A
+    higher SEQ passes."""
+    prev = _parse_bundle(previous)
+    if prev.identity_kid != b.identity_kid or prev.profile != b.profile:
+        raise InvalidFormat("previous epoch bundle is for another (identity, profile)")
+    if b.seq < prev.seq:
+        raise BadKey("epoch bundle SEQ is below the previous bundle's for this (identity, profile)")
+    if b.seq == prev.seq and b.signed_part() != prev.signed_part():
+        raise BadKey("epoch bundle has the same SEQ as the previous bundle for this (identity, profile) "
+                     "but different signed content")
 
 
 def verify_epoch_bundle(bundle: Union[EpochBundle, bytes], pinned, profile: int, *,
                         now: Optional[int] = None,
                         max_lifetime: int = DEFAULT_EPOCH_MAX_LIFETIME,
-                        min_seq: int = 0) -> EpochBundle:
+                        min_seq: int = 0,
+                        previous: Union[EpochBundle, bytes, None] = None) -> EpochBundle:
     """Verify an epoch bundle as a sender must before sealing to it
     (SPEC-v2.md 13): BVER = 0x01; PROFILE = `profile`; IDENTITY_KID is the
     kid of a key in `pinned` (a SignerPublicKey, an iterable of them, or a
@@ -701,14 +821,32 @@ def verify_epoch_bundle(bundle: Union[EpochBundle, bytes], pinned, profile: int,
     0 < NOT_AFTER - NOT_BEFORE <= `max_lifetime` (default 8 days); SEQ >=
     `min_seq`. Any failure is BadKey; never fall back to another key.
 
-    `min_seq` is how a sender applies the SHOULD of section 13: pass the
-    highest SEQ it has seen for this identity, so an older bundle (a
-    rollback) is refused. Remembering it is the caller's job.
+    Rollback (section 13, TSEAL-00102). SEQ is scoped per (identity,
+    profile): an identity numbers the bundles of each profile on its own.
+    Two optional inputs apply the SHOULD of section 13; remembering their
+    values is the caller's job:
+
+    * `min_seq`: a numeric floor (the highest SEQ seen); a lower SEQ is
+      BadKey.
+    * `previous`: the last bundle (EpochBundle or bytes) the caller
+      accepted for this (identity, profile). It must parse (BadKey) and
+      carry the same IDENTITY_KID and PROFILE (else InvalidFormat, a caller
+      error). A lower SEQ is BadKey (rollback); an equal SEQ with a
+      different signed part (every byte but BSIG) is BadKey
+      (equivocation); an equal SEQ with the same signed part passes even
+      under a different BSIG (ML-DSA-87 signing is hedged, so an honest
+      re-signature differs); a higher SEQ passes. It is checked after the
+      new bundle itself verified.
+
+    A sender that remembers nothing cannot detect rollback: an older bundle
+    captured by an attacker is accepted until its NOT_AFTER, a window of up
+    to `max_lifetime` (8 days by default) after its NOT_BEFORE. Persist the
+    per-(identity, profile) state or shorten `max_lifetime` if that matters.
     """
     if now is None:
         now = int(time.time())
     return _verify_bundle(bundle, pinned, profile=profile, now=now, max_lifetime=max_lifetime,
-                          min_seq=min_seq)
+                          min_seq=min_seq, previous=previous)
 
 
 def epoch_recipient(bundle: Union[EpochBundle, bytes], pinned, profile: int,
@@ -721,11 +859,28 @@ def epoch_recipient(bundle: Union[EpochBundle, bytes], pinned, profile: int,
     not the epoch key's, so the list stays meaningful after the epoch key is
     destroyed). Seal to an epoch key only through this call, so the bundle is
     always verified first.
+
+    The key also carries the bundle's NOT_BEFORE and NOT_AFTER (only
+    those), and every seal (and rewrap) to it checks NOT_BEFORE <= now <
+    NOT_AFTER again against the current Unix time (SPEC-v2.md 10 step 1,
+    TSEAL-00102): a recipient object kept past NOT_AFTER is BadKey. A `now`
+    passed here applies to this verification only; it is not stored and
+    never reused at sealing time.
     """
     b = verify_epoch_bundle(bundle, pinned, profile, **kwargs)
-    r = RecipientPublicKey(b.profile, b.epoch_public_key.to_bytes(), b.epoch_public_key._obj)
+    r = RecipientPublicKey(b.profile, b.epoch_public_key_bytes)
     r._epoch_kid = b.identity_kid
+    r._epoch_window = (b.not_before, b.not_after)
     return r
+
+
+def _epoch_now_unix() -> int:
+    """The clock of the sealing-time epoch window check (SPEC-v2.md 10 step
+    1). Module-private test seam (TSEAL-00102): only the unit tests and the
+    draft vector generator replace it, to seal to bundles whose window lies
+    in the past; it is not exported and not reachable from the conformance
+    runner."""
+    return int(time.time())
 
 
 def _sign_epoch_bundle(identity_key: SignerKey, epoch_public_key: RecipientPublicKey,
@@ -736,10 +891,10 @@ def _sign_epoch_bundle(identity_key: SignerKey, epoch_public_key: RecipientPubli
     if not_after <= not_before:
         raise InvalidFormat("not_after must be later than not_before")
     unsigned = EpochBundle(EPOCH_BUNDLE_VERSION, epoch_public_key.profile, key_id(identity_key.public_key),
-                           not_before, not_after, seq, epoch_public_key, b"")
+                           not_before, not_after, seq, epoch_public_key.to_bytes(), b"")
     sig = identity_key._sign(_EPOCH_LABEL + unsigned.signed_part())
     return EpochBundle(unsigned.version, unsigned.profile, unsigned.identity_kid, not_before, not_after,
-                       seq, epoch_public_key, sig)
+                       seq, epoch_public_key.to_bytes(), sig)
 
 
 def issue_epoch_key(identity_key: SignerKey, profile: int = PROFILE_MLKEM1024, *, seq: int,
@@ -925,7 +1080,8 @@ def _chunked_open(src: BinaryIO, sink, input_key: bytes, context: bytes) -> None
     """Open a Cobblestone-256 payload from `src`, passing each verified chunk's
     plaintext to `sink`. Every failure is DecryptionError. The commitment is
     compared before any chunk is decrypted; a chunk's plaintext reaches the
-    sink only after its tag verified."""
+    sink only after its tag verified, and the final (short) chunk's only
+    after end of input was confirmed (SPEC-v2.md 11 step 8, TSEAL-00102)."""
     head = _read_exact(src, SALT_LEN + COMMITMENT_LEN)
     if len(head) != SALT_LEN + COMMITMENT_LEN:
         raise DecryptionError()
@@ -945,11 +1101,12 @@ def _chunked_open(src: BinaryIO, sink, input_key: bytes, context: bytes) -> None
             pt = aead.decrypt(_chunk_nonce(base, i), buf, None)
         except InvalidTag:
             raise DecryptionError() from None
-        sink(pt)
         if len(buf) < _SEALED_CHUNK:         # short chunk: the final one
             if src.read(1):
-                raise DecryptionError()      # trailing data
+                raise DecryptionError()      # trailing data: release nothing of it
+            sink(pt)
             return
+        sink(pt)
         i += 1
 
 
@@ -979,7 +1136,21 @@ class _Header:
         return FIXED_LEN + sum(len(s) for s in self.stanzas) + HEADER_MAC_LEN + self.ad_len
 
 
-def _read_header(src: BinaryIO, max_anonymous_stanzas: int = MAX_RECIPIENTS) -> _Header:
+def _anonymous_bound(max_anonymous_stanzas) -> int:
+    """SPEC-v2.md 6.3 (TSEAL-00102): None means the default 1 024; n >= 1
+    refuses anonymous envelopes with NRECIP > n; 0 refuses every anonymous
+    envelope. A negative value is InvalidFormat, a non-integer TypeError."""
+    if max_anonymous_stanzas is None:
+        return MAX_RECIPIENTS
+    if isinstance(max_anonymous_stanzas, bool) or not isinstance(max_anonymous_stanzas, int):
+        raise TypeError("max_anonymous_stanzas must be an int or None")
+    if max_anonymous_stanzas < 0:
+        raise InvalidFormat("max_anonymous_stanzas must not be negative")
+    return max_anonymous_stanzas
+
+
+def _read_header(src: BinaryIO, max_anonymous_stanzas: Optional[int] = MAX_RECIPIENTS) -> _Header:
+    max_anonymous_stanzas = _anonymous_bound(max_anonymous_stanzas)
     fixed = _read_exact(src, FIXED_LEN)
     if len(fixed) != FIXED_LEN:
         raise InvalidFormat("truncated fixed header")
@@ -1120,14 +1291,23 @@ def _open_header(src: BinaryIO, identities, max_anonymous_stanzas: int):
     if h.flags & FLAG_ANONYMOUS:                                      # step 3
         candidates = [(ident, s) for s in h.stanzas for ident in kept]
     else:
-        candidates = []
+        matches = []
         for s in h.stanzas:
             enc = s[TAG_LEN: TAG_LEN + p.nenc]
-            for ident in kept:
+            for k, ident in enumerate(kept):
                 if s[:TAG_LEN] == _stanza_tag(ident.public_key.to_bytes(), enc):
-                    candidates.append((ident, s))
-        if not candidates:
+                    matches.append((k, ident, s))
+        if not matches:
             raise NoMatchingRecipient("no stanza tag matches any identity")
+        # Section 6.5 (TSEAL-00102): per identity only its first
+        # MAX_TAGGED_CANDIDATES tag-matching stanzas, in stanza order; the
+        # rest are never attempted (no decapsulation, no custodian call).
+        per_ident = [0] * len(kept)
+        candidates = []
+        for k, ident, s in matches:
+            if per_ident[k] < MAX_TAGGED_CANDIDATES:
+                per_ident[k] += 1
+                candidates.append((ident, s))
     info = _WRAP_INFO + h.fixed
     for ident, s in candidates:                                       # step 4
         if h.profile == PROFILE_MLKEM1024_P384 and not _valid_p384_enc(s[TAG_LEN: TAG_LEN + p.nenc]):
@@ -1192,6 +1372,7 @@ def _check_recipients(profile: int, recipients) -> list:
     if not 1 <= len(recipients) <= MAX_RECIPIENTS:
         raise InvalidFormat("number of recipients outside 1..1 024")
     seen = set()
+    now = None
     for r in recipients:
         if not isinstance(r, RecipientPublicKey):
             raise BadKey("recipients must be RecipientPublicKey objects")
@@ -1200,6 +1381,15 @@ def _check_recipients(profile: int, recipients) -> list:
         if r.to_bytes() in seen:
             raise BadKey("duplicate recipient public key")
         seen.add(r.to_bytes())
+        if r._epoch_window is not None:
+            # SPEC-v2.md 10 step 1 (TSEAL-00102, review B11): the window of
+            # an epoch recipient is checked again at sealing time, always
+            # against the real clock (no verification-time `now`).
+            nb, na = r._epoch_window
+            if now is None:
+                now = _epoch_now_unix()
+            if not nb <= now < na:
+                raise BadKey("epoch recipient is expired or not yet valid at sealing time")
     return recipients
 
 
@@ -1238,8 +1428,16 @@ def seal_stream(src: BinaryIO, dst: BinaryIO, recipients, ad: bytes = b"",
     `signer_recipient_kids`, by default the kids of `recipients` (for an
     epoch recipient from `epoch_recipient`, the bundle's IDENTITY_KID,
     SPEC-v2.md 9.3). To seal to an epoch bundle, pass the key returned by
-    `epoch_recipient`, which verifies the bundle first (section 13).
+    `epoch_recipient`, which verifies the bundle first (section 13); its
+    validity window is checked again here (BadKey once NOT_AFTER has
+    passed, TSEAL-00102).
     `ts_ms` defaults to the current time; pass 0 to hide the sealing time.
+
+    A declared `length` (or the remaining length of a seekable source with
+    `pad=True`) above (2^38 - 1) * 16 384 bytes, or whose payload plaintext
+    (length + trailer, padded with Padme if `pad`) would exceed that limit,
+    is InvalidFormat before any byte is written (SPEC-v2.md 10 step 1,
+    TSEAL-00102).
     """
     if profile not in _PROFILES:
         raise InvalidFormat(f"unknown profile 0x{profile:02x}")
@@ -1265,8 +1463,21 @@ def seal_stream(src: BinaryIO, dst: BinaryIO, recipients, ad: bytes = b"",
             length = _source_length(src)
             if length is None:
                 raise InvalidFormat("pad=True needs a source of known length")
-    if length is not None and length < 0:
-        raise InvalidFormat("negative length")
+    if length is not None:
+        if isinstance(length, bool) or not isinstance(length, int):
+            raise TypeError("length must be an int")
+        if length < 0:
+            raise InvalidFormat("negative length")
+        # SPEC-v2.md 10 step 1 (TSEAL-00102, review B7): the declared length
+        # and the payload plaintext it implies must fit the payload limit,
+        # checked before any byte is written.
+        if length > _PAYLOAD_LIMIT:
+            raise InvalidFormat("declared length exceeds the payload limit")
+        p_len = length + trailer_len
+        if pad:
+            p_len = padme(8 + p_len)
+        if p_len > _PAYLOAD_LIMIT:
+            raise InvalidFormat("declared length (with trailer and padding) exceeds the payload limit")
 
     flags = ((FLAG_SIGNED if kids is not None else 0) | (FLAG_ANONYMOUS if anonymous else 0)
              | (FLAG_PADDED if pad else 0))
@@ -1295,7 +1506,7 @@ def seal_stream(src: BinaryIO, dst: BinaryIO, recipients, ad: bytes = b"",
         m_len += len(block)
         if length is not None and m_len > length:
             raise InvalidFormat("source is longer than the declared length")
-        if m_len > (MAX_CHUNKS - 1) * CHUNK_SIZE:
+        if m_len + trailer_len > _PAYLOAD_LIMIT:
             raise InvalidFormat("message exceeds the payload limit")
         if m_hash is not None:
             m_hash.update(block)
@@ -1395,7 +1606,9 @@ class _Framer:
     def check_padding(self) -> None:
         if not self._padded:
             return
-        ok = (self._body_len is not None and 8 + self._body_len <= self.p_len
+        # SPEC-v2.md 9.2: LEN <= len(P) - 8 first (no 8 + LEN overflow in
+        # fixed-width ports), padme only after it passed.
+        ok = (self._body_len is not None and self.p_len >= 8 and self._body_len <= self.p_len - 8
               and self.p_len == padme(8 + self._body_len) and self._pad_ok)
         if not ok:
             raise DecryptionError()
@@ -1448,17 +1661,40 @@ def open_stream(src: BinaryIO, dst: BinaryIO, identities, expected_ad: bytes, *,
     on this path holds only for a kid taken from the opener's own records
     (an archive record this identity wrote when it re-wrapped its own
     envelope), never for one received with the envelope or from its sender
-    (issue I7). Pass only the one identity the kid belongs to.
-    `max_anonymous_stanzas` is this opener's
-    documented bound for ANONYMOUS envelopes (default 1 024, the format
-    maximum).
+    (issue I7). With a supplied kid exactly one identity must be passed, the
+    one the kid belongs to (TSEAL-00102): zero or several identities are
+    InvalidFormat, as is a kid that is not 48 bytes; a kid that is not
+    bytes-like (bytes, bytearray, memoryview) is TypeError. All of this is
+    checked before any secret is used.
+
+    Recipient binding (SPEC-v2.md 9.3 step 3, TSEAL-00102) is checked only
+    when the signer kid is in `trusted_signers` and the signature verified;
+    for an unknown signer the recipient list is unauthenticated, binding is
+    skipped and the result is "unverified" (SignerError only with
+    `require_signer`).
+
+    `max_anonymous_stanzas` is this opener's bound for ANONYMOUS envelopes
+    (SPEC-v2.md 6.3): None or absent is the default 1 024 (the format
+    maximum); n >= 1 refuses an anonymous envelope with more than n stanzas
+    (InvalidFormat, at parse); 0 refuses every anonymous envelope; a
+    negative value is InvalidFormat. A tagged envelope is bounded by the
+    format constant MAX_TAGGED_CANDIDATES = 4: per identity only its first
+    four tag-matching stanzas (in stanza order) are attempted; if none of
+    them opens the result is DecryptionError (SPEC-v2.md 6.5).
     """
     trusted = _trusted_map(trusted_signers)
     identities = _as_identities(identities)
     if recipient_kid is not None:
-        if len(bytes(recipient_kid)) != KEY_ID_LEN:
+        # SPEC-v2.md 9.3 step 3 (TSEAL-00102), before any secret is used.
+        if not isinstance(recipient_kid, (bytes, bytearray, memoryview)):
+            raise TypeError("recipient_kid must be bytes-like (bytes, bytearray, memoryview)")
+        recipient_kid = bytes(recipient_kid)
+        if len(recipient_kid) != KEY_ID_LEN:
             raise InvalidFormat("recipient_kid must be 48 bytes")
-        if any(i._epoch_kid is not None for i in identities):
+        if len(identities) != 1:
+            raise InvalidFormat("a supplied recipient_kid needs exactly one identity "
+                                "(the one it belongs to)")
+        if identities[0]._epoch_kid is not None:
             raise InvalidFormat("recipient_kid cannot be supplied for an epoch identity "
                                 "(its kid is derived from the verified bundle)")
     h, file_key, ident = _open_header(src, identities, max_anonymous_stanzas)   # steps 1-5
@@ -1471,7 +1707,7 @@ def open_stream(src: BinaryIO, dst: BinaryIO, identities, expected_ad: bytes, *,
     _chunked_open(src, framer.feed, file_key, _payload_context(h.prefix, h.ad))   # steps 7-8
     del file_key
     framer.check_padding()                                                         # step 9
-    my_kid = bytes(recipient_kid) if recipient_kid is not None else ident.recipient_kid
+    my_kid = recipient_kid if recipient_kid is not None else ident.recipient_kid
     status, signer_kid = "unsigned", None
     if signed:
         status, signer_kid = _finish_trailer(framer, h, trusted, my_kid, require_signer)
@@ -1509,8 +1745,10 @@ def _finish_trailer(framer: _Framer, h: _Header, trusted: dict, my_kid: bytes,
             pk._obj.verify(sig, _sigmsg(h.profile, signer_kid, h.ad, kids, m_hash.digest(), m_len))
         except InvalidSignature:
             raise SignerError("signature does not verify") from None
-    if my_kid not in kids:
-        raise SignerError("this recipient is not in the signer's recipient list")
+        # Step 3, only for a verified trailer (TSEAL-00102): an unknown
+        # signer's recipient list is unauthenticated, so it is not checked.
+        if my_kid not in kids:
+            raise SignerError("this recipient is not in the signer's recipient list")
     if pk is None and require_signer:
         raise SignerError("signer is not trusted")
     framer._release(rest)
@@ -1523,13 +1761,31 @@ def open_file(src_path: Union[str, os.PathLike], dst_path: Union[str, os.PathLik
     default file API): the message is written to a temporary file in the
     destination directory and renamed to `dst_path` only after the final
     chunk (and, if signed, the signature and recipient binding) verified; on
-    any failure the temporary file is removed and `dst_path` is untouched."""
+    any failure the temporary file is removed and `dst_path` is untouched.
+
+    The temporary file (SPEC-v2.md 11 "Release of plaintext", TSEAL-00102)
+    is created by `tempfile.mkstemp`: O_CREAT | O_EXCL (an existing name or
+    a symbolic link there makes creation fail, so no link is followed),
+    mode 0600 on POSIX, and it is written only through the descriptor that
+    created it. It is flushed and fsync'ed before the rename. The renamed
+    file keeps mode 0600; change it afterwards if others must read it."""
     dst_path = os.fspath(dst_path)
     d = os.path.dirname(os.path.abspath(dst_path))
     fd, tmp = tempfile.mkstemp(dir=d, prefix="." + os.path.basename(dst_path) + ".", suffix=".partial")
     try:
-        with open(src_path, "rb") as src, os.fdopen(fd, "wb") as out:
-            result = open_stream(src, out, identities, expected_ad, **kwargs)
+        try:
+            out = os.fdopen(fd, "wb")
+        except BaseException:
+            os.close(fd)
+            raise
+        # The temporary file's descriptor is owned by `out` before the source
+        # is opened, so a missing or unreadable source cannot leak it
+        # (TSEAL-00102 round 2).
+        with out:
+            with open(src_path, "rb") as src:
+                result = open_stream(src, out, identities, expected_ad, **kwargs)
+            out.flush()
+            os.fsync(out.fileno())
         os.replace(tmp, dst_path)
         return result
     except BaseException:
@@ -1567,6 +1823,16 @@ class RandomAccessReader:
     After any failed read the reader is spent: every later read raises
     `DecryptionError` as well, and the caller must treat the envelope as
     invalid. Bytes already returned came from chunks whose tags verified.
+
+    `recipient_kid` is the kid of the identity that opened the stanza (for
+    an epoch identity, its bundle's IDENTITY_KID). It is reported only: no
+    recipient binding happened on this path (no signer trailer is
+    checked), so it proves nothing about whom a signer addressed.
+
+    Thread safety (TSEAL-00102): `read_at` seeks and reads the shared
+    source, so calls are serialised by a lock; one reader may be used from
+    several threads. The source itself must not be used by anyone else
+    while the reader is in use.
     """
 
     def __init__(self, src: BinaryIO, h: _Header, my_kid: bytes, aead: AESGCM, base: int,
@@ -1581,6 +1847,7 @@ class RandomAccessReader:
         self._pad_start: Optional[int] = None
         self._msg_start = 0
         self._failed = False
+        self._lock = threading.Lock()
         self.profile = h.profile
         self.flags = h.flags
         self.ts_ms = h.ts_ms
@@ -1623,15 +1890,16 @@ class RandomAccessReader:
         message end (an offset at or past the end returns b"")."""
         if offset < 0 or length < 0:
             raise InvalidFormat("offset and length must be non-negative")
-        if self._failed:
-            raise DecryptionError()
-        start = min(offset, self.message_length)
-        end = min(offset + length, self.message_length)
-        try:
-            return self._read_p(self._msg_start + start, self._msg_start + end)
-        except DecryptionError:
-            self._failed = True
-            raise
+        with self._lock:
+            if self._failed:
+                raise DecryptionError()
+            start = min(offset, self.message_length)
+            end = min(offset + length, self.message_length)
+            try:
+                return self._read_p(self._msg_start + start, self._msg_start + end)
+            except DecryptionError:
+                self._failed = True
+                raise
 
 
 def open_random_access(src: Union[bytes, bytearray, memoryview, BinaryIO], identities,

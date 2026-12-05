@@ -26,6 +26,16 @@
  *     provider can hold the ML-KEM-1024 key [14];
  *   - key identifiers [5]; the error classes and their precedence [15].
  *
+ * TSEAL-00102 (fixes from an internal AI adversarial review of the draft, not
+ * the external review): tagged-mode bound MAX_TAGGED_CANDIDATES [6.5], one
+ * meaning for maxAnonymousStanzas (0 refuses) [6.3], recipient binding only
+ * for a verified trailer and a supplied kid only with one identity [9.3],
+ * declared-length checks [10], end of input checked before the final chunk is
+ * released, an exclusive 0600 temporary file in openFile [11], opener-side
+ * epoch checks, fromEpochDecapsulator, the previous-bundle SEQ rules, no
+ * sealable key from a parsed bundle and the epoch window re-checked at
+ * sealing [13].
+ *
  * Profile 0x02 (KEM 0x0051 MLKEM1024-P384): public keys and epoch bundles
  * parse and validate (the P-384 point is checked on the curve), key ids and
  * inspect work, but sealing to profile 0x02 and every profile-0x02 identity
@@ -85,7 +95,15 @@ public final class OstrakonSealV2 {
 
     public static final int MAX_AD_LEN = 65_536;
     public static final int MAX_RECIPIENTS = 1_024;
+    /**
+     * SPEC-v2.md 6.5 (TSEAL-00102): in a tagged envelope an opener attempts at
+     * most this many tag-matching stanzas per identity, the first ones in
+     * stanza order. A constant of the format, not a setting.
+     */
+    public static final int MAX_TAGGED_CANDIDATES = 4;
     public static final long MAX_CHUNKS = 1L << 38;
+    /** The largest payload plaintext, (2^38 - 1) * 16 384 bytes (SPEC-v2.md 10 step 1, 16). */
+    public static final long MAX_PAYLOAD_PLAINTEXT = (MAX_CHUNKS - 1) * CHUNK_SIZE;
     public static final long MAX_TIMESTAMP_MS = (1L << 48) - 1;
 
     public static final int KEY_ID_LEN = 48;
@@ -124,6 +142,19 @@ public final class OstrakonSealV2 {
 
     private static final int KEM_ID_MLKEM1024 = 0x0042;
     private static final int IO_BLOCK = 1 << 16;
+
+    // Seal-time clock for the epoch window (SPEC-v2.md 10 step 1). Test seam
+    // only: package-private, like v1's setNowMsForTesting; never public.
+    private static volatile Long epochNowOverride;
+
+    static void setEpochNowForTesting(Long unixSeconds) {
+        epochNowOverride = unixSeconds;
+    }
+
+    private static long epochNowUnix() {
+        Long o = epochNowOverride;
+        return o != null ? o : System.currentTimeMillis() / 1000;
+    }
 
     private static int npk(int profile) {
         switch (profile) {
@@ -209,11 +240,34 @@ public final class OstrakonSealV2 {
         private final int profile;
         private final byte[] bytes;
         private final byte[] epochKid;   // set only by epochRecipient()
+        // Epoch recipients only (TSEAL-00102): the verified bundle's window. A
+        // `now` given to epochRecipient is never stored or reused at sealing.
+        private final long notBefore, notAfter;
 
         private RecipientPublicKey(int profile, byte[] bytes, byte[] epochKid) {
+            this(profile, bytes, epochKid, 0, 0);
+        }
+
+        private RecipientPublicKey(int profile, byte[] bytes, byte[] epochKid, long notBefore, long notAfter) {
             this.profile = profile;
             this.bytes = bytes;
             this.epochKid = epochKid;
+            this.notBefore = notBefore;
+            this.notAfter = notAfter;
+        }
+
+        /**
+         * SPEC-v2.md 10 step 1 (TSEAL-00102): an epoch recipient is sealable
+         * only inside its bundle's window, NOT_BEFORE <= now < NOT_AFTER, checked
+         * again at every seal and rewrap against the real clock; BadKey
+         * otherwise.
+         */
+        void checkEpochWindow() {
+            if (epochKid == null) return;
+            long now = epochNowUnix();
+            if (!(Long.compareUnsigned(notBefore, now) <= 0 && Long.compareUnsigned(now, notAfter) < 0)) {
+                throw new BadKey("epoch recipient is expired or not yet valid at sealing time");
+            }
         }
 
         /**
@@ -320,8 +374,26 @@ public final class OstrakonSealV2 {
             } catch (OstrakonSeal.OstrakonSealError e) {
                 throw new SealV2Error(e.getMessage());
             }
-            RecipientPublicKey pk = RecipientPublicKey.fromBytes(profile, kp.pub.bytes);
-            return new Identity(profile, pk, OstrakonSeal.jdkKeyOf(kp.priv), seed.clone(), null, null);
+            try {
+                RecipientPublicKey pk = RecipientPublicKey.fromBytes(profile, kp.pub.bytes);
+                return new Identity(profile, pk, OstrakonSeal.jdkKeyOf(kp.priv), seed.clone(), null, null);
+            } finally {
+                // The v1 key pair holds its own copies of the seed and expanded key.
+                Arrays.fill(kp.priv.seed, (byte) 0);
+                Arrays.fill(kp.priv.bytes, (byte) 0);
+            }
+        }
+
+        /** Best-effort wipe of a local identity's secrets (the seed; the JDK key if it is Destroyable). */
+        void wipe() {
+            if (seed != null) Arrays.fill(seed, (byte) 0);
+            if (jdkKey != null) {
+                try {
+                    jdkKey.destroy();
+                } catch (javax.security.auth.DestroyFailedException | RuntimeException e) {
+                    // SunJCE's ML-KEM keys do not implement destroy(); the seed copy is wiped above.
+                }
+            }
         }
 
         /**
@@ -331,14 +403,20 @@ public final class OstrakonSealV2 {
          * {@code pinned}, and the seed must derive the bundle's EPOCH_PK; any
          * failure is BadKey. The validity window is not checked: a recipient
          * opens until it destroys the seed. The identity's recipient kid is
-         * the bundle's IDENTITY_KID (issue I7).
+         * the bundle's IDENTITY_KID (issue I7). Pass in {@code pinned} only this
+         * opener's OWN identity public key(s) (SPEC-v2.md 13, opener side): the
+         * checks are the bundle signature, BVER = 0x01, the bundle PROFILE
+         * equal to the key's profile, IDENTITY_KID the kid of a pinned key, and
+         * the seed's public key equal to EPOCH_PK (TSEAL-00102).
          */
         public static Identity fromEpochSeed(byte[] seed, byte[] bundle, Collection<SignerPublicKey> pinned) {
             EpochBundle b = verifyBundle(bundle, pinned, null, null, null, null);
-            Identity id = fromSeed(b.profile, seed);
-            if (!Arrays.equals(id.publicKey.bytes, b.epochPublicKey.bytes)) {
+            Identity id = fromSeed(b.profile, seed);   // the seed's profile is the bundle's PROFILE
+            if (id.profile != b.profile || !MessageDigest.isEqual(id.publicKey.bytes, b.epochPublicKey.bytes)) {
+                id.wipe();   // TSEAL-00102 (B13): do not leave the refused seed behind
                 throw new BadKey("epoch seed does not derive the bundle's epoch public key");
             }
+            // The epoch identity takes over the throwaway identity's seed copy and JDK key.
             return new Identity(id.profile, id.publicKey, id.jdkKey, id.seed, null, b.identityKid.clone());
         }
 
@@ -357,15 +435,57 @@ public final class OstrakonSealV2 {
          * the recipient's trust boundary. A Decapsulator object is not
          * assumed thread-safe: do not open with one identity concurrently
          * unless the provider documents that it is. Profile 0x02: Unsupported.
+         *
+         * <p>The public key is TRUSTED INPUT (SPEC-v2.md 14): the library cannot
+         * check that the custodian holds the matching private key. A wrong key
+         * makes every open fail and the derived recipient kid wrong; run a
+         * one-time self-test when configuring (seal a random message to the
+         * key, open it through the custodian).
+         *
+         * <p>For an EPOCH key use {@link #fromEpochDecapsulator}, which verifies
+         * the bundle as the opener side of SPEC-v2.md 13 requires. A key that
+         * came from {@link OstrakonSealV2#epochRecipient} (a verified bundle)
+         * keeps its epoch flag here: the identity's recipient kid is the
+         * bundle's IDENTITY_KID and a supplied recipient kid is refused
+         * (TSEAL-00102, review B10).
          */
         public static Identity fromDecapsulator(RecipientPublicKey publicKey, KEM.Decapsulator decapsulator) {
             if (publicKey == null || decapsulator == null) throw new BadKey("public key and decapsulator are required");
             if (publicKey.profile == PROFILE_MLKEM1024_P384) throw profile2Unsupported();
+            checkDecapsulator(decapsulator);
+            byte[] ek = publicKey.epochKid == null ? null : publicKey.epochKid.clone();
+            return new Identity(publicKey.profile, new RecipientPublicKey(publicKey.profile, publicKey.bytes, null), null, null,
+                decapsulator, ek);
+        }
+
+        /**
+         * A decapsulator identity over an EPOCH key (SPEC-v2.md 13 and 14,
+         * TSEAL-00102 review B10): the bundle is verified against {@code pinned}
+         * (this opener's own identity public key(s)) exactly as in
+         * {@link #fromEpochSeed}: signature, BVER, PROFILE, IDENTITY_KID the
+         * kid of a pinned key; any failure BadKey. The identity's public key
+         * is the bundle's EPOCH_PK, so "the public key given equals EPOCH_PK"
+         * holds by construction (the custodian must hold that key: trusted,
+         * see {@link #fromDecapsulator}). No validity window is checked. The
+         * identity carries the epoch flag: its recipient kid is the bundle's
+         * IDENTITY_KID and a supplied recipient kid is refused
+         * (InvalidFormat). Profile 0x02: Unsupported.
+         */
+        public static Identity fromEpochDecapsulator(byte[] bundle, Collection<SignerPublicKey> pinned,
+                                                     KEM.Decapsulator decapsulator) {
+            if (decapsulator == null) throw new BadKey("decapsulator is required");
+            EpochBundle b = verifyBundle(bundle, pinned, null, null, null, null);
+            if (b.profile == PROFILE_MLKEM1024_P384) throw profile2Unsupported();
+            checkDecapsulator(decapsulator);
+            return new Identity(b.profile, new RecipientPublicKey(b.profile, b.epochPublicKey.bytes.clone(), null), null, null,
+                decapsulator, b.identityKid.clone());
+        }
+
+        private static void checkDecapsulator(KEM.Decapsulator decapsulator) {
             if (decapsulator.encapsulationSize() != MLKEM1024_CT_LEN || decapsulator.secretSize() != MLKEM1024_SS_LEN) {
                 throw new BadKey("decapsulator is not ML-KEM-1024 (encapsulation " + decapsulator.encapsulationSize()
                     + " bytes, secret " + decapsulator.secretSize() + " bytes)");
             }
-            return new Identity(publicKey.profile, publicKey, null, null, decapsulator, null);
         }
 
         public int profile() { return profile; }
@@ -509,6 +629,10 @@ public final class OstrakonSealV2 {
     /**
      * A parsed epoch bundle. Parsing checks structure only; use
      * {@link #epochRecipient} / {@link #verifyEpochBundle} before trusting it.
+     * The epoch public key is exposed only as raw bytes
+     * ({@link #epochPublicKeyBytes}), never as a sealable
+     * {@link RecipientPublicKey}: {@link #epochRecipient} is the only way to
+     * get a sealable epoch key (SPEC-v2.md 13, TSEAL-00102 review B5).
      * Times are Unix seconds and, like SEQ, unsigned 64-bit values held in
      * Java longs (compare with {@link Long#compareUnsigned}).
      */
@@ -535,7 +659,8 @@ public final class OstrakonSealV2 {
         }
 
         public byte[] identityKid() { return identityKid.clone(); }
-        public RecipientPublicKey epochPublicKey() { return epochPublicKey; }
+        /** EPOCH_PK as raw bytes (not sealable; seal only through {@link OstrakonSealV2#epochRecipient}). */
+        public byte[] epochPublicKeyBytes() { return epochPublicKey.bytes.clone(); }
         public byte[] signature() { return signature.clone(); }
 
         public byte[] signedPart() {
@@ -603,7 +728,7 @@ public final class OstrakonSealV2 {
             throw new BadKey("epoch bundle lifetime exceeds the configured maximum");
         }
         if (minSeq != null && Long.compareUnsigned(b.seq, minSeq) < 0) {
-            throw new BadKey("epoch bundle SEQ is below the highest seen for this identity");
+            throw new BadKey("epoch bundle SEQ is below the highest seen for this (identity, profile)");
         }
         return b;
     }
@@ -614,14 +739,50 @@ public final class OstrakonSealV2 {
      * the kid of a key in {@code pinned} and BSIG verifies under it;
      * NOT_BEFORE ≤ now < NOT_AFTER ({@code now} in Unix seconds, null = the
      * current time); 0 < NOT_AFTER − NOT_BEFORE ≤ {@code maxLifetime};
-     * SEQ ≥ {@code minSeq} (pass the highest SEQ seen for this identity to
+     * SEQ ≥ {@code minSeq} (pass the highest SEQ seen for this (identity, profile) to
      * refuse a rollback; remembering it is the caller's job). Any failure is
      * BadKey; never fall back to another key.
      */
     public static EpochBundle verifyEpochBundle(byte[] bundle, Collection<SignerPublicKey> pinned, int profile,
                                                 Long now, long maxLifetime, long minSeq) {
+        return verifyEpochBundle(bundle, pinned, profile, now, maxLifetime, minSeq, null);
+    }
+
+    /**
+     * {@link #verifyEpochBundle(byte[], Collection, int, Long, long, long)}
+     * plus the rollback rules of SPEC-v2.md 13 against {@code previous}, the
+     * bundle this sender last accepted for the same (identity, profile)
+     * (TSEAL-00102; null = none). SEQ is scoped per (identity, profile):
+     * {@code previous} must parse (else BadKey) and carry the new bundle's
+     * IDENTITY_KID and PROFILE (else InvalidFormat, a caller error); a new
+     * SEQ below the previous one is BadKey (rollback); an equal SEQ is
+     * compared on the SIGNED PART only (every byte but the trailing BSIG): a
+     * different signed part is BadKey (equivocation), an identical one passes
+     * even with a different BSIG (ML-DSA-87 signing is hedged, so an honest
+     * re-signature differs); a higher SEQ passes. A sender that remembers nothing cannot detect a rollback: an
+     * older captured bundle stays sealable until its NOT_AFTER (up to the
+     * maximum lifetime); persist the previous bundle, or shorten the lifetime,
+     * to close that window.
+     */
+    public static EpochBundle verifyEpochBundle(byte[] bundle, Collection<SignerPublicKey> pinned, int profile,
+                                                Long now, long maxLifetime, long minSeq, byte[] previous) {
         long t = now != null ? now : System.currentTimeMillis() / 1000;
-        return verifyBundle(bundle, pinned, profile, t, maxLifetime, minSeq);
+        EpochBundle b = verifyBundle(bundle, pinned, profile, t, maxLifetime, minSeq);
+        if (previous != null) checkPrevious(b, previous);
+        return b;
+    }
+
+    private static void checkPrevious(EpochBundle b, byte[] previous) {
+        EpochBundle p = EpochBundle.fromBytes(previous);   // structural; BadKey
+        if (p.profile != b.profile || !Arrays.equals(p.identityKid, b.identityKid)) {
+            throw new InvalidFormat("previous epoch bundle is for another (identity, profile)");
+        }
+        int c = Long.compareUnsigned(b.seq, p.seq);
+        if (c < 0) throw new BadKey("epoch bundle SEQ is below the highest seen for this (identity, profile)");
+        if (c == 0 && !Arrays.equals(b.signedPart(), p.signedPart())) {
+            throw new BadKey("epoch bundle has the same SEQ as the previous bundle for this (identity, profile) "
+                + "but different signed content");
+        }
     }
 
     /** {@link #verifyEpochBundle} with the current time, the 8-day default maximum lifetime and no SEQ floor. */
@@ -634,11 +795,21 @@ public final class OstrakonSealV2 {
      * {@link #verifyEpochBundle}. It carries the bundle's IDENTITY_KID, which
      * a signed seal lists in the trailer by default (section 9.3). Seal to an
      * epoch key only through this call, so the bundle is always verified.
+     * The key carries the bundle's NOT_BEFORE and NOT_AFTER, and every seal
+     * and rewrap checks NOT_BEFORE ≤ now < NOT_AFTER again (BadKey,
+     * TSEAL-00102) against the real clock: {@code now} applies to this
+     * verification only and is never stored or reused at sealing.
      */
     public static RecipientPublicKey epochRecipient(byte[] bundle, Collection<SignerPublicKey> pinned, int profile,
                                                     Long now, long maxLifetime, long minSeq) {
-        EpochBundle b = verifyEpochBundle(bundle, pinned, profile, now, maxLifetime, minSeq);
-        return new RecipientPublicKey(b.profile, b.epochPublicKey.bytes, b.identityKid.clone());
+        return epochRecipient(bundle, pinned, profile, now, maxLifetime, minSeq, null);
+    }
+
+    /** {@link #epochRecipient(byte[], Collection, int, Long, long, long)} with the previous-bundle rollback rules of {@link #verifyEpochBundle(byte[], Collection, int, Long, long, long, byte[])}. */
+    public static RecipientPublicKey epochRecipient(byte[] bundle, Collection<SignerPublicKey> pinned, int profile,
+                                                    Long now, long maxLifetime, long minSeq, byte[] previous) {
+        EpochBundle b = verifyEpochBundle(bundle, pinned, profile, now, maxLifetime, minSeq, previous);
+        return new RecipientPublicKey(b.profile, b.epochPublicKey.bytes.clone(), b.identityKid.clone(), b.notBefore, b.notAfter);
     }
 
     public static RecipientPublicKey epochRecipient(byte[] bundle, Collection<SignerPublicKey> pinned, int profile) {
@@ -686,7 +857,11 @@ public final class OstrakonSealV2 {
 
     // ---- Small helpers ------------------------------------------------------
 
-    /** Padmé (Nikitin et al., PETS 2019), SPEC-v2.md 9.2; {@code length} ≥ 0. */
+    /**
+     * Padmé (Nikitin et al., PETS 2019), SPEC-v2.md 9.2; {@code length} ≥ 0.
+     * Checked arithmetic (TSEAL-00102): ArithmeticException if the padded
+     * size does not fit in a signed 64-bit value.
+     */
     public static long padme(long length) {
         if (length < 0) throw new IllegalArgumentException("negative length");
         if (length <= 2) return length;
@@ -694,7 +869,7 @@ public final class OstrakonSealV2 {
         int s = 32 - Integer.numberOfLeadingZeros(e);    // floor(log2 E) + 1
         int z = e - s;
         long mask = (1L << z) - 1;
-        return (length + mask) & ~mask;
+        return Math.addExact(length, mask) & ~mask;
     }
 
     /** SPEC-v2.md 4.6 for a payload plaintext of the given length. */
@@ -828,11 +1003,17 @@ public final class OstrakonSealV2 {
                 if (buf.length < AEAD_TAG_LEN) throw new DecryptionError();   // missing or truncated final chunk
                 byte[] pt = aead.openOrNull(chunkNonce(k[1], i), buf, 0, buf.length);
                 if (pt == null) throw new DecryptionError();
-                sink.accept(pt);
                 if (buf.length < SEALED_CHUNK) {                              // short chunk: the final one
-                    if (src.read() != -1) throw new DecryptionError();        // trailing data
+                    // SPEC-v2.md 11 step 8 (TSEAL-00102, review B3): end of input
+                    // is checked BEFORE the final chunk's plaintext is released.
+                    if (src.read() != -1) {
+                        Arrays.fill(pt, (byte) 0);
+                        throw new DecryptionError();                          // trailing data
+                    }
+                    sink.accept(pt);
                     return;
                 }
+                sink.accept(pt);
             }
         } finally {
             Arrays.fill(k[0], (byte) 0);
@@ -879,6 +1060,7 @@ public final class OstrakonSealV2 {
         int nrecip = (int) readBe(fixed, 14, 2);
         if (nrecip < 1 || nrecip > MAX_RECIPIENTS) throw new InvalidFormat("NRECIP outside 1..1 024");
         boolean anonymous = (flags & FLAG_ANONYMOUS) != 0;
+        if (maxAnonymousStanzas < 0) throw new InvalidFormat("max_anonymous_stanzas must be >= 0");
         if (anonymous && nrecip > maxAnonymousStanzas) {
             throw new InvalidFormat("anonymous envelope has more than " + maxAnonymousStanzas + " stanzas");
         }
@@ -925,10 +1107,18 @@ public final class OstrakonSealV2 {
         if (kept.isEmpty()) throw new BadKey(String.format("no identity of profile 0x%02x", h.profile));   // step 2
         List<Object[]> candidates = new ArrayList<>();                                 // step 3
         boolean anonymous = (h.flags & FLAG_ANONYMOUS) != 0;
+        // Tagged mode: at most MAX_TAGGED_CANDIDATES tag-matching stanzas per
+        // identity, the first ones in stanza order (SPEC-v2.md 6.5, TSEAL-00102).
+        // Tags are public, so this bounds the decapsulations (custodian calls)
+        // anyone holding the public key can force. The rest are never attempted.
+        int[] matched = new int[kept.size()];
         for (byte[] s : h.stanzas) {
-            for (Identity ident : kept) {
-                if (anonymous || Arrays.equals(s, 0, TAG_LEN, stanzaTag(ident.publicKey.bytes, s, TAG_LEN, nenc), 0, TAG_LEN)) {
+            for (int k = 0; k < kept.size(); k++) {
+                Identity ident = kept.get(k);
+                if (anonymous) {
                     candidates.add(new Object[] { ident, s });
+                } else if (Arrays.equals(s, 0, TAG_LEN, stanzaTag(ident.publicKey.bytes, s, TAG_LEN, nenc), 0, TAG_LEN)) {
+                    if (matched[k]++ < MAX_TAGGED_CANDIDATES) candidates.add(new Object[] { ident, s });
                 }
             }
         }
@@ -1059,7 +1249,25 @@ public final class OstrakonSealV2 {
             }
             if (!seen.add(ByteBuffer.wrap(r.bytes))) throw new BadKey("duplicate recipient public key");
         }
+        for (RecipientPublicKey r : recipients) r.checkEpochWindow();   // TSEAL-00102 (B11)
         return new ArrayList<>(recipients);
+    }
+
+    /**
+     * SPEC-v2.md 10 step 1 (TSEAL-00102, review B7): a declared length L, the
+     * payload plaintext L + trailer and, padded, padme(8 + L + trailer) must
+     * not overflow or exceed {@link #MAX_PAYLOAD_PLAINTEXT}; InvalidFormat,
+     * before anything is written.
+     */
+    static void checkDeclaredLength(long length, long trailerLen, boolean pad) {
+        try {
+            if (length > MAX_PAYLOAD_PLAINTEXT) throw new ArithmeticException();
+            long p = Math.addExact(length, trailerLen);
+            if (pad) p = padme(Math.addExact(8L, p));
+            if (p > MAX_PAYLOAD_PLAINTEXT) throw new ArithmeticException();
+        } catch (ArithmeticException e) {
+            throw new InvalidFormat("declared length exceeds the payload limit of (2^38 - 1) * 16 384 bytes");
+        }
     }
 
     private static byte[] trailerKid(RecipientPublicKey r) {
@@ -1102,6 +1310,7 @@ public final class OstrakonSealV2 {
         long trailerLen = kids == null ? 0 : TRAILER_FIXED_LEN + (long) KEY_ID_LEN * kids.size();
         if (o.pad && o.length == null) throw new InvalidFormat("pad needs a source of known length (SealOptions.length)");
         if (o.length != null && o.length < 0) throw new InvalidFormat("negative length");
+        if (o.length != null) checkDeclaredLength(o.length, trailerLen, o.pad);
         if (profile != PROFILE_MLKEM1024) throw profile2Unsupported();
 
         int flags = (kids != null ? FLAG_SIGNED : 0) | (o.anonymous ? FLAG_ANONYMOUS : 0) | (o.pad ? FLAG_PADDED : 0);
@@ -1135,7 +1344,7 @@ public final class OstrakonSealV2 {
                 if (n == 0) continue;
                 mLen += n;
                 if (o.length != null && mLen > o.length) throw new InvalidFormat("source is longer than the declared length");
-                if (mLen > (MAX_CHUNKS - 1) * CHUNK_SIZE) throw new InvalidFormat("message exceeds the payload limit");
+                if (mLen > MAX_PAYLOAD_PLAINTEXT - trailerLen) throw new InvalidFormat("message exceeds the payload limit");
                 if (mHash != null) mHash.update(block, 0, n);
                 w.write(block, 0, n);
             }
@@ -1167,7 +1376,11 @@ public final class OstrakonSealV2 {
 
     // ---- Opening (SPEC-v2.md 11) ----------------------------------------------
 
-    /** Exactly one of: unsigned; signed and verified by signerKid; signed by an unknown signerKid (never authenticated). */
+    /**
+     * Exactly one of: unsigned; signed and verified by signerKid (recipient
+     * binding checked); signed by a signerKid not in trustedSigners (never
+     * authenticated, recipient binding skipped, SPEC-v2.md 9.3 step 3).
+     */
     public enum SignerStatus {
         UNSIGNED("unsigned"), VERIFIED("verified"), UNVERIFIED("unverified");
         private final String wire;
@@ -1191,13 +1404,26 @@ public final class OstrakonSealV2 {
          * for an envelope opened through an archive key after re-wrap. Take it
          * only from this identity's own archive record (written when it
          * re-wrapped an envelope it had itself opened), never from anything
-         * received with the envelope or from its sender, and pass only the
-         * one identity it belongs to. Refused (InvalidFormat) together with an
-         * epoch identity, whose kid is derived from its bundle.
+         * received with the envelope or from its sender. It must be 48 bytes,
+         * and the open must be given exactly ONE identity, the one it belongs
+         * to (TSEAL-00102); otherwise InvalidFormat, before any secret is used.
+         * Also refused (InvalidFormat) together with an epoch identity, whose
+         * kid is derived from its bundle.
          */
         public OpenOptions recipientKid(byte[] v) { recipientKid = v == null ? null : v.clone(); return this; }
-        /** This opener's documented bound for ANONYMOUS envelopes (default 1 024, the format maximum). */
-        public OpenOptions maxAnonymousStanzas(int v) { maxAnonymousStanzas = v; return this; }
+        /**
+         * This opener's documented bound for ANONYMOUS envelopes (SPEC-v2.md
+         * 6.3): not set = 1 024 (the format maximum); {@code n} ≥ 1 refuses an
+         * anonymous envelope with NRECIP > n; 0 refuses every anonymous
+         * envelope (InvalidFormat at parse). Negative: InvalidFormat here.
+         * Tagged envelopes are bounded separately by
+         * {@link OstrakonSealV2#MAX_TAGGED_CANDIDATES}.
+         */
+        public OpenOptions maxAnonymousStanzas(int v) {
+            if (v < 0) throw new InvalidFormat("max_anonymous_stanzas must be >= 0");
+            maxAnonymousStanzas = v;
+            return this;
+        }
     }
 
     /** What a successful open reports. */
@@ -1327,17 +1553,28 @@ public final class OstrakonSealV2 {
      * unauthenticated output.
      *
      * <p>{@code expectedAd} is compared in constant time with the envelope's
-     * AD. The kid checked against a signed envelope's recipient list is the
-     * opening identity's {@link Identity#recipientKid}, or the trusted
-     * {@link OpenOptions#recipientKid} for an archive key.
+     * AD. The kid checked against a signed envelope's recipient list (only
+     * when the signer is trusted and its signature verified) is the opening
+     * identity's {@link Identity#recipientKid}, or the trusted
+     * {@link OpenOptions#recipientKid} for an archive key (exactly one
+     * identity). In a tagged envelope each identity attempts at most
+     * {@link #MAX_TAGGED_CANDIDATES} tag-matching stanzas. The final chunk is
+     * released only after end of input is confirmed.
      */
     public static OpenResult openStream(InputStream src, OutputStream dst, Collection<Identity> identities,
                                         byte[] expectedAd, OpenOptions opts) throws IOException {
         OpenOptions o = opts != null ? opts : new OpenOptions();
         Map<ByteBuffer, SignerPublicKey> trusted = kidMap(o.trustedSigners);
+        if (o.recipientKid != null) {
+            // SPEC-v2.md 9.3 step 3 (TSEAL-00102): a supplied kid applies to exactly one identity.
+            if (o.recipientKid.length != KEY_ID_LEN) throw new InvalidFormat("recipient_kid must be 48 bytes");
+            if (identities == null || identities.size() != 1) {
+                throw new InvalidFormat("recipient_kid needs exactly one identity, got "
+                    + (identities == null ? 0 : identities.size()));
+            }
+        }
         List<Identity> ids = asIdentities(identities);
         if (o.recipientKid != null) {
-            if (o.recipientKid.length != KEY_ID_LEN) throw new InvalidFormat("recipient_kid must be 48 bytes");
             for (Identity i : ids) {
                 if (i.epochKid != null) {
                     throw new InvalidFormat("recipient_kid cannot be supplied for an epoch identity "
@@ -1391,22 +1628,28 @@ public final class OstrakonSealV2 {
                 throw new SignerError("signer trailer recipient kids not strictly ascending");
             }
         }
-        MessageDigest mh;
-        try {
-            mh = (MessageDigest) f.mHash.clone();
-        } catch (CloneNotSupportedException e) {
-            throw new SealV2Error("SHA-512 state cannot be cloned");
-        }
-        mh.update(hold, 0, t0);
-        long mLen = f.mLen + t0;
         SignerPublicKey pk = trusted.get(ByteBuffer.wrap(signerKid));
-        if (pk != null && !pk.verify(sigmsg(h.profile, signerKid, h.ad, kids, mh.digest(), mLen), sig)) {
-            throw new SignerError("signature does not verify");
+        if (pk != null) {
+            MessageDigest mh;
+            try {
+                mh = (MessageDigest) f.mHash.clone();
+            } catch (CloneNotSupportedException e) {
+                throw new SealV2Error("SHA-512 state cannot be cloned");
+            }
+            mh.update(hold, 0, t0);
+            long mLen = f.mLen + t0;
+            if (!pk.verify(sigmsg(h.profile, signerKid, h.ad, kids, mh.digest(), mLen), sig)) {
+                throw new SignerError("signature does not verify");
+            }
+            // Recipient binding only for a verified trailer (SPEC-v2.md 9.3 step 3, TSEAL-00102).
+            boolean listed = false;
+            for (byte[] k : kids) listed |= Arrays.equals(k, myKid);
+            if (!listed) throw new SignerError("this recipient is not in the signer's recipient list");
+        } else if (requireSigner) {
+            throw new SignerError("signer is not trusted");
         }
-        boolean listed = false;
-        for (byte[] k : kids) listed |= Arrays.equals(k, myKid);
-        if (!listed) throw new SignerError("this recipient is not in the signer's recipient list");
-        if (pk == null && requireSigner) throw new SignerError("signer is not trusted");
+        // An unknown signer kid: the trailer is unauthenticated, binding is
+        // skipped and the result is "unverified" (never SignerError from binding).
         f.release(hold, 0, t0);
         return new Object[] { pk != null ? SignerStatus.VERIFIED : SignerStatus.UNVERIFIED, signerKid };
     }
@@ -1418,17 +1661,38 @@ public final class OstrakonSealV2 {
      * chunk (and, if signed, the signature and recipient binding) verified;
      * on any failure the temporary file is removed and {@code dstPath} is
      * untouched.
+     *
+     * <p>The temporary file (TSEAL-00102, review B2) is opened exactly once,
+     * with CREATE_NEW (exclusive: an existing file or symbolic link of that
+     * name is refused, a link is never followed) and, where the file system
+     * supports POSIX attributes, mode 0600 set at creation; the message is
+     * written through that one channel, which is forced to stable storage
+     * before the rename. The renamed file keeps mode 0600.
      */
     public static OpenResult openFile(Path srcPath, Path dstPath, Collection<Identity> identities, byte[] expectedAd,
                                       OpenOptions opts) throws IOException {
         Path abs = dstPath.toAbsolutePath();
-        Path tmp = Files.createTempFile(abs.getParent(), "." + abs.getFileName() + ".", ".partial");
+        Path tmp = null;
+        java.nio.channels.FileChannel ch = null;
+        for (int attempt = 0; ch == null; attempt++) {
+            byte[] r = new byte[12];
+            OstrakonSeal.osRandom().nextBytes(r);
+            tmp = abs.resolveSibling("." + abs.getFileName() + "." + HexFormat.of().formatHex(r) + ".partial");
+            try {
+                ch = createExclusive(tmp);
+            } catch (FileAlreadyExistsException e) {
+                if (attempt >= 8) throw e;
+            }
+        }
         boolean done = false;
         try {
             OpenResult r;
-            try (InputStream in = new BufferedInputStream(Files.newInputStream(srcPath), 1 << 20);
-                 OutputStream out = new BufferedOutputStream(Files.newOutputStream(tmp), 1 << 20)) {
+            try (java.nio.channels.FileChannel c = ch;
+                 InputStream in = new BufferedInputStream(Files.newInputStream(srcPath), 1 << 20)) {
+                OutputStream out = new BufferedOutputStream(java.nio.channels.Channels.newOutputStream(c), 1 << 20);
                 r = openStream(in, out, identities, expectedAd, opts);
+                out.flush();
+                c.force(true);
             }
             try {
                 Files.move(tmp, abs, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
@@ -1440,6 +1704,21 @@ public final class OstrakonSealV2 {
         } finally {
             if (!done) Files.deleteIfExists(tmp);
         }
+    }
+
+    /**
+     * Create {@code p} for writing, exclusively (CREATE_NEW: FileAlreadyExistsException
+     * if anything, a symbolic link included, has that name), without following
+     * links, and with mode 0600 set atomically where POSIX attributes exist.
+     */
+    static java.nio.channels.FileChannel createExclusive(Path p) throws IOException {
+        Set<OpenOption> opts = Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
+        Path dir = p.toAbsolutePath().getParent();
+        if (Files.getFileStore(dir).supportsFileAttributeView(java.nio.file.attribute.PosixFileAttributeView.class)) {
+            return java.nio.channels.FileChannel.open(p, opts, java.nio.file.attribute.PosixFilePermissions.asFileAttribute(
+                java.nio.file.attribute.PosixFilePermissions.fromString("rw-------")));
+        }
+        return java.nio.channels.FileChannel.open(p, opts);
     }
 
     // ---- Re-wrapping (SPEC-v2.md 12) ------------------------------------------

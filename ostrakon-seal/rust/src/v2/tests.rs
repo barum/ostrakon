@@ -131,11 +131,11 @@ fn sizes_and_spec_example() {
 fn padme_values() {
     let cases = [(0u64, 0u64), (1, 1), (2, 2), (3, 3), (9, 10), (100, 104), (1_000, 1_024), (1_008, 1_024), (65_537, 67_584), (1_000_000_000, 1_006_632_960)];
     for (l, want) in cases {
-        assert_eq!(padme(l), want, "padme({l})");
+        assert_eq!(padme(l), Some(want), "padme({l})");
     }
     // Overhead stays under 12 % and the result is never smaller.
     for l in (3..200_000u64).step_by(997) {
-        let p = padme(l);
+        let p = padme(l).unwrap();
         assert!(p >= l && (p - l) * 100 <= l * 12, "padme({l}) = {p}");
     }
 }
@@ -598,7 +598,7 @@ fn open_file_temp_and_rename() {
 // ---------------------------------------------------------------------------
 
 fn padded(body: &[u8], total: Option<u64>, pad_byte: u8) -> Vec<u8> {
-    let total = total.unwrap_or_else(|| padme(8 + body.len() as u64)) as usize;
+    let total = total.unwrap_or_else(|| padme(8 + body.len() as u64).unwrap()) as usize;
     let mut p = (body.len() as u64).to_be_bytes().to_vec();
     p.extend_from_slice(body);
     p.resize(total, pad_byte);
@@ -613,14 +613,14 @@ fn padding_valid_and_invalid() {
     let env = raw_envelope(&padded(&body, None, 0), &a, AD, FLAG_PADDED, None);
     assert_eq!(open(&env, &[&i.a], AD, &def()).unwrap().0, body);
     let body = vec![b'x'; 1_000];
-    assert!(padme(1_008) > 1_008);
+    assert!(padme(1_008).unwrap() > 1_008);
     let mut too_big = 2_000u64.to_be_bytes().to_vec();
     too_big.extend_from_slice(&body);
-    too_big.resize(padme(1_008) as usize, 0);
+    too_big.resize(padme(1_008).unwrap() as usize, 0);
     for (name, p) in [
         ("short", vec![0u8; 7]),
         ("len_too_big", too_big),
-        ("not_padme", padded(&body, Some(padme(1_008) + 1), 0)),
+        ("not_padme", padded(&body, Some(padme(1_008).unwrap() + 1), 0)),
         ("nonzero_pad", padded(&body, None, 1)),
     ] {
         let env = raw_envelope(&p, &a, AD, FLAG_PADDED, None);
@@ -710,7 +710,11 @@ fn signer_rejects_swapped_forwarded_and_malformed() {
     // B forwards M and a trailer listing only B to C.
     let env = signed_raw(&i, &s, b"m", &[kb], None, &[i.c.public_key()], None);
     assert_eq!(try_open(&env, &i.c, AD, &trusted).0, "SignerError");
-    assert_eq!(try_open(&env, &i.c, AD, &def()).0, "SignerError");
+    // Nothing trusted: the trailer is unauthenticated, binding is skipped and
+    // the open is reported unverified (SPEC-v2.md 9.3 step 3, TSEAL-00102),
+    // still SignerError with require_signer.
+    assert_eq!(open(&env, &[&i.c], AD, &def()).unwrap().1.signer, SignerStatus::Unverified(s.key_id()));
+    assert_eq!(try_open(&env, &i.c, AD, &OpenOptions { require_signer: true, ..def() }).0, "SignerError");
     // Re-encryption to a listed recipient is accepted.
     let env = signed_raw(&i, &s, b"m", &[ka, kb], None, &[i.b.public_key()], None);
     assert_eq!(open(&env, &[&i.b], AD, &trusted).unwrap().1.signer, SignerStatus::Verified(s.key_id()));
@@ -914,4 +918,327 @@ fn decapsulator_identities() {
     let (pq, _) = custodian_for(&a, calls(), false);
     let (_, t) = custodian_for(&h, calls(), false);
     assert_eq!(class(&Identity::from_decapsulator(a.public_key(), pq, t)), "BadKey");
+}
+
+// ---------------------------------------------------------------------------
+// TSEAL-00102: fixes from an internal AI adversarial review of the v2 draft
+// (not the external review).
+// ---------------------------------------------------------------------------
+
+/// A tagged envelope with `n` stanzas, all wrapping one file key to `pk` (so
+/// every tag matches `pk`), the first `bad` with a corrupted HPKE_CT (tag
+/// kept); the header MAC is valid.
+fn tagged_flood(pk: &RecipientPublicKey, n: usize, bad: usize, m: &[u8]) -> Vec<u8> {
+    let fixed = fixed(0, pk.profile(), 0, AD.len(), n);
+    let fk: [u8; 32] = rand(32).try_into().unwrap();
+    let mut stanzas: Vec<Vec<u8>> = (0..n).map(|_| make_stanza(&fk, pk, &fixed, false).unwrap()).collect();
+    for s in stanzas.iter_mut().take(bad) {
+        let l = s.len();
+        s[l - 1] ^= 1;
+    }
+    let mut out = fixed.to_vec();
+    for s in &stanzas {
+        out.extend_from_slice(s);
+    }
+    out.extend_from_slice(&header_mac(&fk, &fixed, &stanzas, AD));
+    out.extend_from_slice(AD);
+    let salt = rand(SALT_LEN);
+    let k = cobblestone_keys(&fk, &salt, &payload_context(&fixed[..PREFIX_LEN], AD));
+    out.extend_from_slice(&salt);
+    out.extend_from_slice(&k.commitment);
+    let mut payload = Vec::new();
+    let mut w = ChunkWriter { aead: aes(&k.key), base: k.base_nonce, dst: &mut payload, i: 0, buf: Vec::new() };
+    w.write(m).unwrap();
+    w.finish().unwrap();
+    out.extend_from_slice(&payload);
+    out
+}
+
+#[test]
+fn tagged_bound_attempts_at_most_four_stanzas() {
+    use std::sync::atomic::Ordering::SeqCst;
+    assert_eq!(MAX_TAGGED_CANDIDATES, 4);
+    let i = ids();
+    for (n, bad, want) in [(4, 3, "OK"), (5, 4, "DecryptionError"), (64, 63, "DecryptionError")] {
+        let env = tagged_flood(i.a.public_key(), n, bad, b"flood");
+        assert_eq!(inspect(&env, &[i.a.public_key()]).unwrap().matching_stanzas[0].len(), n);
+        assert_eq!(try_open(&env, &i.a, AD, &def()).0, want, "local n={n}");
+        let c = calls();
+        let (pq, t) = custodian_for(&i.a, c.clone(), false);
+        let cust = Identity::from_decapsulator(i.a.public_key(), pq, t).unwrap();
+        assert_eq!(try_open(&env, &cust, AD, &def()).0, want, "custodian n={n}");
+        assert_eq!(c.pq.load(SeqCst), 4, "custodian calls n={n}");
+        // Every path through the header opener has the bound.
+        assert_eq!(class(&rewrap(&env, &[&i.a], &[i.b.public_key()])), want, "rewrap n={n}");
+        let ra = open_random_access(io::Cursor::new(env.clone()), &[&i.a], AD, &RandomAccessOptions::default());
+        assert_eq!(class(&ra), want, "random access n={n}");
+    }
+}
+
+#[test]
+fn anonymous_bound_zero_refuses_every_anonymous_envelope() {
+    let i = ids();
+    let anon = SealOptions { anonymous: true, ..Default::default() };
+    let env = seal(b"m", &[i.a.public_key()], AD, PROFILE_MLKEM1024, &anon).unwrap();
+    let zero = OpenOptions { max_anonymous_stanzas: 0, ..def() };
+    assert_eq!(try_open(&env, &i.a, AD, &zero), ("InvalidFormat".to_string(), Vec::new()));
+    let one = OpenOptions { max_anonymous_stanzas: 1, ..def() };
+    assert_eq!(try_open(&env, &i.a, AD, &one).0, "OK");
+    let mut out = Vec::new();
+    let rw = rewrap_stream(&mut env.as_slice(), &mut out, &[&i.a], &[i.b.public_key()], 0);
+    assert_eq!(class(&rw), "InvalidFormat");
+    assert!(out.is_empty());
+    let ra = open_random_access(io::Cursor::new(env.clone()), &[&i.a], AD, &RandomAccessOptions { max_anonymous_stanzas: 0 });
+    assert_eq!(class(&ra), "InvalidFormat");
+    // Tagged envelopes are not affected by the anonymous bound.
+    let tagged = seal(b"m", &[i.a.public_key()], AD, PROFILE_MLKEM1024, &SealOptions::default()).unwrap();
+    assert_eq!(try_open(&tagged, &i.a, AD, &zero).0, "OK");
+}
+
+#[test]
+fn supplied_recipient_kid_needs_exactly_one_identity() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let i = ids();
+    let s = signer();
+    let t = [s.public_key()];
+    let env = seal(b"m", &[i.a.public_key(), i.b.public_key()], AD, PROFILE_MLKEM1024,
+                   &SealOptions { signer: Some(&s), ..Default::default() }).unwrap();
+    let o = OpenOptions { trusted_signers: &t, recipient_kid: Some(i.a.key_id()), ..def() };
+    let c = calls();
+    let (pq, tt) = custodian_for(&i.b, c.clone(), false);
+    let cust = Identity::from_decapsulator(i.b.public_key(), pq, tt).unwrap();
+    for set in [vec![&i.a, &i.b], vec![&cust, &i.a], vec![]] {
+        let mut out = Vec::new();
+        let r = open_stream(&mut env.as_slice(), &mut out, &set, AD, &o);
+        assert_eq!(class(&r), "InvalidFormat");
+        assert!(out.is_empty());
+    }
+    assert_eq!(c.pq.load(SeqCst), 0, "no secret used before the check");
+    assert_eq!(open(&env, &[&i.a], AD, &o).unwrap().1.signer, SignerStatus::Verified(s.key_id()));
+}
+
+#[test]
+fn streaming_releases_nothing_from_a_final_chunk_with_trailing_data() {
+    let i = ids();
+    for len in [10usize, CHUNK_SIZE + 10] {
+        let m = rand(len);
+        let mut env = seal(&m, &[i.a.public_key()], AD, PROFILE_MLKEM1024, &SealOptions::default()).unwrap();
+        env.push(0);
+        let (got, out) = try_open(&env, &i.a, AD, &def());
+        assert_eq!(got, "DecryptionError");
+        // Only the full chunks before the final one may have been released.
+        assert_eq!(out.len(), len - len % CHUNK_SIZE, "len={len}");
+    }
+}
+
+#[test]
+fn declared_lengths_are_checked_before_writing() {
+    let i = ids();
+    let s = signer();
+    let a = [i.a.public_key()];
+    let sealing = |length: u64, pad: bool, signed: bool| {
+        let o = SealOptions { length: Some(length), pad, signer: if signed { Some(&s) } else { None },
+                              ..Default::default() };
+        let mut out = Vec::new();
+        let r = seal_stream(&mut io::empty(), &mut out, &a, AD, PROFILE_MLKEM1024, &o);
+        (class(&r), out.len())
+    };
+    let bad = ("InvalidFormat".to_string(), 0);
+    assert_eq!(sealing(MAX_PAYLOAD_LEN + 1, false, false), bad);
+    assert_eq!(sealing(u64::MAX, false, false), bad);
+    assert_eq!(sealing(u64::MAX, true, true), bad);
+    // L fits, L + trailer does not.
+    assert_eq!(sealing(MAX_PAYLOAD_LEN - 10, false, true), bad);
+    // 8 + L fits, padme(8 + L) does not.
+    assert_eq!(sealing(MAX_PAYLOAD_LEN - 8, true, false), bad);
+    // A declared length that fits fails only because the source is empty,
+    // after the header was written.
+    let (got, written) = sealing(MAX_PAYLOAD_LEN, false, false);
+    assert_eq!(got, "InvalidFormat");
+    assert!(written > 0);
+    assert_eq!(declared_payload_len(1_000, 0, true).unwrap(), padme(1_008).unwrap());
+    // padme: checked arithmetic.
+    assert_eq!(padme(u64::MAX), None);
+    assert_eq!(padme(u64::MAX - 1), None);
+    assert_eq!(padme(1 << 63), Some(1 << 63));
+    // A hostile LEN in the padding prefix is DecryptionError, never a panic.
+    let mut p = u64::MAX.to_be_bytes().to_vec();
+    p.extend_from_slice(&[0u8; 100]);
+    let env = raw_envelope(&p, &a, AD, FLAG_PADDED, None);
+    assert_eq!(try_open(&env, &i.a, AD, &def()).0, "DecryptionError");
+}
+
+#[test]
+fn ct_eq_is_length_checked() {
+    assert!(ct_eq(b"abc", b"abc"));
+    assert!(!ct_eq(b"abc", b"abd"));
+    assert!(!ct_eq(b"abc", b"ab"));
+    assert!(ct_eq(b"", b""));
+}
+
+#[cfg(unix)]
+#[test]
+fn open_file_temporary_file_is_owner_only() {
+    use std::os::unix::fs::PermissionsExt;
+    let i = ids();
+    let dir = std::env::temp_dir().join(format!("ostrakon-v2-mode-{}", hex8(&rand(8))));
+    fs::create_dir(&dir).unwrap();
+    let env = seal(&rand(1_000), &[i.a.public_key()], AD, PROFILE_MLKEM1024, &SealOptions::default()).unwrap();
+    let src = dir.join("in.ost");
+    fs::write(&src, &env).unwrap();
+    let out = dir.join("out.bin");
+    open_file(&src, &out, &[&i.a], AD, &def()).unwrap();
+    // The renamed file is the temporary file, created with mode 0600.
+    assert_eq!(fs::metadata(&out).unwrap().permissions().mode() & 0o777, 0o600);
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+// --- epoch keys ----------------------------------------------------------------
+
+const EPOCH_NB: u64 = 1_764_892_800; // 2025-12-05T00:00:00Z
+
+fn at<'a>(pinned: &'a [&'a SignerPublicKey], now: u64) -> EpochPolicy<'a> {
+    EpochPolicy { now_unix: Some(now), ..EpochPolicy::new(pinned) }
+}
+
+#[test]
+fn epoch_window_is_rechecked_at_sealing() {
+    let ik = signer();
+    let i = ids();
+    let pinned = [ik.public_key()];
+    let (_, old) = issue_epoch_key(&ik, PROFILE_MLKEM1024, Some(EPOCH_NB), None, 1).unwrap();
+    let na = old.not_after;
+    // Verified with a `now` inside the window: the `now` is not stored.
+    let r = epoch_recipient(&old.to_bytes(), PROFILE_MLKEM1024, &at(&pinned, EPOCH_NB + 10)).unwrap();
+    {
+        // The seam (cfg(test) only) puts the seal-time clock inside the window.
+        let _c = seal_clock::set(EPOCH_NB + 20);
+        assert!(seal(b"m", &[&r], AD, PROFILE_MLKEM1024, &SealOptions::default()).is_ok());
+    }
+    let env = seal(b"m", &[i.a.public_key()], AD, PROFILE_MLKEM1024, &SealOptions::default()).unwrap();
+    // Sealing and re-wrapping read the clock, never the verification `now`:
+    // at NOT_AFTER (seam) and on the real clock (a year later), BadKey and
+    // nothing written.
+    for clock in [Some(na), Some(EPOCH_NB - 1), None] {
+        let _c = clock.map(seal_clock::set);
+        let mut out = Vec::new();
+        let res = seal_stream(&mut &b"m"[..], &mut out, &[&r], AD, PROFILE_MLKEM1024, &SealOptions::default());
+        assert_eq!(class(&res), "BadKey", "{clock:?}");
+        assert!(out.is_empty());
+        let mut out = Vec::new();
+        let res = rewrap_stream(&mut env.as_slice(), &mut out, &[&i.a], &[&r], MAX_RECIPIENTS);
+        assert_eq!(class(&res), "BadKey", "{clock:?}");
+        assert!(out.is_empty());
+    }
+    // System clock with a bundle valid now: sealable without any seam.
+    let (_, cur) = issue_epoch_key(&ik, PROFILE_MLKEM1024, None, None, 2).unwrap();
+    let r = epoch_recipient(&cur.to_bytes(), PROFILE_MLKEM1024, &EpochPolicy::new(&pinned)).unwrap();
+    assert!(seal(b"m", &[&r], AD, PROFILE_MLKEM1024, &SealOptions::default()).is_ok());
+    // A plain key parsed from the bundle's bytes carries no window or kid.
+    let plain = RecipientPublicKey::from_bytes(PROFILE_MLKEM1024, old.epoch_public_key_bytes()).unwrap();
+    assert_eq!(plain.epoch_identity_kid(), None);
+    assert_eq!(old.epoch_key_id(), plain.key_id());
+}
+
+#[test]
+fn epoch_previous_bundle_rules() {
+    let ik = signer();
+    let other = SignerKey::from_seed(&[8u8; 32]).unwrap();
+    let pinned = [ik.public_key(), other.public_key()];
+    let (e5, b5) = issue_epoch_key(&ik, PROFILE_MLKEM1024, Some(EPOCH_NB), None, 5).unwrap();
+    let (na, b5) = (b5.not_after, b5.to_bytes());
+    // The same signed content signed again: hedged ML-DSA-87, so another BSIG.
+    let b5_resigned = epoch::sign_epoch_bundle(&ik, e5.public_key(), EPOCH_NB, na, 5).unwrap().to_bytes();
+    assert_eq!(b5_resigned[..b5.len() - MLDSA87_SIG_LEN], b5[..b5.len() - MLDSA87_SIG_LEN]);
+    assert_ne!(b5_resigned, b5);
+    // Equal SEQ, other signed content (another epoch key).
+    let (_, b5_other) = issue_epoch_key(&ik, PROFILE_MLKEM1024, Some(EPOCH_NB), None, 5).unwrap();
+    let b6 = epoch::sign_epoch_bundle(&ik, e5.public_key(), EPOCH_NB, EPOCH_NB + 86_400, 6).unwrap().to_bytes();
+    let (_, x5) = issue_epoch_key(&other, PROFILE_MLKEM1024, Some(EPOCH_NB), None, 5).unwrap();
+    let (_, p2b) = issue_epoch_key(&ik, PROFILE_MLKEM1024_P384, Some(EPOCH_NB), None, 1).unwrap();
+    let check = |new: &[u8], prev: &[u8]| {
+        let pol = EpochPolicy { previous: Some(prev), ..at(&pinned, EPOCH_NB + 1) };
+        epoch_recipient(new, PROFILE_MLKEM1024, &pol)
+    };
+    let cls = |new: &[u8], prev: &[u8]| class(&check(new, prev));
+    assert_eq!(cls(&b5, &b5), "OK");                                // same bytes
+    assert_eq!(cls(&b5_resigned, &b5), "OK");                       // same signed part, other BSIG
+    assert_eq!(cls(&b6, &b5), "OK");                                // higher SEQ
+    assert_eq!(cls(&b5, &b6), "BadKey");                            // rollback
+    assert_eq!(cls(&b5_other.to_bytes(), &b5), "BadKey");           // equal SEQ, other signed part
+    assert_eq!(cls(&b5, &x5.to_bytes()), "InvalidFormat");          // other identity
+    assert_eq!(cls(&b5, &p2b.to_bytes()), "InvalidFormat");         // other profile
+    assert_eq!(cls(&b5, &b5[..100]), "BadKey");                     // unparsable
+    // The messages name the (identity, profile) scope.
+    let msg = |r: Result<RecipientPublicKey, Error>| match r { Err(e) => e.to_string(), Ok(_) => String::new() };
+    assert!(msg(check(&b5, &b6)).contains("for this (identity, profile)"));
+    assert!(msg(check(&b5_other.to_bytes(), &b5))
+        .contains("same SEQ as the previous bundle for this (identity, profile) but different signed content"));
+    let floor = EpochPolicy { min_seq: 6, ..at(&pinned, EPOCH_NB + 1) };
+    assert!(msg(epoch_recipient(&b5, PROFILE_MLKEM1024, &floor))
+        .contains("epoch bundle SEQ is below the highest seen for this (identity, profile)"));
+}
+
+#[test]
+fn epoch_decapsulator_identity_carries_the_identity_kid() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let ik = signer();
+    let sender = SignerKey::from_seed(&[7u8; 32]).unwrap();
+    let pinned = [ik.public_key()];
+    let (epoch, bundle) = issue_epoch_key(&ik, PROFILE_MLKEM1024, Some(EPOCH_NB), None, 1).unwrap();
+    let bb = bundle.to_bytes();
+    let r = epoch_recipient(&bb, PROFILE_MLKEM1024, &at(&pinned, EPOCH_NB + 1)).unwrap();
+    let env = {
+        let _c = seal_clock::set(EPOCH_NB + 1);
+        seal(b"epoch kms", &[&r], AD, PROFILE_MLKEM1024, &SealOptions { signer: Some(&sender), ..Default::default() })
+            .unwrap()
+    };
+    let trusted = [sender.public_key()];
+    let opts = OpenOptions { trusted_signers: &trusted, require_signer: true, ..def() };
+
+    let c = calls();
+    let (pq, t) = custodian_for(&epoch, c.clone(), false);
+    let cust = Identity::from_epoch_decapsulator(&bb, &pinned, pq, t).unwrap();
+    assert!(cust.is_decapsulator());
+    assert_eq!(cust.recipient_kid(), ik.key_id());
+    assert_eq!(cust.epoch_identity_kid(), Some(ik.key_id()));
+    let (pt, res) = open(&env, &[&cust], AD, &opts).unwrap();
+    assert_eq!((pt.as_slice(), res.recipient_kid), (&b"epoch kms"[..], ik.key_id()));
+    assert_eq!(c.pq.load(SeqCst), 1);
+    // A supplied kid is refused for it.
+    let sup = OpenOptions { recipient_kid: Some(ik.key_id()), ..opts };
+    assert_eq!(class(&open(&env, &[&cust], AD, &sup)), "InvalidFormat");
+    // Opener-side checks: unpinned identity key, tampered bundle.
+    let wrong = [sender.public_key()];
+    let (pq, t) = custodian_for(&epoch, calls(), false);
+    assert_eq!(class(&Identity::from_epoch_decapsulator(&bb, &wrong, pq, t)), "BadKey");
+    let mut tb = bb.clone();
+    tb[EPOCH_HEAD_LEN + 3] ^= 1;
+    let (pq, t) = custodian_for(&epoch, calls(), false);
+    assert_eq!(class(&Identity::from_epoch_decapsulator(&tb, &pinned, pq, t)), "BadKey");
+    // A key from epoch_recipient (a verified bundle) keeps the flag too.
+    let (pq, t) = custodian_for(&epoch, calls(), false);
+    let via = Identity::from_decapsulator(&r, pq, t).unwrap();
+    assert_eq!(via.recipient_kid(), ik.key_id());
+    assert_eq!(class(&open(&env, &[&via], AD, &sup)), "InvalidFormat");
+    assert!(open(&env, &[&via], AD, &opts).is_ok());
+    // Seed-based epoch identity: a seed that does not derive EPOCH_PK is BadKey.
+    let other_seed = Identity::generate(PROFILE_MLKEM1024).unwrap();
+    assert_eq!(class(&Identity::from_epoch_seed(other_seed.seed(), &bb, &pinned)), "BadKey");
+}
+
+#[test]
+fn random_access_reads_above_the_cap_are_refused() {
+    let i = ids();
+    let m = rand(MAX_RANDOM_ACCESS_READ + 100);
+    let env = seal(&m, &[i.a.public_key()], AD, PROFILE_MLKEM1024, &SealOptions::default()).unwrap();
+    let mut r = open_random_access(io::Cursor::new(env), &[&i.a], AD, &RandomAccessOptions::default()).unwrap();
+    // Above the cap: InvalidFormat before any chunk is read, reader not spent.
+    assert_eq!(class(&r.read_at(0, MAX_RANDOM_ACCESS_READ + 1)), "InvalidFormat");
+    assert_eq!(class(&r.read_at(0, usize::MAX)), "InvalidFormat");
+    let first = r.read_at(0, MAX_RANDOM_ACCESS_READ).unwrap();
+    assert_eq!(first, m[..MAX_RANDOM_ACCESS_READ]);
+    let rest = r.read_at(MAX_RANDOM_ACCESS_READ as u64, MAX_RANDOM_ACCESS_READ).unwrap();
+    assert_eq!(rest, m[MAX_RANDOM_ACCESS_READ..]);
+    assert!(r.read_at(u64::MAX, MAX_RANDOM_ACCESS_READ).unwrap().is_empty());
 }

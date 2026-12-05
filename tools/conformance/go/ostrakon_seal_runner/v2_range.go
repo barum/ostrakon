@@ -39,7 +39,8 @@ func v2OpenRA(r *v2Record) (*sealv2.RandomAccessReader, error) {
 		return nil, err
 	}
 	env := mustHex(r.EnvelopeHex)
-	return sealv2.OpenRandomAccess(bytes.NewReader(env), int64(len(env)), ids, mustHex(r.ExpectedADHex), nil)
+	return sealv2.OpenRandomAccess(bytes.NewReader(env), int64(len(env)), ids, mustHex(r.ExpectedADHex),
+		&sealv2.RandomAccessOptions{MaxAnonymousStanzas: r.MaxAnonymousStanzas})
 }
 
 // v2ReadAt is ReadAt with the clamping the vectors expect: io.EOF at the end

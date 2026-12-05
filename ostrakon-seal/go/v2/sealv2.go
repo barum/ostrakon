@@ -43,6 +43,14 @@
 // Random-access opening [11, "Random access"] (TSEAL-00099) is in
 // random_access.go: OpenRandomAccess and RandomAccessReader.
 //
+// TSEAL-00102 (fixes from an internal AI adversarial review of the draft, not
+// the external review): the tagged-mode opener bound MaxTaggedCandidates [6.5];
+// MaxAnonymousStanzas as *int with one meaning (nil = 1 024, 0 refuses) [6.3];
+// recipient binding only for a verified trailer and the supplied-kid rules
+// [9.3]; the epoch window re-checked at sealing, the declared-length checks
+// and a checked Padme [10]; end of input checked before the final chunk is
+// released [11]; EpochPolicy.Previous and NewEpochDecapsulatorIdentity [13].
+//
 // Every primitive comes from the Go standard library (crypto/hpke,
 // crypto/mlkem, crypto/ecdh for the P-384 half of profile 0x02, crypto/mldsa,
 // crypto/aes, crypto/cipher, crypto/hkdf, crypto/hmac, crypto/sha512,
@@ -66,6 +74,7 @@ import (
 	"errors"
 	"fmt"
 	"math/bits"
+	"time"
 )
 
 // Wire constants (SPEC-v2.md sections 3, 4, 16, 17).
@@ -89,6 +98,15 @@ const (
 
 	MaxADLen      = 65_536
 	MaxRecipients = 1_024
+	// MaxTaggedCandidates is the tagged-mode opener bound (SPEC-v2.md 6.5,
+	// TSEAL-00102): per identity, only the first four tag-matching stanzas
+	// (in stanza order) of a tagged envelope are attempted. A constant of
+	// the format, not a setting.
+	MaxTaggedCandidates = 4
+	// DefaultMaxAnonymousStanzas is the anonymous bound used when
+	// MaxAnonymousStanzas (OpenOptions, RandomAccessOptions, RewrapStream)
+	// is nil (SPEC-v2.md 6.3): the format maximum.
+	DefaultMaxAnonymousStanzas = MaxRecipients
 
 	KeyIDLen         = 48
 	keyIDAlgMLDSA87  = 0x81
@@ -196,6 +214,31 @@ type RecipientPublicKey struct {
 	// epochKID is set only by EpochRecipient: the IDENTITY_KID of the
 	// verified bundle, listed for this recipient in a signer trailer (9.3).
 	epochKID []byte
+	// notBefore and notAfter are the verified bundle's validity window, set
+	// only by EpochRecipient; sealing checks it again (SPEC-v2.md 10 step 1,
+	// TSEAL-00102). No clock is stored: an EpochPolicy.NowUnix used to
+	// verify the bundle is never reused at sealing.
+	notBefore, notAfter uint64
+}
+
+// epochNowUnix is the clock the seal-time epoch window check reads: always
+// the real clock. Unexported and replaced only from _test.go files (a test
+// seam, TESS-00062); no API and no runner can reach it.
+var epochNowUnix = func() uint64 { return uint64(time.Now().Unix()) }
+
+// checkEpochWindow re-checks an epoch recipient's validity window at sealing
+// (or re-wrapping) time against the real clock: NOT_BEFORE <= now <
+// NOT_AFTER (SPEC-v2.md 10 step 1). A key that is not an epoch recipient
+// passes.
+func (k *RecipientPublicKey) checkEpochWindow() error {
+	if k.epochKID == nil {
+		return nil
+	}
+	now := epochNowUnix()
+	if !(k.notBefore <= now && now < k.notAfter) {
+		return errf(ErrBadKey, "epoch recipient is expired or not yet valid at sealing time")
+	}
+	return nil
 }
 
 // ParseRecipientPublicKey parses and validates a recipient public key: wrong
@@ -308,6 +351,15 @@ func NewIdentityFromSeed(profile byte, seed []byte) (*Identity, error) {
 // be a *mlkem.EncapsulationKey1024 (it gives the public key). An OstrakonSeal
 // v1 custodian (TSEAL-00059) serves it unchanged. A custodian error, or a
 // shared secret that is not 32 bytes, makes Open return ErrCustody.
+//
+// The public key is trusted input (SPEC-v2.md 14): the library cannot check
+// that the custodian holds the matching private key; a one-time self-test
+// (seal a random message to it and open it) is recommended. If the key is an
+// epoch key, wrap the identity with NewEpochDecapsulatorIdentity
+// (TSEAL-00102); otherwise its recipient kid is the epoch key's own kid, not
+// the bundle's IDENTITY_KID. Per open, at most MaxTaggedCandidates calls per
+// identity for a tagged envelope and at most the anonymous bound for an
+// anonymous one (OpenOptions.MaxAnonymousStanzas).
 func NewDecapsulatorIdentity(dec crypto.Decapsulator) (*Identity, error) {
 	if dec == nil {
 		return nil, errf(ErrBadKey, "nil decapsulator")
@@ -450,16 +502,22 @@ func keyID(alg byte, pk []byte) []byte {
 // Small helpers
 // ---------------------------------------------------------------------------
 
-// Padme is the Padmé function (Nikitin et al., PETS 2019), SPEC-v2.md 9.2.
-func Padme(l uint64) uint64 {
+// Padme is the Padmé function (Nikitin et al., PETS 2019), SPEC-v2.md 9.2,
+// in checked arithmetic (TSEAL-00102): a length whose padded size does not
+// fit in 64 bits is ErrInvalidFormat, never a wrapped value.
+func Padme(l uint64) (uint64, error) {
 	if l <= 2 {
-		return l
+		return l, nil
 	}
 	e := uint64(bits.Len64(l) - 1) // floor(log2 L)
 	s := uint64(bits.Len64(e))     // floor(log2 E) + 1
 	z := e - s
 	mask := uint64(1)<<z - 1
-	return (l + mask) &^ mask
+	sum, carry := bits.Add64(l, mask, 0)
+	if carry != 0 {
+		return 0, errf(ErrInvalidFormat, "padded length overflows 64 bits")
+	}
+	return sum &^ mask, nil
 }
 
 // EnvelopeSize is SPEC-v2.md 4.6 for a payload plaintext of the given length.

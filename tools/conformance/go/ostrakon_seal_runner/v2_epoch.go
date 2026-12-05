@@ -23,6 +23,7 @@ type v2EpochInputs struct {
 	Now         uint64     `json:"now"`
 	MaxLifetime uint64     `json:"max_lifetime"`
 	MinSeq      uint64     `json:"min_seq"`
+	PreviousHex *string    `json:"previous_bundle_hex"` // absent: no previous bundle (TSEAL-00102)
 	SeedHex     string     `json:"seed_hex"`
 	Archive     *v2KeySpec `json:"archive"`
 }
@@ -58,8 +59,11 @@ func v2EpochRecipientCall(r *v2Record) (*sealv2.RecipientPublicKey, *v2EpochInpu
 		return nil, nil, err
 	}
 	now := ep.Now
-	rk, err := sealv2.EpochRecipient(mustHex(ep.BundleHex), r.Profile, &sealv2.EpochPolicy{
-		Pinned: pins, NowUnix: &now, MaxLifetime: ep.MaxLifetime, MinSeq: ep.MinSeq})
+	pol := &sealv2.EpochPolicy{Pinned: pins, NowUnix: &now, MaxLifetime: ep.MaxLifetime, MinSeq: ep.MinSeq}
+	if ep.PreviousHex != nil {
+		pol.Previous = mustHex(*ep.PreviousHex)
+	}
+	rk, err := sealv2.EpochRecipient(mustHex(ep.BundleHex), r.Profile, pol)
 	return rk, ep, err
 }
 

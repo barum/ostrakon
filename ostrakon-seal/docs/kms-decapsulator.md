@@ -173,14 +173,23 @@ the KEM step and runs the key schedule and the AEAD open locally.
 ### Rate limits
 
 - **Tagged envelopes (the default):** the opener matches the 4-byte stanza tag
-  from public data first, so it calls the custodian at most once per stanza
-  whose tag matches one of its identities: in practice one call per envelope.
-  An envelope with no matching tag makes no call (`NoMatchingRecipient`).
+  from public data first. An honest envelope costs one call. Tags are public,
+  though: anyone holding the public key can make every stanza match it. So the
+  opener tries at most `MAX_TAGGED_CANDIDATES = 4` tag-matching stanzas per
+  identity (SPEC-v2 §6.5, TSEAL-00102, every port); the rest are never sent to
+  the custodian. An envelope with no matching tag makes no call
+  (`NoMatchingRecipient`).
 - **Anonymous envelopes:** every stanza is a candidate, so one envelope can
   cost up to `NRECIP` calls per identity (at most 1 024). Openers that use a
   remote custodian should lower `max_anonymous_stanzas` (Python
-  `open_stream`/`open_envelope`) or `OpenOptions.MaxAnonymousStanzas` (Go), or
-  refuse anonymous envelopes from untrusted sources.
+  `open_stream`/`open_envelope`, Go `OpenOptions.MaxAnonymousStanzas` as an
+  `*int`, C a `const size_t *`), or set it to 0 to refuse anonymous envelopes:
+  absent means 1 024 and 0 refuses in every port (TSEAL-00102).
+- **Replies:** 32 bytes from ML-KEM-1024 `Decaps`, 48 bytes (the
+  x-coordinate) from the profile-`0x02` P-384 exchange; any other length is
+  the custody class. The public key you configure is trusted input: run a
+  one-time self-test (seal to it, open through the custodian) when you set an
+  identity up.
 - **Rewrap** costs the same as opening.
 - **At the custodian:** rate-limit per caller, alert on bursts, and remember
   that a flood of well-formed ciphertexts is cheap for an attacker to make

@@ -53,7 +53,8 @@ choose over v1 when you need:
   with per-envelope 4-byte tags (or anonymous stanzas) and `rewrap` that changes recipients without
   re-encrypting the payload.
 - **Keys held in a KMS or HSM** — decapsulator identities (Python and Go): an ML-KEM-1024 custodian
-  serves profile `0x01` unchanged, at most one remote call per matching stanza, and the example back
+  serves profile `0x01` unchanged, at most 4 remote calls per identity for a tagged envelope (one
+  for an honest one; TSEAL-00102), and the example back
   ends in [examples/kms/](examples/kms/) fail closed without a post-quantum TLS group.
 - **The CNSA 2.0 primitive set** — profile `0x01` uses ML-KEM-1024, HKDF-SHA-384, AES-256-GCM,
   SHA-384/512 and ML-DSA-87 only. This is a statement about the algorithm set, not a compliance claim:

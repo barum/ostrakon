@@ -40,6 +40,18 @@
  *     IDENTITY_KID; a supplied recipientKid is refused for it, issue I7);
  *   - key identifiers [5] and the error classes with their precedence [15].
  *
+ * TSEAL-00102 (fixes from an internal AI adversarial review of the draft,
+ * not the external review of V2.11/V2.12): tagged-mode bound
+ * MAX_TAGGED_CANDIDATES = 4 [6.5]; maxAnonymousStanzas with one meaning
+ * (undefined = 1 024, 0 refuses every anonymous envelope) [6.3]; recipient
+ * binding only for a verified trailer [9.3]; a supplied recipientKid needs
+ * exactly one identity [9.3, 11]; EpochBundle exposes EPOCH_PK only as bytes,
+ * epochRecipient keys carry their window and seal/rewrap re-check it
+ * against the real clock (never a caller-supplied now), EpochPolicy.previous
+ * with equal-SEQ comparison of the signed part only [10, 13]; declared-length checks and a bigint
+ * padding check [9.2, 10]; openFile's temporary file exclusive, 0600,
+ * fsync'ed [11]; key material wiped on every ChunkOpener path.
+ *
  * Profile 0x02 (KEM 0x0051 MLKEM1024-P384): recipient public keys are parsed
  * and validated (FIPS 203 check plus a P-384 point check), key ids computed
  * and envelopes inspected; sealing to it, profile 0x02 identities and seed
@@ -65,7 +77,7 @@
 
 import { randomBytes, randomInt } from "node:crypto";
 import { once } from "node:events";
-import { createReadStream } from "node:fs";
+import { constants as fsConstants, createReadStream } from "node:fs";
 import * as fsp from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { ml_kem1024 } from "@noble/post-quantum/ml-kem.js";
@@ -77,19 +89,20 @@ import {
     VARIANT, PROFILE_MLKEM1024, PROFILE_MLKEM1024_P384, FLAG_SIGNED, FLAG_ANONYMOUS, FLAG_PADDED,
     RESERVED_FLAGS, FIXED_LEN, PREFIX_LEN, TAG_LEN, HPKE_CT_LEN, HEADER_MAC_LEN, FILE_KEY_LEN,
     SALT_LEN, COMMITMENT_LEN, CHUNK_SIZE, AEAD_TAG_LEN, MAX_AD_LEN, MAX_RECIPIENTS, MAX_CHUNKS,
-    KEY_ID_LEN, KEY_ID_ALG_ML_DSA_87, MLDSA87_SEED_LEN, MLDSA87_PK_LEN, MLDSA87_SIG_LEN,
+    MAX_PAYLOAD_PLAINTEXT, MAX_TAGGED_CANDIDATES, KEY_ID_LEN, KEY_ID_ALG_ML_DSA_87, MLDSA87_SEED_LEN, MLDSA87_PK_LEN, MLDSA87_SIG_LEN,
     TRAILER_FIXED_LEN, TRAILER_MIN_LEN, TRAILER_MAX_LEN, MLKEM1024_PK_LEN, MLKEM1024_SEED_LEN,
     P384_POINT_LEN, PROFILES, KEY_ID_LABEL, WRAP_INFO, SIG_LABEL, EPOCH_LABEL,
     SealV2Error, InvalidFormat, BadKey, NoMatchingRecipient, DecryptionError, SignerError, Unsupported,
     ByteQueue, ChunkOpener, ChunkWriter, beBigint, beBytes, beNumber, bytesEqual, canonical12,
     cobblestoneKeys, compareBytes, concat, copyBytes, ctEqual, headerMac, hpkeOpenBase, hpkeSealBase,
-    payloadContext, stanzaTag, wipe,
+    payloadContext, stanzaTag, wipe, epochNowUnix,
 } from "./ostrakon_seal_v2_core.js";
 
 export {
     VARIANT, PROFILE_MLKEM1024, PROFILE_MLKEM1024_P384, FLAG_SIGNED, FLAG_ANONYMOUS, FLAG_PADDED,
     FIXED_LEN, PREFIX_LEN, TAG_LEN, HPKE_CT_LEN, HEADER_MAC_LEN, FILE_KEY_LEN, SALT_LEN,
-    COMMITMENT_LEN, CHUNK_SIZE, AEAD_TAG_LEN, MAX_AD_LEN, MAX_RECIPIENTS, MAX_CHUNKS, KEY_ID_LEN,
+    COMMITMENT_LEN, CHUNK_SIZE, AEAD_TAG_LEN, MAX_AD_LEN, MAX_RECIPIENTS, MAX_CHUNKS, MAX_PAYLOAD_PLAINTEXT,
+    MAX_TAGGED_CANDIDATES, KEY_ID_LEN,
     KEY_ID_ALG_ML_DSA_87, MLDSA87_SEED_LEN, MLDSA87_PK_LEN, MLDSA87_SIG_LEN, TRAILER_FIXED_LEN,
     TRAILER_MIN_LEN, TRAILER_MAX_LEN, MLKEM1024_PK_LEN, MLKEM1024_SEED_LEN,
     SealV2Error, InvalidFormat, BadKey, NoMatchingRecipient, DecryptionError, SignerError, Unsupported,
@@ -111,6 +124,15 @@ const CTOR = Symbol("ostrakon-seal v2 constructor");
 const OPEN_STANZA = Symbol("open stanza");
 const SIGN = Symbol("sign");
 const VERIFY = Symbol("verify");
+const CHECK_WINDOW = Symbol("check epoch window");
+const WIPE = Symbol("wipe");
+
+/** What an epoch recipient carries from its verified bundle (SPEC-v2.md 13). */
+interface EpochWindow {
+    identityKid: Uint8Array;
+    notBefore: bigint;
+    notAfter: bigint;
+}
 
 function hex2(n: number): string {
     return n.toString(16).padStart(2, "0");
@@ -157,13 +179,33 @@ function checkRecipientBytes(profile: number, data: Uint8Array): void {
 export class RecipientPublicKey {
     readonly profile: number;
     readonly #bytes: Uint8Array;
-    readonly #epochKid: Uint8Array | null;
+    readonly #epoch: EpochWindow | null;
 
-    constructor(token: symbol, profile: number, data: Uint8Array, epochKid: Uint8Array | null) {
-        if (token !== CTOR) throw new TypeError("use RecipientPublicKey.fromBytes()");
+    constructor(token: symbol, profile: number, data: Uint8Array, epoch: EpochWindow | null) {
+        if (token !== CTOR) throw new TypeError("use RecipientPublicKey.fromBytes() or epochRecipient()");
         this.profile = profile;
         this.#bytes = data;
-        this.#epochKid = epochKid;
+        this.#epoch = epoch;
+    }
+
+    /** NOT_BEFORE / NOT_AFTER of the verified bundle (Unix seconds), else null. */
+    get epochWindow(): { notBefore: bigint; notAfter: bigint } | null {
+        return this.#epoch === null ? null : { notBefore: this.#epoch.notBefore, notAfter: this.#epoch.notAfter };
+    }
+
+    /** SPEC-v2.md 10 step 1 (TSEAL-00102, review B11): an epoch recipient is
+     * sealable only while NOT_BEFORE <= now < NOT_AFTER, with `now` ALWAYS
+     * the real clock read at sealing time (a `now` given to epochRecipient()
+     * is used for bundle verification only and is not stored). The only
+     * other clock is the internal test seam setEpochNowForTesting() in
+     * ostrakon_seal_v2_core.ts, outside the package exports. BadKey. */
+    [CHECK_WINDOW](): void {
+        const e = this.#epoch;
+        if (e === null) return;
+        const now = epochNowUnix();
+        if (!(e.notBefore <= now && now < e.notAfter)) {
+            throw new BadKey("epoch recipient is expired or not yet valid (NOT_BEFORE <= now < NOT_AFTER)");
+        }
     }
 
     /** Parse and validate. Unknown profile: InvalidFormat; wrong length,
@@ -186,7 +228,7 @@ export class RecipientPublicKey {
     /** The IDENTITY_KID of the verified epoch bundle this key came from
      * (epochRecipient), else null. */
     get epochIdentityKid(): Uint8Array | null {
-        return this.#epochKid === null ? null : this.#epochKid.slice();
+        return this.#epoch === null ? null : this.#epoch.identityKid.slice();
     }
 
     equals(other: unknown): boolean {
@@ -196,7 +238,7 @@ export class RecipientPublicKey {
 
     /** The kid listed for this recipient in a signer trailer (9.3). */
     trailerKid(): Uint8Array {
-        return this.#epochKid !== null ? this.#epochKid.slice() : this.keyId();
+        return this.#epoch !== null ? this.#epoch.identityKid.slice() : this.keyId();
     }
 }
 
@@ -249,14 +291,30 @@ export class Identity {
      * validity window is NOT checked (a recipient may open until it destroys
      * the seed). The identity's recipientKid is the bundle's IDENTITY_KID,
      * derived here, never supplied per envelope (issue I7).
+     *
+     * Opener-side checks (SPEC-v2.md 13, TSEAL-00102): the bundle is re-parsed
+     * from its bytes (BVER = 0x01, structure), its signature verified under
+     * the pinned key named by IDENTITY_KID, its PROFILE is the profile the
+     * seed is imported under (only 0x01 here; a 0x02 bundle is Unsupported),
+     * and the seed's public key equals EPOCH_PK byte for byte. The
+     * intermediate key used for the comparison is wiped (B13).
      */
     static fromEpochSeed(seed: Uint8Array, bundle: EpochBundle | Uint8Array, pinned: SignerPublicKey | readonly SignerPublicKey[]): Identity {
-        const b = verifyBundle(bundle, pinned, null, null, null, null);
+        const b = verifyBundle(bundle, pinned, null, null, null, null, undefined);
         const plain = Identity.fromSeed(b.profile, seed);
-        if (!bytesEqual(plain.publicKey.toBytes(), b.epochPublicKey.toBytes())) {
-            throw new BadKey("epoch seed does not derive the bundle's epoch public key");
+        try {
+            if (plain.profile !== b.profile || !bytesEqual(plain.publicKey.toBytes(), b.epochPublicKeyBytes())) {
+                throw new BadKey("epoch seed does not derive the bundle's epoch public key");
+            }
+        } finally {
+            plain[WIPE]();
         }
         return new Identity(CTOR, copyBytes(seed), b.identityKid.slice());
+    }
+
+    /** Best-effort erase of the private key material (module-private). */
+    [WIPE](): void {
+        wipe(this.#sk, this.#seed);
     }
 
     /** The 64-byte seed (the only private-key interchange form). */
@@ -396,24 +454,41 @@ export function keyId(key: RecipientPublicKey | SignerPublicKey | Identity | Sig
  * A parsed epoch bundle. Parsing checks structure only; use epochRecipient /
  * verifyEpochBundle before trusting it.
  *
+ * The epoch public key of a parsed bundle is exposed only as raw bytes
+ * (epochPublicKeyBytes()), never as a RecipientPublicKey the sealing
+ * functions accept: epochRecipient() is the only way to get a sealable epoch
+ * key (SPEC-v2.md 13, TSEAL-00102, review B5). Objects are made only by
+ * fromBytes() and issueEpochKey().
+ *
  * EPOCH_BUNDLE = BVER(1)=0x01 || PROFILE(1) || IDENTITY_KID(48) ||
  *                NOT_BEFORE(8) || NOT_AFTER(8) || SEQ(8) || EPOCH_PK(Npk) || BSIG(4 627)
  */
 export class EpochBundle {
+    readonly #epochPk: Uint8Array;
+
     constructor(
+        token: symbol,
         readonly version: number,
         readonly profile: number,
         readonly identityKid: Uint8Array,
         readonly notBefore: bigint,
         readonly notAfter: bigint,
         readonly seq: bigint,
-        readonly epochPublicKey: RecipientPublicKey,
+        epochPk: Uint8Array,
         readonly signature: Uint8Array,
-    ) {}
+    ) {
+        if (token !== CTOR) throw new TypeError("use EpochBundle.fromBytes()");
+        this.#epochPk = epochPk;
+    }
+
+    /** EPOCH_PK as bytes. Unverified: not a key to seal to (use epochRecipient()). */
+    epochPublicKeyBytes(): Uint8Array {
+        return this.#epochPk.slice();
+    }
 
     signedPart(): Uint8Array {
         return concat(Uint8Array.of(this.version, this.profile), this.identityKid, beBytes(this.notBefore, 8),
-            beBytes(this.notAfter, 8), beBytes(this.seq, 8), this.epochPublicKey.toBytes());
+            beBytes(this.notAfter, 8), beBytes(this.seq, 8), this.#epochPk);
     }
 
     toBytes(): Uint8Array {
@@ -438,9 +513,16 @@ export class EpochBundle {
         const na = beBigint(data.subarray(o + 8, o + 16));
         const seq = beBigint(data.subarray(o + 16, o + 24));
         o += 24;
-        const pk = RecipientPublicKey.fromBytes(profile, data.subarray(o, o + p.npk)); // BadKey
-        return new EpochBundle(bver, profile, kid, nb, na, seq, pk, copyBytes(data.subarray(o + p.npk)));
+        const pk = copyBytes(data.subarray(o, o + p.npk));
+        checkRecipientBytes(profile, pk);                                             // BadKey
+        return new EpochBundle(CTOR, bver, profile, kid, nb, na, seq, pk, copyBytes(data.subarray(o + p.npk)));
     }
+}
+
+/** Always re-parses from the bytes, so an EpochBundle argument is held to
+ * exactly the same structural checks as wire bytes. */
+function parseBundle(bundle: EpochBundle | Uint8Array): EpochBundle {
+    return EpochBundle.fromBytes(bundle instanceof EpochBundle ? bundle.toBytes() : bundle);
 }
 
 function pinnedMap(pinned: SignerPublicKey | readonly SignerPublicKey[]): Map<string, SignerPublicKey> {
@@ -463,8 +545,9 @@ function big(v: number | bigint, name: string): bigint {
 function verifyBundle(
     bundle: EpochBundle | Uint8Array, pinned: SignerPublicKey | readonly SignerPublicKey[],
     profile: number | null, now: bigint | null, maxLifetime: bigint | null, minSeq: bigint | null,
+    previous: EpochBundle | Uint8Array | undefined,
 ): EpochBundle {
-    const b = bundle instanceof EpochBundle ? bundle : EpochBundle.fromBytes(bundle);
+    const b = parseBundle(bundle);
     if (profile !== null && b.profile !== profile) {
         throw new BadKey(`epoch bundle of profile 0x${hex2(b.profile)} under profile 0x${hex2(profile)}`);
     }
@@ -481,47 +564,91 @@ function verifyBundle(
         if (!(life > 0n && life <= maxLifetime)) throw new BadKey("epoch bundle lifetime exceeds the configured maximum");
     }
     if (minSeq !== null && b.seq < minSeq) {
-        throw new BadKey("epoch bundle SEQ is below the highest seen for this identity");
+        throw new BadKey("epoch bundle SEQ is below the highest seen for this (identity, profile)");
     }
+    if (previous !== undefined && previous !== null) checkPrevious(b, previous);
     return b;
 }
 
+/** SPEC-v2.md 13 "Rollback" (TSEAL-00102): SEQ is scoped per (identity,
+ * profile). `previous` is the bundle the caller last accepted for this
+ * (identity, profile); it is only parsed, not re-verified (the caller
+ * verified it when it accepted it). With an equal SEQ only the signed part
+ * (every byte but the trailing BSIG) is compared: a hedged ML-DSA-87
+ * re-signature of the same content has a different BSIG and is accepted. */
+function checkPrevious(b: EpochBundle, previous: EpochBundle | Uint8Array): void {
+    if (!(previous instanceof EpochBundle) && !(previous instanceof Uint8Array)) {
+        throw new TypeError("policy.previous must be an EpochBundle or a Uint8Array");
+    }
+    const prev = parseBundle(previous);                                                // BadKey
+    if (prev.profile !== b.profile || !bytesEqual(prev.identityKid, b.identityKid)) {
+        throw new InvalidFormat("previous epoch bundle is for another (identity, profile)");
+    }
+    if (b.seq < prev.seq) throw new BadKey("epoch bundle SEQ is below the highest seen for this (identity, profile)");
+    if (b.seq === prev.seq && !bytesEqual(b.signedPart(), prev.signedPart())) {
+        throw new BadKey("epoch bundle has the same SEQ as the previous bundle for this (identity, profile) but different signed content");
+    }
+}
+
 export interface EpochPolicy {
-    /** Unix seconds; default the current time. */
+    /** Unix seconds for verifying the bundle's window; default the current
+     * time. Used for this verification only: it is NOT stored in the key
+     * epochRecipient() returns, and seal / rewrap always re-check the window
+     * against the real clock (TSEAL-00102). */
     now?: number | bigint;
     /** Maximum NOT_AFTER - NOT_BEFORE in seconds; default 8 days. */
     maxLifetime?: number | bigint;
-    /** Highest SEQ the caller has seen for this identity (rollback floor); default 0. */
+    /** Highest SEQ the caller has seen for this identity and profile (rollback floor); default 0. */
     minSeq?: number | bigint;
+    /**
+     * The bundle the caller last accepted for this (identity, profile)
+     * (TSEAL-00102). SEQ is scoped per (identity, profile). A new bundle with
+     * a lower SEQ, or with an equal SEQ and a different signed part, is
+     * BadKey; an equal SEQ with the same signed part is accepted even if the
+     * signature bytes differ (hedged re-signature). A previous bundle that does not parse is
+     * BadKey; one for another IDENTITY_KID or PROFILE is InvalidFormat (a
+     * caller error). A sender that remembers nothing cannot detect rollback:
+     * an older bundle stays usable until its NOT_AFTER, up to maxLifetime
+     * (SPEC-v2.md 13, "Rollback window without memory").
+     */
+    previous?: EpochBundle | Uint8Array;
 }
 
 /**
  * Verify an epoch bundle as a sender must before sealing to it (SPEC-v2.md
  * 13): BVER = 0x01; PROFILE = `profile`; IDENTITY_KID names a key in
  * `pinned` and BSIG verifies under it; NOT_BEFORE <= now < NOT_AFTER;
- * 0 < NOT_AFTER - NOT_BEFORE <= maxLifetime; SEQ >= minSeq. Any failure is
- * BadKey; never fall back to another key.
+ * 0 < NOT_AFTER - NOT_BEFORE <= maxLifetime; SEQ >= minSeq; the SEQ rules
+ * against `policy.previous`. Any failure is BadKey (a previous bundle of
+ * another identity or profile: InvalidFormat); never fall back to another
+ * key. The returned bundle is not sealable: use epochRecipient().
  */
 export function verifyEpochBundle(
     bundle: EpochBundle | Uint8Array, pinned: SignerPublicKey | readonly SignerPublicKey[], profile: number,
     policy: EpochPolicy = {},
 ): EpochBundle {
-    const now = big(policy.now ?? Math.floor(Date.now() / 1000), "now");
+    const now = policy.now === undefined || policy.now === null ? epochNowUnix() : big(policy.now, "now");
     const maxLifetime = big(policy.maxLifetime ?? DEFAULT_EPOCH_MAX_LIFETIME, "maxLifetime");
     const minSeq = big(policy.minSeq ?? 0, "minSeq");
-    return verifyBundle(bundle, pinned, profile, now, maxLifetime, minSeq);
+    return verifyBundle(bundle, pinned, profile, now, maxLifetime, minSeq, policy.previous);
 }
 
 /** The recipient key to seal to, from a bundle that passes
  * verifyEpochBundle(). It carries the bundle's IDENTITY_KID, which a signed
- * seal lists in the trailer (SPEC-v2.md 9.3). Seal to an epoch key only
- * through this call, so the bundle is always verified first. */
+ * seal lists in the trailer (SPEC-v2.md 9.3), and NOT_BEFORE / NOT_AFTER:
+ * seal() and rewrap() check NOT_BEFORE <= now < NOT_AFTER again when they use
+ * it (BadKey otherwise), always against the real clock: `policy.now` serves
+ * this verification only and is not stored (TSEAL-00102, SPEC-v2.md 10
+ * step 1). Seal to an epoch key only through this call, so the bundle is
+ * always verified first. */
 export function epochRecipient(
     bundle: EpochBundle | Uint8Array, pinned: SignerPublicKey | readonly SignerPublicKey[], profile: number,
     policy: EpochPolicy = {},
 ): RecipientPublicKey {
     const b = verifyEpochBundle(bundle, pinned, profile, policy);
-    return new RecipientPublicKey(CTOR, b.profile, b.epochPublicKey.toBytes(), b.identityKid.slice());
+    return new RecipientPublicKey(CTOR, b.profile, b.epochPublicKeyBytes(), {
+        identityKid: b.identityKid.slice(), notBefore: b.notBefore, notAfter: b.notAfter,
+    });
 }
 
 /**
@@ -548,13 +675,16 @@ export function issueEpochKey(
         if (v < 0n || v >= U64_LIMIT) throw new InvalidFormat(`${name} outside the 64-bit range`);
     }
     const epoch = Identity.generate(profile);           // fresh CSPRNG seed
-    const unsigned = new EpochBundle(EPOCH_BUNDLE_VERSION, profile, identityKey.keyId(), notBefore, notAfter, seq,
-        epoch.publicKey, new Uint8Array(0));
+    const epochPk = epoch.publicKey.toBytes();
+    const kid = identityKey.keyId();
+    const unsigned = new EpochBundle(CTOR, EPOCH_BUNDLE_VERSION, profile, kid, notBefore, notAfter, seq,
+        epochPk, new Uint8Array(0));
     const sig = identityKey[SIGN](concat(EPOCH_LABEL, unsigned.signedPart()));
-    const bundle = new EpochBundle(EPOCH_BUNDLE_VERSION, profile, unsigned.identityKid, notBefore, notAfter, seq,
-        epoch.publicKey, sig);
+    const bundle = new EpochBundle(CTOR, EPOCH_BUNDLE_VERSION, profile, kid.slice(), notBefore, notAfter, seq,
+        epochPk, sig);
     const seed = epoch.seed();
-    return { identity: new Identity(CTOR, seed, bundle.identityKid.slice()), bundle };
+    epoch[WIPE]();
+    return { identity: new Identity(CTOR, seed, kid.slice()), bundle };
 }
 
 // ---------------------------------------------------------------------------
@@ -565,17 +695,37 @@ function bitLength(v: bigint): number {
     return v === 0n ? 0 : v.toString(2).length;
 }
 
-/** Padmé (Nikitin et al., PETS 2019), SPEC-v2.md 9.2. */
-export function padme(length: number): number {
-    if (!Number.isSafeInteger(length) || length < 0) throw new RangeError("padme: length must be a non-negative safe integer");
-    if (length <= 2) return length;
-    const L = BigInt(length);
+/** Padmé over bigint: exact for any length (no overflow, TSEAL-00102). */
+function padmeBig(L: bigint): bigint {
+    if (L <= 2n) return L;
     const e = bitLength(L) - 1;          // floor(log2 L)
     const s = bitLength(BigInt(e));      // floor(log2 E) + 1
     const mask = (1n << BigInt(e - s)) - 1n;
-    const out = (L + mask) & ~mask;
+    return (L + mask) & ~mask;
+}
+
+/** Padmé (Nikitin et al., PETS 2019), SPEC-v2.md 9.2. Computed exactly in
+ * bigint; a result beyond 2^53 - 1 is a RangeError, never a rounded number. */
+export function padme(length: number): number {
+    if (!Number.isSafeInteger(length) || length < 0) throw new RangeError("padme: length must be a non-negative safe integer");
+    const out = padmeBig(BigInt(length));
     if (out > BigInt(Number.MAX_SAFE_INTEGER)) throw new RangeError("padme: result beyond 2^53");
     return Number(out);
+}
+
+/**
+ * SPEC-v2.md 10 step 1 (TSEAL-00102, review B7): the payload plaintext for a
+ * declared message length L must fit MAX_PAYLOAD_PLAINTEXT = (2^38 - 1) *
+ * 16 384: L itself, L + trailer, and padme(8 + L + trailer) when padded.
+ * Computed in bigint, so nothing can overflow or round. InvalidFormat.
+ */
+function checkDeclaredLength(L: number, trailerLen: number, pad: boolean): void {
+    const limit = BigInt(MAX_PAYLOAD_PLAINTEXT);
+    const l = BigInt(L);
+    if (l > limit) throw new InvalidFormat("declared length exceeds the payload limit (2^38 - 1 chunks)");
+    const body = l + BigInt(trailerLen);
+    const p = pad ? padmeBig(8n + body) : body;
+    if (p > limit) throw new InvalidFormat("payload plaintext (with trailer and padding) exceeds the payload limit");
 }
 
 /** SPEC-v2.md 4.6 for a payload plaintext of the given length. */
@@ -623,6 +773,7 @@ function asRecipients(profile: number, recipients: RecipientPublicKey | readonly
         if (seen.has(k)) throw new BadKey("duplicate recipient public key");
         seen.add(k);
     }
+    for (const r of list) r[CHECK_WINDOW]();      // epoch recipients: window re-checked (TSEAL-00102, B11)
     return [...list];
 }
 
@@ -665,6 +816,9 @@ export interface SealOptions {
     /** Zero tags (FLAGS.ANONYMOUS); recipients trial-decrypt. */
     anonymous?: boolean;
     /** Message length; required with pad for streaming sources. */
+    /** A declared length beyond MAX_PAYLOAD_PLAINTEXT, or whose payload
+     * plaintext (plus trailer, padded with Padmé when `pad`) exceeds it, is
+     * InvalidFormat before anything is written (TSEAL-00102). */
     length?: number;
     /** TS field; default the current time; 0 hides the sealing time. */
     tsMs?: number;
@@ -713,6 +867,7 @@ class Sealer {
         if (opts.length !== undefined) length = opts.length;
         if (length !== null && (!Number.isSafeInteger(length) || length < 0)) throw new InvalidFormat("negative or non-integer length");
         if (pad && length === null) throw new InvalidFormat("pad needs the message length (opts.length)");
+        if (length !== null) checkDeclaredLength(length, trailerLen, pad);          // step 1 (B7)
         if (profile === PROFILE_MLKEM1024_P384) throw new Unsupported("profile 0x02 (MLKEM1024-P384) sealing");
 
         const anonymous = opts.anonymous === true;
@@ -745,7 +900,7 @@ class Sealer {
         if (block.length === 0) return;
         this.mLen += block.length;
         if (p.length !== null && this.mLen > p.length) throw new InvalidFormat("source is longer than the declared length");
-        if (this.mLen > (MAX_CHUNKS - 1) * CHUNK_SIZE) throw new InvalidFormat("message exceeds the payload limit");
+        if (this.mLen + p.trailerLen > MAX_PAYLOAD_PLAINTEXT) throw new InvalidFormat("message exceeds the payload limit");
         if (p.kids !== null) this.mHash.update(block);
         p.writer.write(block, out);
     }
@@ -922,7 +1077,8 @@ function buildHeader(fixed: Uint8Array, body: Uint8Array): Header {
     };
 }
 
-/** Opening steps 2-5. Returns the file key and the identity that opened. */
+/** Opening steps 2-5. Returns the file key and the identity that opened.
+ * Every opener path (open, stream, file, rewrap) goes through here. */
 function openHeader(h: Header, identities: Identity[]): { fileKey: Uint8Array; ident: Identity } {
     const p = PROFILES.get(h.profile)!;
     const kept = identities.filter((i) => i.profile === h.profile);
@@ -931,13 +1087,26 @@ function openHeader(h: Header, identities: Identity[]): { fileKey: Uint8Array; i
     if (h.flags & FLAG_ANONYMOUS) {
         for (const s of h.stanzas) for (const ident of kept) candidates.push([ident, s]);
     } else {
+        // [index in `kept`, stanza]: the cap counts per position in the
+        // identity list, so the same object listed twice counts twice, as in
+        // every other port.
+        const matched: [number, Uint8Array][] = [];
         for (const s of h.stanzas) {
             const enc = s.subarray(TAG_LEN, TAG_LEN + p.nenc);
-            for (const ident of kept) {
-                if (bytesEqual(s.subarray(0, TAG_LEN), stanzaTag(ident.publicKey.toBytes(), enc))) candidates.push([ident, s]);
-            }
+            kept.forEach((ident, k) => {
+                if (bytesEqual(s.subarray(0, TAG_LEN), stanzaTag(ident.publicKey.toBytes(), enc))) matched.push([k, s]);
+            });
         }
-        if (candidates.length === 0) throw new NoMatchingRecipient();
+        if (matched.length === 0) throw new NoMatchingRecipient();
+        // SPEC-v2.md 6.5 (TSEAL-00102): per identity only its first
+        // MAX_TAGGED_CANDIDATES tag-matching stanzas, in stanza order; the
+        // rest are never attempted. Order otherwise unchanged.
+        const used = new Array<number>(kept.length).fill(0);
+        for (const [k, s] of matched) {
+            if (used[k]! >= MAX_TAGGED_CANDIDATES) continue;
+            used[k] = used[k]! + 1;
+            candidates.push([kept[k]!, s]);
+        }
     }
     const info = concat(WRAP_INFO, h.fixed);
     for (const [ident, s] of candidates) {                                                    // step 4
@@ -983,10 +1152,20 @@ export interface OpenOptions {
      * TRUSTED INPUT (issue I7): the recipient kid recorded in the opener's own
      * archive record when it re-wrapped its own envelope to an archive key
      * (SPEC-v2.md 9.3 step 3). Never a kid received with the envelope or from
-     * its sender. Refused (InvalidFormat) together with an epoch identity.
+     * its sender. Must be 48 bytes and needs exactly one identity, which may
+     * not be an epoch identity; otherwise InvalidFormat, before any secret is
+     * used (TSEAL-00102). Used only for recipient binding of a verified
+     * trailer.
      */
     recipientKid?: Uint8Array;
-    /** This opener's bound for ANONYMOUS envelopes (default 1 024). */
+    /**
+     * This opener's bound for ANONYMOUS envelopes (SPEC-v2.md 6.3,
+     * TSEAL-00102): undefined = 1 024; n >= 1 refuses an anonymous envelope
+     * with more than n stanzas; 0 refuses every anonymous envelope
+     * (InvalidFormat). Negative: InvalidFormat; non-integer: TypeError. Tagged envelopes
+     * are bounded separately by MAX_TAGGED_CANDIDATES (4 attempts per
+     * identity, a format constant).
+     */
     maxAnonymousStanzas?: number;
 }
 
@@ -994,6 +1173,9 @@ export interface OpenOptions {
 class Framer {
     pLen = 0;
     private prefix: Uint8Array = new Uint8Array(0);
+    /** LEN from the padding prefix, exact (it may be any 64-bit value). */
+    private lenField: bigint | null = null;
+    /** min(LEN, 2^53 - 1): a safe bound for slicing (a P that long cannot exist here). */
     private bodyLen: number | null = null;
     private bodySeen = 0;
     private padOk = true;
@@ -1015,7 +1197,9 @@ class Framer {
             this.prefix = concat(this.prefix, data.subarray(0, need));
             data = data.subarray(Math.min(need, data.length));
             if (this.prefix.length < 8) return;
-            this.bodyLen = Number(beBigint(this.prefix));
+            this.lenField = beBigint(this.prefix);
+            const safe = BigInt(Number.MAX_SAFE_INTEGER);
+            this.bodyLen = Number(this.lenField < safe ? this.lenField : safe);
         }
         const take = Math.min(data.length, this.bodyLen - this.bodySeen);
         const body = data.subarray(0, take);
@@ -1050,10 +1234,27 @@ class Framer {
 
     checkPadding(): void {
         if (!this.padded) return;
-        const ok = this.bodyLen !== null && 8 + this.bodyLen <= this.pLen
-            && this.pLen === padme(Math.min(8 + this.bodyLen, Number.MAX_SAFE_INTEGER)) && this.padOk;
+        // SPEC-v2.md 9.2 (TSEAL-00102): len(P) >= 8, then LEN <= len(P) - 8
+        // (never 8 + LEN, which overflows for a hostile LEN), and only then
+        // len(P) = padme(8 + LEN); all in bigint.
+        const pLen = BigInt(this.pLen);
+        const ok = this.lenField !== null && pLen >= 8n && this.lenField <= pLen - 8n
+            && pLen === padmeBig(8n + this.lenField) && this.padOk;
         if (!ok) throw new DecryptionError();
     }
+}
+
+/** SPEC-v2.md 6.3 (TSEAL-00102): undefined means 1 024 (the format
+ * maximum); n >= 1 refuses an ANONYMOUS envelope with NRECIP > n; 0 refuses
+ * every ANONYMOUS envelope (InvalidFormat at parse). A negative integer is
+ * InvalidFormat (as in every other port); a non-integer is a TypeError. */
+function anonymousBound(v: number | undefined): number {
+    if (v === undefined || v === null) return MAX_RECIPIENTS;
+    if (typeof v !== "number" || !Number.isSafeInteger(v)) {
+        throw new TypeError("maxAnonymousStanzas must be an integer (0 refuses every anonymous envelope)");
+    }
+    if (v < 0) throw new InvalidFormat("maxAnonymousStanzas must not be negative");
+    return v;
 }
 
 function trustedMap(trusted: readonly SignerPublicKey[] | undefined): Map<string, SignerPublicKey> {
@@ -1088,11 +1289,17 @@ function finishTrailer(f: Framer, h: Header, trusted: Map<string, SignerPublicKe
     mHash.update(rest);
     const mLen = f.mLen + rest.length;
     const pk = trusted.get(Buffer.from(signerKid).toString("hex"));
-    if (pk !== undefined && !pk[VERIFY](sig, sigMessage(h.profile, signerKid, h.ad, kids, mHash.digest(), mLen))) {
-        throw new SignerError("signature does not verify");
+    if (pk !== undefined) {
+        if (!pk[VERIFY](sig, sigMessage(h.profile, signerKid, h.ad, kids, mHash.digest(), mLen))) {
+            throw new SignerError("signature does not verify");
+        }
+        // Step 3, only for a verified trailer (TSEAL-00102): for an unknown
+        // signer the recipient list is unauthenticated, so binding is skipped
+        // and the result is "unverified".
+        if (!kids.some((k) => bytesEqual(k, myKid))) throw new SignerError("this recipient is not in the signer's recipient list");
+    } else if (requireSigner) {
+        throw new SignerError("signer is not trusted");
     }
-    if (!kids.some((k) => bytesEqual(k, myKid))) throw new SignerError("this recipient is not in the signer's recipient list");
-    if (pk === undefined && requireSigner) throw new SignerError("signer is not trusted");
     f.release(rest);
     return { status: pk !== undefined ? "verified" : "unverified", signerKid };
 }
@@ -1118,16 +1325,23 @@ class Opener {
         this.requireSigner = opts.requireSigner === true;
         this.recipientKid = null;
         if (opts.recipientKid !== undefined && opts.recipientKid !== null) {
+            // SPEC-v2.md 9.3 step 3, 11 inputs (TSEAL-00102): all before any secret is used.
             const kid = requireBytes("recipientKid", opts.recipientKid);
             if (kid.length !== KEY_ID_LEN) throw new InvalidFormat("recipientKid must be 48 bytes");
-            if (this.identities.some((i) => i.isEpoch)) {
+            if (this.identities.length !== 1) {
+                throw new InvalidFormat("recipientKid needs exactly one identity (the archive key it belongs to)");
+            }
+            if (this.identities[0]!.isEpoch) {
                 throw new InvalidFormat("recipientKid cannot be supplied for an epoch identity (its kid is derived from the verified bundle)");
             }
             this.recipientKid = copyBytes(kid);
         }
-        const maxAnon = opts.maxAnonymousStanzas ?? MAX_RECIPIENTS;
-        if (!Number.isInteger(maxAnon) || maxAnon < 1) throw new TypeError("maxAnonymousStanzas must be a positive integer");
-        this.reader = new HeaderReader(maxAnon);
+        this.reader = new HeaderReader(anonymousBound(opts.maxAnonymousStanzas));
+    }
+
+    /** Wipes every key held; the opener is spent. */
+    abort(): void {
+        this.chunks?.abort();
     }
 
     push(data: Uint8Array, emit: (b: Uint8Array) => void): void {
@@ -1185,9 +1399,15 @@ export function openEnvelope(envelope: Uint8Array, identities: Identity | readon
     requireBytes("envelope", envelope);
     const o = new Opener(identities, expectedAd, opts);
     const out: Uint8Array[] = [];
-    o.push(envelope, (b) => out.push(b));
-    const result = o.end((b) => out.push(b));
-    return { message: concat(...out), result };
+    try {
+        o.push(envelope, (b) => out.push(b));
+        const result = o.end((b) => out.push(b));
+        return { message: concat(...out), result };
+    } catch (e) {
+        o.abort();
+        for (const b of out) wipe(b);
+        throw e;
+    }
 }
 
 /**
@@ -1207,27 +1427,41 @@ export async function openStream(src: ByteSource, dst: ByteSink, identities: Ide
     const write = toWriter(dst);
     const o = new Opener(identities, expectedAd, opts);
     const out: Uint8Array[] = [];
-    for await (const c of src) {
-        o.push(asChunk(c), (b) => out.push(b));
+    try {
+        for await (const c of src) {
+            o.push(asChunk(c), (b) => out.push(b));
+            await flush(write, out);
+        }
+        // The source reported end of input: only now is the short final
+        // chunk opened and released (SPEC-v2.md 11 step 8, TSEAL-00102).
+        const result = o.end((b) => out.push(b));
         await flush(write, out);
+        return result;
+    } catch (e) {
+        o.abort();
+        throw e;
     }
-    const result = o.end((b) => out.push(b));
-    await flush(write, out);
-    return result;
 }
 
 /**
  * Open the envelope at `srcPath` into `dstPath` (SPEC-v2.md 11, the default
- * file API): the message is written to a temporary file (mode 0600) in the
- * destination directory and renamed to `dstPath` only after the final chunk
- * (and, if signed, the signature and recipient binding) verified; on any
- * failure the temporary file is removed and `dstPath` is untouched.
+ * file API): the message is written to a temporary file in the destination
+ * directory and renamed to `dstPath` only after the final chunk (and, if
+ * signed, the signature and recipient binding) verified; on any failure the
+ * temporary file is removed and `dstPath` is untouched.
+ *
+ * The temporary file (TSEAL-00102, review B2) is created exclusively
+ * (O_CREAT | O_EXCL, plus O_NOFOLLOW where the platform has it: an existing
+ * file or symbolic link at that name is an error, never followed), with mode
+ * 0600 on POSIX, written only through the handle that created it, and
+ * fsync'ed before the rename. The renamed file keeps mode 0600.
  */
 export async function openFile(srcPath: string, dstPath: string, identities: Identity | readonly Identity[],
     expectedAd: Uint8Array, opts: OpenOptions = {}): Promise<OpenResult> {
     const dir = dirname(resolve(dstPath));
     const tmp = join(dir, `.${basename(dstPath)}.${randomBytes(8).toString("hex")}.partial`);
-    const fh = await fsp.open(tmp, "wx", 0o600);
+    const flags = fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | (fsConstants.O_NOFOLLOW ?? 0);
+    const fh = await fsp.open(tmp, flags, 0o600);
     let closed = false;
     try {
         const result = await openStream(createReadStream(srcPath), async (b) => {
@@ -1267,7 +1501,7 @@ class Rewrapper {
     constructor(identities: Identity | readonly Identity[], private readonly recipients: RecipientPublicKey | readonly RecipientPublicKey[],
         opts: { maxAnonymousStanzas?: number }) {
         this.identities = asIdentities(identities);
-        this.reader = new HeaderReader(opts.maxAnonymousStanzas ?? MAX_RECIPIENTS);
+        this.reader = new HeaderReader(anonymousBound(opts.maxAnonymousStanzas));
     }
 
     push(data: Uint8Array, out: Uint8Array[]): void {
@@ -1324,7 +1558,10 @@ class Rewrapper {
 
 /** One-shot re-wrap: the same file key wrapped to `newRecipients` under
  * FIXED' (NRECIP changed, every other field kept); the payload is copied
- * byte for byte. The ANONYMOUS flag is kept. */
+ * byte for byte. The ANONYMOUS flag is kept. Opening follows the same
+ * bounds as openEnvelope (MAX_TAGGED_CANDIDATES; `maxAnonymousStanzas` with
+ * the same meaning as OpenOptions), and a new recipient from epochRecipient()
+ * has its validity window re-checked (BadKey), TSEAL-00102. */
 export function rewrap(envelope: Uint8Array, identities: Identity | readonly Identity[],
     newRecipients: RecipientPublicKey | readonly RecipientPublicKey[], opts: { maxAnonymousStanzas?: number } = {}): Uint8Array {
     requireBytes("envelope", envelope);

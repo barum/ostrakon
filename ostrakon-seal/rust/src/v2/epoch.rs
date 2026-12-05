@@ -18,11 +18,10 @@
 //! (profile `0x02` since TSEAL-00097); an epoch seed is 64 bytes for `0x01`
 //! and 32 bytes for `0x02`.
 
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use super::{
-    Error, Identity, KEY_ID_LEN, MLDSA87_SIG_LEN, MLKEM1024_PK_LEN, PROFILE_MLKEM1024,
-    PROFILE_MLKEM1024_P384, RecipientPublicKey, SignerKey, SignerPublicKey, invalid, verify_sig,
+    Decapsulator, EpochWindow, Error, Identity, KEY_ID_LEN, MLDSA87_SIG_LEN, MLKEM1024_PK_LEN,
+    P384KeyExchange, PROFILE_MLKEM1024, PROFILE_MLKEM1024_P384, RecipientPublicKey, SignerKey,
+    SignerPublicKey, invalid, verify_sig,
 };
 
 /// BVER of the only bundle version (SPEC-v2.md 13).
@@ -54,6 +53,18 @@ fn bad(s: &str) -> Error {
 
 /// A parsed epoch bundle. [`EpochBundle::from_bytes`] checks structure only;
 /// seal to an epoch key only through [`epoch_recipient`], which verifies it.
+///
+/// The epoch public key is exposed only as raw bytes
+/// ([`EpochBundle::epoch_public_key_bytes`]), never as a sealable
+/// [`RecipientPublicKey`]: an unverified bundle's key must not reach the
+/// sealing functions (SPEC-v2.md 13, TSEAL-00102, review B5):
+///
+/// ```compile_fail
+/// // The parsed (unverified) bundle's key is not reachable as a recipient.
+/// fn sealable(b: &ostrakon_seal::v2::EpochBundle) -> &ostrakon_seal::v2::RecipientPublicKey {
+///     &b.epoch_public_key
+/// }
+/// ```
 #[derive(Clone, Debug)]
 pub struct EpochBundle {
     pub version: u8,
@@ -64,11 +75,17 @@ pub struct EpochBundle {
     /// Unix seconds.
     pub not_after: u64,
     pub seq: u64,
-    pub epoch_public_key: RecipientPublicKey,
+    epoch_public_key: RecipientPublicKey,
     pub signature: Vec<u8>,
 }
 
 impl EpochBundle {
+    /// EPOCH_PK as bytes (not sealable; use [`epoch_recipient`]).
+    pub fn epoch_public_key_bytes(&self) -> &[u8] { self.epoch_public_key.to_bytes() }
+
+    /// `kid(PROFILE, EPOCH_PK)` (SPEC-v2.md 5): the epoch key's own kid.
+    pub fn epoch_key_id(&self) -> [u8; KEY_ID_LEN] { self.epoch_public_key.key_id() }
+
     fn signed_part(&self) -> Vec<u8> {
         let pk = self.epoch_public_key.to_bytes();
         let mut out = Vec::with_capacity(EPOCH_HEAD_LEN + pk.len());
@@ -128,32 +145,71 @@ impl EpochBundle {
 }
 
 /// What a sender checks an epoch bundle against.
+///
+/// Rollback (SPEC-v2.md 13, TSEAL-00102): `SEQ` is scoped per (identity,
+/// profile). A sender that remembers nothing cannot detect rollback: an
+/// attacker holding an older bundle can serve it until its NOT_AFTER, a
+/// window of up to `max_lifetime` after its NOT_BEFORE. Persist the
+/// last accepted bundle per (identity, profile) and pass it as `previous`
+/// (or its SEQ as `min_seq`), or shorten `max_lifetime`.
 #[derive(Clone, Copy)]
 pub struct EpochPolicy<'a> {
     /// The identity public keys the caller trusts; the bundle's IDENTITY_KID
     /// must be the kid of one of them and BSIG must verify under it.
     pub pinned: &'a [&'a SignerPublicKey],
-    /// The current time in Unix seconds; `None` means the system clock.
+    /// The current time in Unix seconds for verifying this bundle; `None`
+    /// means the system clock. It is never stored: sealing and re-wrapping
+    /// re-check the window against the system clock (SPEC-v2.md 10 step 1).
     pub now_unix: Option<u64>,
     /// Bound on NOT_AFTER - NOT_BEFORE in seconds (default
     /// [`DEFAULT_EPOCH_MAX_LIFETIME`], 8 days).
     pub max_lifetime: u64,
     /// Refuses a bundle whose SEQ is lower: pass the highest SEQ seen for
-    /// this identity (the SHOULD of SPEC-v2.md 13 against rollback).
-    /// Remembering it is the caller's job.
+    /// this (identity, profile) (the SHOULD of SPEC-v2.md 13 against
+    /// rollback). Remembering it is the caller's job.
     pub min_seq: u64,
+    /// The last bundle this sender accepted for the same (identity,
+    /// profile), as bytes (TSEAL-00102). It must parse (`BadKey`
+    /// otherwise); its IDENTITY_KID and PROFILE must equal the new
+    /// bundle's (`InvalidFormat` otherwise: a caller error). The new bundle
+    /// is `BadKey` if its SEQ is lower, or if its SEQ is equal and its
+    /// signed part (every byte but the trailing BSIG) differs
+    /// (equivocation). An equal signed part is accepted even with another
+    /// BSIG (an honest hedged re-signature), and so is a higher SEQ.
+    pub previous: Option<&'a [u8]>,
 }
 
 impl<'a> EpochPolicy<'a> {
     /// The default policy over `pinned`: system clock, 8-day maximum
-    /// lifetime, no SEQ floor.
+    /// lifetime, no SEQ floor, no previous bundle.
     pub fn new(pinned: &'a [&'a SignerPublicKey]) -> Self {
-        Self { pinned, now_unix: None, max_lifetime: DEFAULT_EPOCH_MAX_LIFETIME, min_seq: 0 }
+        Self { pinned, now_unix: None, max_lifetime: DEFAULT_EPOCH_MAX_LIFETIME, min_seq: 0, previous: None }
     }
 }
 
 fn now_unix() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+    super::now_unix_secs()
+}
+
+/// The previous-bundle rules of SPEC-v2.md 13 (TSEAL-00102).
+fn check_previous(new: &EpochBundle, new_bytes: &[u8], previous: &[u8]) -> Result<(), Error> {
+    let prev = EpochBundle::from_bytes(previous)
+        .map_err(|e| Error::BadKey(format!("previous epoch bundle: {e}")))?;
+    if prev.identity_kid != new.identity_kid || prev.profile != new.profile {
+        return Err(invalid("previous epoch bundle is for another (identity, profile)"));
+    }
+    if new.seq < prev.seq {
+        return Err(bad("epoch bundle SEQ is below the previous bundle's for this (identity, profile)"));
+    }
+    // Compare only the signed part: hedged ML-DSA-87 makes a second
+    // signature over the same content differ (TSEAL-00102 round 2). Both
+    // bundles parsed, so each is longer than BSIG.
+    let signed = |b: &[u8]| b.len() - MLDSA87_SIG_LEN;
+    if new.seq == prev.seq && new_bytes[..signed(new_bytes)] != previous[..signed(previous)] {
+        return Err(bad(
+            "epoch bundle has the same SEQ as the previous bundle for this (identity, profile) but different signed content"));
+    }
+    Ok(())
 }
 
 /// Section 13 checks. `window` `None` skips the validity window, the
@@ -189,7 +245,10 @@ fn verify_bundle(
         return Err(bad("epoch bundle lifetime exceeds the configured maximum"));
     }
     if b.seq < pol.min_seq {
-        return Err(bad("epoch bundle SEQ is below the highest seen for this identity"));
+        return Err(bad("epoch bundle SEQ is below the highest seen for this (identity, profile)"));
+    }
+    if let Some(prev) = pol.previous {
+        check_previous(&b, data, prev)?;
     }
     Ok(b)
 }
@@ -198,7 +257,9 @@ fn verify_bundle(
 /// (SPEC-v2.md 13): BVER = 0x01; PROFILE = `profile`; IDENTITY_KID is the kid
 /// of a key in `policy.pinned` and BSIG verifies under it; NOT_BEFORE <= now
 /// < NOT_AFTER; NOT_AFTER - NOT_BEFORE <= the maximum lifetime; SEQ >=
-/// `min_seq`. Any failure is `BadKey`; never fall back to another key.
+/// `min_seq`; and, with `policy.previous`, the SEQ rules against the previous
+/// bundle. Any failure is `BadKey` (a previous bundle for another identity
+/// or profile is `InvalidFormat`); never fall back to another key.
 pub fn verify_epoch_bundle(bundle: &[u8], profile: u8, policy: &EpochPolicy<'_>) -> Result<EpochBundle, Error> {
     verify_bundle(bundle, Some(profile), policy.pinned, Some(policy))
 }
@@ -209,10 +270,17 @@ pub fn verify_epoch_bundle(bundle: &[u8], profile: u8, policy: &EpochPolicy<'_>)
 /// (SPEC-v2.md 9.3: the identity kid, so the list stays meaningful after the
 /// epoch key is destroyed). Seal to an epoch key only through this call, so
 /// the bundle is always verified first.
+///
+/// The key also carries NOT_BEFORE and NOT_AFTER (nothing else), and sealing
+/// and re-wrapping check the window again against the system clock
+/// (SPEC-v2.md 10 step 1, TSEAL-00102): a key kept past NOT_AFTER is
+/// `BadKey` there. `policy.now_unix` applies to this verification only and is
+/// never reused at sealing.
 pub fn epoch_recipient(bundle: &[u8], profile: u8, policy: &EpochPolicy<'_>) -> Result<RecipientPublicKey, Error> {
     let b = verify_epoch_bundle(bundle, profile, policy)?;
     let mut r = b.epoch_public_key;
     r.epoch_kid = Some(b.identity_kid);
+    r.epoch_window = Some(EpochWindow { not_before: b.not_before, not_after: b.not_after });
     Ok(r)
 }
 
@@ -235,6 +303,28 @@ impl Identity {
         id.epoch_kid = Some(b.identity_kid);
         Ok(id)
     }
+
+    /// An epoch identity whose private key stays with a custodian
+    /// (SPEC-v2.md 13 and 14, TSEAL-00102, review B10). The bundle is
+    /// verified as in [`Identity::from_epoch_seed`] (signature, BVER,
+    /// IDENTITY_KID against `pinned`, the opener's own identity key; any
+    /// failure `BadKey`; no validity-window check), and the custodian's key
+    /// is the bundle's EPOCH_PK, so the given public key equals EPOCH_PK by
+    /// construction. The identity carries the epoch flag: its recipient kid
+    /// is the bundle's IDENTITY_KID and a supplied `recipient_kid` is
+    /// refused (`InvalidFormat`). `decapsulate` and `exchange` are as in
+    /// [`Identity::from_decapsulator`].
+    pub fn from_epoch_decapsulator(
+        bundle: &[u8],
+        pinned: &[&SignerPublicKey],
+        decapsulate: Box<dyn Decapsulator + Send + Sync>,
+        exchange: Option<Box<dyn P384KeyExchange + Send + Sync>>,
+    ) -> Result<Self, Error> {
+        let b = verify_bundle(bundle, None, pinned, None)?;
+        let mut id = Identity::from_decapsulator(&b.epoch_public_key, decapsulate, exchange)?;
+        id.epoch_kid = Some(b.identity_kid);
+        Ok(id)
+    }
 }
 
 /// Signs a bundle for an existing epoch public key. Private: the only public
@@ -252,6 +342,7 @@ pub(super) fn sign_epoch_bundle(
     }
     let mut epoch_public_key = epoch_key.clone();
     epoch_public_key.epoch_kid = None;
+    epoch_public_key.epoch_window = None;
     let mut b = EpochBundle {
         version: EPOCH_BUNDLE_VERSION, profile: epoch_key.profile, identity_kid: identity_key.key_id(),
         not_before, not_after, seq, epoch_public_key, signature: Vec::new(),

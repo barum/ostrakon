@@ -69,6 +69,11 @@ export const MAX_AD_LEN = 65_536 as const;
 export const MAX_RECIPIENTS = 1_024 as const;
 /** c2sp.org/chunked-encryption chunk limit (2^38); also this port's limit. */
 export const MAX_CHUNKS = 2 ** 38;
+/** Largest payload plaintext P in bytes, (2^38 - 1) * 16 384 < 2^53 (SPEC-v2.md 10 step 1, 16). */
+export const MAX_PAYLOAD_PLAINTEXT = (MAX_CHUNKS - 1) * CHUNK_SIZE;
+/** Tagged-mode opener bound (SPEC-v2.md 6.5): at most this many tag-matching
+ * stanzas are attempted per identity; a constant of the format (TSEAL-00102). */
+export const MAX_TAGGED_CANDIDATES = 4 as const;
 
 export const KEY_ID_LEN = 48 as const;
 export const KEY_ID_ALG_ML_DSA_87 = 0x81 as const;
@@ -168,6 +173,26 @@ export class Unsupported extends SealV2Error {
         super(`not implemented in the TypeScript port: ${what}`);
         this.name = "Unsupported";
     }
+}
+
+// ---------------------------------------------------------------------------
+// Seal-time clock for epoch recipients (SPEC-v2.md 10 step 1, TSEAL-00102)
+// ---------------------------------------------------------------------------
+
+let epochNowOverride: bigint | null = null;
+
+/** Current Unix time in seconds, read by seal / rewrap to re-check an epoch
+ * recipient's NOT_BEFORE <= now < NOT_AFTER. Always the real clock, except
+ * under setEpochNowForTesting(). */
+export function epochNowUnix(): bigint {
+    return epochNowOverride ?? BigInt(Math.floor(Date.now() / 1000));
+}
+
+/** TEST SEAM ONLY (TESS-00062): this module is internal and outside the
+ * package "exports" map, like clock.ts, so no consumer can reach it. Pass
+ * null to restore the real clock. */
+export function setEpochNowForTesting(now: bigint | number | null): void {
+    epochNowOverride = now === null ? null : BigInt(now);
 }
 
 // ---------------------------------------------------------------------------
@@ -390,7 +415,16 @@ export interface CobblestoneKeys {
 export function cobblestoneKeys(inputKey: Uint8Array, salt: Uint8Array, context: Uint8Array): CobblestoneKeys {
     if (inputKey.length !== FILE_KEY_LEN) throw new DecryptionError();
     const okm = hkdfExpand(sha512, inputKey, concat(C2SP_INFO, salt, context), 32 + 12 + COMMITMENT_LEN);
-    return { key: okm.slice(0, 32), baseNonce: okm.slice(32, 44), commitment: okm.slice(44) };
+    // Detached copies (Uint8Array.prototype.slice copies), then the OKM is
+    // wiped so the payload key exists only in `key` (TSEAL-00102, B13).
+    const out = { key: okm.slice(0, 32), baseNonce: okm.slice(32, 44), commitment: okm.slice(44) };
+    wipe(okm);
+    return out;
+}
+
+/** Wipes the secret parts of a key set (best effort; JavaScript may have copied them). */
+export function wipeKeys(k: CobblestoneKeys | null): void {
+    if (k !== null) wipe(k.key, k.baseNonce);
 }
 
 /** base_nonce XOR I2OSP(i, 12). */
@@ -450,7 +484,10 @@ export class ChunkWriter {
     constructor(private readonly key: Uint8Array, private readonly base: Uint8Array) {}
 
     private emit(chunk: Uint8Array, out: Uint8Array[]): void {
-        if (this.i >= MAX_CHUNKS) throw new InvalidFormat("payload exceeds 2^38 chunks");
+        if (this.i >= MAX_CHUNKS) {
+            wipe(this.buf, this.key);
+            throw new InvalidFormat("payload exceeds 2^38 chunks");
+        }
         out.push(gcm(this.key, chunkNonce(this.base, this.i)).encrypt(chunk));
         this.i++;
     }
@@ -479,13 +516,22 @@ export class ChunkWriter {
 /** Push-based Cobblestone-256 opener. Every failure is DecryptionError. The
  * commitment is compared before any chunk is decrypted; a chunk's plaintext
  * reaches the sink only after its tag verified. A full-size sealed chunk is
- * never the final one, so it is opened as soon as it is complete; end()
- * opens the short final chunk. */
+ * never the final one, so it is opened as soon as it is complete. The short
+ * final chunk is opened only by end(), which the caller invokes after its
+ * source reported end of input, so the end-of-input check of SPEC-v2.md 11
+ * step 8 always precedes the release of the final chunk's plaintext: bytes
+ * after the final chunk become part of it and fail its tag (TSEAL-00102, B3).
+ *
+ * Key material (the input key copy, the payload key and base nonce) is wiped
+ * on every exit: success, every DecryptionError, a throwing sink, and
+ * abort() for a caller that gives up early (TSEAL-00102, B13). After any
+ * failure the opener is spent. */
 export class ChunkOpener {
     private readonly q = new ByteQueue();
     private keys: CobblestoneKeys | null = null;
     private i = 0;
     private readonly inputKey: Uint8Array;
+    private done = false;
 
     constructor(
         inputKey: Uint8Array,
@@ -495,17 +541,36 @@ export class ChunkOpener {
         this.inputKey = new Uint8Array(inputKey);
     }
 
-    push(data: Uint8Array): void {
-        this.q.push(data);
-        if (this.keys === null) {
-            if (this.q.length < SALT_LEN + COMMITMENT_LEN) return;
-            const head = this.q.take(SALT_LEN + COMMITMENT_LEN);
-            const keys = cobblestoneKeys(this.inputKey, head.subarray(0, SALT_LEN), this.context);
-            wipe(this.inputKey);
-            if (!ctEqual(head.subarray(SALT_LEN), keys.commitment)) throw new DecryptionError();
-            this.keys = keys;
+    /** Wipes every key this opener holds and spends it. */
+    abort(): void {
+        this.done = true;
+        wipe(this.inputKey);
+        wipeKeys(this.keys);
+    }
+
+    private guarded(f: () => void): void {
+        if (this.done) throw new DecryptionError();
+        try {
+            f();
+        } catch (e) {
+            this.abort();
+            throw e;
         }
-        while (this.q.length >= SEALED_CHUNK) this.open(this.q.take(SEALED_CHUNK));
+    }
+
+    push(data: Uint8Array): void {
+        this.guarded(() => {
+            this.q.push(data);
+            if (this.keys === null) {
+                if (this.q.length < SALT_LEN + COMMITMENT_LEN) return;
+                const head = this.q.take(SALT_LEN + COMMITMENT_LEN);
+                const keys = cobblestoneKeys(this.inputKey, head.subarray(0, SALT_LEN), this.context);
+                wipe(this.inputKey);
+                this.keys = keys;
+                if (!ctEqual(head.subarray(SALT_LEN), keys.commitment)) throw new DecryptionError();
+            }
+            while (this.q.length >= SEALED_CHUNK) this.open(this.q.take(SEALED_CHUNK));
+        });
     }
 
     private open(sealed: Uint8Array): void {
@@ -520,11 +585,14 @@ export class ChunkOpener {
         this.sink(pt);
     }
 
+    /** Call only after the source reported end of input. */
     end(): void {
-        if (this.keys === null) throw new DecryptionError();       // short SALT || COMMITMENT
-        const last = this.q.takeAll();
-        if (last.length < AEAD_TAG_LEN) throw new DecryptionError(); // missing or truncated final chunk
-        this.open(last);
-        wipe(this.keys.key);
+        this.guarded(() => {
+            if (this.keys === null) throw new DecryptionError();       // short SALT || COMMITMENT
+            const last = this.q.takeAll();
+            if (last.length < AEAD_TAG_LEN) throw new DecryptionError(); // missing or truncated final chunk
+            this.open(last);
+            this.abort();                                              // success: wipe, spend
+        });
     }
 }

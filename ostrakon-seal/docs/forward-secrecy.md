@@ -82,8 +82,13 @@ any other secret, so destroying the seed leaves nothing from which it can be rec
 **pinned**: the signature, the version, the profile, that the identity kid is the pinned key's, and
 `NOT_BEFORE ≤ now < NOT_AFTER`, with `NOT_AFTER − NOT_BEFORE` at most the configured maximum lifetime (default
 **7 days plus 1 day of overlap** with the next epoch: 8 days). An expired, not-yet-valid, wrongly signed or
-unpinned bundle is refused with `BadKey`, and the sender never falls back to another key. A sender should also
-remember the highest `SEQ` seen per identity and refuse a lower one (the `min_seq` / `MinSeq` argument).
+unpinned bundle is refused with `BadKey`, and the sender never falls back to another key. The returned
+recipient key is the only way to seal to the epoch key, and sealing checks the window again against the real clock, so a key kept past
+`NOT_AFTER` is refused (TSEAL-00102). A sender should also remember, per **(identity, profile)**, the last
+bundle it accepted and pass it as the previous bundle (or its `SEQ` as `min_seq` / `MinSeq`): a lower `SEQ`, or
+an equal `SEQ` whose signed content (everything but the signature) differs, is then refused; a re-signature of
+identical content is accepted. A sender that remembers nothing has a rollback window of up
+to the maximum lifetime (SPEC-v2 §13).
 
 **What the recipient does.** On receipt it calls `rewrap` to move each envelope to an **archive key** (or a KMS
 key behind a decapsulator, [kms-decapsulator.md](kms-decapsulator.md)), records in its own archive record the

@@ -13,8 +13,6 @@
 
 use ostrakon_seal::v2::{self, EpochPolicy, Identity, PROFILE_MLKEM1024, SealOptions, SignerKey};
 
-const EPOCH_NOT_BEFORE: u64 = 1_764_892_800; // 2025-12-05T00:00:00Z
-const EPOCH_NOW: u64 = EPOCH_NOT_BEFORE + 3_600;
 const EPOCH_AD: &[u8] = b"epoch interop ad";
 use serde_json::{Value, json};
 use sha2::{Digest, Sha512};
@@ -86,10 +84,14 @@ fn main() {
     recs.push(rec);
     // Epoch section: a fresh epoch seed, signed by identity key "I".
     let identity_key = SignerKey::from_seed(&seed("I", 32)).unwrap();
+    // A window around the current time: sealing re-checks it against the
+    // system clock (TSEAL-00102), and an example has no test seam.
+    let now_unix = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let (epoch_not_before, epoch_now) = (now_unix - 3_600, now_unix);
     let (epoch, bundle) =
-        v2::issue_epoch_key(&identity_key, PROFILE_MLKEM1024, Some(EPOCH_NOT_BEFORE), None, 1).unwrap();
+        v2::issue_epoch_key(&identity_key, PROFILE_MLKEM1024, Some(epoch_not_before), None, 1).unwrap();
     let pinned = [identity_key.public_key()];
-    let policy = EpochPolicy { now_unix: Some(EPOCH_NOW), ..EpochPolicy::new(&pinned) };
+    let policy = EpochPolicy { now_unix: Some(epoch_now), ..EpochPolicy::new(&pinned) };
     let r = v2::epoch_recipient(&bundle.to_bytes(), PROFILE_MLKEM1024, &policy).unwrap();
     let epoch_env = v2::seal(&pattern(700), &[&r], EPOCH_AD, PROFILE_MLKEM1024,
                              &SealOptions { signer: Some(&signer), ..Default::default() }).unwrap();
@@ -103,7 +105,7 @@ fn main() {
         },
         "cases": recs,
         "epoch": {
-            "identity_kid": hex(&identity_key.key_id()), "now": EPOCH_NOW,
+            "identity_kid": hex(&identity_key.key_id()), "now": epoch_now,
             "bundle": hex(&bundle.to_bytes()), "epoch_seed": hex(epoch.seed()), "ad": hex(EPOCH_AD),
             "message": hex(&pattern(700)), "envelope": hex(&epoch_env), "archived_to_A": hex(&archived),
         },
