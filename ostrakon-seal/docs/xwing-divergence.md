@@ -32,8 +32,10 @@ the divergence so it stops being re-litigated in every review.
    multi-user bound for the classical half is looser than X-Wing's, and two public-key encodings that X25519 treats
    alike (bit 255 is ignored, RFC 7748 §5) give the same `K_session`: an envelope sealed to the altered encoding
    opens with the original private key. This difference was not deliberate and earlier revisions of this page did
-   not list it (finding `seed_seal-7`). The combiner is frozen for suite `0x06`; adding `pk_X` takes a new suite
-   byte (remediation T9.9).
+   not list it (finding `seed_seal-7`). The combiner is frozen for suite `0x06` and will not be fixed inside v1:
+   `0x06` is **frozen legacy**, and its successor is OstrakonSeal v2 profile `0x02` (MLKEM1024-P384, HPKE KEM
+   `0x0051`, used verbatim), reached by re-sealing (TSEAL-00086, remediation T9.9;
+   [decision record](../../docs/decisions/2026-12-05-seal-hybrid-0x06-frozen-legacy.md)).
 
 ## Standards status (the timing argument)
 
@@ -44,7 +46,8 @@ only way to ship a hybrid in v1.2 without betting the wire format on a draft's s
 
 ## Revisit trigger
 
-Reopen this decision — as a **new suite byte**, never a modification of `0x06` — when **both** hold:
+Reopen this decision — as a **new OstrakonSeal v2 profile**, never a modification of `0x06` and never a new v1
+suite byte (v1 takes no new suites, SPEC-v2 §21; TSEAL-00086) — when **both** hold:
 
 1. X-Wing is published as an RFC (its combiner, label, and encodings frozen by the IETF), and
 2. regulator preference shifts toward the 768-parameter hybrid (e.g. CNSA accepts ML-KEM-768, or BSI/ANSSI guidance

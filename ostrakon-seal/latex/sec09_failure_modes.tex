@@ -43,23 +43,27 @@ The literal label \texttt{"pqcrypt v1 timing pad"} remains a frozen v1 wire tag 
 
 \paragraph{Evidence, per port.} Only the C reference (and the C++ and CPython bindings that wrap it) carries evidence that can fail. \texttt{tools/ct/memcheck.sh} builds the C decrypt path with the decapsulated shared secrets marked undefined and runs it under Valgrind Memcheck, which reports any branch or memory index that depends on them in this repository's code (\code{ct\_eq}, the verdict, HMAC-SHA3-256, HKDF-SHA3-256 and full decrypts for suites \code{0x01}, \code{0x02} and \code{0x06}); two planted leaks (an early return on commitment mismatch and a \code{memcmp} on the commitment tag) must each be reported, or the run fails. It then compares callgrind instruction counts across eight failure classes at 1\,KiB and 1\,MiB; the spread must stay within 0.5\,\%. OpenSSL's own branch on its AEAD tag comparison is outside that scope (one documented suppression). Rust and Go follow the rule (their pinned AEADs verify the tag before decrypting; the audit measured a $\approx$4.5\,\% instruction gap in Rust between a bad AEAD tag and a bad commitment, which the rule permits) but are not measured. Python, TypeScript and Java are labelled \textbf{not verified constant-time}: their runtimes give no timing guarantee and their AEADs verify the tag before decrypting.
 
-\subsection{Timing measurement (automated script; informational in CI)}
+\subsection{Timing measurement (manual diagnostic, not evidence)}
 
-An automated timing-histogram regression ships at \texttt{tools/scripts/timing-histogram.py}
+A timing-histogram script ships at \texttt{tools/scripts/timing-histogram.py}
 (TSEAL-00048): it measures $N$ good-vs-bad decrypt pairs against the Python reference (default
 $N = 20\,000$; ``bad'' flips one bit in the on-wire commitment tag, so both sides execute the full
 KEM-decaps + KDF + AEAD path), reports median and p99 deltas, writes a JSON artifact for cross-run
-trend tracking, and gates on the cropped median per-pair delta. It runs as an \textbf{informational} job in
-\texttt{.github/workflows/conformance.yml} (\texttt{--profile ci}: $N = 5\,000$, threshold
-50\,$\mu$s), which does not gate merges: on shared CI runners its unmodified readings varied too
-much for a threshold to mean anything (TESS-00040) and also runs in the manual
-\texttt{ostrakon-seal.yml} dispatch with the default profile (warn above 50\,ns, hard-fail above
-500\,ns, with a \texttt{--strict} flag). On contended hosts the single-run noise floor of this
+trend tracking, and reports a verdict on the cropped median per-pair delta. It is a
+\textbf{manual diagnostic} (TSEAL-00086, remediation T7.8), not a gate and not evidence: it times
+only the Python reference, both of its arms run the same decapsulation code (ML-KEM implicit
+rejection does the same work for a bad ciphertext), so a secret-dependent leak inside a KEM library
+cannot show up, and its thresholds are uncalibrated --- readings on unmodified code spanned
+59\,$\mu$s across runs on shared CI runners. No pull-request check runs it; it runs only in the
+dispatch-only \texttt{ostrakon-seal.yml} job with the default profile (warn above 50\,ns, fail
+above 500\,ns, \texttt{--strict} available), whose verdict never fails the job. On contended hosts the single-run noise floor of this
 statistic is on the order of $\pm 1\,\mu$s (initial 2026-06-10 runs on a heavily loaded Apple M4 Max
 measured medians from $-0.65$ to $+1.4\,\mu$s with sign flips across runs --- noise, not signal);
 read manual-dispatch artifacts as trend points. No timing-flatness assertion lives under
-\texttt{ostrakon-seal/conformance/vectors/} --- \texttt{kyberslash\_regression.json} pins functional
-KyberSlash-class \texttt{DecryptionError} rejection only; timing flatness is this script's job.
+\texttt{ostrakon-seal/conformance/vectors/} --- \texttt{kyberslash\_regression.json} (file name
+historical) pins functional decapsulation rejection (\texttt{DecryptionError}) only. Neither that
+record nor this script is a KyberSlash mitigation; the mitigation is the pinned post-patch ML-KEM
+libraries (\cref{sec:side-channels}).
 
 The most recent \emph{manual} measurement (Python reference, 2026-05-19, Apple M4 Max, quiet host)
 compared 100\,000 decrypt pairs (50\,000 good envelopes, 50\,000 single-bit-flipped) and observed a

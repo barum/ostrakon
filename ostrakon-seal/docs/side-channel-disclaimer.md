@@ -51,8 +51,21 @@ and the C reference dropped it.
 | TypeScript | **Not verified constant-time** | JavaScript gives no timing guarantee; `@noble/ciphers` AES-GCM verifies before decrypting, so the failing check shows for large payloads (finding `seal-ts-java-7`). |
 | Java | **Not verified constant-time** | JCE ChaCha20-Poly1305 and AES-GCM verify before decrypting (finding `seal-ts-java-7`). |
 
-**Timing posture, honestly stated.** An automated timing-histogram script ships at
-[`tools/scripts/timing-histogram.py`](../../tools/scripts/timing-histogram.py) (TSEAL-00048). It runs on every PR as an **informational** job in `.github/workflows/conformance.yml` (`--profile ci`: 5000 pairs, fail > 50 µs on the cropped median per-pair delta — calibrated for noisy shared runners); since TESS-00040 it does not block merges, because shared runners are too noisy for a blocking timing gate (T7.8 owns a real one) and also runs in the manual `ostrakon-seal.yml` dispatch (default profile: warn > 50 ns / fail > 500 ns). The script emits a machine-readable JSON artifact (`schema_version` 1, fields `verdict`, `exit_code`, `gate_passed`, `primary_metric_ns`) for trend tracking. On contended hosts single-run medians wander in the ±1 µs band, so read manual-dispatch artifacts as trend points. The most recent **manual** measurement (Python reference, 2026-05-19, Apple M4 Max, quiet host) observed a median good-vs-bad decrypt difference under 50 ns over 100,000 pairs — see [security-audit-v1.2.md](security-audit-v1.2.md). Functional KyberSlash-class rejection is pinned by `conformance/vectors/kyberslash_regression.json` (append-only); timing flatness is this script's job, not a conformance-vector assertion.
+**Timing posture, honestly stated.** A timing-histogram script ships at
+[`tools/scripts/timing-histogram.py`](../../tools/scripts/timing-histogram.py) (TSEAL-00048) as a **manual
+diagnostic only** (TSEAL-00086, remediation T7.8). It runs in the dispatch-only `timing-histogram` job of
+`ostrakon-seal.yml` (default profile: warn > 50 ns / fail > 500 ns), whose verdict never fails the job; no PR check
+runs it. It is not evidence and not a gate: it times only the Python reference, both of its arms run the same
+decapsulation code (ML-KEM implicit rejection does the same work for a bad ciphertext), so a secret-dependent leak
+inside the KEM library cannot show up, and its thresholds are uncalibrated (readings on unmodified code spanned
+59 µs across runs on shared runners). Read its JSON artifact (`schema_version` 1, fields `verdict`, `exit_code`,
+`gate_passed`, `primary_metric_ns`) as a trend point. The most recent quiet-host **manual** measurement (Python
+reference, 2026-05-19, Apple M4 Max) observed a median good-vs-bad decrypt difference under 50 ns over 100,000
+pairs — see [security-audit-v1.2.md](security-audit-v1.2.md). `conformance/vectors/kyberslash_regression.json`
+(append-only; the file name is historical) pins only functional decapsulation rejection — a corrupted ML-KEM
+ciphertext ends in `DecryptionError` — and makes no timing assertion. Neither the script nor that record is a
+KyberSlash mitigation: the mitigation is the pinned post-patch ML-KEM libraries (security invariant 7, kept current
+under remediation T10.4). The constant-time evidence that can fail is the C Memcheck run above.
 
 The single `DecryptionError` (`OSTRAKON_SEAL_E_DECRYPT_FAILED`) class for every authentication-class failure (bad
 AEAD tag, bad commit tag, bad KEM ciphertext, AD mismatch, unknown variant in a decrypted internal blob) prevents

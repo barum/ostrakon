@@ -15,7 +15,7 @@ Cross-language Known-Answer-Test (KAT) vectors for OstrakonSeal v1. Generated ag
 | `hybrid_decrypt.json` | 4 | Hybrid suite 0x06 KAT round-trips (hybrid-capable languages only) |
 | `hybrid_ad_binding.json` | 15 | Hybrid AD binding positive + negative; TSEAL-00067 appended one-bit flips of `hybrid_positive_a`'s envelope in every region (header CTR, ML-KEM ciphertext, AD, first and last nonce byte, AEAD_CT, tag, first and last commit byte) and two tampered seeds (ML-KEM `d` bit, X25519 scalar bit) — all `DECRYPT_FAILED` |
 | `hybrid_peek_header.json` | 1 | Hybrid header parse (`kem_ct_len = 1600`) |
-| `kyberslash_regression.json` | 1 | KyberSlash-class ML-KEM decaps negative KAT (append-only; first record: `mlkem_ct_corrupt_byte768`) |
+| `kyberslash_regression.json` | 1 | Functional ML-KEM decapsulation rejection: a corrupted ML-KEM ciphertext must end in `DECRYPT_FAILED` (append-only; first record: `mlkem_ct_corrupt_byte768`). The file name is historical: it is not KyberSlash coverage and asserts nothing about timing (TSEAL-00086) |
 | `key_interchange.json` | 9 | The seed as the only private-key interchange form (TSEAL-00056): seed → public key (0x01, 0x02, 0x06), one seed-only envelope every port must open, `BAD_KEY` for an expanded-only key (3168 / 3200 B) and for a seed paired with a foreign public key, and the 86-byte seed-only PKCS#8 (22-byte prefix ‖ seed); TSEAL-00067 appended a hybrid seed paired with a public key whose X25519 half is foreign (`BAD_KEY`) |
 | `key_id.json` | 5 | Key identifier helper (TSEAL-00058, Tier 1 only): `key_id = SHA-384("ostrakon key id v1" ‖ suite ‖ public_key)` for 0x01, 0x02 (same public key, different id) and 0x06; `UNKNOWN_SUITE` for an unallocated suite byte; the routing recipe end to end (AD starts with the 8-byte hint, read back with `peek_ad`, then decrypt). The C runner SKIPs it (conformance-only port, allow-listed in `expected.json`) |
 | `encrypt.json` | 18 | Encrypt direction, suites 0x01/0x02 (TSEAL-00063): 8 `encrypt` records (inputs only; judged, see below) and 10 `encrypt_should_fail` records — suite/key mismatch both ways (`BAD_KEY`), suites 0x03 and 0x07 (`UNKNOWN_SUITE`), AD of 65 537 bytes and timestamp 2^48 (`INVALID_LEN`), ML-KEM-1024 key with a coefficient ≥ q (`BAD_KEY`), and (TSEAL-00067) a first coefficient equal to q and a last coefficient equal to q (`BAD_KEY`) |
@@ -69,12 +69,12 @@ a fixed 16-byte header, so records with another header length are re-split, and
 (package-private `utcCommit`). The Python runner already calls `_utc_commit`. TypeScript keeps
 `utcCommit` module-private and does not read the file.
 
-KyberSlash-class functional rejection is pinned by `kyberslash_regression.json` (append-only).
-Decrypt-path timing flatness is measured by `tools/scripts/timing-histogram.py`. CI runs it in the
-`timing-histogram` job of `.github/workflows/conformance.yml` (`--profile ci`) as an
-**informational** job: its report is uploaded, but it does not block merges and `verdict` does not
-count it (TESS-00040 — shared runners are too noisy for a blocking timing gate; T7.8 owns a real
-one).
+`kyberslash_regression.json` (append-only) pins functional decapsulation rejection only. No vector
+and no CI job here is a KyberSlash mitigation: that is the pinned post-patch ML-KEM libraries.
+`tools/scripts/timing-histogram.py` is a manual diagnostic (TSEAL-00086, remediation T7.8), run only
+by the dispatch-only `timing-histogram` job of `.github/workflows/ostrakon-seal.yml`; no PR check
+runs it, because it times only the Python reference, both arms do the same work and its thresholds
+are uncalibrated. The constant-time evidence that can fail is `tools/ct/memcheck.sh` (C).
 
 Record schema: each file is a JSON array of records with `name`, `op`
 (`decrypt`, `decrypt_should_fail`, `peek_header`, `peek_header_should_fail`,
