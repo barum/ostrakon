@@ -16,7 +16,7 @@
 
 \begin{description}
 \item[Leaker.] Holds one or more sessions' delivered streams (their own, or obtained), and publishes a copy built from them. Sees every variant they were delivered; never sees a key.
-\item[Framer.] Wants a copy to score as a chosen victim session. May have observed any number of segments of any number of sessions, including some segments of the victim, and may submit copies for scoring. Holds no key.
+\item[Framer.] Wants a copy to score as a chosen victim session. May have observed any number of segments of any number of sessions, including some segments of the victim, and may submit copies for scoring. Holds no key. The analysis of \cref{sec:attribution} covers only a \emph{non-adaptive} Framer: one that learns nothing from any scoring run before the copy is fixed (no score, bound, \code{accusable} flag, and not even whether a takedown or other action followed). A Framer who sees such feedback can learn the victim's pattern bits one query at a time; that case is not covered (\cref{sec:no-feedback}).
 \item[Colluders.] Two or more leakers who compare their copies and build a mixed copy segment by segment, and may degrade, cut or blur chosen segments so the detector cannot read them.
 \item[Enumerator.] Wants to learn issue order or the number of sessions per asset from the codes it sees (its own, its colluders', or published records).
 \item[Careless or motivated operator.] Scores many candidates, alignments and runs until someone crosses the threshold, or trims the capture to fit a candidate. Treated as an adversary to the bound's soundness: \cref{sec:obs-set,sec:candidates} constrain what the operator may do.
@@ -43,7 +43,7 @@ Threat & Mitigation & Residual \\
 \midrule
 \endhead
 Enumeration / counting sessions & keyed PRP: codes are a pseudorandom permutation of indices (\cref{sec:prp,sec:ff1}) & none without $K_{\mathrm{prp}}$ / $K_{\mathrm{ff1}}$ \\
-Framing: forge a copy that scores as a chosen victim & per-session PRF pattern (\cref{sec:pattern}); predicting an unseen segment is a coin flip & replay of segments actually delivered to the victim (\cref{sec:status:cannot}); key-holder insiders \\
+Framing: forge a copy that scores as a chosen victim & per-session PRF pattern (\cref{sec:pattern}); predicting an unseen segment is a coin flip & replay of segments actually delivered to the victim (\cref{sec:status:cannot}); key-holder insiders; adaptive framing through scoring feedback, not analysed (\cref{sec:no-feedback}) \\
 Re-stamping from one observed cycle (\code{mark-design-1}) & no shared whitening, no cycle structure & none beyond the replay residual \\
 Inflated evidence from repeated observations (\code{mark-design-0}) & one observation per distinct segment (\cref{sec:obs-set}); bound over $\Lcov$ (\cref{sec:bound}) & --- \\
 Multiple testing (many candidates, alignments, retries) & every hypothesis counts in $N$ (\cref{sec:candidates}) & operator discipline; audit the run log \\

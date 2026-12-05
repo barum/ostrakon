@@ -47,7 +47,7 @@ A score is \textbf{accusable} only if its bound is below $\alpha = 10^{-9}$ (\cr
 
 \begin{proposition}[Innocent bound]
 \label{prop:innocent}
-Model $\KMAC$ keyed with $K_{\mathrm{pattern}}$ as a random function. Call a session $u$ \emph{innocent} for a capture if no segment delivered to $u$ entered the copy. Let the observation set $O$, with $|O| = \Lcov$ distinct segments, be fixed per \cref{sec:obs-set}. Then for every $j$,
+Model $\KMAC$ keyed with $K_{\mathrm{pattern}}$ as a random function. Assume no scoring feedback reaches the adversary (\cref{sec:no-feedback}). Call a session $u$ \emph{innocent} for a capture if no segment delivered to $u$ entered the copy. Let the observation set $O$, with $|O| = \Lcov$ distinct segments, be fixed per \cref{sec:obs-set}. Then for every $j$,
 \[
 P[j_u \ge j] = P\bigl[\Bin(\Lcov, \tfrac12) \ge j\bigr],
 \]
@@ -55,7 +55,7 @@ and the probability that \emph{any} of the $N$ hypotheses of \cref{sec:candidate
 \end{proposition}
 
 \begin{proof}
-The copy, and hence $O$, is a function of other sessions' patterns, channel noise and the adversary's choices. None of these depends on $u$'s pattern: $u$'s pattern bits are the random-function outputs on inputs $(c_u, b)$, which are distinct from the inputs $(c_{u'}, b)$ of every other session because codes are unique within the (asset, PROFILE, MODE, epoch) (\cref{sec:prp}), and the subkey separates other triples (\cref{sec:keys}). The observation set is fixed without looking at $u$'s pattern (\cref{sec:obs-set}), so conditioned on $O$, the $\Lcov$ bits $x(c_u, s)$ for $(s, \cdot) \in O$ are independent fair coins: distinct segments $s$ are distinct bit positions of the random-function outputs, and one observation per distinct segment means no bit is counted twice. Each agrees with the observed $v$ with probability $1/2$ independently, so $j_u \sim \Bin(\Lcov, 1/2)$. A union bound over the $N$ hypotheses gives the second claim; capping at 1 is trivial.
+The copy, and hence $O$, is a function of other sessions' patterns, channel noise and the adversary's choices. By the no-feedback assumption the adversary's choices are made without any output computed from $u$'s pattern, so none of these depends on $u$'s pattern: $u$'s pattern bits are the random-function outputs on inputs $(c_u, b)$, which are distinct from the inputs $(c_{u'}, b)$ of every other session because codes are unique within the (asset, PROFILE, MODE, epoch) (\cref{sec:prp}), and the subkey separates other triples (\cref{sec:keys}). The observation set is fixed without looking at $u$'s pattern (\cref{sec:obs-set}), so conditioned on $O$, the $\Lcov$ bits $x(c_u, s)$ for $(s, \cdot) \in O$ are independent fair coins: distinct segments $s$ are distinct bit positions of the random-function outputs, and one observation per distinct segment means no bit is counted twice. Each agrees with the observed $v$ with probability $1/2$ independently, so $j_u \sim \Bin(\Lcov, 1/2)$. A union bound over the $N$ hypotheses gives the second claim; capping at 1 is trivial.
 \end{proof}
 
 \begin{remark}
@@ -63,6 +63,14 @@ The proof uses two operator obligations that no code can enforce: the observatio
 \end{remark}
 
 \paragraph{Why v0 was wrong (\code{mark-design-0}).} v0 used $\Bin(m, 1/2)$ over all $m$ observations although segments one cycle apart repeated the same bit. Observing one 48-bit cycle ten times turned a $4.2 \times 10^{-6}$ bound into $10^{-104}$ (\code{analysis.py --v0}). Under \cref{prop:innocent} the ten repetitions are one observation per segment, $\Lcov = 48$, and the bound cannot fall below $N/2^{48}$. The reproduction test is \code{test\_repeated\_cycles\_do\_not\_inflate\_evidence}.
+
+\subsubsection{No scoring feedback (assumption)}
+\label{sec:no-feedback}
+\Cref{prop:innocent} needs the copy to be independent of $u$'s pattern. That fails as soon as the party who built the copy learns anything computed from a candidate's pattern before building it: an agreement count, a bound, an \code{accusable} flag, or only whether a takedown or account action followed a submission. With such feedback an adaptive Framer can flip one segment at a time between submissions and read off the victim's bits, so the final copy becomes correlated with the victim's pattern and the proof does not apply. The analysis in this paper therefore assumes that \textbf{no scoring output, and no action that depends on one, reaches whoever supplied or built the scored copy}. Two consequences:
+\begin{itemize}
+\item An operator MUST NOT return scores, bounds or \code{accusable} flags to the submitter of a capture, and MUST treat captures from untrusted submitters as untrusted (\cref{sec:open-items}).
+\item Any externally visible action reveals at least one bit per scored copy. A crude counting argument (for review, not relied on): an adversary that sees $q$ binary outcomes before fixing its copy behaves like one of at most $2^q$ non-adaptive adversaries, so its probability of making an innocent cross $j^*$ is at most $2^q$ times the non-adaptive probability. Nothing better is claimed; adaptive framing through scoring feedback is an open review item.
+\end{itemize}
 
 \subsection{Collusion}
 \label{sec:collusion}
@@ -140,7 +148,8 @@ After the exit, an implementation that triggers external action (takedown, accou
 \item a bound $< \alpha = 10^{-9}$ under \cref{sec:bound} with $N$ counted per \cref{sec:candidates} and the observation set fixed per \cref{sec:obs-set};
 \item the record's PROFILE, MODE and epoch equal to the parameters the scoring used;
 \item a stored binding tag (\cref{sec:binding}) that verifies, compared in constant time;
-\item human review that treats the result as ``this copy derives from session $X$'s delivered stream'', never as ``the holder of session $X$ made the copy'' (\cref{sec:status:cannot}).
+\item human review that treats the result as ``this copy derives from session $X$'s delivered stream'', never as ``the holder of session $X$ made the copy'' (\cref{sec:status:cannot});
+\item no score, bound or \code{accusable} flag returned to whoever submitted or built the capture (\cref{sec:no-feedback}).
 \end{enumerate}
 
 Anything weaker is flagged for human review and MUST NOT trigger an automatic action. A result for a capture that violates \cref{sec:delivery} or \cref{sec:obs-set} is not accusable.
