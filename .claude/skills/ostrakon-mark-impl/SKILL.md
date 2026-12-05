@@ -1,9 +1,9 @@
 ---
 name: ostrakon-mark-impl
 description: This skill should be used when the user wants to "add an OstrakonMark feature", "port OstrakonMark across languages", "change the OstrakonMark wire format", "add an OstrakonMark profile", "regenerate OstrakonMark vectors", "fix an OstrakonMark cross-language mismatch", "audit OstrakonMark invariants", "work on the TesseraMark redesign", "implement spec v0.2 / Tardos scoring", "touch KMAC256 or FF1 in OstrakonMark", "add the OstrakonMark Go port", or any request that touches variant byte 0x05, the 16-byte mark record, profiles TM24–TM64, the keyed check/binding tags, the A/B segment channel, accusation or false-match math, or the polyglot implementations under ostrakon-mark/.
-version: 1.1.0
+version: 1.2.0
 created: 2026-12-04T00:00:00Z
-updated: 2026-12-04T23:05:00Z
+updated: 2026-12-05T12:00:00Z
 ---
 
 # ostrakon-mark-impl — Working on OstrakonMark (variant `0x05`)
@@ -53,9 +53,10 @@ umbrella discipline is in [../../../CLAUDE.md](../../../CLAUDE.md).
   rename them.
 - **Constant time.** Check and binding tags are secret-correlated. Compare them in constant time
   (umbrella invariant 2). Rust (TMARK-00006: `split_word`, `verify_check`, `verify_binding`) and
-  TypeScript (TMARK-00007: `splitWord` via `timingSafeEqual`, `verifyBinding`) do. Python still
-  compares the check tag with `==` in `split_word` and has no `verify_binding` (its T4.5 change).
-  Do not copy that comparison.
+  TypeScript (TMARK-00007: `splitWord` via `timingSafeEqual`, `verifyBinding`) do, and so does
+  Python (TMARK-00008: `split_word`, `verify_check`, `Mark.verify_binding` via
+  `hmac.compare_digest`). Every existing port now compares both tags in constant time; the Go port
+  (T4.10) must too. Never compare a keyed tag with `==`.
 - **Dependencies.** KMAC256 comes from cSHAKE: Rust `sha3` 0.10; Python takes SHAKE256 from
   stdlib `hashlib` and cSHAKE256/KMAC256 from the minimal in-tree sponge
   [python/kmac.py](../../../ostrakon-mark/python/kmac.py), a recorded exception (TMARK-00005:
@@ -101,7 +102,7 @@ umbrella discipline is in [../../../CLAUDE.md](../../../CLAUDE.md).
 |-----|----------|
 | Invalid accusation bound, one-cycle re-stamping, TM32 misses `< 1e-9` at `N = 1e6`, PRP mode/epoch not in the record | T4.3: closed in the design by SPEC v0.2 (TMARK-00004); the code still implements v0 until the v0.2 implementation PR flips `test_v0_flaws.py` |
 | "FIPS mode" below SP 800-185 / 800-38G limits | T4.4: term dropped in SPEC v0.2 §2; FF1 is MODE `0x02` with SP 800-38G limits (§4.2) |
-| Variable-time tag comparison, no `verify_binding`, unchecked ranges/arithmetic, divergent text grammar, zeroisation claim, §6 string encodings unimplemented | T4.5: fixed in Rust (TMARK-00006) and TypeScript (TMARK-00007), with the decoding grammar in [docs/spec-v0.md](../../../ostrakon-mark/docs/spec-v0.md) §7; the Python change is still open |
+| Variable-time tag comparison, no `verify_binding`, unchecked ranges/arithmetic, divergent text grammar, zeroisation claim, §6 string encodings unimplemented | T4.5: closed in every existing port — Rust (TMARK-00006), TypeScript (TMARK-00007) and Python (TMARK-00008) — with the decoding grammar in [docs/spec-v0.md](../../../ostrakon-mark/docs/spec-v0.md) §7. Only Rust makes a (scoped) zeroisation claim; Python and TypeScript make none |
 | Python lacks FF1 and `false_match_probability`; re-vendored `keccak.py`; `ff1.json` generated from Rust | T4.6: closed by TMARK-00005 (Python is the complete reference; `kmac.py` replaces `keccak.py`; every vector file, including `ff1.json` and `false_match.json`, comes from `gen_vectors.py`) |
 | Missing negative vectors, bare JSON numbers above 2^53, vectors not frozen | T4.7 |
 | Not in `tools/conformance/run.sh`, `expected.json` or CI | T4.8 |
