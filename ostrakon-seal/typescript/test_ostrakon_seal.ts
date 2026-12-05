@@ -15,7 +15,7 @@ import {
     privateKeyFromBytes, privateKeyToBytes, privateKeyFromExpandedLegacy, publicKeyFromBytes,
     peekAd, peekHeader, validate, validateMinTimestamp, envelopeSize, envelopeSizeForSuite,
     SenderContext,
-    UnknownVariant, UnknownSuite, InvalidLength, DecryptionError, BadKeyError,
+    UnknownVariant, UnknownSuite, InvalidLength, DecryptionError, BadKeyError, ClockRangeError,
     OstrakonSealError,
     OSTRAKON_SEAL_VARIANT,
     SUITE_MLKEM1024_AESGCM, SUITE_MLKEM1024_CHACHA, SUITE_HYBRID_X25519_MLKEM1024_AESGCM,
@@ -162,7 +162,8 @@ test("hybrid suite/key consistency (BadKey)", () => {
     // decrypt: hybrid envelope, priv re-tagged 0x01 -> BadKey (not auth-class).
     const { priv, pub } = generateKeypair(SUITE_HYBRID_X25519_MLKEM1024_AESGCM);
     const env = encrypt(new TextEncoder().encode("x"), pub, SUITE_HYBRID_X25519_MLKEM1024_AESGCM);
-    const privMismatch = { ...priv, suite: SUITE_MLKEM1024_AESGCM };
+    // A genuine 0x01 key (a re-tagged copy is no longer a key at all, T9.4).
+    const privMismatch = generateKeypair(SUITE_MLKEM1024_AESGCM).priv;
     assert.throws(() => decrypt(env, privMismatch, new Uint8Array(0)), BadKeyError);
 });
 
@@ -332,7 +333,7 @@ test("decrypt rejects mismatched priv suite", () => {
     const { priv, pub } = generateKeypair(SUITE_MLKEM1024_CHACHA);
     const env = encrypt(new TextEncoder().encode("x"), pub, SUITE_MLKEM1024_CHACHA);
     // Re-tag the same raw key as 0x01; the envelope header is 0x02.
-    const privMismatch = { ...priv, suite: SUITE_MLKEM1024_AESGCM };
+    const privMismatch = privateKeyFromBytes(privateKeyToBytes(priv), SUITE_MLKEM1024_AESGCM);
     assert.throws(() => decrypt(env, privMismatch, new Uint8Array(0)), BadKeyError);
 });
 
@@ -388,14 +389,14 @@ test("decrypt refuses a hand-built PrivateKey (only the seed or legacy entry min
     assert.ok(envRec && expRec);
     const env = hex(envRec.envelope_hex);
     const ad = hex(envRec.expected_ad_hex);
-    const forged = { seed: new Uint8Array(0), bytes: hex(expRec.private_key_hex), suite: SUITE_MLKEM1024_AESGCM };
+    const forged: any = { seed: new Uint8Array(0), bytes: hex(expRec.private_key_hex), suite: SUITE_MLKEM1024_AESGCM };
     assert.throws(() => decrypt(env, forged, ad), BadKeyError);
     assert.throws(() => privateKeyToBytes(forged), BadKeyError);
     // Seed and bytes that disagree: still hand-built, still refused.
     const real = privateKeyFromBytes(hex(envRec.private_key_seed_hex), SUITE_MLKEM1024_AESGCM);
     assert.deepEqual(decrypt(env, real, ad), hex(envRec.expected_plaintext_hex));
     const other = generateKeypair(SUITE_MLKEM1024_AESGCM).priv;
-    const mixed = { seed: real.seed, bytes: other.bytes, suite: SUITE_MLKEM1024_AESGCM };
+    const mixed: any = { seed: real.seed, bytes: other.bytes, suite: SUITE_MLKEM1024_AESGCM };
     assert.throws(() => decrypt(env, mixed, ad), BadKeyError);
     // Minted keys are frozen; decrypt never reads the public bytes field.
     assert.ok(Object.isFrozen(real));
@@ -558,5 +559,262 @@ test("KAT min_timestamp.json", () => {
         const env = hex(r.envelope_hex);
         const got = validateMinTimestamp(env, r.min_ms);
         assert.equal(got, r.expected, r.name);
+    }
+});
+
+// --- T9.4 / TSEAL-00076: port hardening
+
+const ERROR_CLASS: Record<string, any> = {
+    BAD_KEY: BadKeyError,
+    UNKNOWN_SUITE: UnknownSuite,
+    INVALID_LEN: InvalidLength,
+    DECRYPT_FAILED: DecryptionError,
+};
+
+// The same check as the conformance runners' encrypt_should_fail op: import
+// the key under its own suite tag, then encrypt under the record's suite with
+// the record's timestamp and counter. The expected error may come from either
+// step (a key that fails the FIPS 203 / length check is BadKey at import).
+function encryptShouldFail(r: any): void {
+    const want = ERROR_CLASS[r.error_kind];
+    assert.ok(want, `${r.name}: unknown error_kind ${r.error_kind}`);
+    assert.throws(() => {
+        const pub = publicKeyFromBytes(hex(r.public_key_hex), r.public_key_suite);
+        encrypt(hex(r.plaintext_hex), pub, r.suite, hex(r.ad_hex), r.timestamp_ms, r.counter);
+    }, (e: unknown) => {
+        assert.ok(e instanceof want, `${r.name}: got ${(e as Error).name}: ${(e as Error).message}`);
+        return true;
+    }, r.name);
+    // A hand-built PublicKey (no import check) must fail the same way at encrypt().
+    if (r.error_kind === "BAD_KEY" && r.public_key_suite === r.suite) {
+        const raw = { bytes: hex(r.public_key_hex), suite: r.public_key_suite };
+        assert.throws(() => encrypt(hex(r.plaintext_hex), raw, r.suite, hex(r.ad_hex), r.timestamp_ms, r.counter),
+                      BadKeyError, `${r.name} (hand-built key)`);
+    }
+}
+
+// Encrypt records: the in-suite analogue of seal_encrypt_judge.py (TypeScript
+// has no seal runner). Header fields, exact length, on-wire AD, fresh KEM
+// randomness per envelope, and a decrypt under the record's seed.
+function encryptRecord(r: any): void {
+    const suite: number = r.suite;
+    const pub = publicKeyFromBytes(hex(r.public_key_hex), suite);
+    const { priv, pub: derived } = generateKeypairFromSeed(hex(r.private_key_seed_hex), suite);
+    assert.deepEqual(derived.bytes, pub.bytes, r.name);
+    const pt = hex(r.plaintext_hex);
+    const ad = hex(r.ad_hex);
+    const envs = [0, 1].map(() => encrypt(pt, pub, suite, ad, r.timestamp_ms, r.counter));
+    const ctLen = suite === SUITE_HYBRID_X25519_MLKEM1024_AESGCM ? HYBRID_CT_BYTES : MLKEM1024_CT_BYTES;
+    for (const env of envs) {
+        const h = peekHeader(env);
+        assert.deepEqual([h.timestampMs, h.variant, h.suite, h.counter, h.kemCtLen, h.adLen],
+                         [r.timestamp_ms, OSTRAKON_SEAL_VARIANT, suite, r.counter, ctLen, ad.length], r.name);
+        assert.equal(env.length, envelopeSizeForSuite(suite, pt.length, ad.length), r.name);
+        assert.deepEqual(peekAd(env), ad, r.name);
+        assert.deepEqual(decrypt(env, priv, ad), pt, r.name);
+    }
+    const kem = envs.map((e) => e.subarray(HEADER_BYTES, HEADER_BYTES + ctLen));
+    assert.notDeepEqual(kem[0]!.subarray(0, MLKEM1024_CT_BYTES), kem[1]!.subarray(0, MLKEM1024_CT_BYTES), r.name);
+    if (suite === SUITE_HYBRID_X25519_MLKEM1024_AESGCM) {
+        assert.notDeepEqual(kem[0]!.subarray(MLKEM1024_CT_BYTES), kem[1]!.subarray(MLKEM1024_CT_BYTES), r.name);
+    }
+}
+
+for (const file of ["encrypt.json", "hybrid_encrypt.json"]) {
+    test(`KAT ${file} (encrypt and encrypt_should_fail)`, () => {
+        const recs = loadVectors(file);
+        let n = 0;
+        for (const r of recs) {
+            if (r.op === "encrypt") encryptRecord(r);
+            else if (r.op === "encrypt_should_fail") encryptShouldFail(r);
+            else assert.fail(`${r.name}: unknown op ${r.op}`);
+            n++;
+        }
+        assert.ok(n > 0);
+    });
+}
+
+// Wycheproof ML-KEM-1024 / X25519 import cases (TESS-00053): non-canonical
+// ML-KEM keys (finding seal-interop-matrix-3), wrong lengths, low-order
+// X25519 recipients, low-order ephemerals, bad expanded keys.
+test("KAT upstream_import.json", () => {
+    const recs = loadVectors("upstream_import.json");
+    const seen = new Set<string>();
+    for (const r of recs) {
+        seen.add(r.op);
+        switch (r.op) {
+            case "keypair_from_seed": {
+                const { pub } = generateKeypairFromSeed(hex(r.private_key_seed_hex), r.suite);
+                assert.deepEqual(pub.bytes, hex(r.expected_public_key_hex), r.name);
+                break;
+            }
+            case "encrypt_should_fail":
+                encryptShouldFail(r);
+                break;
+            case "decrypt_should_fail": {
+                const priv = privateKeyFromBytes(hex(r.private_key_seed_hex), r.suite);
+                assert.throws(() => decrypt(hex(r.envelope_hex), priv, hex(r.expected_ad_hex)),
+                              ERROR_CLASS[r.error_kind], r.name);
+                break;
+            }
+            case "private_key_import_should_fail":
+                assert.equal(r.error_kind, "BAD_KEY");
+                assert.throws(() => privateKeyFromBytes(hex(r.private_key_hex), r.suite), BadKeyError, r.name);
+                assert.throws(() => privateKeyFromExpandedLegacy(hex(r.private_key_hex), r.suite), BadKeyError, r.name);
+                break;
+            default:
+                assert.fail(`${r.name}: unknown op ${r.op}`);
+        }
+    }
+    assert.deepEqual([...seen].sort(), ["decrypt_should_fail", "encrypt_should_fail",
+                                        "keypair_from_seed", "private_key_import_should_fail"]);
+});
+
+test("non-canonical ML-KEM public key is BadKey at import and at encrypt", () => {
+    const { pub } = generateKeypair(SUITE_MLKEM1024_AESGCM);
+    const bad = new Uint8Array(pub.bytes);
+    bad[0] = 0x01;
+    bad[1] = (bad[1]! & 0xf0) | 0x0d; // first coefficient = 0xd01 = q
+    assert.throws(() => publicKeyFromBytes(bad, SUITE_MLKEM1024_AESGCM), BadKeyError);
+    assert.throws(() => encrypt(new Uint8Array(1), { bytes: bad, suite: SUITE_MLKEM1024_AESGCM }), BadKeyError);
+    assert.throws(() => publicKeyFromBytes(pub.bytes.subarray(1), SUITE_MLKEM1024_AESGCM), BadKeyError);
+});
+
+test("runtime type checks: wrong-typed arguments throw (seal-ts-java-3)", () => {
+    const { priv, pub } = generateKeypair();
+    const pt = new TextEncoder().encode("x");
+    const ad = new TextEncoder().encode("record-1");
+    const anyEncrypt = encrypt as any;
+    const anyDecrypt = decrypt as any;
+    // A string AD used to be coerced (non-digit characters became 0) and to
+    // match other strings of the same length at decrypt, voiding the binding.
+    assert.throws(() => anyEncrypt(pt, pub, SUITE_MLKEM1024_AESGCM, "record-1"), OstrakonSealError);
+    assert.throws(() => anyEncrypt(pt, pub, SUITE_MLKEM1024_AESGCM, [1, 2, 3]), OstrakonSealError);
+    assert.throws(() => anyEncrypt("x", pub), OstrakonSealError);
+    assert.throws(() => anyEncrypt(pt, null), BadKeyError);
+    assert.throws(() => anyEncrypt(pt, { bytes: Array.from(pub.bytes), suite: pub.suite }), BadKeyError);
+    assert.throws(() => anyEncrypt(pt, pub, "1"), OstrakonSealError);
+    const env = encrypt(pt, pub, SUITE_MLKEM1024_AESGCM, ad);
+    assert.throws(() => anyDecrypt(env, priv, "record-1"), OstrakonSealError);
+    assert.throws(() => anyDecrypt(env, priv, undefined), OstrakonSealError);
+    assert.throws(() => anyDecrypt(Array.from(env), priv, ad), InvalidLength);
+    assert.throws(() => (peekHeader as any)("abc"), InvalidLength);
+    assert.throws(() => (peekAd as any)(Array.from(env)), InvalidLength);
+    assert.equal((validate as any)("abc"), false);
+    assert.throws(() => (generateKeypairFromSeed as any)("a".repeat(64)), OstrakonSealError);
+    assert.throws(() => (publicKeyFromBytes as any)(Array.from(pub.bytes)), OstrakonSealError);
+    assert.throws(() => (validateMinTimestamp as any)(env, "0"), OstrakonSealError);
+    assert.throws(() => (envelopeSizeForSuite as any)(SUITE_MLKEM1024_AESGCM, -1, 0), InvalidLength);
+    // A Node Buffer is a Uint8Array and is accepted everywhere.
+    assert.deepEqual(decrypt(Buffer.from(env), priv, Buffer.from(ad)), pt);
+});
+
+test("peekAd returns a copy, also for a Node Buffer (seal-ts-java-9)", () => {
+    const { pub } = generateKeypair();
+    const ad = new Uint8Array([1, 2, 3, 4]);
+    const buf = Buffer.from(encrypt(new Uint8Array(1), pub, SUITE_MLKEM1024_AESGCM, ad));
+    const got = peekAd(buf);
+    assert.deepEqual(got, ad);
+    got[0] = 0xee;
+    assert.equal(buf[HEADER_BYTES + MLKEM1024_CT_BYTES], 1, "mutating the result must not touch the envelope");
+    buf[HEADER_BYTES + MLKEM1024_CT_BYTES + 1] = 0xdd;
+    assert.equal(got[1], 2, "mutating the envelope must not touch the result");
+});
+
+test("private keys are not serialisable (seal-ts-java-9)", async () => {
+    const { inspect } = await import("node:util");
+    for (const suite of [SUITE_MLKEM1024_AESGCM, SUITE_HYBRID_X25519_MLKEM1024_AESGCM]) {
+        const { priv, pub } = generateKeypair(suite);
+        const seedHex = Buffer.from(privateKeyToBytes(priv)).toString("hex");
+        assert.throws(() => JSON.stringify(priv), OstrakonSealError);
+        assert.throws(() => JSON.stringify({ k: priv }), OstrakonSealError);
+        assert.deepEqual(Object.keys(priv), []);
+        for (const shown of [inspect(priv, { showHidden: true }), String(priv), `${priv}`]) {
+            assert.ok(!shown.includes(seedHex.slice(0, 16)), shown);
+            assert.match(shown, /redacted/);
+        }
+        const env = encrypt(new Uint8Array([7]), pub, suite);
+        // Copies are not keys: decrypt() refuses them.
+        assert.throws(() => decrypt(env, structuredClone(priv) as any, new Uint8Array(0)), BadKeyError);
+        assert.throws(() => decrypt(env, { ...priv } as any, new Uint8Array(0)), BadKeyError);
+        assert.throws(() => decrypt(env, Object.create(Object.getPrototypeOf(priv)), new Uint8Array(0)), BadKeyError);
+        assert.throws(() => new (priv.constructor as any)(Symbol("x"), {}), BadKeyError);
+        assert.deepEqual(decrypt(env, priv, new Uint8Array(0)), new Uint8Array([7]));
+        assert.equal(priv.suite, suite);
+    }
+});
+
+test("default encrypt uses a monotonic sender (seal-ts-java-11)", () => {
+    const { pub } = generateKeypair();
+    setNowMsForTesting(1_800_000_000_000);
+    try {
+        const h1 = peekHeader(encrypt(new Uint8Array(1), pub));
+        const h2 = peekHeader(encrypt(new Uint8Array(1), pub));
+        assert.equal(h1.timestampMs, 1_800_000_000_000);
+        assert.equal(h2.timestampMs, h1.timestampMs);
+        assert.equal(h2.counter, h1.counter + 1);
+        // An explicit counter without tsMs stamps the clock (Python sender_counter).
+        const h3 = peekHeader(encrypt(new Uint8Array(1), pub, SUITE_MLKEM1024_AESGCM, new Uint8Array(0), null, 9));
+        assert.equal(h3.timestampMs, 1_800_000_000_000);
+        assert.equal(h3.counter, 9);
+    } finally {
+        setNowMsForTesting(null);
+    }
+    // An explicit tsMs needs an explicit counter.
+    assert.throws(() => encrypt(new Uint8Array(1), pub, SUITE_MLKEM1024_AESGCM, new Uint8Array(0), 1), OstrakonSealError);
+});
+
+test("out-of-range counter and timestamp are rejected, not wrapped (seal-interop-matrix-6)", () => {
+    const { pub } = generateKeypair();
+    const go = (ts: number | null, ctr: number) =>
+        encrypt(new Uint8Array(1), pub, SUITE_MLKEM1024_AESGCM, new Uint8Array(0), ts, ctr);
+    for (const ctr of [-1, 0x10000, 0x1_0000_0001]) assert.throws(() => go(1, ctr), InvalidLength, `ctr ${ctr}`);
+    for (const ts of [-1, -(2 ** 40), 2 ** 48]) assert.throws(() => go(ts, 0), InvalidLength, `ts ${ts}`);
+    assert.throws(() => go(1.5, 0), OstrakonSealError);
+    assert.throws(() => go(1, 0.5), OstrakonSealError);
+    assert.throws(() => go(Number.NaN, 0), OstrakonSealError);
+    // Boundaries are accepted.
+    const h = peekHeader(go(2 ** 48 - 1, 0xffff));
+    assert.equal(h.timestampMs, 2 ** 48 - 1);
+    assert.equal(h.counter, 0xffff);
+    assert.equal(peekHeader(go(0, 0)).timestampMs, 0);
+});
+
+test("SenderContext: borrow on exhaustion, ClockRangeError, leadMs (TESS-00054)", () => {
+    const { pub } = generateKeypair();
+    const ctx = new SenderContext();
+    const pt = new Uint8Array(1);
+    try {
+        setNowMsForTesting(5_000);
+        let last = peekHeader(ctx.encrypt(pt, pub));
+        assert.deepEqual([last.timestampMs, last.counter], [5_000, 0]);
+        // Clock steps back: stay on last_ts, counter + 1.
+        setNowMsForTesting(4_000);
+        last = peekHeader(ctx.encrypt(pt, pub));
+        assert.deepEqual([last.timestampMs, last.counter], [5_000, 1]);
+        assert.equal(ctx.leadMs(), 1_000);
+        // Out-of-range readings throw and leave the state unchanged.
+        setNowMsForTesting(-1);
+        assert.throws(() => ctx.encrypt(pt, pub), ClockRangeError);
+        setNowMsForTesting(2 ** 48);
+        assert.throws(() => ctx.encrypt(pt, pub), ClockRangeError);
+        setNowMsForTesting(4_000);
+        last = peekHeader(ctx.encrypt(pt, pub));
+        assert.deepEqual([last.timestampMs, last.counter], [5_000, 2]);
+        // The default encrypt() path also refuses an out-of-range clock.
+        setNowMsForTesting(-5);
+        assert.throws(() => encrypt(pt, pub), ClockRangeError);
+        // Exhaustion borrows last_ts + 1 (never blocks, never wraps on the same ts).
+        const fast = new SenderContext();
+        setNowMsForTesting(7_000);
+        for (let i = 0; i <= 0xffff; i++) fast.nextTsCtr();
+        assert.deepEqual(fast.nextTsCtr(), [7_001, 0]);
+        // Exhaustion at the maximum timestamp is a ClockRangeError.
+        const top = new SenderContext();
+        setNowMsForTesting(2 ** 48 - 1);
+        for (let i = 0; i <= 0xffff; i++) top.nextTsCtr();
+        assert.throws(() => top.nextTsCtr(), ClockRangeError);
+    } finally {
+        setNowMsForTesting(null);
     }
 });
