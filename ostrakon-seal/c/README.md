@@ -123,13 +123,13 @@ Persist, back up and transmit the **seed** — 64 bytes (FIPS 203 `d || z`) for 
 uint8_t seed[OSTRAKON_SEAL_MLKEM1024_SEED_BYTES];
 ostrakon_seal_priv_t priv;
 ostrakon_seal_pub_t  pub;
-ostrakon_seal_generate_seed(OSTRAKON_SEAL_SUITE_MLKEM1024_AESGCM, seed, sizeof(seed));   /* OpenSSL RAND_bytes */
+ostrakon_seal_generate_seed(OSTRAKON_SEAL_SUITE_MLKEM1024_AESGCM, seed, sizeof(seed));   /* OpenSSL RAND_priv_bytes */
 ostrakon_seal_keypair_from_seed(OSTRAKON_SEAL_SUITE_MLKEM1024_AESGCM, seed, sizeof(seed), &priv, &pub);
 ```
 
 | Function | Notes |
 |----------|-------|
-| `ostrakon_seal_generate_seed(suite, seed, len)` | Fresh 64 / 96-byte seed from OpenSSL `RAND_bytes` (OpenSSL's DRBG, seeded from the OS) |
+| `ostrakon_seal_generate_seed(suite, seed, len)` | Fresh 64 / 96-byte seed from OpenSSL `RAND_priv_bytes` (OpenSSL's private DRBG, seeded and reseeded from the OS; TSEAL-00093) |
 | `ostrakon_seal_keypair_from_seed(suite, seed, len, priv, pub)` | Suites `0x01`/`0x02`; `len != 64` (including a 3168-byte expanded key) is `OSTRAKON_SEAL_E_BAD_KEY` |
 | `ostrakon_seal_keypair_hybrid_from_seed(seed, len, priv, pub)` | Suite `0x06`; `len != 96` is `OSTRAKON_SEAL_E_BAD_KEY` |
 | `ostrakon_seal_priv_from_expanded_legacy(suite, sk, len, priv, pub)` | **Legacy only:** loads a 3168-byte key issued before TSEAL-00056 (FIPS 203 hash check enforced) to decrypt old envelopes |

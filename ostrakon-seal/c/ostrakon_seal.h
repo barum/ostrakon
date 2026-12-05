@@ -42,8 +42,10 @@
  * ML-KEM-1024, AES-256-GCM, ChaCha20-Poly1305, and SHA3-256. HKDF-SHA3-256
  * and HMAC-SHA3-256 come from ../../common/c/hkdf_sha3.{h,c}. All
  * randomness (seeds, ML-KEM encapsulation, the X25519 ephemeral) comes from
- * OpenSSL: RAND_bytes and the provider's ML-KEM encapsulation, i.e. OpenSSL's
- * default DRBG seeded from the OS. common/c/random.{h,c} is not used.
+ * OpenSSL's default DRBG, seeded and reseeded from the OS: secret key draws
+ * (seeds, X25519 scalars) use RAND_priv_bytes, ML-KEM key generation and
+ * encapsulation draw inside the provider (owner decision seal-c-family-13,
+ * TSEAL-00093). common/c/random.{h,c} is not used.
  */
 #ifndef OSTRAKON_SEAL_H
 #define OSTRAKON_SEAL_H
@@ -168,7 +170,7 @@ extern "C" {
  *     not BAD_KEY: OpenSSL records it (ERR_R_MALLOC_FAILURE) and the library
  *     reports E_INTERNAL.
  *   - OSTRAKON_SEAL_E_RNG means OpenSSL's random generator failed: a direct
- *     RAND_bytes failure, or an ML-KEM key generation / encapsulation
+ *     RAND_priv_bytes failure, or an ML-KEM key generation / encapsulation
  *     failure after which the generator also fails a one-byte probe.
  *   - OSTRAKON_SEAL_E_INTERNAL is every other library failure (allocation,
  *     missing OpenSSL provider, an OpenSSL older than 3.5 at run time) and

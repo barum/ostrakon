@@ -53,7 +53,7 @@ sufficient.
 |------|--------|---------|------------------|
 | **Java hybrid suite `0x06`** | TSEAL-00033 (strategic backlog TP-122) | Java is conformance-only for OstrakonSeal (D4); conformance-only ports gain no new behaviour. Java keeps rejecting `0x06` as `UNKNOWN_SUITE`. | A decision record promotes Java to Tier 1 for OstrakonSeal, for example because a named user depends on the Java port (input from issue #3, task T0.4). |
 | **OstrakonHash CPython extension** | previously "planned" in the OstrakonHash docs | It would be a conformance-only port; the tier rule adds no new conformance-only ports. OstrakonHash is already reachable from Python through the reference and through the OstrakonID CPython extension, which bundles the C OstrakonHash. | A measured performance need from a named user that the bundled extension does not meet. |
-| **New behaviour in any conformance-only port** | D4 | Conformance-only ports only keep passing the frozen vectors. | A decision record promotes that port to Tier 1. |
+| **New behaviour in any conformance-only port** | D4 | Conformance-only ports only keep passing the frozen vectors. | A decision record promotes that port to Tier 1. **Done for OstrakonSeal v2 profile `0x01`** in C, TypeScript and Java (C++ wrapping C) by [TSEAL-00093](decisions/2026-12-05-owner-decisions-v2-and-custody.md); their v1 tier is unchanged. |
 
 ## Tools, integrations and distribution
 

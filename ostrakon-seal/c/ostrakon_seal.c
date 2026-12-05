@@ -12,9 +12,12 @@
  * Dependencies:
  *   - OpenSSL 3.5+   ML-KEM-1024, AES-256-GCM, ChaCha20-Poly1305
  *   - common/c/hkdf_sha3.{h,c}   HMAC-SHA3-256, HKDF-SHA3-256
- *   - randomness: OpenSSL only (RAND_bytes and the ML-KEM provider's
- *     encapsulation, i.e. OpenSSL's default DRBG seeded from the OS);
- *     common/c/random.{h,c} is not used by this library
+ *   - randomness: OpenSSL only, i.e. OpenSSL's default DRBG seeded and
+ *     reseeded from the OS (owner decision seal-c-family-13, TSEAL-00093):
+ *     every secret key draw made here (ML-KEM seeds, X25519 scalars) uses
+ *     RAND_priv_bytes, the private DRBG instance; ML-KEM key generation and
+ *     encapsulation draw inside the provider. common/c/random.{h,c} is not
+ *     used by this library
  *
  * The "Kyber" token does not appear anywhere in the public surface; we
  * call into OpenSSL via the EVP_PKEY ML-KEM-1024 binding which uses the
@@ -1170,9 +1173,9 @@ int ostrakon_seal_generate_seed(uint8_t suite, uint8_t *seed, size_t seed_len) {
     }
     if (!seed) return OSTRAKON_SEAL_E_INTERNAL;
     if (seed_len != want) return OSTRAKON_SEAL_E_BAD_KEY;
-    /* OpenSSL RAND_bytes (OpenSSL's DRBG, seeded from the OS; same source as
-     * keygen). */
-    if (RAND_bytes(seed, (int)want) != 1) {
+    /* Long-term secret: OpenSSL's private DRBG (RAND_priv_bytes, seeded and
+     * reseeded from the OS; seal-c-family-13, TSEAL-00093). */
+    if (RAND_priv_bytes(seed, (int)want) != 1) {
         OPENSSL_cleanse(seed, want);
         return OSTRAKON_SEAL_E_RNG;
     }
@@ -1645,11 +1648,11 @@ int ostrakon_seal_generate_keypair_hybrid(ostrakon_seal_priv_hybrid_t *priv,
     int rc = mlkem_keygen(ml_pk, ml_sk);   /* wipes ml_sk on failure */
     if (rc != OSTRAKON_SEAL_OK) return rc;
 
-    /* X25519 half: fresh 32-byte scalar from OpenSSL RAND_bytes (OpenSSL's
-     * default DRBG, seeded from the OS; same source as the rest of the C
-     * reference). */
+    /* X25519 half: fresh 32-byte long-term scalar from OpenSSL's private
+     * DRBG (RAND_priv_bytes, seeded and reseeded from the OS;
+     * seal-c-family-13, TSEAL-00093). */
     uint8_t x_scalar[OSTRAKON_SEAL_X25519_SK_BYTES];
-    if (RAND_bytes(x_scalar, sizeof(x_scalar)) != 1) {
+    if (RAND_priv_bytes(x_scalar, sizeof(x_scalar)) != 1) {
         OPENSSL_cleanse(ml_sk, sizeof(ml_sk));
         OPENSSL_cleanse(x_scalar, sizeof(x_scalar));
         return OSTRAKON_SEAL_E_RNG;
@@ -1874,13 +1877,14 @@ static int encrypt_hybrid_impl(const uint8_t *pt, size_t pt_len,
     EVP_PKEY_free(pk_pkey);
     if (rc != OSTRAKON_SEAL_OK) goto done;
 
-    /* 3. Fresh X25519 ephemeral (OpenSSL RAND_bytes) -> eph_pub; DH against
+    /* 3. Fresh X25519 ephemeral scalar (secret: OpenSSL's private DRBG,
+     *    RAND_priv_bytes; TSEAL-00093) -> eph_pub; DH against
      *    the recipient. `eph_fixed` is non-NULL only in the
      *    OSTRAKON_SEAL_TEST_SEAMS build. */
     uint8_t *eph_pub = kem_ct + OSTRAKON_SEAL_MLKEM1024_CT_BYTES;
     if (eph_fixed) {
         memcpy(eph_scalar, eph_fixed, sizeof(eph_scalar));
-    } else if (RAND_bytes(eph_scalar, sizeof(eph_scalar)) != 1) {
+    } else if (RAND_priv_bytes(eph_scalar, sizeof(eph_scalar)) != 1) {
         rc = OSTRAKON_SEAL_E_RNG;
         goto done;
     }
