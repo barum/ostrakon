@@ -454,10 +454,11 @@ class Vectors(unittest.TestCase):
         for r in recs:
             code_of(self, r["error"], gen_vectors.apply_op, r)
 
-    def test_v0_files_are_kept_only_for_the_unported_ports(self):
-        # Rust and TypeScript still implement v0 and read *_v0.json; Python no longer generates them.
+    def test_v0_files_are_gone(self):
+        # Every port implements v0.2 (Rust TMARK-00010, TypeScript TMARK-00011), so the last v0
+        # vectors were deleted in TMARK-00010 and must not come back.
         for name in ("context", "allocate", "invalid", "ff1", "false_match"):
-            self.assertTrue(os.path.exists(os.path.join(gen_vectors.VECTOR_DIR, f"{name}_v0.json")))
+            self.assertFalse(os.path.exists(os.path.join(gen_vectors.VECTOR_DIR, f"{name}_v0.json")))
 
 
 if __name__ == "__main__":

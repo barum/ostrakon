@@ -1,33 +1,27 @@
-//! Profiles (spec-v0 §2).
+//! PROFILE and PRP MODE bytes (SPEC v0.2 §2) and the 4-byte context `ctx` (SPEC §3).
 
 use crate::MarkError;
 
-/// An OstrakonMark profile: code width `n` and check width `c`.
+/// An OstrakonMark profile. v0.2 has one: MS40 (`0x06`), a 40-bit code with a per-session
+/// KMAC256 pattern. The v0 profiles `0x01`–`0x05` (TM24–TM64) are retired and rejected as
+/// `UNKNOWN_PROFILE`, so a v0 record is never misread.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Profile {
-    Tm24,
-    Tm32,
-    Tm40,
-    Tm48,
-    Tm64,
+    Ms40,
 }
 
 impl Profile {
-    /// All profiles in PROFILE-byte order.
-    pub const ALL: [Profile; 5] = [Self::Tm24, Self::Tm32, Self::Tm40, Self::Tm48, Self::Tm64];
+    /// Every implemented profile.
+    pub const ALL: [Profile; 1] = [Self::Ms40];
 
     /// PROFILE byte.
     pub fn id(self) -> u8 {
         match self {
-            Self::Tm24 => 0x01,
-            Self::Tm32 => 0x02,
-            Self::Tm40 => 0x03,
-            Self::Tm48 => 0x04,
-            Self::Tm64 => 0x05,
+            Self::Ms40 => 0x06,
         }
     }
 
-    /// Profile from its PROFILE byte.
+    /// Profile from its PROFILE byte (`UNKNOWN_PROFILE` otherwise, including `0x01`–`0x05`).
     pub fn from_id(id: u8) -> Result<Self, MarkError> {
         Self::ALL
             .into_iter()
@@ -35,61 +29,64 @@ impl Profile {
             .ok_or(MarkError::UnknownProfile)
     }
 
-    /// Name, e.g. `"TM32"`.
+    /// Name used by the SPEC §7 text form, e.g. `"MS40"`.
     pub fn name(self) -> &'static str {
         match self {
-            Self::Tm24 => "TM24",
-            Self::Tm32 => "TM32",
-            Self::Tm40 => "TM40",
-            Self::Tm48 => "TM48",
-            Self::Tm64 => "TM64",
+            Self::Ms40 => "MS40",
         }
     }
 
-    /// Profile from its name (case-insensitive).
+    /// Profile from its exact (upper-case) name.
     pub fn from_name(name: &str) -> Result<Self, MarkError> {
         Self::ALL
             .into_iter()
-            .find(|p| p.name().eq_ignore_ascii_case(name))
+            .find(|p| p.name() == name)
             .ok_or(MarkError::UnknownProfile)
     }
+}
 
-    /// Code bits `n`.
-    pub fn code_bits(self) -> u32 {
+/// The keyed permutation that maps an allocation index to a code (SPEC §2, §4.1, §4.2). Carried in
+/// the record and in `ctx`, so a wrong-mode decode is an error, never a wrong index.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PrpMode {
+    /// MODE `0x01`: 12-round balanced Feistel over 40 bits with a KMAC256 round function.
+    Kmac,
+    /// MODE `0x02`: FF1 (SP 800-38G) radix 2, length 40, AES-256, tweak = `ctx`. No FIPS claim.
+    Ff1,
+}
+
+impl PrpMode {
+    /// Every implemented mode.
+    pub const ALL: [PrpMode; 2] = [Self::Kmac, Self::Ff1];
+
+    /// MODE byte.
+    pub fn id(self) -> u8 {
         match self {
-            Self::Tm24 => 24,
-            Self::Tm32 => 32,
-            Self::Tm40 => 40,
-            Self::Tm48 => 48,
-            Self::Tm64 => 64,
+            Self::Kmac => 0x01,
+            Self::Ff1 => 0x02,
         }
     }
 
-    /// Check bits `c`.
-    pub fn check_bits(self) -> u32 {
-        if self == Self::Tm24 { 12 } else { 16 }
+    /// Mode from its MODE byte (`UNKNOWN_MODE` otherwise).
+    pub fn from_id(id: u8) -> Result<Self, MarkError> {
+        Self::ALL
+            .into_iter()
+            .find(|m| m.id() == id)
+            .ok_or(MarkError::UnknownMode)
     }
 
-    /// Channel word length `L = n + c`.
-    pub fn channel_bits(self) -> u32 {
-        self.code_bits() + self.check_bits()
-    }
-
-    /// Maximum erasures the direct decoder brute-forces (`c - 12`).
-    pub fn max_erasures(self) -> u32 {
-        self.check_bits().saturating_sub(12)
-    }
-
-    /// Largest valid code / index (`2^n - 1`).
-    pub fn max_code(self) -> u64 {
-        if self.code_bits() == 64 {
-            u64::MAX
-        } else {
-            (1u64 << self.code_bits()) - 1
+    /// Lower-case name, `"kmac"` or `"ff1"`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Kmac => "kmac",
+            Self::Ff1 => "ff1",
         }
     }
+}
 
-    pub(crate) fn code_bytes(self) -> usize {
-        self.code_bits().div_ceil(8) as usize
-    }
+/// SPEC §3: `ctx = PROFILE ‖ MODE ‖ I2OSP(epoch, 2)`. Feeds every subkey, so profile, mode and
+/// epoch separate the code, the pattern and the binding tag.
+pub fn context(profile: Profile, mode: PrpMode, epoch: u16) -> [u8; 4] {
+    let e = epoch.to_be_bytes();
+    [profile.id(), mode.id(), e[0], e[1]]
 }

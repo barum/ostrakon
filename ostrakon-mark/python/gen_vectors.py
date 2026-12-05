@@ -3,10 +3,9 @@
     python3 -B gen_vectors.py           # writes ../conformance/vectors/{context,kmac,allocate,
                                         #   pattern,score,false_match,ff1,invalid}.json
 
-Pre-1.0 (TMARK-00009): these files may still be rewritten until T4.7 freezes them. The v0 files
-kept as ``*_v0.json`` are not generated any more (the v0 codec was removed from Python); they stay
-only for the Rust and TypeScript ports, which still implement v0, and are deleted when those ports
-move to v0.2.
+Pre-1.0 (TMARK-00009): these files may still be rewritten until T4.7 freezes them. The last v0
+files (``*_v0.json``) were deleted in TMARK-00010, once Rust (TMARK-00010) and TypeScript
+(TMARK-00011) had both moved to v0.2; the v0 codec was already gone from Python.
 
 Encoding: every value that can exceed 2^53 (segment indices, N, exact bound numerators and
 denominators) is a decimal string; codes, indices and epochs are below 2^40 and stay JSON numbers;

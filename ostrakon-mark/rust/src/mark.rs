@@ -1,34 +1,43 @@
-//! Per-(asset, profile) codec: keyed permutation, check tag, binding tag, A/B channel (spec-v0 §3-§5).
+//! Keys (SPEC v0.2 §3), the per-(asset, PROFILE, MODE, epoch) codec: allocation permutation
+//! (§4.1, §4.2), per-session pattern (§4.3), binding tag (§4.5) and scoring (§5, the only decode).
+
+use std::collections::BTreeMap;
 
 use zeroize::Zeroizing;
 
+use crate::bound::{Bound, bound_from_tail, tails};
 use crate::ff1::Ff1;
 use crate::kmac::{encode_string, kmac256, kmac256_into, left_encode};
-use crate::{MarkError, Profile};
+use crate::{MarkError, Profile, PrpMode, context};
 
-/// Minimum key length in bytes (spec-v0 §3).
+/// Minimum key length in bytes (SPEC §3).
 pub const MIN_KEY_LEN: usize = 32;
-/// Feistel rounds of the default KMAC PRP.
+/// Binding tag length in bytes (SPEC §4.5).
+pub const BINDING_LEN: usize = 32;
+/// Code width of MS40 in bits.
+pub const CODE_BITS: u32 = 40;
+/// Largest valid code or allocation index (`2^40 − 1`).
+pub const MAX_CODE: u64 = (1 << CODE_BITS) - 1;
+/// Feistel rounds of PRP MODE `0x01`.
 pub const FEISTEL_ROUNDS: u64 = 12;
+/// Segments covered by one pattern block (one KMAC256 call, SPEC §4.3).
+pub const PATTERN_BLOCK_BITS: u64 = 4096;
+/// Bytes of one pattern block.
+pub const PATTERN_BLOCK_BYTES: usize = 512;
+/// Largest pattern block index (`(2^64 − 1) >> 12`).
+pub const MAX_BLOCK: u64 = u64::MAX >> 12;
+
+const FEISTEL_HALF: u32 = CODE_BITS / 2; // h = 20
+const FEISTEL_HALF_BYTES: usize = 3; // B = 3
+const CODE_BYTES: usize = 5;
 const CUSTOM: &[u8] = b"TesseraMark v1"; // frozen wire label (pre-rename name kept on purpose)
 
-/// Which keyed permutation maps index to code (spec-v0 §4.1). Not part of the wire record: a
-/// deployment stores it next to the asset key.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum PrpMode {
-    /// 12-round balanced Feistel with a KMAC256 round function (default).
-    #[default]
-    Kmac,
-    /// FF1 (SP 800-38G) radix 2 under AES-256, for FIPS-constrained deployments.
-    Ff1,
-}
-
-/// 32-byte per-asset key. The bytes held by this value are wiped on drop.
+/// 32-byte per-asset key of one epoch. The bytes held by this value are wiped on drop.
 ///
 /// Scope of the wipe (`mark-impl-7`): `AssetKey`, the [`Mark`] subkeys, the heap copies KMAC256
 /// makes of a key, the Keccak sponge state and the FF1 AES-256 key schedule are all zeroized on
 /// drop. Rust cannot wipe copies left on the stack by moves, nor the caller's own copy of the
-/// `[u8; 32]` passed to [`AssetKey::from_bytes`].
+/// bytes passed to [`AssetKey::from_bytes`] or [`Mark::from_key_bytes`].
 #[derive(Clone)]
 pub struct AssetKey(Zeroizing<[u8; 32]>);
 
@@ -43,7 +52,9 @@ impl AssetKey {
         &self.0
     }
 
-    /// `K_asset = KMAC256(K_master, enc(tenant)||enc(asset_id)||enc(asset_hash), 256, ...)`.
+    /// `K_asset = KMAC256(K_master[e], encode_string(tenant) ‖ encode_string(asset OstrakonID) ‖
+    /// encode_string(asset OstrakonHash or ""), 256, "TesseraMark v1 asset key")`. `SHORT_KEY`
+    /// below 32 bytes. The caller picks `master` for the epoch.
     pub fn derive(
         master: &[u8],
         tenant: &[u8],
@@ -53,11 +64,11 @@ impl AssetKey {
         if master.len() < MIN_KEY_LEN {
             return Err(MarkError::ShortKey);
         }
-        let mut ctx = encode_string(tenant);
-        ctx.extend(encode_string(asset_id));
-        ctx.extend(encode_string(asset_hash));
+        let mut data = encode_string(tenant);
+        data.extend(encode_string(asset_id));
+        data.extend(encode_string(asset_hash));
         let custom = [CUSTOM, b" asset key"].concat();
-        Ok(Self(derive32(master, &ctx, &custom)))
+        Ok(Self(derive32(master, &data, &custom)))
     }
 }
 
@@ -66,6 +77,16 @@ fn derive32(key: &[u8], data: &[u8], custom: &[u8]) -> Zeroizing<[u8; 32]> {
     let mut out = Zeroizing::new([0u8; 32]);
     kmac256_into(key, data, custom, &mut out[..]);
     out
+}
+
+/// SPEC §3: `K_x = KMAC256(K_asset, x ‖ ctx, 256, "TesseraMark v1 subkey")`. `asset_key` is the
+/// raw key (at least 32 bytes is the caller's contract; [`Mark`] checks it).
+pub fn subkey(asset_key: &[u8], label: &[u8], ctx: &[u8; 4]) -> Zeroizing<[u8; 32]> {
+    let mut data = Zeroizing::new(Vec::with_capacity(label.len() + 4));
+    data.extend_from_slice(label);
+    data.extend_from_slice(ctx);
+    let custom = [CUSTOM, b" subkey"].concat();
+    derive32(asset_key, &data, &custom)
 }
 
 /// Constant-time equality of two byte strings (umbrella security invariant 2). The lengths are
@@ -82,52 +103,131 @@ fn ct_eq(a: &[u8], b: &[u8]) -> bool {
     core::hint::black_box(diff) == 0
 }
 
-/// Result of a successful direct decode.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Decoded {
-    pub code: u64,
-    pub index: u64,
-    /// Fraction of observations agreeing with the decoded code.
-    pub agreement: f64,
-    pub erasures: u32,
+pub(crate) fn check_code(code: u64) -> Result<u64, MarkError> {
+    if code > MAX_CODE {
+        return Err(MarkError::CodeRange);
+    }
+    Ok(code)
 }
 
-/// Codec for one asset and profile.
+fn code_be(code: u64) -> [u8; CODE_BYTES] {
+    let b = code.to_be_bytes();
+    [b[3], b[4], b[5], b[6], b[7]]
+}
+
+fn to_bits(v: u64) -> Vec<u32> {
+    (0..CODE_BITS)
+        .rev()
+        .map(|i| ((v >> i) & 1) as u32)
+        .collect()
+}
+
+fn from_bits(d: &[u32]) -> u64 {
+    d.iter().fold(0u64, |a, b| (a << 1) | *b as u64)
+}
+
+fn block_bit(block: &[u8], segment: u64) -> u8 {
+    let o = (segment & (PATTERN_BLOCK_BITS - 1)) as usize;
+    (block[o >> 3] >> (7 - (o & 7))) & 1
+}
+
+/// One scored candidate (SPEC §11). `bound` is the §5.3 value rounded once to an `f64`;
+/// `accusable` is decided exactly (`bound < 10⁻⁹` in integer arithmetic). Being accusable is NOT
+/// an accusation: SPEC §5.5 is suspended until the Phase 4 exit and needs further conditions.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Score {
+    pub code: u64,
+    pub agreements: u64,
+    pub l_cov: u64,
+    pub bound: f64,
+    pub accusable: bool,
+    exact: Bound,
+}
+
+impl Score {
+    /// The exact §5.3 bound of this score.
+    pub fn exact_bound(&self) -> &Bound {
+        &self.exact
+    }
+}
+
+/// SPEC §5.1: one observation per distinct segment, sorted by segment.
+///
+/// Repeated readings with the same variant count once; conflicting readings drop the segment.
+/// `BAD_OBSERVATION` for a variant other than 0 or 1 (a segment outside `[0, 2^64)` cannot be
+/// represented). The set is a function of the capture alone; nothing here looks at a candidate.
+pub fn observation_set(observations: &[(u64, u8)]) -> Result<Vec<(u64, u8)>, MarkError> {
+    let mut seen: BTreeMap<u64, Option<u8>> = BTreeMap::new();
+    for &(s, v) in observations {
+        if v > 1 {
+            return Err(MarkError::BadObservation);
+        }
+        seen.entry(s)
+            .and_modify(|prev| {
+                if *prev != Some(v) {
+                    *prev = None;
+                }
+            })
+            .or_insert(Some(v));
+    }
+    Ok(seen
+        .into_iter()
+        .filter_map(|(s, v)| v.map(|v| (s, v)))
+        .collect())
+}
+
+/// Codec for one asset key, PROFILE, MODE and epoch, holding the SPEC §3 subkeys.
 pub struct Mark {
     profile: Profile,
     mode: PrpMode,
+    epoch: u16,
+    ctx: [u8; 4],
     k_prp: Zeroizing<[u8; 32]>,
-    k_chk: Zeroizing<[u8; 32]>,
-    k_wht: Zeroizing<[u8; 32]>,
-    k_bnd: Zeroizing<[u8; 32]>,
+    k_pattern: Zeroizing<[u8; 32]>,
+    k_bind: Zeroizing<[u8; 32]>,
     ff1: Option<Ff1>,
 }
 
 impl Mark {
-    /// Codec with the default KMAC Feistel PRP.
-    pub fn new(key: &AssetKey, profile: Profile) -> Self {
-        Self::with_mode(key, profile, PrpMode::Kmac)
+    /// Codec for `(key, profile, mode, epoch)`. The caller supplies the asset key of that epoch
+    /// (mapping an epoch to a key is the key service's job; see [`crate::mark_for_record`]).
+    pub fn new(key: &AssetKey, profile: Profile, mode: PrpMode, epoch: u16) -> Self {
+        Self::build(&key.as_bytes()[..], profile, mode, epoch)
     }
 
-    /// Codec with an explicit PRP mode.
-    pub fn with_mode(key: &AssetKey, profile: Profile, mode: PrpMode) -> Self {
-        let sub = |label: &[u8]| {
-            let mut x = label.to_vec();
-            x.push(profile.id());
-            let custom = [CUSTOM, b" subkey"].concat();
-            derive32(key.as_bytes(), &x, &custom)
-        };
+    /// Codec from raw bytes, in the order of the Python reference's `Mark(asset_key, profile,
+    /// mode, epoch)`: `SHORT_KEY` below 32 bytes, then `UNKNOWN_PROFILE`, then `UNKNOWN_MODE`.
+    /// Keys longer than 32 bytes are accepted (KMAC256 takes any key length).
+    pub fn from_key_bytes(
+        asset_key: &[u8],
+        profile: u8,
+        mode: u8,
+        epoch: u16,
+    ) -> Result<Self, MarkError> {
+        if asset_key.len() < MIN_KEY_LEN {
+            return Err(MarkError::ShortKey);
+        }
+        let profile = Profile::from_id(profile)?;
+        let mode = PrpMode::from_id(mode)?;
+        Ok(Self::build(asset_key, profile, mode, epoch))
+    }
+
+    fn build(key: &[u8], profile: Profile, mode: PrpMode, epoch: u16) -> Self {
+        let ctx = context(profile, mode, epoch);
         let ff1 = match mode {
             PrpMode::Kmac => None,
-            PrpMode::Ff1 => Some(Ff1::new(&sub(b"ff1"), 2)),
+            PrpMode::Ff1 => {
+                Some(Ff1::new(&subkey(key, b"ff1", &ctx), 2).expect("radix 2 is in range"))
+            }
         };
         Self {
             profile,
             mode,
-            k_prp: sub(b"prp"),
-            k_chk: sub(b"check"),
-            k_wht: sub(b"whiten"),
-            k_bnd: sub(b"bind"),
+            epoch,
+            ctx,
+            k_prp: subkey(key, b"prp", &ctx),
+            k_pattern: subkey(key, b"pattern", &ctx),
+            k_bind: subkey(key, b"bind", &ctx),
             ff1,
         }
     }
@@ -142,248 +242,195 @@ impl Mark {
         self.mode
     }
 
-    fn half_bits(&self) -> u32 {
-        self.profile.code_bits() / 2
+    /// Key epoch of this codec.
+    pub fn epoch(&self) -> u16 {
+        self.epoch
     }
+
+    /// `ctx = PROFILE ‖ MODE ‖ I2OSP(epoch, 2)`.
+    pub fn ctx(&self) -> [u8; 4] {
+        self.ctx
+    }
+
+    // ---- §4.1 / §4.2 allocation permutation ----
 
     fn round(&self, r: u64, half: u64) -> u64 {
-        let h = self.half_bits();
-        let nb = h.div_ceil(8) as usize;
         let mut x = left_encode(r);
-        x.extend_from_slice(&half.to_be_bytes()[8 - nb..]);
-        let out = kmac256(&self.k_prp[..], &x, nb, b"prp");
-        out.iter().fold(0u64, |a, b| (a << 8) | *b as u64) & ((1u64 << h) - 1)
+        x.extend_from_slice(&half.to_be_bytes()[8 - FEISTEL_HALF_BYTES..]);
+        let out = kmac256(&self.k_prp[..], &x, FEISTEL_HALF_BYTES, b"prp");
+        out.iter().fold(0u64, |a, b| (a << 8) | *b as u64) & ((1u64 << FEISTEL_HALF) - 1)
     }
 
-    fn bits(&self, v: u64) -> Vec<u32> {
-        let n = self.profile.code_bits();
-        (0..n).rev().map(|i| ((v >> i) & 1) as u32).collect()
-    }
-
-    fn unbits(d: &[u32]) -> u64 {
-        d.iter().fold(0u64, |a, b| (a << 1) | *b as u64)
-    }
-
-    /// code = PRP(index).
-    pub fn encode_index(&self, index: u64) -> Result<u64, MarkError> {
-        if index > self.profile.max_code() {
+    /// Code of allocation `index` (`INDEX_RANGE` outside `[0, 2^40)`).
+    pub fn allocate(&self, index: u64) -> Result<u64, MarkError> {
+        if index > MAX_CODE {
             return Err(MarkError::IndexRange);
         }
         if let Some(f) = &self.ff1 {
-            return Ok(Self::unbits(
-                &f.encrypt(&[self.profile.id()], &self.bits(index)),
-            ));
+            return Ok(from_bits(&f.encrypt(&self.ctx, &to_bits(index))?));
         }
-        let h = self.half_bits();
-        let mask = (1u64 << h) - 1;
-        let (mut l, mut r) = (index >> h, index & mask);
+        let mask = (1u64 << FEISTEL_HALF) - 1;
+        let (mut l, mut r) = (index >> FEISTEL_HALF, index & mask);
         for i in 0..FEISTEL_ROUNDS {
             (l, r) = (r, l ^ self.round(i, r));
         }
-        Ok((l << h) | r)
+        Ok((l << FEISTEL_HALF) | r)
     }
 
-    /// index = PRP⁻¹(code).
-    pub fn decode_code(&self, code: u64) -> Result<u64, MarkError> {
-        if code > self.profile.max_code() {
-            return Err(MarkError::CodeRange);
-        }
+    /// Allocation index of `code` (`CODE_RANGE` outside `[0, 2^40)`).
+    pub fn index_of(&self, code: u64) -> Result<u64, MarkError> {
+        check_code(code)?;
         if let Some(f) = &self.ff1 {
-            return Ok(Self::unbits(
-                &f.decrypt(&[self.profile.id()], &self.bits(code)),
-            ));
+            return Ok(from_bits(&f.decrypt(&self.ctx, &to_bits(code))?));
         }
-        let h = self.half_bits();
-        let mask = (1u64 << h) - 1;
-        let (mut l, mut r) = (code >> h, code & mask);
+        let mask = (1u64 << FEISTEL_HALF) - 1;
+        let (mut l, mut r) = (code >> FEISTEL_HALF, code & mask);
         for i in (0..FEISTEL_ROUNDS).rev() {
             (l, r) = (r ^ self.round(i, l), l);
         }
-        Ok((l << h) | r)
+        Ok((l << FEISTEL_HALF) | r)
     }
 
-    fn code_be(&self, code: u64) -> Vec<u8> {
-        code.to_be_bytes()[8 - self.profile.code_bytes()..].to_vec()
+    // ---- §4.3 per-session pattern ----
+
+    fn block(&self, code: u64, block: u64) -> Vec<u8> {
+        let mut x = [0u8; CODE_BYTES + 8];
+        x[..CODE_BYTES].copy_from_slice(&code_be(code));
+        x[CODE_BYTES..].copy_from_slice(&block.to_be_bytes());
+        kmac256(&self.k_pattern[..], &x, PATTERN_BLOCK_BYTES, b"pattern")
     }
 
-    /// `Err(CODE_RANGE)` unless `code < 2^n` (`mark-impl-4`: no silent truncation).
-    fn range(&self, code: u64) -> Result<u64, MarkError> {
-        if code > self.profile.max_code() {
-            return Err(MarkError::CodeRange);
+    /// `X_b(code)`: 512 bytes, the variants of segments `4096 b .. 4096 b + 4095`, MSB first.
+    /// `CODE_RANGE` for a code outside `[0, 2^40)`, then `INDEX_RANGE` for `block > 2^52 − 1`.
+    pub fn pattern_block(&self, code: u64, block: u64) -> Result<Vec<u8>, MarkError> {
+        check_code(code)?;
+        if block > MAX_BLOCK {
+            return Err(MarkError::IndexRange);
         }
-        Ok(code)
+        Ok(self.block(code, block))
     }
 
-    /// Check tag of an in-range code.
-    fn check_tag(&self, code: u64) -> u64 {
-        let c = self.profile.check_bits();
-        let tag = kmac256(
-            &self.k_chk[..],
-            &self.code_be(code),
-            c.div_ceil(8) as usize,
-            b"check",
-        );
-        let v = tag.iter().fold(0u64, |a, b| (a << 8) | *b as u64);
-        v >> ((8 - c % 8) % 8)
+    /// Variant (0 = A, 1 = B) of `segment` for the session holding `code` (`CODE_RANGE`).
+    pub fn pattern_bit(&self, code: u64, segment: u64) -> Result<u8, MarkError> {
+        check_code(code)?;
+        Ok(block_bit(&self.block(code, segment >> 12), segment))
     }
 
-    /// Channel word of an in-range code.
-    fn word(&self, code: u64) -> u128 {
-        ((code as u128) << self.profile.check_bits()) | self.check_tag(code) as u128
-    }
-
-    /// A/B variant of `segment` for the channel word `word`.
-    fn variant_of(&self, word: u128, segment: u64) -> u8 {
-        let l = self.profile.channel_bits() as u64;
-        let pos = segment % l;
-        let bit = ((word >> (l - 1 - pos)) & 1) as u8;
-        bit ^ self.whiten(segment)
-    }
-
-    /// Keyed check tag (`c` bits). `CODE_RANGE` if `code >= 2^n`.
-    pub fn check(&self, code: u64) -> Result<u64, MarkError> {
-        Ok(self.check_tag(self.range(code)?))
-    }
-
-    /// Constant-time verification of a received check tag. `CODE_RANGE` if `code >= 2^n`; a tag
-    /// wider than `c` bits never verifies.
-    pub fn verify_check(&self, code: u64, tag: u64) -> Result<bool, MarkError> {
-        let expected = self.check(code)?;
-        Ok(ct_eq(&expected.to_be_bytes(), &tag.to_be_bytes()))
-    }
-
-    /// Channel word `code || check` (`L` bits). `CODE_RANGE` if `code >= 2^n`.
-    pub fn channel_word(&self, code: u64) -> Result<u128, MarkError> {
-        Ok(self.word(self.range(code)?))
-    }
-
-    /// Splits a channel word into `(code, check_ok)`; the check tag is compared in constant time.
-    /// `CODE_RANGE` if `word >= 2^L`.
-    pub fn split_word(&self, word: u128) -> Result<(u64, bool), MarkError> {
-        let c = self.profile.check_bits();
-        if word >> self.profile.channel_bits() != 0 {
-            return Err(MarkError::CodeRange);
-        }
-        let code = (word >> c) as u64;
-        let tag = (word & ((1u128 << c) - 1)) as u64;
-        Ok((
-            code,
-            ct_eq(&self.check_tag(code).to_be_bytes(), &tag.to_be_bytes()),
-        ))
-    }
-
-    /// 32-byte binding tag of a code to the full session OstrakonID (server-side evidence).
-    /// `CODE_RANGE` if `code >= 2^n`.
-    pub fn binding(&self, code: u64, session_id: &[u8]) -> Result<[u8; 32], MarkError> {
-        let mut x = self.code_be(self.range(code)?);
-        x.extend(encode_string(session_id));
-        let mut out = [0u8; 32];
-        kmac256_into(&self.k_bnd[..], &x, b"bind", &mut out);
-        Ok(out)
-    }
-
-    /// Recomputes the binding tag of `code` to `session_id` and compares it with the stored `tag`
-    /// in constant time (spec-v0 §4.3, §5.1 step 4). `CODE_RANGE` if `code >= 2^n`.
-    pub fn verify_binding(
-        &self,
-        code: u64,
-        session_id: &[u8],
-        tag: &[u8; 32],
-    ) -> Result<bool, MarkError> {
-        Ok(ct_eq(&self.binding(code, session_id)?, tag))
-    }
-
-    /// Keyed whitening bit of segment `s`.
-    pub fn whiten(&self, segment: u64) -> u8 {
-        kmac256(&self.k_wht[..], &segment.to_be_bytes(), 1, b"whiten")[0] & 1
-    }
-
-    /// A/B variant (0 = A, 1 = B) of `segment` for the session holding `code`.
-    /// `CODE_RANGE` if `code >= 2^n`.
-    pub fn segment_variant(&self, code: u64, segment: u64) -> Result<u8, MarkError> {
-        Ok(self.variant_of(self.channel_word(code)?, segment))
-    }
-
-    /// Variants for segments `start..start+count`. `CODE_RANGE` if `code >= 2^n`;
-    /// `INDEX_RANGE` if the last segment `start + count - 1` exceeds `2^64 - 1` (checked
-    /// arithmetic, `mark-impl-5`). `count = 0` yields an empty vector.
-    pub fn sequence(&self, code: u64, start: u64, count: u64) -> Result<Vec<u8>, MarkError> {
-        let word = self.channel_word(code)?;
+    /// Variants of segments `start .. start + count − 1`, one KMAC call per block touched.
+    /// `CODE_RANGE` for the code; `INDEX_RANGE` if the last segment would exceed `2^64 − 1`
+    /// (checked arithmetic). `count = 0` yields an empty vector.
+    pub fn pattern(&self, code: u64, start: u64, count: u64) -> Result<Vec<u8>, MarkError> {
+        check_code(code)?;
         if count == 0 {
             return Ok(Vec::new());
         }
         let last = start.checked_add(count - 1).ok_or(MarkError::IndexRange)?;
-        Ok((start..=last).map(|s| self.variant_of(word, s)).collect())
+        let mut out = Vec::with_capacity(usize::try_from(count).unwrap_or(0));
+        let mut cur: Option<(u64, Vec<u8>)> = None;
+        for s in start..=last {
+            let b = s >> 12;
+            if cur.as_ref().is_none_or(|(blk, _)| *blk != b) {
+                cur = Some((b, self.block(code, b)));
+            }
+            out.push(block_bit(&cur.as_ref().expect("set above").1, s));
+        }
+        Ok(out)
     }
 
-    /// Direct decode from `(segment, variant)` observations (spec-v0 §5.1).
-    pub fn decode_observations(&self, obs: &[(u64, u8)]) -> Result<Decoded, MarkError> {
-        let l = self.profile.channel_bits() as usize;
-        let mut votes = vec![[0u64; 2]; l];
-        for &(s, v) in obs {
-            votes[(s % l as u64) as usize][((v ^ self.whiten(s)) & 1) as usize] += 1;
-        }
-        let mut word = 0u128;
-        let mut erased = Vec::new();
-        for (pos, [z, o]) in votes.iter().enumerate() {
-            word <<= 1;
-            if z == o {
-                erased.push(pos);
-            } else if o > z {
-                word |= 1;
-            }
-        }
-        if erased.len() as u32 > self.profile.max_erasures() {
-            return Err(MarkError::TooManyErasures);
-        }
-        let mut hits = Vec::new();
-        for fill in 0u32..(1 << erased.len()) {
-            let mut w = word;
-            for (i, pos) in erased.iter().enumerate() {
-                if (fill >> i) & 1 == 1 {
-                    w |= 1u128 << (l - 1 - pos);
-                }
-            }
-            let (code, ok) = self.split_word(w)?;
-            if ok {
-                hits.push(code);
-            }
-        }
-        let code = match hits.as_slice() {
-            [c] => *c,
-            [] => return Err(MarkError::CheckFailed),
-            _ => return Err(MarkError::Ambiguous),
-        };
-        let cw = self.word(code);
-        let agree = obs
-            .iter()
-            .filter(|(s, v)| self.variant_of(cw, *s) == *v)
-            .count();
-        Ok(Decoded {
-            code,
-            index: self.decode_code(code)?,
-            agreement: agree as f64 / obs.len().max(1) as f64,
-            erasures: erased.len() as u32,
-        })
+    // ---- §4.5 binding tag ----
+
+    /// 32-byte server-side binding tag of `code` to the full session OstrakonID:
+    /// `KMAC256(K_bind, ctx ‖ I2OSP(code, 5) ‖ encode_string(session id), 256, "bind")`.
+    /// `CODE_RANGE` outside `[0, 2^40)`. Stored server-side, never embedded.
+    pub fn binding(&self, code: u64, session_id: &[u8]) -> Result<[u8; BINDING_LEN], MarkError> {
+        check_code(code)?;
+        let mut x = self.ctx.to_vec();
+        x.extend_from_slice(&code_be(code));
+        x.extend(encode_string(session_id));
+        let mut out = [0u8; BINDING_LEN];
+        kmac256_into(&self.k_bind[..], &x, b"bind", &mut out);
+        Ok(out)
     }
 
-    /// Maximum-likelihood mode: `(agreements, code)` per candidate, best first (spec-v0 §5.2).
-    /// `CODE_RANGE` if any candidate is `>= 2^n`.
-    pub fn score_candidates(
+    /// Recomputes the binding tag and compares it with `tag` in constant time. A tag of the wrong
+    /// length is `false` (the length is public). Callers MUST NOT compare binding tags themselves.
+    pub fn verify_binding(
         &self,
-        obs: &[(u64, u8)],
-        codes: &[u64],
-    ) -> Result<Vec<(usize, u64)>, MarkError> {
-        let mut out = Vec::with_capacity(codes.len());
-        for &c in codes {
-            let w = self.channel_word(c)?;
-            let n = obs
-                .iter()
-                .filter(|(s, v)| self.variant_of(w, *s) == *v)
-                .count();
-            out.push((n, c));
+        code: u64,
+        session_id: &[u8],
+        tag: &[u8],
+    ) -> Result<bool, MarkError> {
+        Ok(ct_eq(&self.binding(code, session_id)?, tag))
+    }
+
+    // ---- §5 scoring (the only decode) ----
+
+    /// Scores every candidate code against the §5.1 observation set (SPEC §5.3).
+    ///
+    /// `n_total` is `N` of §5.2: every hypothesis tested for the incident, fixed before the scores
+    /// are seen. Errors, in order: `BAD_OBSERVATION` (per [`observation_set`]), `CODE_RANGE` for a
+    /// candidate outside `[0, 2^40)`, `BAD_COUNT` for an empty or duplicated candidate list or `N`
+    /// below the number of candidates. Returns scores sorted by exact bound (ascending), then by
+    /// agreements (descending), then by code. Nothing returned is an accusation (§5.5).
+    pub fn score(
+        &self,
+        observations: &[(u64, u8)],
+        candidates: &[u64],
+        n_total: u64,
+    ) -> Result<Vec<Score>, MarkError> {
+        let obs = observation_set(observations)?;
+        for &c in candidates {
+            check_code(c)?;
         }
-        out.sort_by(|a, b| b.cmp(a));
+        let mut distinct = candidates.to_vec();
+        distinct.sort_unstable();
+        distinct.dedup();
+        if candidates.is_empty()
+            || distinct.len() != candidates.len()
+            || n_total < candidates.len() as u64
+        {
+            return Err(MarkError::BadCount);
+        }
+        let l_cov = obs.len() as u64;
+        let mut by_block: BTreeMap<u64, Vec<(u64, u8)>> = BTreeMap::new();
+        for &(s, v) in &obs {
+            by_block.entry(s >> 12).or_default().push((s, v));
+        }
+        let agreements: Vec<u64> = candidates
+            .iter()
+            .map(|&code| {
+                by_block
+                    .iter()
+                    .map(|(&b, items)| {
+                        let x = self.block(code, b);
+                        items
+                            .iter()
+                            .filter(|(s, v)| block_bit(&x, *s) == *v)
+                            .count() as u64
+                    })
+                    .sum()
+            })
+            .collect();
+        let t = tails(l_cov, &agreements);
+        let mut out: Vec<Score> = candidates
+            .iter()
+            .zip(&agreements)
+            .zip(&t)
+            .map(|((&code, &j), tail)| {
+                let exact = bound_from_tail(n_total, l_cov, tail);
+                Score {
+                    code,
+                    agreements: j,
+                    l_cov,
+                    bound: exact.to_f64(),
+                    accusable: exact.is_accusable(),
+                    exact,
+                }
+            })
+            .collect();
+        // The bound is non-increasing in j for a fixed (N, L_cov), so (agreements desc, code asc)
+        // is exactly the (bound asc, agreements desc, code asc) order of SPEC §11.
+        out.sort_by(|a, b| b.agreements.cmp(&a.agreements).then(a.code.cmp(&b.code)));
         Ok(out)
     }
 }
