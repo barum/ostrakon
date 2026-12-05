@@ -5,6 +5,9 @@
 - **Status:** IMPLEMENTED in the repository. Still outstanding: the GitHub repository rename (the lead,
   after merge; GitHub redirects the old URL), a trademark search for "Ostrakon" in software and
   security classes, and a same-day check of the crates.io, PyPI and npm names before any publication.
+  (2026-12-05: a preliminary knockout search is recorded in
+  [2026-12-05-ostrakon-trademark-knockout.md](2026-12-05-ostrakon-trademark-knockout.md); a full
+  clearance search by a trademark attorney is still outstanding.)
 - **Owner decision:** D2 in [the remediation plan](../remediation-plan-2026-12-04.md) ("rename to
   Ostrakon"), recorded in [TESS-00037](../release-notes/2026-12-04-tess-00037-owner-decisions.md).
 - **Why:** the old name collides with `transparency-dev/tessera`, the Go library behind C2SP

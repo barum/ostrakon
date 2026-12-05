@@ -16,8 +16,9 @@ runbook for after that gate opens.
 1. **IP record (TP-115, owner decision D1).** Closed 2026-12-04 on the owner's statement; see
    [ip-provenance.md](2026-06-10-ip-provenance.md). Confirm the status line still reads `CLOSED`.
 2. **Name (owner decision D2).** The project is renamed to Ostrakon (TESS-00039); the trademark
-   search is still outstanding ([name-clearance](2026-06-10-name-clearance.md)). Do not reserve or
-   publish registry names until it is recorded.
+   search is still outstanding ([name-clearance](2026-06-10-name-clearance.md)); a preliminary
+   knockout is recorded ([knockout](2026-12-05-ostrakon-trademark-knockout.md)), counsel's full
+   clearance is not. Do not reserve or publish registry names until it is recorded.
 3. **Reserve the registry names** once the name is cleared — needs your tokens:
    - npm, PyPI and crates.io: `ostrakon-id`, `ostrakon-hash`, `ostrakon-seal`.
    - Maven coordinates: groupId `io.github.barum` (aligned by T10.6, TESS-00073). Maven Central is
