@@ -130,7 +130,7 @@ OstrakonSeal v2 (draft, Phase 3A) tiers, per the D4 amendment of 2026-12-05 (TSE
 |---------|---------|----------------|-------------------|
 | Python | **Tier 1** (reference) | profiles `0x01`/`0x02` | CPython 3.11 + `cryptography` ≥ 51 |
 | Go | **Tier 1** | profiles `0x01`/`0x02` | Go 1.27.4 |
-| Rust | **Tier 1** | profile `0x01`; `0x02` follows the D15 gate | Rust 1.85 |
+| Rust | **Tier 1** | profiles `0x01`/`0x02` (`0x02` since TSEAL-00097) | Rust 1.85 |
 | C | **Tier 1** — no v2 code yet | profile `0x01` in full (seal, open, rewrap, inspect, signer, epoch keys); `0x02` follows the D15 gate | C11 + OpenSSL 3.5; secret draws via `RAND_priv_bytes` |
 | TypeScript | **Tier 1** — no v2 code yet | as C | Node.js 22 |
 | Java | **Tier 1** — v2 draft code for profile `0x01` (TSEAL-00096, `java/src/v2/`) | as C | **JDK 25** for the v2 module (KDF API, JEP 510); v1 stays JDK 24–27 |
@@ -145,7 +145,7 @@ decoder keeps rejecting variant byte `0x06`. v2 code status, none of it supporte
 |---------|------|-------------|------------|------------|
 | Python | [ostrakon-seal/python/ostrakon_seal_v2.py](ostrakon-seal/python/ostrakon_seal_v2.py) (TSEAL-00065), not packaged | profiles `0x01`/`0x02`; epoch bundles (TSEAL-00078); decapsulator identities (TSEAL-00081, `Identity.from_decapsulator`; P-384 point validated before any custodian call, issue I2); `0x02` seed import and export (TSEAL-00098); no random-access opening | `cryptography` ≥ 51 + stdlib | unit tests; draft vectors through the harness (`v2_*` ops, TSEAL-00070); cross-port seal/open matrix (TSEAL-00073) |
 | Go | [ostrakon-seal/go/v2/](ostrakon-seal/go/v2/) (TSEAL-00068) | profiles `0x01`/`0x02` incl. `0x02` seed import and decapsulator identities (P-384 point validated before any custodian call, issue I2); epoch bundles (TSEAL-00078); no random-access opening | Go stdlib only (`crypto/hpke`, `crypto/mlkem`, `crypto/ecdh`, `crypto/mldsa`, `crypto/hkdf`, …) | unit tests, Wycheproof chunked subset, interop test against Python (required in `all.sh matrix`); draft vectors through the harness and the cross-port matrix (TSEAL-00073) |
-| Rust | `ostrakon_seal::v2`, [ostrakon-seal/rust/src/v2/](ostrakon-seal/rust/src/v2/) (TSEAL-00069), not published | profile `0x01` only (`0x02` sealing `Unsupported`, opening `BadKey`); epoch bundles for profile `0x01` (TSEAL-00082; its runner SKIPs only the profile-`0x02` epoch record); no decapsulator identities, no random-access opening | pinned `ml-kem`, `hkdf`, `hmac`, `sha2`, `aes-gcm`, `ml-dsa` =0.1.2, `getrandom`; dev-only `miniz_oxide` =0.9.1 | unit tests, Wycheproof HPKE and chunked subsets, Python ↔ Rust interop fixtures; draft vectors through the harness (profile `0x02` records SKIP) and the cross-port matrix (TSEAL-00073) |
+| Rust | `ostrakon_seal::v2`, [ostrakon-seal/rust/src/v2/](ostrakon-seal/rust/src/v2/) (TSEAL-00069), not published | profiles `0x01`/`0x02` (`0x02` since TSEAL-00097); epoch bundles (TSEAL-00082); decapsulator identities (TSEAL-00097); no random-access opening | pinned `ml-kem`, `p384` (TSEAL-00097), `hkdf`, `hmac`, `sha2`, `aes-gcm`, `ml-dsa` =0.1.2, `getrandom`; dev-only `miniz_oxide` =0.9.1 | unit tests, Wycheproof HPKE and chunked subsets, Python ↔ Rust interop fixtures; draft vectors through the harness (profile `0x02` records SKIP) and the cross-port matrix (TSEAL-00073) |
 
 None of the three is verified constant-time ([v2-security-argument.md](ostrakon-seal/docs/v2-security-argument.md)).
 
