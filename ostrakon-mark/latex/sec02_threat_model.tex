@@ -1,0 +1,59 @@
+\section{Threat Model}
+\label{sec:threat-model}
+
+\subsection{Parties and assets}
+\label{sec:threat-model:parties}
+
+\begin{itemize}
+\item \textbf{Operator.} Runs the key service and the allocation table. Holds $K_{\mathrm{master}}[e]$ per tenant and epoch (or a stored $K_{\mathrm{asset}}$ per asset and epoch), allocates codes, stores the record and binding tag per session, and runs attribution.
+\item \textbf{Packager / CDN.} Produces the two variants of every segment and serves each session only its own variant (\cref{sec:delivery}).
+\item \textbf{Session holder.} Receives one session's delivered stream. May be honest, may leak, or may have had their account, device or stream compromised by someone else.
+\item \textbf{Assets to protect.} (1) The confidentiality of every session's pattern, so nobody can produce a copy that scores as a chosen victim; (2) the soundness of the false-match bound, so an innocent session is not made to look like a source; (3) the confidentiality of allocation order and session counts; (4) the integrity of the allocation row (code $\leftrightarrow$ session \ostrakonid{}).
+\end{itemize}
+
+\subsection{Adversaries}
+\label{sec:threat-model:adversaries}
+
+\begin{description}
+\item[Leaker.] Holds one or more sessions' delivered streams (their own, or obtained), and publishes a copy built from them. Sees every variant they were delivered; never sees a key.
+\item[Framer.] Wants a copy to score as a chosen victim session. May have observed any number of segments of any number of sessions, including some segments of the victim, and may submit copies for scoring. Holds no key.
+\item[Colluders.] Two or more leakers who compare their copies and build a mixed copy segment by segment, and may degrade, cut or blur chosen segments so the detector cannot read them.
+\item[Enumerator.] Wants to learn issue order or the number of sessions per asset from the codes it sees (its own, its colluders', or published records).
+\item[Careless or motivated operator.] Scores many candidates, alignments and runs until someone crosses the threshold, or trims the capture to fit a candidate. Treated as an adversary to the bound's soundness: \cref{sec:obs-set,sec:candidates} constrain what the operator may do.
+\item[Insider without $K_{\mathrm{bind}}$.] Edits an allocation row after issuance.
+\item[Quantum adversary.] Any of the above with a cryptographically relevant quantum computer.
+\end{description}
+
+\subsection{Out of scope}
+\label{sec:threat-model:out-of-scope}
+
+\begin{itemize}
+\item \textbf{The embedder.} \ostrakonmark{} is the payload, not the watermark embedder; perceptual equivalence and robustness of the two variants are the embedder's properties (\cref{sec:delivery}, requirement~3).
+\item \textbf{Key-holder insiders.} Whoever holds $K_{\mathrm{pattern}}$ can compute any session's pattern and therefore build a copy that scores as any session. The key service is trusted.
+\item \textbf{Who made the copy.} A mark attributes a delivered stream, not a person (\cref{sec:status:cannot}).
+\item \textbf{Side channels beyond software timing.} The binding tag is compared in constant time in every port; the reference Keccak sponges (Python, TypeScript) and the FF1 numeral arithmetic in every port are not constant-time (\cref{sec:sa:impl}).
+\end{itemize}
+
+\subsection{Threats and mitigations}
+\label{sec:threat-model:table}
+
+\begin{longtable}{@{}p{0.25\textwidth}p{0.36\textwidth}p{0.33\textwidth}@{}}
+\toprule
+Threat & Mitigation & Residual \\
+\midrule
+\endhead
+Enumeration / counting sessions & keyed PRP: codes are a pseudorandom permutation of indices (\cref{sec:prp,sec:ff1}) & none without $K_{\mathrm{prp}}$ / $K_{\mathrm{ff1}}$ \\
+Framing: forge a copy that scores as a chosen victim & per-session PRF pattern (\cref{sec:pattern}); predicting an unseen segment is a coin flip & replay of segments actually delivered to the victim (\cref{sec:status:cannot}); key-holder insiders \\
+Re-stamping from one observed cycle (\code{mark-design-1}) & no shared whitening, no cycle structure & none beyond the replay residual \\
+Inflated evidence from repeated observations (\code{mark-design-0}) & one observation per distinct segment (\cref{sec:obs-set}); bound over $\Lcov$ (\cref{sec:bound}) & --- \\
+Multiple testing (many candidates, alignments, retries) & every hypothesis counts in $N$ (\cref{sec:candidates}) & operator discipline; audit the run log \\
+Learn other users' patterns from one's own copy & patterns are keyed per session & none \\
+Replay a mark across assets & $K_{\mathrm{asset}}$ binds the asset \ostrakonid{} (and \ostrakonhash{}); ATAG in the record & --- \\
+Wrong mode / epoch / profile at decode & all three in the record and in \code{ctx}; binding fails under the wrong ones & --- \\
+Noisy or partial capture & scoring tolerates errors; more coverage needed (\cref{sec:numbers}) & longer capture \\
+Collusion & two colluders traced when every segment of a pre-fixed window is read (\cref{sec:collusion-2}) & selective erasure: two colluders who degrade or cut exactly the segments where their variants agree score like innocents (copy unattributable, nobody framed); three or more colluders: not traceable with MS40 \\
+Both variants publicly fetchable & \cref{sec:delivery}, requirement~1 & if violated: copies become unattributable (not framing) \\
+Quantum adversary & 256-bit keys, KMAC256 ($\ge 128$-bit post-quantum security against key search) & \cref{sec:sa:pq} \\
+Insider edits allocation row & binding tag (\cref{sec:binding}) and a hash-chained audit log & key-holder trust \\
+\bottomrule
+\end{longtable}

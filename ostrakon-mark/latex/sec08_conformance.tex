@@ -1,0 +1,45 @@
+\section{Conformance, Implementations and Versioning}
+\label{sec:conformance}
+
+\subsection{Conformance vectors (generated, pre-1.0)}
+\label{sec:vectors}
+
+The v0.2 vectors under \code{ostrakon-mark/conformance/vectors/} are generated from the Python reference by \code{python/gen\_vectors.py} (TMARK-00009); no other port generates vectors, and the Python suite fails if a committed file differs from the generator output.
+
+\begin{tabularx}{\textwidth}{@{}lX@{}}
+\toprule
+File & Content \\
+\midrule
+\code{context.json} & named records: asset key, ATAG, then \code{ctx} and subkeys per context (\cref{sec:keys}) \\
+\code{kmac.json} & NIST SP~800-185 KMAC256 samples \#4, \#5 and \#6 (\#5 and \#6 span two rate blocks) \\
+\code{allocate.json} & per mode and epoch: index $\rightarrow$ code, record, record strings, text form, binding tag \\
+\code{pattern.json} & pattern bits across block boundaries and at the top of the segment range \\
+\code{score.json} & observations, candidates, $N$ $\rightarrow$ agreements, $\Lcov$, bounds, accusable \\
+\code{false\_match.json} & the \cref{sec:bound} function; the bound as a float \code{repr} and as an exact numerator/denominator \\
+\code{ff1.json} & NIST SP~800-38G samples 7--9 (AES-256) and the radix-2 call of MODE \code{0x02} \\
+\code{invalid.json} & at least one record for every error code of \cref{sec:errors} \\
+\bottomrule
+\end{tabularx}
+
+Values that can exceed $2^{53}$ (segment indices, $N$, exact bounds) are decimal strings; codes, indices and epochs are JSON numbers (below $2^{40}$); bytes are hex. Until remediation task T4.7 this directory may still be rewritten (pre-1.0, the one exception to the family's append-only vector rule); from then on it is append-only. \ostrakonmark{} is not yet read by the cross-language harness \code{tools/conformance/run.sh} (task T4.8); each port's unit suite replays every vector file.
+
+\subsection{Implementations}
+\label{sec:impls}
+
+\begin{tabularx}{\textwidth}{@{}llX@{}}
+\toprule
+Port & Tier (D12) & Status \\
+\midrule
+Python & reference & complete v0.2 reference (TMARK-00009); generator of every vector file; \code{analysis.py} prints \cref{sec:numbers}; \code{test\_v0\_flaws.py} carries the three reproduction properties \\
+Rust & Tier 1 & v0.2 (TMARK-00010); \code{publish = false} \\
+Go & Tier 1 & not written (task T4.10) \\
+TypeScript & conformance-only & v0.2 (TMARK-00011); \code{"private": true} \\
+\bottomrule
+\end{tabularx}
+
+Nothing is published to a package registry and nothing is tagged until the Phase~4 exit and the owner's publication preconditions (name clearance, counsel's export determination) are met.
+
+\subsection{Versioning}
+\label{sec:versioning}
+
+Wire changes are new PROFILE or MODE bytes or a new VARIANT, never a reinterpretation; retired bytes are never reassigned. The \code{"TesseraMark v1 \ldots"} customization strings are frozen wire labels. Key rotation is a new epoch (\cref{sec:keys}). The variant byte \code{0x05} is allocated in the shared \ostrakon{} namespace (\code{REGISTRY.md}) for the 16-byte record only; the embedded pattern never carries a variant byte.

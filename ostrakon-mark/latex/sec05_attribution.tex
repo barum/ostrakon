@@ -1,0 +1,146 @@
+\section{Attribution and Accusation Analysis}
+\label{sec:attribution}
+
+Scoring candidates is the only decode. This section is the part of the specification the Phase~4 external review must read before any score may be used (\cref{sec:open-items}).
+
+\begin{calloutdanger}[Suspended]
+Until the Phase~4 exit (T4.11) no score, however small its bound, is used as the basis of an accusation. A \code{Score} with \code{accusable = true} returned by any port is \textbf{not} an accusation; it is an input to the analysis below.
+\end{calloutdanger}
+
+\subsection{Observation set}
+\label{sec:obs-set}
+
+The detector turns a capture into a set of observations $(s, v)$, $v \in \{0, 1\}$, before any candidate is scored:
+
+\begin{itemize}
+\item One observation per distinct segment index. Repeated captures of the same segment with the same variant count once; conflicting readings of the same segment drop that segment. Unreadable segments are absent. $\Lcov$ is the number of segments that remain.
+\item The set MUST be fixed from the capture alone. It MUST NOT be chosen, trimmed or extended by looking at any candidate's pattern or score. Extending the capture after a run counts as a new run (\cref{sec:candidates}).
+\item For the collusion statement (\cref{sec:collusion-2}) the covered set $C$ MUST NOT depend on the colluders' choices. The window is fixed first (for example every segment index of a contiguous time range), and $\Lcov$ is the size of that window, \textbf{not} the number of segments that happen to be readable in it. Colluders who compare their copies know where their variants agree, and can degrade, cut or blur exactly those segments; if unreadable segments simply left the set, $|A|$ (\cref{sec:collusion-2}) would drop to 0 and each colluder would score about $\Lcov/2$, like an innocent. So the collusion statement covers only captures in which every segment of the window is read; a window with any segment unreadable, conflicting or cut out is scored on its readable segments, and only the innocent bound (\cref{sec:bound}) applies to it. (Counting erased segments as agreements with a candidate is not a fix: it would break the innocent bound.)
+\end{itemize}
+
+Observations with $v \notin \{0, 1\}$ or $s \ge 2^{64}$ are \code{BAD\_OBSERVATION}.
+
+\subsection{Candidate set and \texorpdfstring{$N$}{N}}
+\label{sec:candidates}
+
+The candidate set is every session allocated under the (asset, PROFILE, MODE, epoch) that could have received the observed segments (for live content, the sessions live during that window). $N$ is the number of \textbf{hypotheses tested for the incident}:
+\[
+N = (\text{candidates scored}) \times (\text{segment-alignment hypotheses tried}) \times (\text{scoring runs on this incident}),
+\]
+summed over every (PROFILE, MODE, epoch) tried. Every run counts, including earlier runs that accused nobody. $N$ MUST be fixed before scores are compared with the threshold, and MUST NOT be reduced after seeing them. An empty candidate set, a duplicated candidate, or $N$ smaller than the candidates scored is \code{BAD\_COUNT}.
+
+\subsection{Score and false-match bound (MS40)}
+\label{sec:bound}
+
+For candidate $u$ with code $c_u$, the score is the agreement count
+\[
+j_u = \bigl|\{(s, v) \in O : x(c_u, s) = v\}\bigr|.
+\]
+The false-match bound is
+\[
+\mathrm{FM}(N, \Lcov, j) = \min\Bigl(1,\; N \cdot P\bigl[\Bin(\Lcov, \tfrac12) \ge j\bigr]\Bigr)
+ = \min\Bigl(1,\; \frac{N}{2^{\Lcov}} \sum_{i=j}^{\Lcov} \binom{\Lcov}{i}\Bigr),
+\]
+computed exactly (integer binomial sums, or an upper bound on them; never a normal approximation). The bound is floored at $N / 2^{\Lcov}$ (every covered segment agrees), so no amount of repetition of the same segments can push it lower. Arguments with $j > \Lcov$, $\Lcov < 0$ or $N < 1$ are \code{BAD\_COUNT}.
+
+A score is \textbf{accusable} only if its bound is below $\alpha = 10^{-9}$ (\cref{sec:policy}). Equivalently there is a threshold $j^*(N, \Lcov)$, fixed before scoring, and a candidate is accusable if and only if $j_u \ge j^*$. Implementations decide \code{accusable} on the exact rational value, never on a rounded floating-point number.
+
+\begin{proposition}[Innocent bound]
+\label{prop:innocent}
+Model $\KMAC$ keyed with $K_{\mathrm{pattern}}$ as a random function. Call a session $u$ \emph{innocent} for a capture if no segment delivered to $u$ entered the copy. Let the observation set $O$, with $|O| = \Lcov$ distinct segments, be fixed per \cref{sec:obs-set}. Then for every $j$,
+\[
+P[j_u \ge j] = P\bigl[\Bin(\Lcov, \tfrac12) \ge j\bigr],
+\]
+and the probability that \emph{any} of the $N$ hypotheses of \cref{sec:candidates} built on innocent sessions reaches $j$ is at most $\mathrm{FM}(N, \Lcov, j)$, up to the PRF advantage of an adversary against $\KMAC$.
+\end{proposition}
+
+\begin{proof}
+The copy, and hence $O$, is a function of other sessions' patterns, channel noise and the adversary's choices. None of these depends on $u$'s pattern: $u$'s pattern bits are the random-function outputs on inputs $(c_u, b)$, which are distinct from the inputs $(c_{u'}, b)$ of every other session because codes are unique within the (asset, PROFILE, MODE, epoch) (\cref{sec:prp}), and the subkey separates other triples (\cref{sec:keys}). The observation set is fixed without looking at $u$'s pattern (\cref{sec:obs-set}), so conditioned on $O$, the $\Lcov$ bits $x(c_u, s)$ for $(s, \cdot) \in O$ are independent fair coins: distinct segments $s$ are distinct bit positions of the random-function outputs, and one observation per distinct segment means no bit is counted twice. Each agrees with the observed $v$ with probability $1/2$ independently, so $j_u \sim \Bin(\Lcov, 1/2)$. A union bound over the $N$ hypotheses gives the second claim; capping at 1 is trivial.
+\end{proof}
+
+\begin{remark}
+The proof uses two operator obligations that no code can enforce: the observation set is fixed from the capture alone, and $N$ counts every hypothesis. Violating either (trimming the capture to fit a suspect, or re-running until somebody crosses the threshold) voids the bound. These are the first two items for the external review (\cref{sec:open-items}).
+\end{remark}
+
+\paragraph{Why v0 was wrong (\code{mark-design-0}).} v0 used $\Bin(m, 1/2)$ over all $m$ observations although segments one cycle apart repeated the same bit. Observing one 48-bit cycle ten times turned a $4.2 \times 10^{-6}$ bound into $10^{-104}$ (\code{analysis.py --v0}). Under \cref{prop:innocent} the ten repetitions are one observation per segment, $\Lcov = 48$, and the bound cannot fall below $N/2^{48}$. The reproduction test is \code{test\_repeated\_cycles\_do\_not\_inflate\_evidence}.
+
+\subsection{Collusion}
+\label{sec:collusion}
+
+\subsubsection{MS40: two colluders (proven for full-window captures)}
+\label{sec:collusion-2}
+
+\begin{proposition}[Two colluders]
+\label{prop:two-colluders}
+Let the window $C$, $|C| = \Lcov$, be fixed independently of the colluders' choices, and let \textbf{every} segment of $C$ be read. Let two colluders $u_1$, $u_2$ build a copy under the delivery requirements of \cref{sec:delivery}. Let $A \subseteq C$ be the segments where $x(u_1, s) = x(u_2, s)$. Then
+\[
+j_1 + j_2 = \Lcov + |A|, \qquad \max(j_1, j_2) \ge \frac{\Lcov + |A|}{2}, \qquad |A| \sim \Bin(\Lcov, \tfrac12),
+\]
+and at least one colluder reaches the threshold $j^*$ with probability at least $P\bigl[\Bin(\Lcov, \tfrac12) \ge 2j^* - \Lcov\bigr]$.
+\end{proposition}
+
+\begin{proof}
+On $A$ the copy carries the common variant (marking assumption: neither colluder holds the other variant), so both colluders agree there. On $C \setminus A$ the copy carries one of the two variants, so exactly one colluder agrees. Hence $j_1 + j_2 = 2|A| + (\Lcov - |A|) = \Lcov + |A|$, and the larger of the two is at least half of that. $|A|$ depends only on the two patterns over $C$; since $C$ is fixed independently of the colluders, $|A|$ is the number of agreements between two independent uniform bit strings of length $\Lcov$, which is $\Bin(\Lcov, 1/2)$, and the colluders' choice of variant on $C \setminus A$ cannot change it. $\max(j_1, j_2) \ge j^*$ whenever $|A| \ge 2j^* - \Lcov$.
+\end{proof}
+
+Every innocent stays under the \cref{prop:innocent} bound at the same time. With channel noise the colluder side degrades as in \cref{sec:numbers}. This is the property \code{test\_two\_colluder\_mix\_traces\_a\_colluder\_and\_no\_innocent} checks; v0 failed it because its inflated bound made innocents accusable (44 innocent accusations over 5 trials in the harness).
+
+\begin{calloutwarning}[Selective erasure defeats \cref{prop:two-colluders}]
+The precondition ``every segment of $C$ is read'' is essential. Colluders who compare copies know $A$; if they can make exactly the segments of $A$ unreadable, the readable set is $C \setminus A$, on which each colluder scores like an innocent (about half). The copy is then unattributable; nobody is framed, because \cref{prop:innocent} still holds on the readable set. Whether a capture pipeline can tell adversarial erasure from channel loss is an open review item.
+\end{calloutwarning}
+
+\subsubsection{Three or more colluders: no guarantee}
+\label{sec:collusion-3}
+
+For three or more colluders MS40 has \textbf{no} tracing guarantee. Example: three colluders who, on every segment where they disagree, output the minority variant leave each colluder with expected agreement $\tfrac14 + \tfrac34 \cdot \tfrac13 = \tfrac12$, indistinguishable from an innocent. The innocent bound still protects innocents (nobody is falsely accused); the copy is simply not attributable.
+
+\subsubsection{Tardos profiles with real collusion resistance (reserved, not specified for use)}
+\label{sec:collusion-tardos}
+
+A profile resistant to $c_0 \ge 3$ colluders needs a non-trivial bias distribution. The construction a future profile in \code{0x07}--\code{0x0F} would use, recorded here so its cost is visible:
+
+\begin{itemize}
+\item Per segment a secret bias $p(s) \in [t, 1 - t]$, $t = 1/(300 c_0)$, from Tardos's arcsine density, shared by all sessions of the (asset, PROFILE, MODE, epoch) and derived from $K_{\mathrm{bias}}$ (a new subkey label) through a \textbf{published quantized table}, so every port computes bit-identical patterns without floating point; session bits $x(u, s) = [V_u(s) < p(s) \cdot 2^{32}]$ with $V_u(s)$ a 32-bit KMAC256 stream value.
+\item Tardos's original score and proven parameters \citep{tardos2008}: with $k = \lceil \ln(N/\alpha) \rceil$, length $m = 100 c_0^2 k$, threshold $Z = 20 c_0 k$. An innocent is accused with probability $\le e^{-k}$, pointwise for every bias in $[t, 1-t]$ (so quantization does not affect it), hence $\le \alpha$ over $N$; if at most $c_0$ colluders built the copy, some colluder is accused except with probability $\le (\alpha/N)^{c_0/4}$.
+\item Cost at one bit per segment, $\alpha = 10^{-9}$, $N = 10^6$ ($k = 35$): $m = 31\,500$ segments for $c_0 = 3$ (17.5~h at 2~s segments) and $56\,000$ for $c_0 = 4$ (31~h). Smaller constants (symmetric scores, Gaussian approximations) are not proven in a form this specification can rely on and MUST NOT be used for the accusation threshold.
+\end{itemize}
+
+Such a profile is longer than most single works at one bit per segment. It becomes worth specifying only with a channel carrying several bits per segment or sub-segment chunk marking, and it needs its own vectors and an external review of the quantized distribution's effect on the colluder guarantee.
+
+\subsection{Coverage numbers}
+\label{sec:numbers}
+
+Minimum independent coverage $\Lcov$ at which the source session reaches the threshold $j^*$ with probability at least $0.99$, for a bound below $10^{-9}$; times at one bit per segment. ``Errors'' is the detector's per-segment misread rate. ``2 colluders'' uses \cref{prop:two-colluders}. All figures are printed by \code{ostrakon-mark/python/analysis.py} with exact integer arithmetic.
+
+\begin{center}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lllllllll@{}}
+\toprule
+$N$ & clean $\Lcov / j^*$ & @2~s & @6~s & 5\,\% err. & @2~s & 10\,\% err. & @2~s & 2 coll. (@2~s) \\
+\midrule
+$10^4$ & 44 / 44 & 88~s & 4.4~min & 82 / 73 & 2.7~min & 118 / 98 & 3.9~min & 288 / 206 (9.6~min) \\
+$10^6$ & 50 / 50 & 100~s & 5.0~min & 93 / 83 & 3.1~min & 130 / 109 & 4.3~min & 329 / 236 (11.0~min) \\
+$10^7$ & 54 / 54 & 108~s & 5.4~min & 97 / 87 & 3.2~min & 141 / 118 & 4.7~min & 348 / 250 (11.6~min) \\
+\bottomrule
+\end{tabular}}
+\end{center}
+
+At $N = 10^6$ a clean capture of 49 segments bounds at $1.8 \times 10^{-9}$ (not accusable) and 50 segments at $8.9 \times 10^{-10}$. Code collisions within an (asset, PROFILE, MODE, epoch): \textbf{0} (permutation); allocation capacity $2^{40} \approx 1.1 \times 10^{12}$ sessions. Scoring costs one KMAC call per candidate per 4096 segments, so $10^6$ live candidates over a 50-segment window is about $10^6$ KMAC calls.
+
+\subsection{Accusation policy (normative for any automated action)}
+\label{sec:policy}
+
+\begin{calloutdanger}[Suspended until the Phase 4 exit (T4.11)]
+Until spec v0.2 is implemented by every Tier~1 port and one external reviewer has read this \cref{sec:attribution}, no score, however small its bound, is used as the basis of an accusation.
+\end{calloutdanger}
+
+After the exit, an implementation that triggers external action (takedown, account action) MUST require all of:
+
+\begin{enumerate}
+\item a bound $< \alpha = 10^{-9}$ under \cref{sec:bound} with $N$ counted per \cref{sec:candidates} and the observation set fixed per \cref{sec:obs-set};
+\item the record's PROFILE, MODE and epoch equal to the parameters the scoring used;
+\item a stored binding tag (\cref{sec:binding}) that verifies, compared in constant time;
+\item human review that treats the result as ``this copy derives from session $X$'s delivered stream'', never as ``the holder of session $X$ made the copy'' (\cref{sec:status:cannot}).
+\end{enumerate}
+
+Anything weaker is flagged for human review and MUST NOT trigger an automatic action. A result for a capture that violates \cref{sec:delivery} or \cref{sec:obs-set} is not accusable.

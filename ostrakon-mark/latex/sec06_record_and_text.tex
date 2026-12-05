@@ -1,0 +1,86 @@
+\section{Record, Text Form and Errors}
+\label{sec:record-section}
+
+\subsection{Record wire format (16 bytes)}
+\label{sec:record}
+
+\begin{lstlisting}
+offset  0          6         7         8      9             11                   16
+        | ATAG (6) | VARIANT | PROFILE | MODE | EPOCH (2, BE) | CODE (5, big-endian) |
+ATAG    = SHAKE256("TesseraMark v1 asset tag" || encode_string(asset_OstrakonID), 48 bits)
+VARIANT = 0x05
+\end{lstlisting}
+
+The variant byte sits at offset~6 like the rest of the \ostrakon{} family. Decoding checks, in this order:
+
+\begin{enumerate}
+\item length $\ne 16$ $\rightarrow$ \code{INVALID\_LEN};
+\item VARIANT $\ne$ \code{0x05} $\rightarrow$ \code{UNKNOWN\_VARIANT} (and every other \ostrakon{} decoder MUST reject \code{0x05});
+\item unknown PROFILE $\rightarrow$ \code{UNKNOWN\_PROFILE}, including the retired v0 bytes \code{0x01}--\code{0x05}, so a v0 record can never be misread as v0.2;
+\item unknown MODE $\rightarrow$ \code{UNKNOWN\_MODE}.
+\end{enumerate}
+
+ATAG is public routing data, not a secret. The record carries no secret and decodes without a key; mapping its epoch to a key is the key service's job (\code{UNKNOWN\_EPOCH}).
+
+\paragraph{String encodings.} Base64URL without padding \citep{rfc4648} (22 characters; the 4 trailing pad bits MUST be 0) or Crockford Base32 \citep{crockford} (26 characters; the 2 trailing pad bits MUST be 0). Non-zero pad bits are \code{NONCANONICAL}.
+
+\subsection{Human text form (for incident reports)}
+\label{sec:text}
+
+\begin{lstlisting}
+<PROFILE name>-<13 Crockford Base32 characters>-<check symbol>
+\end{lstlisting}
+
+The body encodes the 64 bits $\mathrm{MODE}\,(8) \concat \mathrm{EPOCH}\,(16) \concat \mathrm{CODE}\,(40)$, most significant bit first, followed by one zero pad bit. The check symbol is Crockford's mod-37 symbol (the 32 data symbols plus \texttt{*\textasciitilde\$=U}) over the integer $(\mathrm{PROFILE} \ll 64) \mathbin{|} \mathit{body}$. Decode is case-insensitive with \texttt{I}/\texttt{L} $\rightarrow$ \texttt{1} and \texttt{O} $\rightarrow$ \texttt{0}; a wrong number of parts or characters is \code{BAD\_TEXT}, a non-zero pad bit is \code{NONCANONICAL}, a wrong check symbol is \code{BAD\_CHECK}. An unimplemented MODE in the body is \code{UNKNOWN\_MODE}, checked after the check symbol.
+
+Example: MODE \code{0x01}, epoch~1, code \code{0x123456789A} under MS40 is \code{MS40-040024HMASW9M-3}.
+
+\subsection{Errors}
+\label{sec:errors}
+
+The specification defines exactly 13 error codes:
+
+\begin{center}
+\begin{tabular}{@{}ll@{}}
+\toprule
+Code & Raised by \\
+\midrule
+\code{SHORT\_KEY} & key shorter than 32 bytes (\cref{sec:keys}) \\
+\code{INDEX\_RANGE} & index outside $[0, 2^{40})$; FF1 encrypt limits (\cref{sec:prp,sec:ff1}) \\
+\code{CODE\_RANGE} & code outside $[0, 2^{40})$; FF1 decrypt limits \\
+\code{INVALID\_LEN} & record not 16 bytes (\cref{sec:record}) \\
+\code{UNKNOWN\_VARIANT} & record variant byte not \code{0x05} \\
+\code{UNKNOWN\_PROFILE} & PROFILE not implemented (incl.\ retired \code{0x01}--\code{0x05}) \\
+\code{UNKNOWN\_MODE} & MODE not implemented \\
+\code{UNKNOWN\_EPOCH} & key service holds no key for the epoch \\
+\code{NONCANONICAL} & non-zero pad bits in a record string or text form \\
+\code{BAD\_TEXT} & malformed text form (\cref{sec:text}) \\
+\code{BAD\_CHECK} & wrong text-form check symbol \\
+\code{BAD\_OBSERVATION} & observation with $v \notin \{0,1\}$ or $s \ge 2^{64}$ (\cref{sec:obs-set}) \\
+\code{BAD\_COUNT} & empty or duplicated candidates, bad $N$, $j > \Lcov$, $\Lcov < 0$ (\cref{sec:candidates,sec:bound}) \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+v0's \code{BAD\_PROFILE}, \code{TOO\_MANY\_ERASURES}, \code{CHECK\_FAILED} and \code{AMBIGUOUS} are removed with the direct decode. Errors MUST NOT reveal which check failed beyond these codes.
+
+\subsection{API (Python reference names; ports mirror them)}
+\label{sec:api}
+
+\begin{lstlisting}[language=Python]
+derive_asset_key(master, tenant, asset_id, asset_hash=b"") -> bytes          # SHORT_KEY
+Mark(asset_key, profile, mode, epoch)                                          # SHORT_KEY, UNKNOWN_*
+Mark.allocate(index) -> code                                                   # INDEX_RANGE
+Mark.index_of(code) -> index                                                   # CODE_RANGE
+Mark.pattern_bit(code, segment) -> 0 | 1
+Mark.binding(code, session_id) -> bytes                                        # 32 bytes
+Mark.verify_binding(code, session_id, tag) -> bool                             # constant time
+Mark.score(observations, candidates, n_total) -> list[Score]                   # BAD_OBSERVATION, BAD_COUNT
+    # Score = (code, agreements, l_cov, bound, accusable), sorted by bound
+false_match_probability(n_total, l_cov, agreements) -> float                  # BAD_COUNT
+encode_record(asset_id, profile, mode, epoch, code) -> bytes
+decode_record(raw) -> (atag, profile, mode, epoch, code)
+to_text(profile, mode, epoch, code) -> str ; from_text(text) -> (profile, mode, epoch, code)
+\end{lstlisting}
+
+The Python reference also exposes \code{context}, \code{subkey}, \code{asset\_tag}, \code{Mark.pattern\_block}, \code{Mark.pattern(code, start, count)}, \code{observation\_set} (\cref{sec:obs-set}), \code{false\_match\_fraction} (the exact \cref{sec:bound} value), \code{accusation\_threshold} ($j^*$), \code{mark\_for\_record(raw, asset\_keys)} (\code{UNKNOWN\_EPOCH}) and the record strings. Rust and Go use the same names in their idiom; TypeScript uses camelCase. Codes are \code{u64} (TypeScript \code{bigint}) restricted to 40 bits. The v0 \code{channel\_word}, \code{split\_word}, \code{check}, \code{whiten}, \code{segment\_bit}, \code{decode\_observations} and \code{score\_candidates} are removed.

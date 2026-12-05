@@ -58,8 +58,12 @@ and is brought under the process by Phase 4 of the
 
 ## Authority order
 
-1. [SPEC.md](SPEC.md) (v0.2 draft) is the normative target until the whitepaper exists. `latex/` and
-   `OstrakonMark_Whitepaper.pdf` are T4.9, not written yet. No port follows
+1. [SPEC.md](SPEC.md) (v0.2 draft) and the whitepaper source [latex/](latex/) (TMARK-00013, T4.9)
+   are the normative target and change together, in the same PR: a spec change edits `SPEC.md`
+   and the matching `latex/sec*.tex`. The paper adds the threat model, the accusation analysis
+   and the Security analysis table; it keeps the experimental banner and the "not evidence" rule
+   on its title page. `OstrakonMark_Whitepaper.pdf` is not tracked yet (PDF build pending: the
+   first `latex.yml` build is checked in by a follow-up). No port follows
    [docs/spec-v0.md](docs/spec-v0.md) any more; it is kept as history. Do not build anything new
    on it.
 2. [python/ostrakon_mark.py](python/ostrakon_mark.py), the complete v0.2 reference (TMARK-00009):
@@ -228,7 +232,7 @@ through `unit:rust:workspace`). Run all three for any change here.
 
 ## Files to keep aligned
 
-- [SPEC.md](SPEC.md), [docs/spec-v0.md](docs/spec-v0.md), [RATIONALE.md](RATIONALE.md), [README.md](README.md)
+- [SPEC.md](SPEC.md), [latex/](latex/) (whitepaper source), [docs/spec-v0.md](docs/spec-v0.md), [RATIONALE.md](RATIONALE.md), [README.md](README.md)
 - [python/ostrakon_mark.py](python/ostrakon_mark.py), [python/kmac.py](python/kmac.py), [python/gen_vectors.py](python/gen_vectors.py), [python/analysis.py](python/analysis.py), [python/test_v0_flaws.py](python/test_v0_flaws.py)
 - [rust/src/](rust/src/) (`mark.rs`, `kmac.rs`, `ff1.rs`, `record.rs`, `profile.rs`, `error.rs`), [rust/tests/vectors.rs](rust/tests/vectors.rs), [rust/tests/hardening.rs](rust/tests/hardening.rs)
 - [typescript/ostrakon_mark.ts](typescript/ostrakon_mark.ts), [typescript/errors.ts](typescript/errors.ts), [typescript/ff1.ts](typescript/ff1.ts), [typescript/keccak.ts](typescript/keccak.ts), [typescript/test_ostrakon_mark.ts](typescript/test_ostrakon_mark.ts)

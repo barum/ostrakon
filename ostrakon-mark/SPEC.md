@@ -23,7 +23,9 @@
 > **Status: v0.2 draft (pre-1.0).** Variant byte `0x05` in the shared ostrakon namespace
 > ([../REGISTRY.md](../REGISTRY.md)); OstrakonID, OstrakonHash and OstrakonSeal decoders reject it.
 > Reference implementation: Python (complete reference), then Rust and Go (Tier 1) and TypeScript
-> (conformance-only), per owner decision D12.
+> (conformance-only), per owner decision D12. Whitepaper source: [latex/](latex/README.md)
+> (TMARK-00013), which transcribes this spec and adds the threat model, accusation analysis and
+> security analysis table; the two change together.
 
 Key words MUST, SHOULD, MAY are per RFC 2119 / RFC 8174.
 
