@@ -189,10 +189,12 @@ MAC, AD, commitment, final chunk, padding framing, malformed trailer count) or, 
 refuse a read of offset 0 with `DECRYPT_FAILED` (the reader is spent). No record expects a signer:
 random access never reports one.
 
-Not covered yet (each waits for its reference code): opening profile `0x02` envelopes (no seed
-import for MLKEM1024-P384 in `cryptography` 51), decapsulator identities
-(V2.9), and byte-exact sealing KATs with fixed HPKE encapsulation randomness (from the
-Go port's `crypto/mlkem/mlkemtest` seam, V2.4). Runners: Python (TSEAL-00070), Go and Rust
+Coverage notes. Opening profile `0x02` envelopes is covered since the Python reference imports a
+profile `0x02` seed (TSEAL-00098) and the generator's identity H has a fixed seed (TSEAL-00103).
+Decapsulator identities (V2.9) are an API, not a wire behaviour: no draft record exercises them, and
+each port's unit suite does (Python, Go, Rust, C, Java). Byte-exact sealing KATs are
+`unit/seal_kat.json` (not harness input), replayed through private seams by the Python reference,
+the C unit test and the Java unit test. Runners: Python (TSEAL-00070), Go and Rust
 (TSEAL-00073), C (TSEAL-00094, profile `0x01`; it SKIPs the profile `0x02` records and passes everything else,
 every `range.json` record included since TSEAL-00104), listed in `v2_draft_supported()` in `tools/conformance/run.sh`; the Rust runner runs
 the profile `0x02` records since TSEAL-00097 and SKIPs only the one wrong-length signer-kid record
@@ -208,7 +210,10 @@ has no seal runner: its unit suite (`make -C ostrakon-seal/java test-v2`) reads 
 the Python runner's record semantics, SKIPs only the profile-`0x02` sealing records and the open
 records that need a profile-`0x02` identity (allow-listed by name in the test), runs every
 `range.json` record through `openRandomAccess` (TSEAL-00106), and replays `unit/seal_kat.json`
-through package-private seams.
+through package-private seams. The C++ wrapper over the C v2 API (TSEAL-00107) has no seal runner
+either: `cpp/test_ostrakon_seal_v2.cpp` (`make -C ostrakon-seal/cpp test`) reads every file here
+with the C runner's rules through the wrapper and requires the per-file PASS count and SKIP set of
+the C pins in `tools/conformance/expected.json` (`"_draft"` → `"c"`).
 
 ## Running
 
