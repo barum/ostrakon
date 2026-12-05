@@ -29,6 +29,12 @@
 > Revision `draft-00` + TSEAL-00065 clarifications (2026-12-05): writing the Python reference
 > exposed points this text left open; each is fixed in place and listed in the
 > [change log](#24-change-log). None changes a byte of the format defined by draft-00.
+>
+> Revision `draft-00` + TSEAL-00072 amendments (2026-12-05): spec issues I1–I7 of the composition
+> argument ([docs/v2-security-argument.md](docs/v2-security-argument.md) §16) are applied (I1–I5, I7)
+> or kept open for the review (I6, as Q18); see the [change log](#24-change-log). No byte of the
+> format changes; one error class changes (an invalid P-384 point is never `CustodyError`,
+> section 14).
 
 ## Contents
 
@@ -328,7 +334,10 @@ HEADER_MAC = HMAC-SHA-512(K_hdr, FIXED ‖ STANZA_1 ‖ … ‖ STANZA_NRECIP �
 - The MAC is the envelope's key commitment and recipient-consistency check: for two recipients to
   accept the same header under different file keys, a sender must find `fk ≠ fk'` with equal
   HMAC-SHA-512 outputs on the same input, a collision in HMAC-SHA-512 under adversarially chosen
-  keys (about 2^256 work; NIST category 5). An **equivocating sender** that wraps different file
+  keys, which yields a SHA-512 collision: generic cost about 2^256 classical work, **at least NIST
+  category 4**. The NIST categories are defined by AES key search and by SHA-256/SHA-384
+  collisions and list no SHA-512-collision level, so this text does not call the commitment
+  "category 5" unless the external review endorses that label (Q2). An **equivocating sender** that wraps different file
   keys for different recipients is therefore rejected by every recipient whose file key does not
   match the one the MAC was computed with, before any plaintext is released.
 - `K_hdr` and the payload keys come from the same PRF (HMAC-SHA-512 keyed with the file key) with
@@ -436,9 +445,18 @@ On opening an envelope with `SIGNED` set, after the last chunk has verified:
 2. Look `SIGNER_KID` up in the caller's `trusted_signers` (kid → ML-DSA-87 public key). If found,
    verify `SIG` over `SIGMSG`; failure is `SignerError` (whether or not a signer was required).
 3. Recipient binding: the opener's **recipient kid** MUST appear in `RECIPIENT_KIDS`; otherwise
-   `SignerError`. The recipient kid is the kid of the recipient key that opened the stanza, or, when
-   opening through an epoch key or an archive key after re-wrap, the kid the caller supplies as the
-   original recipient (the archive records it).
+   `SignerError`. The recipient kid is determined as follows:
+   - **Direct open:** the kid of the recipient key that opened the stanza (section 5).
+   - **Epoch key:** the `IDENTITY_KID` of the verified epoch bundle that published the epoch key
+     (section 13). It is derived from the bundle the opener holds, never supplied per envelope.
+   - **Archive key after re-wrap (section 12):** the kid the caller supplies as the original
+     recipient. This kid is **trusted input**: recipient binding on this path holds only if the kid
+     comes from the opener's own records, namely an archive record the identity wrote when it
+     re-wrapped an envelope it had itself opened on one of the two paths above. An opener MUST NOT
+     take it from anything received with the envelope, from its sender, or from the decrypted
+     trailer (every listed kid is visible there, so such a kid always passes). An API that accepts a
+     supplied kid MUST document it as trusted input and SHOULD apply it only to the one identity it
+     belongs to.
 4. If `require_signer` is set, an unsigned envelope or a signer kid not in `trusted_signers` is
    `SignerError`. Otherwise an unknown signer kid is reported as **unverified**, never as
    authenticated.
@@ -482,7 +500,8 @@ optional signer (ML-DSA-87 seed) with its list of recipient kids.
 ## 11. Opening
 
 Inputs: the envelope as a stream; one or more identities; the expected `AD`; optional
-`trusted_signers`, `require_signer`, and the original recipient kid (section 9.3).
+`trusted_signers`, `require_signer`, and, for an archive key only, the original recipient kid from
+the opener's own archive record (trusted input, section 9.3 step 3).
 
 1. **Parse.** Read `FIXED`. `VAR ≠ 0x06`, unknown `PROFILE`, a reserved `FLAGS` bit set,
    `AD_LEN > 65 536`, `NRECIP ∉ [1, 1 024]`: `InvalidFormat`. Read the stanzas, `HEADER_MAC` and
@@ -495,7 +514,10 @@ Inputs: the envelope as a stream; one or more identities; the expected `AD`; opt
    stanza) pair is a candidate. In both cases candidates are ordered by stanza position first and,
    within one stanza, by the order in which the caller supplied the identities.
 4. **Open.** Try the candidates in order with `HPKE.OpenBase(skR or decapsulator, HPKE_ENC, info,
-   aad = "", HPKE_CT)`, stopping at the first that opens. A decapsulator failure: `CustodyError`
+   aad = "", HPKE_CT)`, stopping at the first that opens. For profile `0x02` the opener MUST first
+   check that the P-384 half of `HPKE_ENC` (its last 97 bytes) is a SEC 1 uncompressed point on the
+   curve; an invalid point makes that candidate fail, decided from public bytes, with no KEM step and
+   no custodian call. A decapsulator failure on a candidate that passed this check: `CustodyError`
    (stop; it may be retried). A result that is not 32 bytes cannot occur for a conforming HPKE and is
    `DecryptionError`. No candidate opens: `DecryptionError`.
 5. **Header MAC.** Compute `HEADER_MAC` from the recovered file key; `CT-EQ` against the envelope's;
@@ -547,8 +569,13 @@ payload:
    AD` and copy `PAYLOAD` byte for byte.
 
 A re-wrapped payload is byte-identical to the original. The signer trailer, if any, still lists the
-original recipients; a new recipient that is not on that list opens with the archive kid recorded at
-re-wrap time (section 9.3, step 3). Any recipient can re-wrap (it knows the file key); that is
+original recipients. A recipient that re-wraps its own envelope to its archive key SHOULD record, in
+its own storage, the recipient kid under which it opened the envelope; opening the archived copy then
+supplies that recorded kid (section 9.3 step 3). A party that receives a re-wrapped envelope from
+someone else has no such record: it opens with the kid of its own key and, if that kid is not listed,
+the signed open fails with `SignerError`, which is the forwarding detection the trailer exists for. A
+kid handed over together with a re-wrapped envelope MUST NOT be supplied: it would defeat recipient
+binding. Any recipient can re-wrap (it knows the file key); that is
 inherent to any format in which recipients can decrypt, and is why sender authentication lists the
 recipients.
 
@@ -567,6 +594,15 @@ BSIG = ML-DSA-87.Sign(sk_identity, "ostrakon-seal v2 epoch\0" ‖ EPOCH_BUNDLE[0
 
 `IDENTITY_KID = kid(0x81, identity public key)`; times are Unix seconds; `SEQ` increases with every
 bundle the identity issues.
+
+The epoch private key MUST be generated from a fresh seed `CSPRNG(Nsk)`, drawn independently of the
+identity key, the archive key, every other epoch seed and every other secret of the identity. An
+implementation MUST NOT derive an epoch seed from a long-term secret (for example by hashing the
+identity seed with the epoch number or `SEQ`): forward secrecy by deletion holds only if destroying the
+epoch seed leaves nothing from which it can be recomputed.
+
+An epoch identity used to open (section 11) carries the `IDENTITY_KID` of the verified bundle that
+published its public key; that is its recipient kid for section 9.3 step 3.
 
 A sender sealing to a bundle MUST verify, with an identity public key the caller has **pinned**: the
 signature; `BVER = 0x01`; the profile equals the envelope's; `IDENTITY_KID` matches the pinned key;
@@ -599,7 +635,11 @@ decapsulator contract (TSEAL-00059, whitepaper §11) to v2 without changing it.
 - For profile `0x02` the custodian must implement the MLKEM1024-P384 `Decap` of draft-ietf-hpke-pq
   (both halves, including the P-384 private key). A raw ML-KEM custodian is not sufficient.
 - Every custodian error, and every reply that is not 32 bytes, is `CustodyError` (retryable), never
-  `DecryptionError`.
+  `DecryptionError`. The opener calls a custodian only for a candidate whose `HPKE_ENC` passed the
+  public profile-`0x02` point check of section 11 step 4, so an attacker-chosen invalid P-384 point
+  is an ordinary failed candidate (`DecryptionError` if no other candidate opens), the class a local
+  key gives, and never a retryable `CustodyError`. Profile `0x01` needs no such check: ML-KEM
+  decapsulation of a correctly sized ciphertext does not fail.
 - Implementation note (TSEAL-00065): a library whose single-shot HPKE takes only a private-key
   object (Python `cryptography` 51 is one) cannot route the KEM step to a custodian. Such a port
   needs either upstream support or the RFC 9180 key schedule written over the library's KEM,
@@ -621,7 +661,7 @@ decapsulator contract (TSEAL-00059, whitepaper §11) to v2 without changing it.
 | `InvalidFormat` | Header structure or limits (section 11 step 1); unknown profile; anonymous-bound exceeded; invalid sealing arguments | No |
 | `BadKey` | No identity of the envelope's profile; on sealing: wrong-profile, malformed or duplicate recipient key, invalid or expired epoch bundle | No |
 | `NoMatchingRecipient` | Tagged envelope: no stanza tag matches any identity | No (public tags and public keys only) |
-| `CustodyError` | A decapsulator failed or returned a reply that is not 32 bytes | No (transport/authorisation); retryable |
+| `CustodyError` | A decapsulator failed or returned a reply that is not 32 bytes, for a candidate that passed the public point check of section 11 step 4 | No (transport/authorisation); retryable |
 | `DecryptionError` | Every authentication failure: no candidate stanza opens; header MAC; AD mismatch; payload commitment; chunk tag; truncation; trailing data; padding framing | Yes — one class, one message |
 | `SignerError` | Signed-envelope failures after the whole payload authenticated (section 9.3), or `require_signer` unmet | No (the plaintext is already authenticated) |
 
@@ -643,6 +683,15 @@ the failing check. Callers MAY retry `CustodyError`; they MUST NOT retry `Decryp
 
 An implementation MAY impose a lower payload limit but SHOULD NOT go below 2^32 chunks (64 TiB),
 and MUST document it.
+
+**Payload data bound.** The payload's confidentiality is not a 2^-256 statement. Its distinguishing
+advantage grows with the amount of data encrypted under one file key: it is the usual AES-GCM bound
+set by the 128-bit block, not by the key length. c2sp.org/chunked-encryption ("Security analysis")
+estimates the single-file advantage at about 2^-33 for a 4 PiB payload and about 2^-87 for a 32 MiB
+payload; the advantage grows roughly with the square of the payload length (so about 2^-45 at the
+64 TiB floor above, a scaled figure, not upstream's). An application that needs a smaller advantage
+SHOULD apply a lower per-envelope payload limit chosen from this bound and split larger data across
+envelopes (each has its own file key).
 
 ## 17. Label registry
 
@@ -670,13 +719,13 @@ be a sender.
 
 | Property | Adversary | Assumption | Evidence |
 |----------|-----------|------------|----------|
-| Confidentiality of `M` (IND-CCA2) | Outsider with adaptive chosen-ciphertext access, quantum-capable for profile `0x01` | ML-KEM-1024 IND-CCA2 (Module-LWE); HPKE base-mode IND-CCA2 (RFC 9180 analysis, extended to ML-KEM KEMs by draft-ietf-hpke-pq); HMAC-SHA-512 PRF; AES-256-GCM IND-CPA + INT-CTXT | Upstream analyses; V2.11 reduction |
+| Confidentiality of `M` (IND-CCA2) | Outsider with adaptive chosen-ciphertext access, quantum-capable for profile `0x01` | ML-KEM-1024 IND-CCA2 (Module-LWE); HPKE base-mode IND-CCA2 (RFC 9180 analysis, extended to ML-KEM KEMs by draft-ietf-hpke-pq); HMAC-SHA-512 PRF; AES-256-GCM IND-CPA + INT-CTXT. The payload term is data-dependent: about 2^-33 single-file advantage at 4 PiB, 2^-87 at 32 MiB (section 16) | Upstream analyses; V2.11 reduction (multi-user loss not yet quantified, Q18) |
 | Confidentiality, profile `0x02` | Same; holds if **either** ML-KEM-1024 or ECDH-P-384 holds | Hybrid KEM IND-CCA2 per draft-irtf-cfrg-concrete-hybrid-kems | Upstream analysis; D15 freeze gate |
-| Key commitment / recipient consistency | Malicious sender with full control of keys | HMAC-SHA-512 collision resistance under adversarial keys (≈ 2^256); HKDF-Expand-SHA-512 deterministic | Section 7; V2.11 |
+| Key commitment / recipient consistency | Malicious sender with full control of keys | SHA-512 collision resistance, to which an HMAC-SHA-512 collision under adversarial keys reduces (generic ≈ 2^256 classical, at least category 4, section 7); HKDF-Expand-SHA-512 deterministic | Section 7; V2.11 |
 | Payload integrity, truncation, reordering, extension | Outsider; insider without the file key of another envelope | AES-256-GCM INT-CTXT; chunk numbering and short final chunk (chunked-encryption) | Upstream; V2.3 tamper matrix |
 | Payload bound to header (AD, profile, flags) | Outsider | Header MAC (above) and the payload context | Sections 7, 8 |
-| Sender authentication and recipient binding (signed only) | Insider or outsider | ML-DSA-87 EUF-CMA; trailer inside the authenticated ciphertext | Section 9.3; V2.7 |
-| Forward secrecy (epoch keys only) | Later compromise of recipient long-term and archive keys after the epoch seed is destroyed | ML-KEM-1024; real deletion of the epoch seed | Section 13; V2.8 deletion model |
+| Sender authentication and recipient binding (signed only) | Insider or outsider. Recipient binding on the direct-open and epoch-key paths, and on the archive-key path only when the supplied kid comes from the opener's own archive record (section 9.3 step 3) | ML-DSA-87 EUF-CMA; trailer inside the authenticated ciphertext | Section 9.3; V2.7 |
+| Forward secrecy (epoch keys only), of the copy captured in transit | Later compromise of the recipient's identity key and other epoch keys after the epoch seed is destroyed; of the archive key too, **but only for an adversary that does not also obtain the archived copy** (archive key and archived copy reveal the file key, which opens the transit copy) | ML-KEM-1024; epoch seed an independent CSPRNG draw (section 13); real deletion of the epoch seed | Section 13; V2.8 deletion model |
 | Downgrade between profiles or to v1 | Outsider | `PROFILE` in HPKE `info`, header MAC and payload context; v2 labels disjoint from v1; v1 decoders reject `0x06` | Sections 5–8; REGISTRY.md |
 | No decryption oracle beyond IND-CCA2 | Outsider observing error classes | Single `DecryptionError`; tag decisions use public data only | Section 15 |
 | Custody | Network adversary between opener and KMS | Post-quantum key exchange on the custody channel (fail closed) | Section 14 |
@@ -686,8 +735,12 @@ be a sender.
 - **Sender authentication for unsigned envelopes.** Anyone with a recipient's public key can seal
   any `M` and `AD`; any insider can forge a new envelope to its co-recipients.
 - **Deniability.** A signed envelope is non-repudiable.
-- **Forward secrecy without epoch keys**, and forward secrecy against an adversary who obtains the
-  epoch seed before it is destroyed or from a backup.
+- **Forward secrecy without epoch keys**; forward secrecy against an adversary who obtains the
+  epoch seed before it is destroyed or from a backup; and forward secrecy against an adversary who
+  holds both the archive key and the archived copy (a re-wrap keeps the file key and the payload).
+- **Recipient binding when the recipient kid is supplied by the caller** from anything but its own
+  archive record (section 9.3 step 3).
+- **A payload distinguishing advantage below the data-dependent bound** of section 16.
 - **Traffic-analysis resistance** beyond Padmé padding and anonymous tags (section 19).
 - **Attested or time-bound release**; trusted `TS`.
 - **Side channels beyond software timing.** The v1 side-channel disclaimer
@@ -774,7 +827,8 @@ paid review scoped to this file and V2.11).
   PRF with chunked-encryption acceptable?
 - **Q2 — Commitment strength.** Is "HMAC-SHA-512 collision under adversarial keys ≈ 2^256" the right
   statement for a key derived through HKDF, and does anything in the composition fall back to the
-  32-byte chunked-encryption commitment (≈ 2^128)?
+  32-byte chunked-encryption commitment (≈ 2^128)? Section 7 says "generic 2^256 classical work, at
+  least category 4" (issue I3); may it say "category 5"?
 - **Q3 — Payload context.** The header MAC already authenticates `PREFIX` and `AD`. Is the context
   binding useful, or does it only constrain re-wrap (no profile or flag changes)? Should `AD` be in
   it?
@@ -817,6 +871,11 @@ paid review scoped to this file and V2.11).
   upstream freeze status, and should the payload layer carry Wycheproof vectors for Cobblestone-256?
 - **Q17 — Decapsulator profile 0x01.** Confirm that the HPKE `Decap` for KEM `0x0042` returns the
   FIPS 203 shared secret unchanged, so v1 custodians serve v2.
+- **Q18 — Multi-user, multi-challenge bound (issue I6).** The confidentiality argument
+  ([docs/v2-security-argument.md](docs/v2-security-argument.md) §5) loses a factor over the
+  `n + q_r` challenge-derived stanzas (`q_r` counts the stanzas `Rewrap` emits for a challenge file
+  key), the `u` honest keys and the number of challenges, and does not quantify it. Compute the
+  bound from HPKE multi-user results, for KEM `0x0042` and for `0x0051`.
 
 ## 23. References
 
@@ -835,6 +894,40 @@ paid review scoped to this file and V2.11).
 - [docs/remediation-plan-2026-12-04.md](../docs/remediation-plan-2026-12-04.md), Phase 3A.
 
 ## 24. Change log
+
+**TSEAL-00072 (2026-12-05), spec issues I1–I7 of the composition argument.** No byte of the format
+changes and the draft vectors are unchanged. Decisions, one per issue of
+[docs/v2-security-argument.md](docs/v2-security-argument.md) §16:
+
+1. **I1 — applied.** Section 13: the epoch seed MUST be a fresh `CSPRNG(Nsk)` draw, independent of
+   the identity key, the archive key, every other epoch seed and every other secret, and MUST NOT be
+   derived from a long-term secret. No port implements epoch bundles yet (V2.8), so no code changes.
+2. **I2 — applied.** Sections 11 step 4, 14 and 15: for profile `0x02` the opener checks the P-384
+   half of `HPKE_ENC` from public bytes before the KEM step; an invalid point is a failed candidate
+   (`DecryptionError` if nothing else opens), never `CustodyError`, whether the identity is a local key
+   or a custodian. This changes an error class, not a byte. Go (TSEAL-00068) already did this; the
+   Python reference now checks the point explicitly before the KEM step; Rust has no profile-`0x02`
+   identities (deferred), so nothing to change there.
+3. **I3 — applied.** Sections 7, 18 and Q2: the header commitment is "generic 2^256 classical work,
+   at least NIST category 4", not "category 5"; the label stays a question for the review (Q2).
+4. **I4 — applied.** Sections 16 and 18: the payload's data-dependent distinguishing bound (upstream
+   ≈ 2^-33 at 4 PiB, ≈ 2^-87 at 32 MiB) and a SHOULD to apply a lower limit when a smaller advantage
+   is needed. The format limit and every port's limit are unchanged.
+5. **I5 — applied.** Section 18: the forward-secrecy row covers archive-key compromise only for an
+   adversary without the archived copy, and the non-claims say so.
+6. **I6 — kept open** as Q18 (section 22). Quantifying the multi-user, multi-challenge loss needs
+   multi-user results for the post-quantum HPKE KEMs that we have not checked; it is review work, and
+   whatever the answer it changes no byte of the format.
+7. **I7 — applied (statement and derivation; API unchanged).** Sections 9.3 step 3, 11, 12 and 18:
+   the recipient kid is derived on the direct-open path (key that opened the stanza) and on the
+   epoch-key path (the bundle's `IDENTITY_KID`); only the archive-key path accepts a supplied kid, and
+   that kid is trusted input that MUST come from the opener's own archive record, never from anything
+   received with the envelope. The Python `recipient_kid`, Go `OpenOptions.RecipientKID` and Rust
+   `OpenOptions::recipient_kid` keep their shape and now say so in their documentation. Binding the
+   archive kid to the identity object instead of a per-open option is left to V2.8, when epoch
+   identities give the identity type a place to carry a derived kid; changing the option now would
+   break the draft vectors' `recipient_kid_hex` input and the runners being added in TSEAL-00073
+   without adding a check (a library cannot verify where a supplied kid came from).
 
 **TSEAL-00065 (2026-12-05), clarifications from the Python reference.** No byte of the draft-00
 format changes; envelopes sealed by an implementation of draft-00 are unaffected.

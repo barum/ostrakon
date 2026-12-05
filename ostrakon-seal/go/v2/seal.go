@@ -512,8 +512,11 @@ type OpenOptions struct {
 	// RecipientKID overrides the kid checked against a signed envelope's
 	// recipient list (SPEC-v2.md 9.3 step 3: opening through an archive key
 	// after re-wrap). It is TRUSTED INPUT: recipient binding on this path
-	// holds only for a kid from the opener's own records, never for one
-	// received with the envelope (security-argument issue I7).
+	// holds only for a kid from the opener's own records (an archive record
+	// this identity wrote when it re-wrapped its own envelope), never for one
+	// received with the envelope or from its sender (SPEC-v2.md 9.3,
+	// security-argument issue I7). Pass only the one identity the kid
+	// belongs to.
 	RecipientKID []byte
 	// MaxAnonymousStanzas is this opener's bound for ANONYMOUS envelopes
 	// (SPEC-v2.md 6.3); 0 means the format maximum, 1 024.

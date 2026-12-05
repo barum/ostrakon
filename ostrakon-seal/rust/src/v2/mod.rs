@@ -1063,7 +1063,11 @@ pub struct OpenOptions<'a> {
     pub require_signer: bool,
     /// Overrides the kid checked against a signed envelope's recipient list
     /// (an envelope opened through an archive key after re-wrap; SPEC-v2.md
-    /// 9.3 step 3).
+    /// 9.3 step 3). It is TRUSTED INPUT: recipient binding on this path holds
+    /// only for a kid taken from the opener's own records (an archive record
+    /// this identity wrote when it re-wrapped its own envelope), never for one
+    /// received with the envelope or from its sender (security-argument issue
+    /// I7). Pass only the one identity the kid belongs to.
     pub recipient_kid: Option<[u8; KEY_ID_LEN]>,
     /// This opener's documented bound for ANONYMOUS envelopes (default
     /// 1 024, the format maximum).
