@@ -39,7 +39,8 @@ re-wrap on receipt (section 3 below); that bounds exposure to one epoch but is *
 | **Keep private keys off general-purpose disks** (HSM, KMS, hardware token) | Makes condition 2 harder to break | Use the decapsulator interface (TSEAL-00059, [kms-decapsulator.md](kms-decapsulator.md)); a remote custodian caps harvest resistance at its TLS channel, so it must negotiate a post-quantum group |
 | **Use hybrid suite `0x06`** where a Module-LWE break is in your threat model | Condition 1 needs only one of two assumptions | 32 bytes more KEM ciphertext; one more X25519 operation per envelope |
 
-None of these levers changes the wire format, and none gives forward secrecy in the protocol sense.
+None of these levers changes the wire format, and none gives forward secrecy in the protocol sense. The
+rotation, re-seal and seed-destruction procedure, with a worked example, is [key-rotation.md](key-rotation.md).
 
 ## 2. No sender authentication
 
@@ -115,6 +116,7 @@ secrecy for v1 envelopes or for v2 envelopes sealed to a static key. The composi
 ## Related documents
 
 - [../latex/sec02_threat_model.tex](../latex/sec02_threat_model.tex) — normative threat model.
+- [key-rotation.md](key-rotation.md) — v1 key rotation, re-sealing and seed destruction (TSEAL-00083).
 - [chunking-recipe.md](chunking-recipe.md) — large payloads; carries the same sender-authentication warning.
 - [hpke-pq-comparison.md](hpke-pq-comparison.md) — how age, HPKE-PQ, CMS and MLS handle these two properties.
 - [side-channel-disclaimer.md](side-channel-disclaimer.md) — timing posture, an orthogonal axis.

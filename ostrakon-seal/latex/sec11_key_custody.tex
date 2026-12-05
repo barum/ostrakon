@@ -34,10 +34,25 @@ KMS and HSM back ends are not part of the library. \texttt{ostrakon-seal/docs/km
 
 The private key's interchange form is the seed (64 bytes for \code{0x01}/\code{0x02}, 96 bytes for \code{0x06}). Storage guidance for v1: keep the seed in a KMS, an HSM or a secret manager, and give applications only a decapsulator (\texttt{ostrakon-seal/docs/kms-decapsulator.md}); a deployment that must hold the seed in process loads it from that store and decrypts with the local key. \pqcrypt{} ships no keyfile format, no passphrase-based key wrap and no command-line tool: the earlier plugin frames (withdrawn by TSEAL-00059), the reference plugin, its \texttt{.tseal-key-v1.1} keyfile and the reference CLI were deleted by TSEAL-00062. Nothing in the wire format depended on them.
 
+\subsection{Key rotation: limiting what one key compromise exposes}
+\label{sec:decapsulator:rotation}
+
+v1 has no forward secrecy (\cref{sec:threat-model:not-provided}): whoever obtains a recipient's seed opens every envelope sealed to that key that they hold or later obtain. The exposure of one compromise is therefore the set of envelopes sealed to the key \emph{and} still decryptable with it. Rotation and deletion are the only v1 levers that shrink that set. This guidance is non-normative; the wire format does not change, and envelopes do not record rotation lineage. The operator procedure, with a worked example, is \texttt{ostrakon-seal/docs/key-rotation.md}.
+
+\begin{enumerate}
+\item \textbf{Rotate on a schedule}, chosen from the data's retention and value (for example per quarter, per year, or per dataset), and \textbf{at once on suspected compromise}. Generate each new key from a fresh OS-CSPRNG seed in the custodian; never derive it from the old seed.
+\item \textbf{Publish the new public key over an authenticated channel} and set a cut-off after which senders stop sealing to the old one. v1 public keys are not signed: a sender that accepts a substituted public key seals to the attacker, so key distribution must be authenticated outside the envelope.
+\item \textbf{Route during the overlap with the key identifier} (\cref{sec:key-id}): senders put \code{key\_id(pk)[:8]} at the start of the AD, and the receiver keeps both keys in its routing table until the old one is retired.
+\item \textbf{Re-seal long-lived data}: decrypt each envelope that must stay readable with the old key, seal the plaintext to the new key (with the new key's hint and the same application AD), check that the new envelope opens, then delete the old envelope.
+\item \textbf{Destroy the old seed}, every copy of it (backups, snapshots, replicas, older key versions in the KMS), as an audited step. Only destruction ends the exposure of harvested copies of envelopes sealed to it; re-sealing alone does not.
+\end{enumerate}
+
+Rotation bounds exposure to one key's lifetime; it does not give forward secrecy within that lifetime, and it does not help after a compromise: envelopes captured before the seed is destroyed stay readable to whoever stole it. Re-sealing moves long-lived data onto the current key, so its custody matters most. Hybrid suite \code{0x06} rotates both halves together (the 96-byte seed is one unit). The successor format automates the scheme with signed, expiring epoch recipient keys and header-only re-wrap (\cref{sec:v2-draft}; draft, not frozen).
+
 \subsection{What the contract does \emph{not} cover}
 
 \begin{itemize}
 \item Hybrid suite \code{0x06}: no decapsulator form in v1.
-\item Key rotation: a higher-level concern; \pqcrypt{} envelopes are self-contained and do not encode rotation lineage.
+\item Key rotation as a protocol: \pqcrypt{} envelopes are self-contained and do not encode rotation lineage; the operator guidance is \cref{sec:decapsulator:rotation}.
 \item Custodian trust, authentication of the custodian, and rate limiting: the deployment's job. Structural rejection before the call means at most one custodian call per well-formed envelope.
 \end{itemize}
