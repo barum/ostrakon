@@ -13,8 +13,8 @@
 > implements this text except profile `0x02` seed import; decapsulator identities (section 14)
 > since TSEAL-00081 (V2.9); see its module docstring. The Go port
 > [go/v2/](go/v2/) (V2.4, TSEAL-00068) implements this text and interoperates with the Python
-> reference. Epoch bundles (section 13) are implemented in Python and Go since TSEAL-00078 (V2.8),
-> not yet in Rust. The Rust port [rust/src/v2/](rust/src/v2/) (V2.5, TSEAL-00069)
+> reference. Epoch bundles (section 13) are implemented in Python and Go since TSEAL-00078 (V2.8)
+> and in Rust (profile `0x01`) since TSEAL-00082. The Rust port [rust/src/v2/](rust/src/v2/) (V2.5, TSEAL-00069)
 > implements the Python reference's subset for profile `0x01` only (profile `0x02` deferred in
 > Rust) and interoperates with the Python reference in both directions. Draft, unfrozen
 > conformance vectors generated from the Python reference are in
@@ -590,8 +590,8 @@ recipients.
 
 ## 13. Epoch recipient keys (forward secrecy)
 
-Remediation task V2.8 implements this section in the Python reference and the Go port (TSEAL-00078;
-not yet Rust).
+Remediation task V2.8 implements this section in the Python reference and the Go port (TSEAL-00078)
+and in the Rust port for profile `0x01` (TSEAL-00082).
 
 An **identity key** is a long-term ML-DSA-87 key. An **epoch bundle** publishes a short-lived
 recipient public key signed by it:

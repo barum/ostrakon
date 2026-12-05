@@ -178,9 +178,9 @@ import for MLKEM1024-P384 in `cryptography` 51), decapsulator identities
 (V2.9), random access, and byte-exact sealing KATs with fixed HPKE encapsulation randomness (from the
 Go port's `crypto/mlkem/mlkemtest` seam, V2.4). Runners: Python (TSEAL-00070), Go and Rust
 (TSEAL-00073), listed in `v2_draft_supported()` in `tools/conformance/run.sh`; the Rust runner SKIPs
-the profile `0x02` records (deferred in the Rust port), the one wrong-length signer-kid record (not
-expressible in its API) and every `epoch.json` record (epoch bundles are not in the Rust port yet,
-TSEAL-00078 follow-up), allow-listed in `expected.json`. `generate_v2_draft.py --write --only epoch.json`
+the profile `0x02` records (deferred in the Rust port; in `epoch.json` that is `recipient_p2`) and
+the one wrong-length signer-kid record (not expressible in its API), allow-listed in
+`expected.json`; it runs every other `epoch.json` record since TSEAL-00082. `generate_v2_draft.py --write --only epoch.json`
 rewrites one file without re-sealing the others. The cross-port matrix of V2.6 (every Tier 1
 port seals, every port opens, profile `0x01`) is `tools/conformance/seal_v2_matrix.py`, run by
 `tools/check/all.sh matrix` and the CI job `seal-v2-matrix`.

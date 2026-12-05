@@ -25,7 +25,14 @@
 //!   pin) [9.3];
 //! * sealing, opening (streaming, one-shot and the temporary-file API),
 //!   re-wrapping and inspection [10, 11, 12]; key identifiers [5]; the error
-//!   classes and their precedence [15].
+//!   classes and their precedence [15];
+//! * epoch recipient keys [13] (TSEAL-00082, the Rust half of remediation
+//!   V2.8; `epoch.rs`): [`issue_epoch_key`] draws a fresh epoch seed from the
+//!   OS CSPRNG and signs its bundle with a long-term ML-DSA-87 identity key;
+//!   [`epoch_recipient`] verifies a bundle against pinned identity keys
+//!   before anyone can seal to it; [`Identity::from_epoch_seed`] binds an
+//!   epoch seed to its verified bundle so the opener's recipient kid is the
+//!   bundle's IDENTITY_KID (issue I7).
 //!
 //! What it does NOT implement yet:
 //!
@@ -37,8 +44,7 @@
 //!   reference cannot import or export a `0x02` seed, so a Rust `0x02` could
 //!   not be checked against anything but itself; `0x02` also freezes last
 //!   (owner decision D15).
-//! * epoch bundles [13] (V2.8), decapsulator identities [14] (V2.9),
-//!   random-access opening [11].
+//! * decapsulator identities [14] (V2.9), random-access opening [11].
 //!
 //! No `unsafe` (the crate forbids it). Randomness (file key, payload salt,
 //! encapsulation randomness, stanza order, hedged-signature randomness) comes
@@ -63,6 +69,7 @@ use ml_kem::array::Array;
 use sha2::{Digest, Sha384, Sha512};
 use zeroize::Zeroize;
 
+mod epoch;
 mod hpke;
 #[cfg(test)]
 mod tests;
@@ -70,6 +77,11 @@ mod tests;
 mod wycheproof_tests;
 #[cfg(test)]
 mod signed_kat_tests;
+
+pub use epoch::{
+    DEFAULT_EPOCH_MAX_LIFETIME, EPOCH_BUNDLE_VERSION, EPOCH_HEAD_LEN, EPOCH_OVERLAP, EPOCH_PERIOD,
+    EpochBundle, EpochPolicy, epoch_recipient, issue_epoch_key, verify_epoch_bundle,
+};
 
 type EncapsulationKey1024 = ml_kem::kem::EncapsulationKey<MlKem1024>;
 type DecapsulationKey1024 = ml_kem::kem::DecapsulationKey<MlKem1024>;
@@ -155,7 +167,8 @@ pub enum Error {
     /// Header structure or limits; unknown profile; invalid sealing arguments.
     InvalidFormat(String),
     /// No identity of the envelope's profile; on sealing, a wrong-profile,
-    /// malformed or duplicate recipient key.
+    /// malformed or duplicate recipient key, or an invalid, expired or
+    /// unpinned epoch bundle.
     BadKey(String),
     /// Tagged envelope: no stanza tag matches any identity (public data only).
     NoMatchingRecipient,
@@ -300,6 +313,9 @@ pub struct RecipientPublicKey {
     profile: u8,
     bytes: Vec<u8>,
     ek: EncapsulationKey1024,
+    /// Set only by [`epoch_recipient`]: the IDENTITY_KID of the verified
+    /// bundle, listed for this recipient in a signer trailer (9.3).
+    epoch_kid: Option<[u8; KEY_ID_LEN]>,
 }
 
 impl RecipientPublicKey {
@@ -320,13 +336,19 @@ impl RecipientPublicKey {
         // `new` runs the FIPS 203 section 7.2 modulus check.
         let ek = EncapsulationKey1024::new(&arr)
             .map_err(|_| Error::BadKey("invalid ML-KEM-1024 encapsulation key".into()))?;
-        Ok(Self { profile, bytes: data.to_vec(), ek })
+        Ok(Self { profile, bytes: data.to_vec(), ek, epoch_kid: None })
     }
 
     pub fn profile(&self) -> u8 { self.profile }
     pub fn to_bytes(&self) -> &[u8] { &self.bytes }
     /// `kid(PROFILE, pk)` (SPEC-v2.md 5).
     pub fn key_id(&self) -> [u8; KEY_ID_LEN] { kid(self.profile, &self.bytes) }
+    /// The IDENTITY_KID of the verified epoch bundle this key came from
+    /// ([`epoch_recipient`]), or `None`.
+    pub fn epoch_identity_kid(&self) -> Option<[u8; KEY_ID_LEN]> { self.epoch_kid }
+    /// The kid listed for this recipient in a signer trailer (SPEC-v2.md
+    /// 9.3): the identity kid for an epoch recipient.
+    fn trailer_kid(&self) -> [u8; KEY_ID_LEN] { self.epoch_kid.unwrap_or_else(|| self.key_id()) }
 }
 
 impl PartialEq for RecipientPublicKey {
@@ -349,6 +371,9 @@ pub struct Identity {
     dk: DecapsulationKey1024,
     public: RecipientPublicKey,
     seed: [u8; MLKEM1024_SEED_LEN],
+    /// The IDENTITY_KID of the verified bundle for an epoch identity
+    /// (SPEC-v2.md 13), `None` otherwise.
+    epoch_kid: Option<[u8; KEY_ID_LEN]>,
 }
 
 impl Identity {
@@ -370,14 +395,23 @@ impl Identity {
             "profile 0x01 private key is the 64-byte seed, got {} bytes", seed.len())))?;
         let (dk, ek) = MlKem1024::from_seed(&Array::from(seed));
         let ek_bytes = ek.to_bytes();
-        let public = RecipientPublicKey { profile, bytes: ek_bytes.to_vec(), ek };
-        Ok(Self { profile, dk, public, seed })
+        let public = RecipientPublicKey { profile, bytes: ek_bytes.to_vec(), ek, epoch_kid: None };
+        Ok(Self { profile, dk, public, seed, epoch_kid: None })
     }
 
     pub fn profile(&self) -> u8 { self.profile }
     pub fn public_key(&self) -> &RecipientPublicKey { &self.public }
     pub fn seed(&self) -> &[u8] { &self.seed }
     pub fn key_id(&self) -> [u8; KEY_ID_LEN] { self.public.key_id() }
+    /// The IDENTITY_KID of the verified bundle for an epoch identity, or
+    /// `None`.
+    pub fn epoch_identity_kid(&self) -> Option<[u8; KEY_ID_LEN]> { self.epoch_kid }
+    /// The kid this identity is checked under in a signer trailer's
+    /// recipient list (SPEC-v2.md 9.3 step 3): the bundle's IDENTITY_KID for
+    /// an epoch identity, the kid of its own public key otherwise. A
+    /// recipient that re-wraps an envelope to an archive key records this
+    /// value in its own archive record.
+    pub fn recipient_kid(&self) -> [u8; KEY_ID_LEN] { self.epoch_kid.unwrap_or_else(|| self.key_id()) }
 }
 
 impl Drop for Identity {
@@ -913,7 +947,8 @@ pub struct SealOptions<'a> {
     /// Adds the ML-DSA-87 trailer (FLAGS.SIGNED).
     pub signer: Option<&'a SignerKey>,
     /// The signer's intended recipients; by default the kids of the
-    /// recipients. Only with `signer`.
+    /// recipients (for an epoch recipient from [`epoch_recipient`], the
+    /// bundle's IDENTITY_KID, SPEC-v2.md 9.3). Only with `signer`.
     pub signer_recipient_kids: Option<Vec<[u8; KEY_ID_LEN]>>,
     /// Padmé padding (FLAGS.PADDED). Needs `length`.
     pub pad: bool,
@@ -994,7 +1029,7 @@ pub fn seal_stream<R: Read + ?Sized, W: Write + ?Sized>(
     }
     let kids = match (opts.signer, &opts.signer_recipient_kids) {
         (Some(_), Some(k)) => Some(normalise_kids(k)?),
-        (Some(_), None) => Some(normalise_kids(&recipients.iter().map(|r| r.key_id()).collect::<Vec<_>>())?),
+        (Some(_), None) => Some(normalise_kids(&recipients.iter().map(|r| r.trailer_kid()).collect::<Vec<_>>())?),
         (None, Some(_)) => return Err(invalid("signer_recipient_kids without a signer")),
         (None, None) => None,
     };
@@ -1140,7 +1175,11 @@ pub struct OpenOptions<'a> {
     pub require_signer: bool,
     /// Overrides the kid checked against a signed envelope's recipient list
     /// (an envelope opened through an archive key after re-wrap; SPEC-v2.md
-    /// 9.3 step 3). It is TRUSTED INPUT: recipient binding on this path holds
+    /// 9.3 step 3). Without it the kid is derived from the identity that
+    /// opened the stanza ([`Identity::recipient_kid`]: for an epoch identity
+    /// the IDENTITY_KID of its verified bundle). It may not be combined with
+    /// an epoch identity (`InvalidFormat`: that path is derived, never
+    /// supplied). It is TRUSTED INPUT: recipient binding on this path holds
     /// only for a kid taken from the opener's own records (an archive record
     /// this identity wrote when it re-wrapped its own envelope), never for one
     /// received with the envelope or from its sender (security-argument issue
@@ -1272,6 +1311,10 @@ pub fn open_stream<R: Read + ?Sized, W: Write + ?Sized>(
     expected_ad: &[u8],
     opts: &OpenOptions<'_>,
 ) -> Result<OpenResult, Error> {
+    if opts.recipient_kid.is_some() && identities.iter().any(|i| i.epoch_kid.is_some()) {
+        return Err(invalid(
+            "recipient_kid cannot be supplied for an epoch identity (its kid is derived from the verified bundle)"));
+    }
     let (h, mut file_key, who) = open_header(src, identities, opts.max_anonymous_stanzas)?; // steps 1-5
     let r = open_after_header(src, dst, &h, &file_key, identities[who], expected_ad, opts);
     file_key.zeroize();
@@ -1299,7 +1342,7 @@ fn open_after_header<R: Read + ?Sized, W: Write + ?Sized>(
     let ctx = payload_context(h.prefix(), &h.ad);
     chunked_open(src, &mut |pt| framer.feed(pt), file_key, &ctx)?;            // steps 7-8
     framer.check_padding()?;                                                 // step 9
-    let my_kid = opts.recipient_kid.unwrap_or_else(|| ident.key_id());
+    let my_kid = opts.recipient_kid.unwrap_or_else(|| ident.recipient_kid());
     let signer = if signed {
         finish_trailer(&mut framer, h, opts, &my_kid)?
     } else if opts.require_signer {
@@ -1417,6 +1460,12 @@ pub fn open_file(src_path: &Path, dst_path: &Path, identities: &[&Identity], exp
 /// Runs opening steps 1-5 and the payload-commitment check (step 7), wraps
 /// the same file key under `FIXED'` (only NRECIP changed), and copies the
 /// payload byte for byte. The ANONYMOUS flag is kept.
+///
+/// Forward secrecy (SPEC-v2.md 13): a recipient re-wraps each envelope it
+/// received under an epoch key to its archive key, records the epoch
+/// identity's [`Identity::recipient_kid`] (the bundle's IDENTITY_KID) in its
+/// own archive record for later signed opens, and destroys the epoch seed at
+/// NOT_AFTER plus its grace period.
 pub fn rewrap_stream<R: Read + ?Sized, W: Write + ?Sized>(
     src: &mut R,
     dst: &mut W,

@@ -86,16 +86,32 @@ The Rust port consumes the 64-byte FIPS 203 seed (d || z) from KAT vectors via `
 (variant `0x06`, registry status *draft*) and mirrors the Python reference
 [../python/ostrakon_seal_v2.py](../python/ostrakon_seal_v2.py): `seal_stream` / `seal`, `open_stream` /
 `open` / `open_file`, `rewrap_stream` / `rewrap`, `inspect`, `RecipientPublicKey`, `Identity` (64-byte
-seed only), `SignerKey` / `SignerPublicKey` (ML-DSA-87), `SealOptions`, `OpenOptions`.
+seed only), `SignerKey` / `SignerPublicKey` (ML-DSA-87), `SealOptions`, `OpenOptions`, and the epoch
+recipient keys of SPEC-v2 section 13 (`issue_epoch_key`, `epoch_recipient`, `verify_epoch_bundle`,
+`EpochBundle`, `EpochPolicy`, `Identity::from_epoch_seed`).
 
 - Profile `0x01` only: HPKE KEM `0x0042` ML-KEM-1024 + HKDF-SHA384 + AES-256-GCM, with the RFC 9180 key
   schedule written over `ml-kem`, `hkdf`, `sha2` and `aes-gcm` ([src/v2/hpke.rs](src/v2/hpke.rs)).
   **Profile `0x02` (MLKEM1024-P384) is deferred in Rust**: such envelopes parse and `inspect` works,
   sealing is `Error::Unsupported`, opening is `Error::BadKey`.
-- Not yet: epoch bundles (V2.8), decapsulator identities (V2.9), random-access opening.
+- Epoch recipient keys (V2.8, TSEAL-00082, [src/v2/epoch.rs](src/v2/epoch.rs)): `issue_epoch_key`
+  draws every epoch seed from `getrandom` and signs its bundle with the ML-DSA-87 identity key; no
+  public call takes an epoch seed to issue a bundle (issue I1). `epoch_recipient` verifies a bundle
+  against pinned identity keys (version, profile, IDENTITY_KID, signature, `NOT_BEFORE <= now <
+  NOT_AFTER`, lifetime <= 8 days by default, optional SEQ floor; any failure `Error::BadKey`) and
+  returns a key whose kid in a signed seal's trailer is the IDENTITY_KID. `Identity::from_epoch_seed`
+  binds the epoch seed to its verified bundle; such an identity's `recipient_kid()` is the
+  IDENTITY_KID and `OpenOptions::recipient_kid` is refused with it (`Error::InvalidFormat`, issue I7).
+  After re-wrapping to an archive key, record `recipient_kid()` and pass it when opening the archive
+  copy. A profile-`0x02` bundle is `Error::Unsupported`. Tests: `tests/v2_epoch.rs`; the Rust runner
+  consumes `conformance/vectors-v2-draft/epoch.json`. Operator text:
+  [../docs/forward-secrecy.md](../docs/forward-secrecy.md) section 3.
+- Not yet: decapsulator identities (V2.9), random-access opening.
 - Wycheproof: `src/v2/wycheproof_tests.rs` replays `hpke_mlkem1024_decrypt` / `_encap` and the
   Cobblestone-256 file from [../../tools/upstream-vectors/](../../tools/upstream-vectors/).
-- Interop with Python: `tests/v2_interop.rs` opens `tests/data/v2_interop_python.json`;
+- Interop with Python: `tests/v2_interop.rs` opens `tests/data/v2_interop_python.json` (including a
+  Python-issued epoch bundle, an envelope sealed to it and its re-wrap; Python opens the Rust-issued
+  ones);
   `cargo run --release --example v2_interop -- OUT.json` seals the same cases for
   `python/test_ostrakon_seal_v2.py::TestRustInterop`; `bash tests/v2_interop.sh [--update]` runs a fresh
   round trip both ways.

@@ -68,7 +68,8 @@ keeps genuine chunks in order but does not stop a forger from supplying replacem
 
 **Status:** draft, not frozen ([SPEC-v2.md](../SPEC-v2.md) section 13; remediation V2.8, TSEAL-00078). Implemented
 in the Python reference (`issue_epoch_key`, `epoch_recipient`, `Identity.from_epoch_seed`) and the Go port
-(`IssueEpochKey`, `EpochRecipient`, `NewEpochIdentityFromSeed`); not yet in Rust. Do not rely on it for data you
+(`IssueEpochKey`, `EpochRecipient`, `NewEpochIdentityFromSeed`), and in the Rust port for profile `0x01`
+(`issue_epoch_key`, `epoch_recipient`, `Identity::from_epoch_seed`; TSEAL-00082). Do not rely on it for data you
 need to keep until v2 is frozen (V2.12).
 
 **What it is.** The recipient keeps a long-term ML-DSA-87 **identity key** and publishes short-lived **epoch

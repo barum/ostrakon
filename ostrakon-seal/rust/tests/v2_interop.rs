@@ -4,13 +4,16 @@
 //! committed `tests/data/v2_interop_python.json`, or the file named by
 //! `OSTRAKON_V2_INTEROP_PYTHON` (set by `tests/v2_interop.sh` for a fresh
 //! sample). Keys are derived here from the same labels as
-//! `tests/v2_interop.py`, so the check also compares key identifiers.
+//! `tests/v2_interop.py`, so the check also compares key identifiers. The
+//! fixture's epoch section (TSEAL-00082) carries a Python-issued epoch bundle
+//! under identity key "I", a signed envelope sealed to it and its re-wrap to
+//! identity A.
 
 use std::path::PathBuf;
 
 use ostrakon_seal::v2::{
-    self, Error, HEADER_MAC_LEN, Identity, OpenOptions, PROFILE_MLKEM1024, PROFILE_MLKEM1024_P384,
-    SignerKey, SignerStatus,
+    self, EpochBundle, EpochPolicy, Error, HEADER_MAC_LEN, Identity, OpenOptions, PROFILE_MLKEM1024,
+    PROFILE_MLKEM1024_P384, SignerKey, SignerStatus,
 };
 use serde_json::Value;
 use sha2::{Digest, Sha512};
@@ -124,4 +127,47 @@ fn python_sealed_envelopes_open_in_rust() {
     assert_eq!(ins.profile, PROFILE_MLKEM1024_P384);
     assert_eq!(ins.header_length, 16 + (4 + 1665 + 48) + HEADER_MAC_LEN);
     assert!(matches!(v2::open(&p02, &[id("A")], b"", &OpenOptions::default()), Err(Error::BadKey(_))));
+
+    check_epoch(&doc["epoch"], &ids[0], &signer);
+}
+
+/// Epoch section (SPEC-v2.md 13): verify the Python-issued bundle against the
+/// pinned identity key "I", bind the epoch seed to it, open the signed
+/// envelope (recipient kid = IDENTITY_KID) and its re-wrap to A.
+fn check_epoch(e: &Value, a: &Identity, signer: &SignerKey) {
+    let ik = SignerKey::from_seed(&seed("I", 32)).unwrap();
+    assert_eq!(unhx(&e["identity_kid"]), ik.key_id(), "identity kid");
+    let bundle = unhx(&e["bundle"]);
+    let now = e["now"].as_u64().unwrap();
+    let b = EpochBundle::from_bytes(&bundle).unwrap();
+    assert_eq!(b.identity_kid, ik.key_id());
+    let pinned = [ik.public_key()];
+    let at = |t: u64| EpochPolicy { now_unix: Some(t), ..EpochPolicy::new(&pinned) };
+    let r = v2::epoch_recipient(&bundle, PROFILE_MLKEM1024, &at(now)).unwrap();
+    assert_eq!(r.epoch_identity_kid(), Some(ik.key_id()));
+    assert!(matches!(v2::epoch_recipient(&bundle, PROFILE_MLKEM1024, &at(b.not_before - 1)), Err(Error::BadKey(_))));
+    assert!(matches!(v2::epoch_recipient(&bundle, PROFILE_MLKEM1024, &at(b.not_after)), Err(Error::BadKey(_))));
+    let wrong = [signer.public_key()];
+    let wrong_pol = EpochPolicy { now_unix: Some(now), ..EpochPolicy::new(&wrong) };
+    assert!(matches!(v2::epoch_recipient(&bundle, PROFILE_MLKEM1024, &wrong_pol), Err(Error::BadKey(_))));
+
+    let id = Identity::from_epoch_seed(&unhx(&e["epoch_seed"]), &bundle, &pinned).unwrap();
+    assert_eq!(id.recipient_kid(), ik.key_id());
+    assert_eq!(id.key_id(), r.key_id());
+    let ad = unhx(&e["ad"]);
+    let msg = unhx(&e["message"]);
+    let trusted = [signer.public_key()];
+    let opts = OpenOptions { trusted_signers: &trusted, require_signer: true, ..Default::default() };
+    let (pt, res) = v2::open(&unhx(&e["envelope"]), &[&id], &ad, &opts).unwrap();
+    assert_eq!(pt, msg);
+    assert_eq!(res.recipient_kid, ik.key_id());
+    assert_eq!(res.signer, SignerStatus::Verified(signer.key_id()));
+    let supplied = OpenOptions { recipient_kid: Some(ik.key_id()), ..opts };
+    assert!(matches!(v2::open(&unhx(&e["envelope"]), &[&id], &ad, &supplied), Err(Error::InvalidFormat(_))));
+
+    let arch = unhx(&e["archived_to_A"]);
+    let (pt, res) = v2::open(&arch, &[a], &ad, &supplied).unwrap();
+    assert_eq!(pt, msg);
+    assert_eq!(res.signer, SignerStatus::Verified(signer.key_id()));
+    assert!(matches!(v2::open(&arch, &[a], &ad, &opts), Err(Error::SignerError(_))));
 }
