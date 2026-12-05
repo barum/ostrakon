@@ -20,7 +20,11 @@
 #               whitepaper \ref labels and \cite keys against references.bib (check-latex-refs.py)
 #   unit       every port's unit suite (python c cpp go rust typescript java cpython)
 #               (rust also runs `cargo clippy -D warnings` over ostrakon-seal, TSEAL-00085)
-#   harness     the full cross-language conformance harness (tools/conformance/run.sh)
+#   harness     the full cross-language conformance harness (tools/conformance/run.sh),
+#               then the differential fuzzer (tools/scripts/differential-fuzz.sh, TESS-00079:
+#               200 OstrakonID/OstrakonHash inputs for the selected ports, 150 OstrakonSeal
+#               decrypt mutations for the selected Tier 1 ports, seed = HEAD commit,
+#               capped at 900 s)
 #   canaries    canary mutants for the Tier 1 ports (python go rust c): each anchored
 #               mutant must be killed by a listed test or vector (TESS-00052 / T7.6)
 #   advisories  known-vulnerability scan of every committed lockfile: pip-audit, cargo audit,
@@ -70,7 +74,7 @@ KNOWN_RED="$HERE/known_red.txt"
 ALL_STAGES="lint validators unit harness canaries advisories matrix slow packaging"
 ALL_LANGS="python c cpp go rust typescript java cpython"
 
-usage() { sed -n '4,58p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '4,63p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 STAGES=""
 LANGS="${CHECK_LANGS:-$ALL_LANGS}"
@@ -173,6 +177,7 @@ unit java unit:java:ostrakon-seal make -s -C ostrakon-seal/java test
 unit cpython unit:cpython:ostrakon-id cd ostrakon-id/cpython && rm -f ostrakon_id_ext*.so && python3 setup.py -q build_ext --inplace && python3 test_ostrakon_id_ext.py
 unit cpython unit:cpython:ostrakon-seal cd ostrakon-seal/cpython && rm -f ostrakon_seal_ext*.so && python3 setup.py -q build_ext --inplace && python3 test_ostrakon_seal_ext.py
 harness - harness:conformance bash tools/conformance/run.sh $CHECK_HARNESS_LANGS
+harness - harness:differential-fuzz seal=""; for l in python go rust; do case " $CHECK_HARNESS_LANGS " in *" $l "*) seal="$seal $l" ;; esac; done; OSTRAKON_DIFF_SEED="$(git rev-parse HEAD)" OSTRAKON_DIFF_LANGS="$CHECK_HARNESS_LANGS" OSTRAKON_DIFF_SEAL_LANGS="$seal" N=200 OSTRAKON_DIFF_SEAL_N=150 timeout 900 bash tools/scripts/differential-fuzz.sh
 canaries python canaries:python python3 -B tools/invariants/run_canaries.py --port python
 canaries go canaries:go python3 -B tools/invariants/run_canaries.py --port go
 canaries rust canaries:rust python3 -B tools/invariants/run_canaries.py --port rust
