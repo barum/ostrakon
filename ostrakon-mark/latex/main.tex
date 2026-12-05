@@ -114,7 +114,10 @@
 \newcommand{\ostrakonid}{\textsf{OstrakonID}}
 \newcommand{\ostrakonseal}{\textsf{OstrakonSeal}}
 \newcommand{\ostrakon}{\textsf{Ostrakon}}
-\newcommand{\code}[1]{\texttt{#1}}
+% \code allows a line break after every underscore, so long test and
+% function names do not run into the margin or across table columns.
+\newcommand{\codeus}{\textunderscore\allowbreak}
+\newcommand{\code}[1]{\texttt{\let\_\codeus #1}}
 \newcommand{\concat}{\mathbin{\|}}
 \newcommand{\Lcov}{L_{\mathrm{cov}}}
 \newcommand{\Bin}{\mathrm{Bin}}

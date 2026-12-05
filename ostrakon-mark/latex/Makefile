@@ -23,6 +23,11 @@ $(PDF): buildinfo $(NAME).tex references.bib $(wildcard sec*.tex)
 	$(BIBTEX) $(NAME)
 	$(LATEX)  -interaction=nonstopmode -halt-on-error $(NAME).tex
 	$(LATEX)  -interaction=nonstopmode -halt-on-error $(NAME).tex
+	# One more pass if the last one still reports moved labels (longtable
+	# column widths and cleveref names can take an extra run to settle).
+	if grep -q 'Rerun to get' $(NAME).log; then \
+	  $(LATEX) -interaction=nonstopmode -halt-on-error $(NAME).tex; \
+	fi
 	cp $(NAME).pdf $(PDF)
 
 clean:

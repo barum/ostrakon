@@ -41,7 +41,7 @@ Example: MODE \code{0x01}, epoch~1, code \code{0x123456789A} under MS40 is \code
 The specification defines exactly 13 error codes:
 
 \begin{center}
-\begin{tabular}{@{}ll@{}}
+\begin{tabularx}{\textwidth}{@{}lX@{}}
 \toprule
 Code & Raised by \\
 \midrule
@@ -59,7 +59,7 @@ Code & Raised by \\
 \code{BAD\_OBSERVATION} & observation with $v \notin \{0,1\}$ or $s \ge 2^{64}$ (\cref{sec:obs-set}) \\
 \code{BAD\_COUNT} & empty or duplicated candidates, bad $N$, $j > \Lcov$, $\Lcov < 0$ (\cref{sec:candidates,sec:bound}) \\
 \bottomrule
-\end{tabular}
+\end{tabularx}
 \end{center}
 
 v0's \code{BAD\_PROFILE}, \code{TOO\_MANY\_ERASURES}, \code{CHECK\_FAILED} and \code{AMBIGUOUS} are removed with the direct decode. Errors MUST NOT reveal which check failed beyond these codes.
