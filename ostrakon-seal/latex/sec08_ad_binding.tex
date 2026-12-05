@@ -18,7 +18,7 @@ plaintext = ostrakon_seal.decrypt(envelope, recipient_priv,
 
 \textbf{Visibility.} The AD is carried in cleartext on the wire (\cref{sec:wire-format}), so the \pqid{} --- and its timestamp --- are visible to every observer of the envelope.
 
-\textbf{Cost.} Free. Every AEAD's AD path is computed at no marginal cost beyond the bytes being mixed into the MAC. \pqcrypt{}'s bench measurement \texttt{encrypt\_with\_ostrakon\_id\_ad} confirms this experimentally (\cref{sec:appendices}).
+\textbf{Cost.} Small: the AEAD authenticates the 41 extra bytes and the commitment hashes them once more, which is negligible next to the ML-KEM-1024 encapsulation of every envelope. The Python capture (\texttt{ostrakon-seal/benchmarks/python.txt}, rows \texttt{encrypt\_1KB} and \texttt{encrypt\_with\_ostrakon\_id\_ad}) shows no difference beyond run-to-run noise.
 
 \textbf{Other AD choices.}
 \begin{itemize}

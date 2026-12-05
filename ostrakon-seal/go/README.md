@@ -19,7 +19,8 @@ Go reference implementation of OstrakonSeal v1.
 ```bash
 cd ostrakon-seal/go
 go test ./...               # full test suite
-go test -bench=. -benchmem  # microbenchmarks
+go test -run '^$' -bench=. -benchmem   # testing.B microbenchmarks (local comparisons)
+OSTRAKON_SEAL_BENCH=1 go test -run '^TestBenchHarness$' -count=1 -v   # capture harness
 ```
 
 Tests read `../conformance/vectors/*.json` at runtime; run from `ostrakon-seal/go/`.

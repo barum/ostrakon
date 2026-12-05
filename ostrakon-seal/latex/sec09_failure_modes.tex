@@ -65,11 +65,11 @@ historical) pins functional decapsulation rejection (\texttt{DecryptionError}) o
 record nor this script is a KyberSlash mitigation; the mitigation is the pinned post-patch ML-KEM
 libraries (\cref{sec:side-channels}).
 
-The most recent \emph{manual} measurement (Python reference, 2026-05-19, Apple M4 Max, quiet host)
-compared 100\,000 decrypt pairs (50\,000 good envelopes, 50\,000 single-bit-flipped) and observed a
-median good-vs-bad latency difference below 50\,ns; the procedure is recorded in
-\texttt{ostrakon-seal/docs/security-audit-v1.2.md}. Per-language measurement environments are
-recorded under \texttt{ostrakon-seal/benchmarks/}.
+An earlier \emph{manual} run (Python reference, 2026-05-19, Apple M4 Max) over 100\,000 decrypt
+pairs was reported as a median good-vs-bad difference below 50\,ns; its output was never committed,
+so this document does not rely on it, and for the reasons above it would not be evidence either
+way. Performance captures, each with its host and toolchain, are under
+\texttt{ostrakon-seal/benchmarks/}.
 
 \subsection{Implicit-reject semantics}
 

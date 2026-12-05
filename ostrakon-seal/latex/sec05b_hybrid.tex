@@ -44,7 +44,7 @@ The design intent is an ``OR-style'' hybrid: modelling SHAKE-256 as a random ora
 
 \subsection{Cost}
 
-One additional X25519 keygen plus one X25519 ECDH per envelope on encrypt; one X25519 ECDH per envelope on decrypt. On Apple M4 Max with the Go stdlib \code{crypto/ecdh}, the per-envelope amortized cost is approximately 50\,\textmu{}s on top of the ML-KEM-1024 baseline (captured bench outputs: \texttt{ostrakon-seal/benchmarks/}). \code{KEM\_CT} grows by 32 bytes per envelope.
+One additional X25519 keygen plus one X25519 ECDH per envelope on encrypt; one X25519 ECDH per envelope on decrypt. The measured cost is the difference between the \texttt{encrypt\_1KB (hybrid suite 0x06)} and \texttt{encrypt\_1KB (AES-256-GCM)} rows (and the matching decrypt rows) of each capture under \texttt{ostrakon-seal/benchmarks/}; each capture records its host and toolchain, and the current ones come from a shared, loaded virtual machine, so this document quotes no figure. \code{KEM\_CT} grows by 32 bytes per envelope.
 
 \subsection{Constant-time and supply-chain posture}
 

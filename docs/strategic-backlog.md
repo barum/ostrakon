@@ -224,9 +224,9 @@ both, so the full-8 run can show hybrid in every language; Java (TP-122) also st
 
 ## TP-149 — Rust AES-NI/ARMv8 intrinsics (TSEAL-00027/00034)
 
-- **Readiness:** behavior-identical optimization for the 1 MiB throughput gap; requires `aes-gcm`
-  0.11 (the 0.10 `aes` feature alone does NOT enable ARMv8 intrinsics on stable) — i.e. a pinned
-  crypto-dependency bump, which is a supply-chain review event per CLAUDE.md invariant 7.
-- **First step:** PR bumping `aes-gcm` 0.10 → 0.11 with a "Security considerations" section, KATs
-  green, before/after benchmark delta published.
-- **Blocked by:** supply-chain review of the 0.11 pin; no wire change permitted.
+- **Readiness:** the premise is wrong (TSEAL-00089): the committed captures in
+  `ostrakon-seal/benchmarks/` attribute the 1 MiB cost to the HMAC-SHA3-256 commitment over the
+  ciphertext; the AES-256-GCM pass is about a tenth of the Rust 1 MiB time, so AES intrinsics cannot
+  close a throughput gap. Rust already pins `aes-gcm` 0.11. Kept only as a record.
+- **First step:** none; reopen only if a capture shows the AEAD pass dominating an envelope.
+- **Blocked by:** nothing (superseded).
