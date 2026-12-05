@@ -293,11 +293,13 @@ public final class ConformanceRunner {
                 if (h == null) return new Result(false, "no input_hex");
                 new OstrakonId(hexToBytes(h));
                 return new Result(false, "expected error, got success");
-            } else if ("b64".equals(kind)) {
-                Codec.decodeBase64Url(getStr(rec, "input_str"));
-                return new Result(false, "expected error, got success");
-            } else if ("crockford".equals(kind)) {
-                Codec.decodeCrockford(getStr(rec, "input_str"));
+            } else if ("b64".equals(kind) || "crockford".equals(kind)) {
+                // A missing input_str is a malformed record, not a library
+                // rejection: fail before the decoder can throw on null.
+                String s = getStr(rec, "input_str");
+                if (s == null) return new Result(false, "no input_str");
+                if ("b64".equals(kind)) Codec.decodeBase64Url(s);
+                else Codec.decodeCrockford(s);
                 return new Result(false, "expected error, got success");
             }
         } catch (Exception e) {

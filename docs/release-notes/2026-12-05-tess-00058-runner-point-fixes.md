@@ -33,9 +33,12 @@ runner now hands the input to the library and only reports what came back:
   `observe: null`; the C++ runner substituted sentinel defaults (`-1`, `""`) for missing expected
   fields and decoded `""` for a missing `input_str`. A missing key is now a FAIL naming the key.
   The C++ runner also refuses wrong-length hex on fixed-size positive ops instead of reading past
-  the buffer, and turns a malformed record into a FAIL instead of a crash. The Java runner already
-  failed on missing keys (null unboxing reaches the harness-exception FAIL path); it now names the
-  missing `input_hex` explicitly.
+  the buffer, and turns a malformed record into a FAIL instead of a crash. The Java runner failed
+  on most missing keys (null unboxing reaches the harness-exception FAIL path), but its OstrakonID
+  `validate_invalid` `b64` / `crockford` branches passed a missing `input_str` straight to the
+  decoder, whose `IllegalArgumentException` on `null` was counted as the expected rejection (a
+  silent PASS). Those branches, like the OstrakonHash ones, now FAIL with `no input_str`, and a
+  missing `input_hex` on binary reject records is named explicitly.
 
 No library bug was exposed: every port rejects every shipped reject record through its own API. The
 pinned totals in `tools/conformance/expected.json` are unchanged.
