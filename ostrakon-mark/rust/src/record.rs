@@ -1,15 +1,23 @@
-//! 16-byte record (spec-v0 §6) and human text form (spec-v0 §7).
+//! 16-byte record (SPEC v0.2 §6), its Base64URL / Crockford strings (§6) and the human text form
+//! (§7).
 
 use crate::kmac::{encode_string, shake256};
-use crate::{MarkError, Profile};
+use crate::mark::{MAX_CODE, check_code};
+use crate::{AssetKey, Mark, MarkError, Profile, PrpMode};
 
 /// OstrakonMark variant byte (offset 6 of the record).
 pub const VARIANT_MARK: u8 = 0x05;
 /// Record length in bytes.
 pub const RECORD_LEN: usize = 16;
+/// Length of the §6 Base64URL record string (no padding).
+pub const RECORD_B64_LEN: usize = 22;
+/// Length of the §6 Crockford Base32 record string (128 bits + 2 zero pad bits).
+pub const RECORD_B32_LEN: usize = 26;
+const TEXT_BODY_LEN: usize = 13; // §7: 64 bits + 1 zero pad bit
 const CROCKFORD: &[u8; 37] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ*~$=U";
+const B64URL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
-/// 6-byte public routing tag of an asset.
+/// 6-byte public routing tag of an asset (SPEC §6; not secret).
 pub fn asset_tag(asset_id: &[u8]) -> [u8; 6] {
     let mut x = b"TesseraMark v1 asset tag".to_vec(); // frozen wire label (pre-rename name kept on purpose)
     x.extend(encode_string(asset_id));
@@ -18,25 +26,30 @@ pub fn asset_tag(asset_id: &[u8]) -> [u8; 6] {
     out
 }
 
-/// Validated 16-byte record: `ATAG(6) || 0x05 || PROFILE || CODE(8, BE)`.
+/// Validated 16-byte record: `ATAG(6) ‖ 0x05 ‖ PROFILE ‖ MODE ‖ EPOCH(2, BE) ‖ CODE(5, BE)`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Record([u8; RECORD_LEN]);
 
 impl Record {
-    /// Builds a record for `code` under `profile`.
-    pub fn new(asset_id: &[u8], profile: Profile, code: u64) -> Result<Self, MarkError> {
-        if code > profile.max_code() {
-            return Err(MarkError::CodeRange);
-        }
+    /// Builds a record for `code` (`CODE_RANGE` outside `[0, 2^40)`).
+    pub fn new(
+        asset_id: &[u8],
+        profile: Profile,
+        mode: PrpMode,
+        epoch: u16,
+        code: u64,
+    ) -> Result<Self, MarkError> {
+        check_code(code)?;
         let mut b = [0u8; RECORD_LEN];
         b[..6].copy_from_slice(&asset_tag(asset_id));
         b[6] = VARIANT_MARK;
-        b[7] = profile.id();
-        b[8..].copy_from_slice(&code.to_be_bytes());
+        b[7..11].copy_from_slice(&crate::context(profile, mode, epoch));
+        b[11..].copy_from_slice(&code.to_be_bytes()[3..]);
         Ok(Self(b))
     }
 
-    /// Structural validation of raw bytes (no key needed).
+    /// Structural checks only (no key), in this order: `INVALID_LEN`, `UNKNOWN_VARIANT`,
+    /// `UNKNOWN_PROFILE` (including the retired v0 bytes `0x01`–`0x05`), `UNKNOWN_MODE`.
     pub fn from_bytes(raw: &[u8]) -> Result<Self, MarkError> {
         if raw.len() != RECORD_LEN {
             return Err(MarkError::InvalidLen);
@@ -44,12 +57,8 @@ impl Record {
         if raw[6] != VARIANT_MARK {
             return Err(MarkError::UnknownVariant);
         }
-        let p = Profile::from_id(raw[7])?;
-        let mut code = [0u8; 8];
-        code.copy_from_slice(&raw[8..]);
-        if u64::from_be_bytes(code) > p.max_code() {
-            return Err(MarkError::Noncanonical);
-        }
+        Profile::from_id(raw[7])?;
+        PrpMode::from_id(raw[8])?;
         let mut b = [0u8; RECORD_LEN];
         b.copy_from_slice(raw);
         Ok(Self(b))
@@ -72,48 +81,165 @@ impl Record {
         Profile::from_id(self.0[7]).expect("validated at construction")
     }
 
-    /// Code.
+    /// PRP mode.
+    pub fn mode(&self) -> PrpMode {
+        PrpMode::from_id(self.0[8]).expect("validated at construction")
+    }
+
+    /// Key epoch.
+    pub fn epoch(&self) -> u16 {
+        u16::from_be_bytes([self.0[9], self.0[10]])
+    }
+
+    /// Code (`< 2^40` by construction: five bytes).
     pub fn code(&self) -> u64 {
-        let mut c = [0u8; 8];
-        c.copy_from_slice(&self.0[8..]);
-        u64::from_be_bytes(c)
+        self.0[11..].iter().fold(0u64, |a, b| (a << 8) | *b as u64)
+    }
+
+    /// 22-char Base64URL (URL-safe alphabet, no padding).
+    pub fn to_base64url(&self) -> String {
+        encode_symbols(&self.0, 6, B64URL)
+    }
+
+    /// Strict SPEC §6 Base64URL decode: exactly 22 URL-safe symbols or `BAD_TEXT`; the 4 pad bits
+    /// must be zero (`NONCANONICAL`); then the [`Record::from_bytes`] checks.
+    pub fn from_base64url(s: &str) -> Result<Self, MarkError> {
+        if s.len() != RECORD_B64_LEN {
+            return Err(MarkError::BadText);
+        }
+        Self::from_bytes(&decode_symbols(s.as_bytes(), 6, |ch| {
+            B64URL.iter().position(|c| *c == ch).map(|d| d as u8)
+        })?)
+    }
+
+    /// 26-char upper-case Crockford Base32 (128 bits + 2 zero pad bits).
+    pub fn to_crockford(&self) -> String {
+        encode_symbols(&self.0, 5, CROCKFORD)
+    }
+
+    /// Strict SPEC §6 Crockford decode: exactly 26 data symbols (case-insensitive, `I`/`L` = 1,
+    /// `O` = 0; no whitespace or hyphens) or `BAD_TEXT`; the low 2 pad bits must be zero
+    /// (`NONCANONICAL`); then the [`Record::from_bytes`] checks.
+    pub fn from_crockford(s: &str) -> Result<Self, MarkError> {
+        if s.len() != RECORD_B32_LEN {
+            return Err(MarkError::BadText);
+        }
+        Self::from_bytes(&decode_symbols(s.as_bytes(), 5, crockford_digit)?)
     }
 }
 
-fn text_check(p: Profile, code: u64) -> u8 {
-    let v = ((p.id() as u128) << p.code_bits()) | code as u128;
+/// Unpacks 16 bytes into `width`-bit symbols, most significant first, with
+/// `width · ceil(128 / width) − 128` zero pad bits at the end.
+fn encode_symbols(raw: &[u8; RECORD_LEN], width: u32, alphabet: &[u8]) -> String {
+    let v = u128::from_be_bytes(*raw);
+    let len = 128u32.div_ceil(width);
+    let pad = (width * len - 128) as i32;
+    (0..len)
+        .rev()
+        .map(|i| {
+            // symbol i (from the right) covers bits width·i .. width·i + width − 1 of v << pad.
+            let shift = (width * i) as i32 - pad;
+            let d = if shift >= 0 { v >> shift } else { v << -shift };
+            alphabet[(d & ((1 << width) - 1)) as usize] as char
+        })
+        .collect()
+}
+
+/// Packs `width`-bit symbols, most significant first, into 16 bytes; the trailing
+/// `width · len − 128` pad bits must be zero (`NONCANONICAL`). An unknown symbol is `BAD_TEXT`.
+fn decode_symbols(
+    s: &[u8],
+    width: u32,
+    digit: impl Fn(u8) -> Option<u8>,
+) -> Result<[u8; RECORD_LEN], MarkError> {
+    let pad = width * s.len() as u32 - 128;
+    let mut v = 0u128;
+    let mut low = 0u32; // the pad bits, which fall off the bottom
+    for (i, ch) in s.iter().enumerate() {
+        let d = digit(*ch).ok_or(MarkError::BadText)? as u128;
+        if i + 1 == s.len() {
+            low = (d & ((1 << pad) - 1)) as u32;
+            v = (v << (width - pad)) | (d >> pad);
+        } else {
+            v = (v << width) | d;
+        }
+    }
+    if low != 0 {
+        return Err(MarkError::Noncanonical);
+    }
+    Ok(v.to_be_bytes())
+}
+
+/// One Crockford data symbol (case-insensitive; `I`/`L` → 1, `O` → 0).
+fn crockford_digit(ch: u8) -> Option<u8> {
+    let c = match ch.to_ascii_uppercase() {
+        b'O' => b'0',
+        b'I' | b'L' => b'1',
+        c => c,
+    };
+    CROCKFORD[..32]
+        .iter()
+        .position(|x| *x == c)
+        .map(|d| d as u8)
+}
+
+/// Opens a record with the key service's view of the asset: `keys` maps an epoch to `K_asset`.
+/// Returns `(Mark, code)`; `UNKNOWN_EPOCH` when the epoch has no key (SPEC §3, §6). Checking that
+/// the record's ATAG names the intended asset is the caller's job.
+pub fn mark_for_record<'a>(
+    raw: &[u8],
+    keys: impl FnOnce(u16) -> Option<&'a AssetKey>,
+) -> Result<(Mark, u64), MarkError> {
+    let r = Record::from_bytes(raw)?;
+    let key = keys(r.epoch()).ok_or(MarkError::UnknownEpoch)?;
+    Ok((Mark::new(key, r.profile(), r.mode(), r.epoch()), r.code()))
+}
+
+fn text_body(mode: PrpMode, epoch: u16, code: u64) -> u64 {
+    ((mode.id() as u64) << 56) | ((epoch as u64) << 40) | code
+}
+
+fn text_check(profile: Profile, body: u64) -> u8 {
+    let v = ((profile.id() as u128) << 64) | body as u128;
     CROCKFORD[(v % 37) as usize]
 }
 
-/// `TM32-<Crockford code>-<mod-37 check>`.
-pub fn to_text(p: Profile, code: u64) -> Result<String, MarkError> {
-    if code > p.max_code() {
-        return Err(MarkError::CodeRange);
-    }
-    let n = p.code_bits();
-    let nch = n.div_ceil(5);
-    let v = (code as u128) << (nch * 5 - n);
-    let body: String = (0..nch)
-        .map(|i| CROCKFORD[((v >> (5 * (nch - 1 - i))) & 31) as usize] as char)
+/// SPEC §7 text form `MS40-<13 Crockford symbols>-<mod-37 check>` of `(PROFILE, MODE, epoch,
+/// code)`. `CODE_RANGE` outside `[0, 2^40)`.
+pub fn to_text(
+    profile: Profile,
+    mode: PrpMode,
+    epoch: u16,
+    code: u64,
+) -> Result<String, MarkError> {
+    check_code(code)?;
+    let body = text_body(mode, epoch, code);
+    let v = (body as u128) << 1; // one zero pad bit: 65 bits = 13 symbols
+    let chars: String = (0..TEXT_BODY_LEN)
+        .map(|i| CROCKFORD[((v >> (5 * (TEXT_BODY_LEN - 1 - i))) & 31) as usize] as char)
         .collect();
     Ok(format!(
         "{}-{}-{}",
-        p.name(),
-        body,
-        text_check(p, code) as char
+        profile.name(),
+        chars,
+        text_check(profile, body) as char
     ))
 }
 
-/// Parses the text form under the spec-v0 §7 grammar (`mark-impl-6`):
+/// Parses the SPEC §7 text form; returns `(profile, mode, epoch, code)`.
+///
+/// Grammar (the v0 §7 decoding grammar, carried over):
 ///
 /// 1. Any non-ASCII character → `BAD_TEXT`. No Unicode case mapping or whitespace is applied.
 /// 2. Leading and trailing SP, HT, LF and CR are removed; nothing else is trimmed.
 /// 3. ASCII letters are upper-cased, then `O → 0` and `I`, `L → 1`.
-/// 4. Exactly three `-`-separated fields, a known profile name, `ceil(n/5)` body symbols from
-///    the 32 Crockford data symbols and a one-character check field; otherwise `BAD_TEXT`.
-/// 5. Non-zero pad bits → `NONCANONICAL`.
-/// 6. A check field that is not the expected mod-37 symbol → `BAD_CHECK`.
-pub fn from_text(text: &str) -> Result<(Profile, u64), MarkError> {
+/// 4. Exactly three `-`-separated fields: a registered profile name, 13 of the 32 Crockford data
+///    symbols and a one-character check field; otherwise `BAD_TEXT`.
+/// 5. A non-zero pad bit → `NONCANONICAL`.
+/// 6. A check field that is not the expected mod-37 symbol (even a non-symbol such as `#`) →
+///    `BAD_CHECK`.
+/// 7. A MODE byte this implementation does not implement → `UNKNOWN_MODE`.
+pub fn from_text(text: &str) -> Result<(Profile, PrpMode, u16, u64), MarkError> {
     if !text.is_ascii() {
         return Err(MarkError::BadText);
     }
@@ -130,9 +256,8 @@ pub fn from_text(text: &str) -> Result<(Profile, u64), MarkError> {
     let [name, body, check] = parts.as_slice() else {
         return Err(MarkError::BadText);
     };
-    let p = Profile::from_name(name).map_err(|_| MarkError::BadText)?;
-    let nch = p.code_bits().div_ceil(5) as usize;
-    if body.len() != nch || check.len() != 1 {
+    let profile = Profile::from_name(name).map_err(|_| MarkError::BadText)?;
+    if body.len() != TEXT_BODY_LEN || check.len() != 1 {
         return Err(MarkError::BadText);
     }
     let mut v = 0u128;
@@ -143,45 +268,18 @@ pub fn from_text(text: &str) -> Result<(Profile, u64), MarkError> {
             .ok_or(MarkError::BadText)?;
         v = (v << 5) | d as u128;
     }
-    let pad = nch as u32 * 5 - p.code_bits();
-    if v & ((1u128 << pad) - 1) != 0 {
+    if v & 1 != 0 {
         return Err(MarkError::Noncanonical);
     }
-    let code = (v >> pad) as u64;
-    if text_check(p, code) != check.as_bytes()[0] {
+    let body = (v >> 1) as u64;
+    if text_check(profile, body) != check.as_bytes()[0] {
         return Err(MarkError::BadCheck);
     }
-    Ok((p, code))
-}
-
-/// Union-bound false-match probability for maximum-likelihood accusation (spec-v0 §5.2):
-/// `min(1, candidates · P[Bin(observations, 1/2) >= agreements])`.
-///
-/// Returns `None` when `agreements > observations` (`mark-design-9`): such input is a caller
-/// error (for example agreements summed over repeated cycles but observations counted once), and
-/// it must not pass an accusation gate as a probability of 0. spec-v0 §10 has no code for it.
-///
-/// This is the v0 bound, which is invalid for accusation (`mark-design-0`, SPEC banner): a
-/// decoded mark MUST NOT be used as the basis of an accusation.
-pub fn false_match_probability(candidates: u64, observations: u64, agreements: u64) -> Option<f64> {
-    if agreements > observations {
-        return None;
-    }
-    if agreements == 0 {
-        return Some(1.0);
-    }
-    let ln_half_m = observations as f64 * core::f64::consts::LN_2;
-    let mut ln_choose = 0.0f64;
-    for i in 0..agreements {
-        ln_choose += ((observations - i) as f64).ln() - ((i + 1) as f64).ln();
-    }
-    let mut tail = 0.0f64;
-    let mut ln_c = ln_choose;
-    for k in agreements..=observations {
-        tail += (ln_c - ln_half_m).exp();
-        if k < observations {
-            ln_c += ((observations - k) as f64).ln() - ((k + 1) as f64).ln();
-        }
-    }
-    Some((candidates as f64 * tail).min(1.0))
+    let mode = PrpMode::from_id((body >> 56) as u8)?;
+    Ok((
+        profile,
+        mode,
+        ((body >> 40) & 0xFFFF) as u16,
+        body & MAX_CODE,
+    ))
 }

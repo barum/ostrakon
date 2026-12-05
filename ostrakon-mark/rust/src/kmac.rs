@@ -81,7 +81,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn nist_kmac256_sample6() {
+    fn nist_kmac256_sample4() {
         let key: Vec<u8> = (0x40u8..0x60).collect();
         let out = kmac256(&key, &[0, 1, 2, 3], 64, b"My Tagged Application");
         let hex: String = out.iter().map(|b| format!("{b:02x}")).collect();

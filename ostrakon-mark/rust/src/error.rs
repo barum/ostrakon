@@ -1,12 +1,12 @@
-//! Error codes (spec-v0 §10). Messages never reveal more than the code.
+//! Error codes (SPEC v0.2 §10). Messages never reveal more than the code.
 
 use core::fmt;
 
-/// Every OstrakonMark failure the Rust port can produce.
+/// Every OstrakonMark failure: exactly the 13 codes of SPEC v0.2 §10.
 ///
-/// spec-v0 §10 also lists `BAD_PROFILE` (a profile with an odd code width). [`crate::Profile`] is a
-/// closed enum of the five specified profiles, so that error cannot arise here and has no variant
-/// (`mark-impl-11`).
+/// v0's `BAD_PROFILE`, `TOO_MANY_ERASURES`, `CHECK_FAILED` and `AMBIGUOUS` are gone with the direct
+/// decode. Conditions the Rust types make unrepresentable (an epoch outside `[0, 2^16)`, a segment
+/// outside `[0, 2^64)`, a 31-byte [`crate::AssetKey`]) have no runtime path and no variant here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MarkError {
     ShortKey,
@@ -15,16 +15,34 @@ pub enum MarkError {
     InvalidLen,
     UnknownVariant,
     UnknownProfile,
+    UnknownMode,
+    UnknownEpoch,
     Noncanonical,
-    TooManyErasures,
-    CheckFailed,
-    Ambiguous,
     BadText,
     BadCheck,
+    BadObservation,
+    BadCount,
 }
 
 impl MarkError {
-    /// The spec-v0 §10 code string, e.g. `"CHECK_FAILED"`.
+    /// All 13 errors in SPEC §10 order.
+    pub const ALL: [MarkError; 13] = [
+        Self::ShortKey,
+        Self::IndexRange,
+        Self::CodeRange,
+        Self::InvalidLen,
+        Self::UnknownVariant,
+        Self::UnknownProfile,
+        Self::UnknownMode,
+        Self::UnknownEpoch,
+        Self::Noncanonical,
+        Self::BadText,
+        Self::BadCheck,
+        Self::BadObservation,
+        Self::BadCount,
+    ];
+
+    /// The SPEC §10 code string, e.g. `"BAD_COUNT"`.
     pub fn code(self) -> &'static str {
         match self {
             Self::ShortKey => "SHORT_KEY",
@@ -33,12 +51,13 @@ impl MarkError {
             Self::InvalidLen => "INVALID_LEN",
             Self::UnknownVariant => "UNKNOWN_VARIANT",
             Self::UnknownProfile => "UNKNOWN_PROFILE",
+            Self::UnknownMode => "UNKNOWN_MODE",
+            Self::UnknownEpoch => "UNKNOWN_EPOCH",
             Self::Noncanonical => "NONCANONICAL",
-            Self::TooManyErasures => "TOO_MANY_ERASURES",
-            Self::CheckFailed => "CHECK_FAILED",
-            Self::Ambiguous => "AMBIGUOUS",
             Self::BadText => "BAD_TEXT",
             Self::BadCheck => "BAD_CHECK",
+            Self::BadObservation => "BAD_OBSERVATION",
+            Self::BadCount => "BAD_COUNT",
         }
     }
 }

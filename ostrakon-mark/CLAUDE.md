@@ -14,8 +14,9 @@ and is brought under the process by Phase 4 of the
 
 - **Not evidence.** [SPEC.md](SPEC.md) is **spec v0.2** (TMARK-00004, draft for review). The
   **Python reference implements v0.2** (TMARK-00009), and the three properties of
-  [python/test_v0_flaws.py](python/test_v0_flaws.py) pass against it. The **TypeScript port
-  implements v0.2** too (TMARK-00011). The **Rust port still implements v0**
+  [python/test_v0_flaws.py](python/test_v0_flaws.py) pass against it. The **Rust port
+  (TMARK-00010) and the TypeScript port (TMARK-00011) implement v0.2** too. No port implements v0
+  any more
   ([docs/spec-v0.md](docs/spec-v0.md)), whose accusation probability
   (§5.2) is invalid (`mark-design-0`) and whose session-independent whitening (§4.4) lets anyone who
   has observed one cycle stamp a victim's mark onto other content (`mark-design-1`). A decoded or
@@ -28,8 +29,7 @@ and is brought under the process by Phase 4 of the
   the umbrella append-only vector rule, and it applies to this directory only. From T4.7 the vectors
   are frozen (append-only) like every other project's. The v0.2 files carry the plain names
   (`context`, `kmac`, `allocate`, `pattern`, `score`, `false_match`, `ff1`, `invalid`); the last v0 files
-  are kept, no longer generated, as `*_v0.json`. Only the Rust suite still reads them (TypeScript
-  stopped in TMARK-00011); they are deleted in a follow-up once Rust moves to v0.2.
+  were deleted in TMARK-00010: nothing read them once Rust and TypeScript both moved to v0.2.
 - **Unpublishable.** [rust/Cargo.toml](rust/Cargo.toml) has `publish = false` and
   [typescript/package.json](typescript/package.json) has `"private": true`. There is no Python
   package (no `pyproject.toml`), and none is added before the exit. No git tag, crates.io/npm/PyPI
@@ -57,24 +57,24 @@ and is brought under the process by Phase 4 of the
 ## Authority order
 
 1. [SPEC.md](SPEC.md) (v0.2 draft) is the normative target until the whitepaper exists. `latex/` and
-   `OstrakonMark_Whitepaper.pdf` are T4.9, not written yet. The Rust port follows
-   [docs/spec-v0.md](docs/spec-v0.md) until it is ported to v0.2 as a whole; do not "fix" it
-   towards v0.2 piecemeal.
+   `OstrakonMark_Whitepaper.pdf` are T4.9, not written yet. No port follows
+   [docs/spec-v0.md](docs/spec-v0.md) any more; it is kept as history. Do not build anything new
+   on it.
 2. [python/ostrakon_mark.py](python/ostrakon_mark.py), the complete v0.2 reference (TMARK-00009):
    MS40, both PRP modes (KMAC Feistel and FF1 with the SP 800-38G limits), the per-session pattern,
    §5.1 observation sets, `Mark.score` with the exact §5.3 bound, the record, record strings and
    text form. Every v0.2 vector file is generated from it by
    [python/gen_vectors.py](python/gen_vectors.py); no other port generates vectors. It no longer
    contains the v0 codec.
-3. [rust/](rust/) (Tier 1, still v0), then [typescript/](typescript/) (conformance-only, v0.2 since
-   TMARK-00011).
+3. [rust/](rust/) (Tier 1, v0.2 since TMARK-00010), then [typescript/](typescript/)
+   (conformance-only, v0.2 since TMARK-00011).
 
 There is no C header. Never resolve a cross-language disagreement by changing the spec to match an
 outlier.
 
 ## Hard invariants
 
-### Spec v0.2 (Python reference, TMARK-00009)
+### Spec v0.2 (Python reference TMARK-00009, Rust TMARK-00010, TypeScript TMARK-00011)
 
 - **Record** `ATAG(6) ‖ VARIANT(0x05) ‖ PROFILE ‖ MODE ‖ EPOCH(2, BE) ‖ CODE(5, BE)`; decode order
   `INVALID_LEN`, `UNKNOWN_VARIANT`, `UNKNOWN_PROFILE` (including the retired v0 bytes
@@ -106,6 +106,23 @@ outlier.
   the body is `UNKNOWN_MODE`, checked after the check symbol. The §6 record strings are
   `record_to_base64url/record_from_base64url` (22) and `record_to_crockford/record_from_crockford`
   (26). Python makes no zeroisation claim.
+- **Rust input contract (TMARK-00010, carrying TMARK-00006 into v0.2).** Same names as Python
+  in Rust idiom (`Mark::new(&AssetKey, Profile, PrpMode, epoch)`, `Mark::from_key_bytes` for raw
+  bytes with Python's `SHORT_KEY` → `UNKNOWN_PROFILE` → `UNKNOWN_MODE` order, `allocate`,
+  `index_of`, `pattern_bit`, `pattern`, `pattern_block`, `binding`, `verify_binding`, `score`,
+  `observation_set`, `false_match_probability` / `false_match_fraction` / `accusation_threshold`,
+  `Record`, `mark_for_record`, `to_text` / `from_text`). Codes and indices are `u64` checked against
+  `2^40` (`CODE_RANGE` / `INDEX_RANGE`); epochs are `u16` and segments `u64`, so the vectors'
+  `2^64` segment records (`pattern_segment_2_64`, `score_segment_2_64`) are unrepresentable and
+  `tests/vectors.rs` lists them by name; `pattern()` uses checked arithmetic. The §5.3 bound is
+  exact (an in-crate big integer, `src/big.rs`; no new dependency): numerator, power-of-two
+  denominator, `accusable` decided in integers and the float rounded once (ties to even, subnormals
+  included), byte-identical to Python on every vector. `MarkError` has exactly the 13 SPEC §10
+  codes. `verify_binding` compares in constant time (`ct_eq`, `black_box`). FF1 enforces the §4.2
+  limits with a stated `maxlen` (`radix^ceil(len/2) ≤ 2^96`, 192 numerals at radix 2) because the
+  numeral arithmetic is `u128`; longer input is a range error. Zeroisation: `AssetKey`, the `Mark`
+  subkeys, KMAC256's key copies, the Keccak state and the AES key schedule are wiped on drop; stack
+  copies left by moves are not.
 - **TypeScript v0.2 port (TMARK-00011, conformance-only).** Mirrors the Python names in
   camelCase (`Mark.create(assetKey, profile, mode, epoch)`, `allocate`, `indexOf`, `patternBlock`,
   `patternBit`, `pattern`, `binding`, `verifyBinding`, `score`, `observationSet`,
@@ -121,11 +138,12 @@ outlier.
   every v0.2 vector file, including every `invalid.json` record. No zeroisation claim.
 - **Frozen wire labels and KMAC256/FF1 sources** are unchanged from v0 (see below).
 
-### v0 (Rust port until it is ported)
+### v0 (history: no port implements it)
 
-The bullets below describe the v0 wire the Rust port still implements ([docs/spec-v0.md](docs/spec-v0.md)).
-Where they mention TypeScript (TMARK-00007) they record the v0 TypeScript port that TMARK-00011
-replaced.
+The bullets below describe the retired v0 wire ([docs/spec-v0.md](docs/spec-v0.md)) and the v0
+Rust (TMARK-00006) and TypeScript (TMARK-00007) ports that TMARK-00010 and TMARK-00011 replaced.
+The frozen wire labels, the keys-never-leave-the-server rule and the constant-time rule still apply
+to v0.2.
 
 - **Variant byte `0x05`**, in the 16-byte **record** only (`ATAG(6) ‖ VARIANT(1) ‖ PROFILE(1) ‖
   CODE(8, big-endian)`, variant at offset 6 like the rest of the family). The embedded channel word
@@ -144,19 +162,11 @@ replaced.
   `frozen wire label (pre-rename name kept on purpose)`. Do not "fix" them.
 - **Constant-time comparison of keyed tags.** OstrakonMark is the family's first keyed variant, so
   umbrella security invariant 2 applies in full. The check tag and the binding tag are
-  secret-correlated and MUST be compared in constant time. **Rust** does (TMARK-00006): `split_word`
-  and `verify_check` compare the check tag, and `verify_binding` the binding tag, with a
-  constant-time helper. **TypeScript** does (TMARK-00007): `splitWord` compares the check tag with
-  `node:crypto` `timingSafeEqual`, and `Mark.verifyBinding(code, sessionId, tag)` compares the
-  binding tag the same way. (Python did the same under v0, TMARK-00008; v0.2 has no check tag, see
+  secret-correlated and MUST be compared in constant time. **Rust** did under v0 (TMARK-00006)
+  and its v0.2 `verify_binding` still does (TMARK-00010). **TypeScript** did under v0 (TMARK-00007):
+  `splitWord` compared the check tag with `node:crypto` `timingSafeEqual`, and its v0.2
+  `Mark.verifyBinding` still compares the binding tag that way (TMARK-00011). (Python did the same under v0, TMARK-00008; v0.2 has no check tag, see
   above.) New code MUST NOT compare a keyed tag with `==`.
-- **Range checks (Rust, TMARK-00006).** Every Rust API that takes a code or channel word rejects
-  `code ≥ 2^n` / `word ≥ 2^L` with `CODE_RANGE` instead of truncating; `sequence()` uses checked
-  segment arithmetic (`INDEX_RANGE` past `2^64 − 1`); `false_match_probability` returns `None` when
-  `agreements > observations`; `from_text` follows the v0 decoding grammar ([docs/spec-v0.md](docs/spec-v0.md) §7).
-- **Zeroisation (Rust).** Key bytes held by `AssetKey` and `Mark`, KMAC256's heap copies of a key,
-  the Keccak sponge state (`sha3` feature `zeroize`) and the FF1 AES key schedule (`aes` feature
-  `zeroize`) are wiped on drop. Stack copies left by moves are not; do not claim more.
 - **TypeScript input contract (TMARK-00007).** Every code, word, index and segment is range-checked
   before use (`CODE_RANGE` / `INDEX_RANGE`, segments are u64), never truncated. A `Profile` object
   that is not field-for-field a registered profile is `BAD_PROFILE`. `fromText` follows one grammar
@@ -164,12 +174,11 @@ replaced.
   `BAD_TEXT`, pad bits `NONCANONICAL`, check symbol `BAD_CHECK`). The v0 §6 record strings are
   `MarkRecord.toBase64Url/fromBase64Url` (22) and `toCrockford/fromCrockford` (26). Wrong JS types
   and conditions without a §10 code are `TypeError` / `RangeError`. The grammar is the [docs/spec-v0.md](docs/spec-v0.md) §7
-  decoding grammar that the Rust port follows (TMARK-00006).
+  decoding grammar, which the v0.2 `from_text` of Python and Rust keeps.
 - **Keys never leave the server.** Only codes are embedded. The binding tag is stored server-side
   and is never embedded.
 - **Error codes** (v0) are the 13 in [docs/spec-v0.md](docs/spec-v0.md) §10; v0.2 has its own 13 in SPEC §10. Errors MUST NOT reveal which check failed beyond those codes.
-  Rust's `MarkError` has 12: `BAD_PROFILE` (odd code width) cannot arise from its closed `Profile`
-  enum, so the dead variant was removed (TMARK-00006).
+  (Rust's v0 `MarkError` had 12, without `BAD_PROFILE`; its v0.2 `MarkError` has the 13 of SPEC §10.)
 
 ## Dependencies (umbrella security invariant 7)
 
@@ -198,7 +207,7 @@ Vector generation (pre-1.0, so regeneration may rewrite until T4.7 freezes them)
   `context.json`, `kmac.json`, `allocate.json`, `pattern.json`, `score.json`, `false_match.json`, `ff1.json` and
   `invalid.json` (at least one record per SPEC §10 code; each `error` is produced by replaying the
   record through `gen_vectors.apply_op`). `test_ostrakon_mark.py` fails if a committed file
-  differs from the generator. The `*_v0.json` files are not generated any more.
+  differs from the generator, or if a `*_v0.json` file reappears (deleted in TMARK-00010).
 - `python3 -B ostrakon-mark/python/analysis.py` prints the SPEC v0.2 §9 coverage table (exact
   integer arithmetic); `--v0` prints the v0 figures with the v0 errors labelled.
 - `python3 -B ostrakon-mark/python/test_v0_flaws.py` prints the attack counts against the v0.2

@@ -10,10 +10,10 @@
 > cycles as independent evidence (`mark-design-0`), and the v0 whitening let anyone who observed
 > one cycle of a victim's stream stamp the victim's mark (`mark-design-1`). v0.2 is a **draft for
 > review**. The Python reference implements v0.2 (TMARK-00009), its vectors are
-> `conformance/vectors/*.json`, and the reproduction tests pass against it. The TypeScript port
-> implements v0.2 too and passes every v0.2 vector file (TMARK-00011). The Rust port still
-> implements v0, whose text is kept in [docs/spec-v0.md](docs/spec-v0.md), and reads the last v0
-> vectors (`conformance/vectors/*_v0.json`) until it is ported. This banner stays until
+> `conformance/vectors/*.json`, and the reproduction tests pass against it. The Rust port
+> (TMARK-00010) and the TypeScript port (TMARK-00011) implement v0.2 too and pass every v0.2
+> vector file. No port implements v0 any more; its text is kept in [docs/spec-v0.md](docs/spec-v0.md)
+> as history, and the last v0 vectors (`*_v0.json`) were deleted in TMARK-00010. This banner stays until
 > every Tier 1 port implements v0.2 and one external reviewer has read §5 (the Phase 4 exit, T4.11,
 > in
 > [docs/decisions/2026-12-04-tesseramark-admission.md](../docs/decisions/2026-12-04-tesseramark-admission.md)).
@@ -458,9 +458,8 @@ bounds, accusable), `false_match.json` (the §5.3 function; the bound as a float
 exact numerator/denominator), `ff1.json` (NIST SP 800-38G samples 7–9 and the radix-2 call of
 MODE `0x02`), and `invalid.json` with at least one record for every §10 error code. Values that can
 exceed 2^53 (segment indices, `N`, exact bounds) are decimal strings; codes, indices and epochs are
-JSON numbers (below 2^40); bytes are hex. The last v0 vectors are kept as `*_v0.json` only for the ports that still
-implement v0 and are removed when those ports move to v0.2. Until T4.7 the directory may still be
-rewritten (pre-1.0); from then on it is append-only.
+JSON numbers (below 2^40); bytes are hex. The last v0 vectors (`*_v0.json`) were removed in TMARK-00010, once
+no port implemented v0. Until T4.7 the directory may still be rewritten (pre-1.0); from then on it is append-only.
 
 ## 13. Versioning
 
