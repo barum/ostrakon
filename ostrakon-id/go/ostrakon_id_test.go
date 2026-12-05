@@ -362,8 +362,8 @@ func TestStringDecodeUnknownVariant(t *testing.T) {
 // (TID-00032, seed_id-8).
 func TestHLCObserveRejectsNonHLCVariant(t *testing.T) {
 	const pt int64 = 1_800_000_000_000
-	prev := SetNowMSForTesting(func() int64 { return pt })
-	defer SetNowMSForTesting(prev)
+	prev := setNowMSForTesting(func() int64 { return pt })
+	defer setNowMSForTesting(prev)
 
 	var g HLCGenerator
 	g.SetHLCStateForTesting(pt, 5)
