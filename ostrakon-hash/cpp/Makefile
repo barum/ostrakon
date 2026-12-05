@@ -27,8 +27,11 @@ all: test_ostrakon_hash
 keccak.o: $(COMMON)/keccak.c $(COMMON)/keccak.h
 	$(CC) $(CFLAGS) -c $(COMMON)/keccak.c -o keccak.o
 
+# The unit test compiles the header with the test-only clock hooks
+# (TESS-00062); the installed header exposes none unless a consumer defines
+# OSTRAKON_HASH_TEST_HOOKS itself.
 test_ostrakon_hash: test_ostrakon_hash.cpp ostrakon_hash.hpp keccak.o
-	$(CXX) $(CXXFLAGS) test_ostrakon_hash.cpp keccak.o -o test_ostrakon_hash $(LDFLAGS)
+	$(CXX) $(CXXFLAGS) -DOSTRAKON_HASH_TEST_HOOKS test_ostrakon_hash.cpp keccak.o -o test_ostrakon_hash $(LDFLAGS)
 
 test: test_ostrakon_hash
 	./test_ostrakon_hash

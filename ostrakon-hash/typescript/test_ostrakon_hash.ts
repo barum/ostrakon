@@ -1,7 +1,7 @@
 import {
   hashOnly, hashAt, decode, verify, validate, validateMinTimestamp,
   encodeBase64URL, decodeBase64URL, encodeCrockford, decodeCrockford,
-  Generator, OstrakonHashError, InvalidEncodingError, UnknownVariantError,
+  Generator, OstrakonHashError, InvalidEncodingError, UnknownVariantError, ClockRangeError,
   SIZE_BYTES, TAIL_BYTES, VARIANT_HASH, ENCODED_LEN_B64, ENCODED_LEN_B32,
 } from "./ostrakon_hash.js";
 // Clock hook from the internal module, not the public entry (TESS-00062).
@@ -186,6 +186,70 @@ const content = new TextEncoder().encode("hello, world");
   setNowMsForTesting(null);
   const d = decode(h);
   ok(d.timestampMs === T && d.counter === 8, "regressed clock clamps to last_ts, counter advances");
+}
+
+// --- never stall (TESS-00054, THASH-00016) ---
+{
+  const T = 1_750_000_000_000;
+  const MAX_TS = 2 ** 48 - 1;
+  let value = T;
+  let reads = 0;
+  setNowMsForTesting(() => { reads++; return value; });
+  try {
+    const g = new Generator();
+    setStateForTesting(g, T, 0xffff);
+    const a = decode(g.newId(content));
+    ok(a.timestampMs === T + 1 && a.counter === 0, "exhaustion borrows last_ts + 1, counter 0");
+    ok(reads === 1, "exhaustion: one clock read, no spin");
+    const b = decode(g.newId(content));
+    ok(b.timestampMs === T + 1 && b.counter === 1, "after borrow: stays on the borrowed ms");
+    ok(g.leadMs() === 1, "leadMs = last_ts - now after a borrow");
+
+    value = T - 500;
+    const c = decode(g.newId(content));
+    ok(c.timestampMs === T + 1 && c.counter === 2, "backward step: clamps to last_ts");
+    ok(g.leadMs() === 501, "leadMs after a backward step");
+
+    // Sustained exhaustion during a backward step never blocks.
+    setStateForTesting(g, T, 0xffff);
+    value = T - 10_000;
+    let prevTs = T, prevCtr = 0xffff, mono = true;
+    for (let i = 0; i < 3 * 65536; i++) {
+      const d = decode(g.newId(content));
+      if (d.timestampMs < prevTs || (d.timestampMs === prevTs && d.counter <= prevCtr)) mono = false;
+      prevTs = d.timestampMs;
+      prevCtr = d.counter;
+    }
+    ok(mono && prevTs === T + 3, "3 x 65536 calls during a backward step: no stall, strictly increasing");
+
+    // Out-of-range readings: ClockRangeError, state unchanged.
+    const g2 = new Generator();
+    setStateForTesting(g2, T, 5);
+    for (const bad of [-1, MAX_TS + 1, 1.5, Number.NaN]) {
+      value = bad;
+      let threw = false;
+      try { g2.newId(content); } catch (e) { threw = e instanceof ClockRangeError && e instanceof OstrakonHashError; }
+      ok(threw, `clock reading ${bad} throws ClockRangeError`);
+    }
+    value = -1;
+    ok(g2.leadMs() === T + 1, "leadMs with a pre-1970 clock");
+    value = T;
+    const e2 = decode(g2.newId(content));
+    ok(e2.timestampMs === T && e2.counter === 6, "state unchanged after ClockRangeError");
+
+    // Exhaustion at 2^48 - 1.
+    value = MAX_TS;
+    const g3 = new Generator();
+    setStateForTesting(g3, MAX_TS, 0xfffe);
+    const f = decode(g3.newId(content));
+    ok(f.timestampMs === MAX_TS && f.counter === 0xffff, "2^48 - 1 edge: last counter value");
+    let threw = false;
+    try { g3.newId(content); } catch (e) { threw = e instanceof ClockRangeError; }
+    ok(threw, "exhaustion at 2^48 - 1 throws ClockRangeError");
+  } finally {
+    setNowMsForTesting(null);
+  }
+  ok(new Generator().leadMs() === 0, "leadMs is 0 on a fresh generator");
 }
 
 console.log(failed === 0 ? "ALL TESTS PASSED" : `${failed} TESTS FAILED`);

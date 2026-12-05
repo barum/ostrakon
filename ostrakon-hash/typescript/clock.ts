@@ -5,9 +5,15 @@
 // conformance runner import setNowMsForTesting from this file by path to pin
 // the clock. Never call it from production code.
 
-// Pass null to restore the wall clock.
-let nowMsOverride: number | null = null;
-export function setNowMsForTesting(value: number | null): void {
+// Accepts either a fixed value or a function (THASH-00016) so tests can count
+// clock reads and drive a moving clock. Pass null to restore the wall clock.
+let nowMsOverride: number | (() => number) | null = null;
+export function setNowMsForTesting(value: number | (() => number) | null): void {
   nowMsOverride = value;
 }
-export const nowMs = (): number => nowMsOverride !== null ? nowMsOverride : Date.now();
+export const nowMs = (): number =>
+  nowMsOverride === null
+    ? Date.now()
+    : typeof nowMsOverride === "function"
+      ? nowMsOverride()
+      : nowMsOverride;

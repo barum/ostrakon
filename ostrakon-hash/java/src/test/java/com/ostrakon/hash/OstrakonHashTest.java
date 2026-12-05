@@ -20,7 +20,11 @@ public class OstrakonHashTest {
         run("generator_tail_equals_hash_only", OstrakonHashTest::testGeneratorTailEqualsHashOnly);
         run("counter_increments_within_ms",   OstrakonHashTest::testCounterIncrementsWithinMs);
         run("counter_resets_on_new_ms",       OstrakonHashTest::testCounterResetsOnNewMs);
-        run("counter_exhaust_spins_to_next_ms", OstrakonHashTest::testCounterExhaustSpins);
+        run("counter_exhaust_borrows_next_ms", OstrakonHashTest::testCounterExhaustBorrows);
+        run("never_stall_backward_step",      OstrakonHashTest::testNeverStallBackwardStep);
+        run("clock_range_state_unchanged",    OstrakonHashTest::testClockRange);
+        run("clock_range_at_max_timestamp",   OstrakonHashTest::testClockRangeAtMax);
+        run("lead_ms",                        OstrakonHashTest::testLeadMs);
         run("generator_monotonic_10k",        OstrakonHashTest::testGeneratorMonotonic);
         run("generator_concurrent_uniqueness", OstrakonHashTest::testGeneratorConcurrentUniqueness);
         run("unknown_variant_rejected_binary", OstrakonHashTest::testUnknownVariantRejectedBinary);
@@ -134,15 +138,117 @@ public class OstrakonHashTest {
         assertTrue(h.counter() == 0, "counter must reset to 0 on new ms, got " + h.counter());
     }
 
-    private static void testCounterExhaustSpins() {
-        long ts0 = System.currentTimeMillis();
-        OstrakonHashGenerator g = new OstrakonHashGenerator();
-        g.setStateForTesting(ts0, OstrakonHashGenerator.MAX_COUNTER);
-        OstrakonHash h = g.next(content("counter exhaust"));
-        // Whether the clock already advanced or the generator had to spin,
-        // the result must land in a later ms with a reset counter.
-        assertTrue(h.timestampMs() > ts0, "exhausted counter must spin to a later ms");
-        assertTrue(h.counter() == 0, "counter must reset to 0 after exhaust spin");
+    // ---- Never stall (TESS-00054, THASH-00016) ----
+
+    private static final long T = 1_750_000_000_000L;
+
+    /** A test clock that counts its reads. */
+    private static final class TestClock implements java.util.function.LongSupplier {
+        volatile long value;
+        int reads;
+        TestClock(long v) { value = v; }
+        @Override public long getAsLong() { reads++; return value; }
+    }
+
+    private static void withClock(TestClock clk, Runnable r) {
+        OstrakonHashGenerator.setClockForTesting(clk);
+        try {
+            r.run();
+        } finally {
+            OstrakonHashGenerator.setClockForTesting(null);
+        }
+    }
+
+    private static void assertClockRange(Runnable r, String msg) {
+        try {
+            r.run();
+        } catch (OstrakonHashGenerator.ClockRangeException expected) {
+            return;
+        }
+        throw new AssertionError(msg);
+    }
+
+    private static void testCounterExhaustBorrows() {
+        TestClock clk = new TestClock(T);
+        withClock(clk, () -> {
+            OstrakonHashGenerator g = new OstrakonHashGenerator();
+            g.setStateForTesting(T, OstrakonHashGenerator.MAX_COUNTER);
+            OstrakonHash h = g.next(content("counter exhaust"));
+            assertTrue(h.timestampMs() == T + 1, "exhaustion must borrow last_ts + 1");
+            assertTrue(h.counter() == 0, "counter must reset to 0 on the borrowed ms");
+            assertTrue(clk.reads == 1, "exhaustion must read the clock once, got " + clk.reads);
+            OstrakonHash h2 = g.next(content("counter exhaust"));
+            assertTrue(h2.timestampMs() == T + 1 && h2.counter() == 1,
+                "after a borrow the generator stays on the borrowed ms");
+        });
+    }
+
+    private static void testNeverStallBackwardStep() {
+        TestClock clk = new TestClock(T - 10_000L);
+        withClock(clk, () -> {
+            OstrakonHashGenerator g = new OstrakonHashGenerator();
+            g.setStateForTesting(T, OstrakonHashGenerator.MAX_COUNTER);
+            byte[] c = content("backward step");
+            OstrakonHash prev = null;
+            for (int i = 0; i < 3 * 65536; i++) {
+                OstrakonHash cur = g.next(c);
+                if (prev != null) {
+                    assertTrue(prev.compareTo(cur) < 0, "not strictly increasing at i=" + i);
+                }
+                prev = cur;
+            }
+            assertTrue(prev.timestampMs() == T + 3, "3 x 65536 calls must end on T + 3");
+            assertTrue(clk.reads == 3 * 65536, "one clock read per call");
+        });
+    }
+
+    private static void testClockRange() {
+        TestClock clk = new TestClock(T);
+        withClock(clk, () -> {
+            OstrakonHashGenerator g = new OstrakonHashGenerator();
+            g.setStateForTesting(T, 5);
+            byte[] c = content("clock range");
+            for (long bad : new long[] {-1L, Long.MIN_VALUE, OstrakonHashGenerator.MAX_TIMESTAMP_MS + 1}) {
+                clk.value = bad;
+                assertClockRange(() -> g.next(c), "reading " + bad + " must throw ClockRangeException");
+            }
+            clk.value = T;
+            OstrakonHash h = g.next(c);
+            assertTrue(h.timestampMs() == T && h.counter() == 6,
+                "state must be unchanged after ClockRangeException");
+        });
+    }
+
+    private static void testClockRangeAtMax() {
+        long max = OstrakonHashGenerator.MAX_TIMESTAMP_MS;
+        TestClock clk = new TestClock(max);
+        withClock(clk, () -> {
+            OstrakonHashGenerator g = new OstrakonHashGenerator();
+            g.setStateForTesting(max, OstrakonHashGenerator.MAX_COUNTER - 1);
+            OstrakonHash h = g.next(content("max"));
+            assertTrue(h.timestampMs() == max && h.counter() == OstrakonHashGenerator.MAX_COUNTER,
+                "2^48 - 1 edge: last counter value");
+            assertClockRange(() -> g.next(content("max")),
+                "exhaustion at 2^48 - 1 must throw ClockRangeException");
+            assertTrue(!IllegalArgumentException.class.isInstance(
+                    new OstrakonHashGenerator.ClockRangeException("x")),
+                "ClockRangeException must not be an IllegalArgumentException");
+        });
+    }
+
+    private static void testLeadMs() {
+        TestClock clk = new TestClock(T);
+        withClock(clk, () -> {
+            OstrakonHashGenerator g = new OstrakonHashGenerator();
+            assertTrue(g.leadMs() == 0, "fresh generator: leadMs 0");
+            g.setStateForTesting(T, OstrakonHashGenerator.MAX_COUNTER);
+            g.next(content("lead"));
+            assertTrue(g.leadMs() == 1, "after a borrow: leadMs 1");
+            clk.value = T - 500;
+            assertTrue(g.leadMs() == 501, "after a backward step: leadMs 501");
+            clk.value = -1;
+            assertTrue(g.leadMs() == T + 2, "pre-1970 clock: leadMs last_ts + 1");
+        });
     }
 
     private static void testGeneratorMonotonic() {

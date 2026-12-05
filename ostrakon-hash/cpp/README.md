@@ -19,6 +19,15 @@ cd ostrakon-hash/cpp
 make test
 ```
 
+## Generator
+
+`Generator::next` never blocks (TESS-00054, THASH-00016): one clock read per call; a reading at or behind
+the last timestamp stays on it and increments the counter; counter exhaustion emits at `last_ts + 1`,
+counter 0. A clock reading outside [0, 2^48 − 1] (e.g. a pre-1970 clock), or exhaustion at 2^48 − 1, throws
+`ClockRangeError` (derives from `OstrakonHashError`) with the state unchanged. `Generator::lead_ms()`
+returns `max(0, last_ts − now)` for alarming. The test clock (`set_clock_for_testing`,
+`set_now_ms_for_testing`, `reset_clock_for_testing`) exists only with `-DOSTRAKON_HASH_TEST_HOOKS`.
+
 ## Install / consumption
 
 The library is **publish-ready but not distributed as a system package** — see the posture record at
