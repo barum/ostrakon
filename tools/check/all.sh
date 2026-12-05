@@ -33,7 +33,7 @@
 #               govulncheck, npm audit (tools/scripts/check-advisories.sh, TESS-00065 / T10.4);
 #               needs the scanners on PATH and network access to the advisory databases
 #   matrix      OstrakonSeal v2 draft cross-port matrix (TSEAL-00073 / V2.6): Python,
-#               Go and Rust each seal and all three open (seal_v2_matrix.py), plus
+#               Go, Rust and C each seal and all four open (seal_v2_matrix.py), plus
 #               the Go <-> Python interop test with OSTRAKON_SEAL_V2_INTEROP=require and
 #               the live Go <-> Rust profile 0x02 interop (TSEAL-00097)
 #   slow        the statistical OstrakonMark Python tests (marked `slow` in
@@ -80,7 +80,7 @@ KNOWN_RED="$HERE/known_red.txt"
 ALL_STAGES="lint validators unit harness canaries advisories matrix slow packaging"
 ALL_LANGS="python c cpp go rust typescript java cpython"
 
-usage() { sed -n '4,68p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '4,69p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 STAGES=""
 LANGS="${CHECK_LANGS:-$ALL_LANGS}"

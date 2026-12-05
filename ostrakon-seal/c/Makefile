@@ -80,7 +80,7 @@ LDFLAGS += $(OPENSSL_LDFLAGS) $(OPENSSL_RPATH)
 # internal linkage (TSEAL-00075), so ostrakon_seal.o is self-contained and
 # exports only the ostrakon_seal_* API. hkdf_sha3.o is still built for
 # callers that use the primitives directly (the conformance runner).
-all: ostrakon_seal.o hkdf_sha3.o test_ostrakon_seal
+all: ostrakon_seal.o ostrakon_seal_v2.o hkdf_sha3.o test_ostrakon_seal test_ostrakon_seal_v2
 
 hkdf_sha3.o: $(COMMON)/hkdf_sha3.c $(COMMON)/hkdf_sha3.h $(COMMON)/keccak_f1600.h
 	$(CC) $(CFLAGS) -c $(COMMON)/hkdf_sha3.c -o hkdf_sha3.o
@@ -100,13 +100,32 @@ ostrakon_seal_testseams.o: ostrakon_seal.c ostrakon_seal.h $(COMMON)/hkdf_sha3.h
 test_ostrakon_seal: test_ostrakon_seal.c ostrakon_seal_testseams.o
 	$(CC) $(CFLAGS) -DOSTRAKON_SEAL_TEST_SEAMS test_ostrakon_seal.c ostrakon_seal_testseams.o -o test_ostrakon_seal $(LDFLAGS)
 
+# OstrakonSeal v2 DRAFT, profile 0x01 (TSEAL-00094): its own object and
+# header (ostrakon_seal_v2.{h,c}); the v1 ABI above is untouched. OpenSSL only.
+ostrakon_seal_v2.o: ostrakon_seal_v2.c ostrakon_seal_v2.h
+	$(CC) $(CFLAGS) -c ostrakon_seal_v2.c -o ostrakon_seal_v2.o
+
+# The v2 unit test links a test-seams build, as v1 does: it adds the fixed
+# file key / salt / stanza / signature seal and the Wycheproof HPKE and
+# Cobblestone-256 entry points. Nothing shipped contains them. The test reads
+# the Wycheproof chunked-encryption ciphertexts zlib-compressed as upstream
+# ships them, so it (only it) links zlib.
+ostrakon_seal_v2_testseams.o: ostrakon_seal_v2.c ostrakon_seal_v2.h
+	$(CC) $(CFLAGS) -DOSTRAKON_SEAL_TEST_SEAMS -c ostrakon_seal_v2.c -o ostrakon_seal_v2_testseams.o
+
+ZLIB_LDFLAGS ?= -lz
+
+test_ostrakon_seal_v2: test_ostrakon_seal_v2.c ostrakon_seal_v2_testseams.o
+	$(CC) $(CFLAGS) -DOSTRAKON_SEAL_TEST_SEAMS test_ostrakon_seal_v2.c ostrakon_seal_v2_testseams.o -o test_ostrakon_seal_v2 $(LDFLAGS) $(ZLIB_LDFLAGS)
+
 # The bench also links hkdf_sha3.o: its part_1MB commit row times
 # HMAC-SHA3-256 on its own (TSEAL-00089).
 bench_ostrakon_seal: bench_ostrakon_seal.c ostrakon_seal.o hkdf_sha3.o
 	$(CC) $(CFLAGS) bench_ostrakon_seal.c ostrakon_seal.o hkdf_sha3.o -o bench_ostrakon_seal $(LDFLAGS)
 
-test: test_ostrakon_seal
+test: test_ostrakon_seal test_ostrakon_seal_v2
 	./test_ostrakon_seal
+	./test_ostrakon_seal_v2
 
 bench: bench_ostrakon_seal
 	./bench_ostrakon_seal
@@ -174,21 +193,21 @@ fuzz: fuzz_decrypt fuzz-seeds
 	    ./fuzz_decrypt -runs=$(FUZZ_RUNS) fuzz_corpus
 
 # One object: the hash/KDF primitives are internal to it (TSEAL-00075).
-libostrakon_seal.a: ostrakon_seal.o
+libostrakon_seal.a: ostrakon_seal.o ostrakon_seal_v2.o
 	rm -f libostrakon_seal.a
-	$(AR) rcs libostrakon_seal.a ostrakon_seal.o
+	$(AR) rcs libostrakon_seal.a ostrakon_seal.o ostrakon_seal_v2.o
 
 ostrakon-seal.pc: ostrakon-seal.pc.in
 	sed -e 's|@PREFIX@|$(PREFIX)|g' -e 's|@VERSION@|$(VERSION)|g' ostrakon-seal.pc.in > ostrakon-seal.pc
 
 install: libostrakon_seal.a ostrakon-seal.pc
 	install -d $(DESTDIR)$(INCLUDEDIR) $(DESTDIR)$(LIBDIR) $(DESTDIR)$(PCDIR)
-	install -m 644 ostrakon_seal.h $(DESTDIR)$(INCLUDEDIR)/
+	install -m 644 ostrakon_seal.h ostrakon_seal_v2.h $(DESTDIR)$(INCLUDEDIR)/
 	install -m 644 libostrakon_seal.a $(DESTDIR)$(LIBDIR)/
 	install -m 644 ostrakon-seal.pc $(DESTDIR)$(PCDIR)/
 
 clean:
-	rm -f *.o *.a ostrakon-seal.pc test_ostrakon_seal bench_ostrakon_seal fuzz_decrypt
+	rm -f *.o *.a ostrakon-seal.pc test_ostrakon_seal test_ostrakon_seal_v2 bench_ostrakon_seal fuzz_decrypt
 	rm -rf fuzz_corpus fuzz_decrypt.dSYM crash-* leak-* timeout-* oom-*
 
 .PHONY: all test test-large ct check-ilp32 build-ilp32 bench clean install fuzz_decrypt fuzz fuzz-seeds

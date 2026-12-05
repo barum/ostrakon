@@ -28,6 +28,10 @@
  *     SKIPped: the key identifier helper is Tier 1 only (Python, Go, Rust);
  *     C is a conformance-only port and gains no new API (D4). The SKIPs are
  *     allow-listed by name in tools/conformance/expected.json.
+ *   - v2_* (OstrakonSeal v2 DRAFT, the vectors-v2-draft files, TSEAL-00094):
+ *     handled by seal_v2_ops.c over ostrakon-seal/c/ostrakon_seal_v2.h; a
+ *     file with v2 records goes there whole. `--v2-seal <cases.json>` is the
+ *     sealing side of tools/conformance/seal_v2_matrix.py.
  *
  * Private keys are loaded from the SEED (the only interchange form,
  * TSEAL-00056) through ostrakon_seal_keypair_from_seed() /
@@ -44,6 +48,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "ostrakon_seal.h"
 #include "hkdf_sha3.h"
+#include "seal_v2_ops.h"
 
 #include <openssl/evp.h>
 #include <openssl/x509.h>
@@ -802,16 +807,27 @@ static int dispatch_record(const char *obj_start, const char *obj_end) {
 }
 
 int main(int argc, char **argv) {
-    if (argc != 2) {
-        fprintf(stderr, "usage: ostrakon_seal_runner <vectors.json>\n");
+    /* `--v2-seal <cases.json>`: the sealing side of the OstrakonSeal v2
+     * cross-port matrix (tools/conformance/seal_v2_matrix.py, TSEAL-00094). */
+    int v2_seal = argc == 3 && strcmp(argv[1], "--v2-seal") == 0;
+    if (argc != 2 && !v2_seal) {
+        fprintf(stderr, "usage: ostrakon_seal_runner <vectors.json> | --v2-seal <cases.json>\n");
         return 2;
     }
-    char *buf = slurp(argv[1]);
+    const char *path = argv[argc - 1];
+    char *buf = slurp(path);
     if (!buf) {
-        fprintf(stderr, "cannot read %s\n", argv[1]);
+        fprintf(stderr, "cannot read %s\n", path);
         return 2;
     }
-    walk_array(buf, dispatch_record);
+    if (v2_seal) {
+        g_fail = seal_v2_seal_matrix(buf);
+    } else if (seal_v2_is_v2(buf)) {
+        /* OstrakonSeal v2 DRAFT records (vectors-v2-draft/, TSEAL-00094). */
+        g_fail = seal_v2_run_file(buf);
+    } else {
+        walk_array(buf, dispatch_record);
+    }
     free(buf);
     return g_fail == 0 ? 0 : 1;
 }

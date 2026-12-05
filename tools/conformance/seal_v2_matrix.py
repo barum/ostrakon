@@ -3,7 +3,9 @@
 
 """OstrakonSeal v2 DRAFT cross-port matrix (TSEAL-00073, remediation V2.6).
 
-Every Tier 1 v2 port seals, every Tier 1 v2 port opens: Python, Go and Rust.
+Every v2 port seals, every v2 port opens: the Tier 1 ports Python, Go and Rust,
+and since TSEAL-00094 (V2.13) the C port (ostrakon-seal/c/ostrakon_seal_v2.h,
+profile 0x01, built by tools/conformance/c/Makefile against OpenSSL >= 3.5).
 
 1. The cases are the `v2_seal_open` records of
    ostrakon-seal/conformance/vectors-v2-draft/seal.json that name at least one
@@ -25,8 +27,8 @@ No envelope is stored; nothing here is a frozen vector. Exit 0 when every
 cell is green, 1 otherwise, 2 on a build or usage error.
 
 Usage:
-    python3 tools/conformance/seal_v2_matrix.py                  # python go rust
-    python3 tools/conformance/seal_v2_matrix.py --ports "python go"
+    python3 tools/conformance/seal_v2_matrix.py                  # python go rust c
+    python3 tools/conformance/seal_v2_matrix.py --ports "python c"
 """
 from __future__ import annotations
 
@@ -42,7 +44,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent  # tools/conformance/
 ROOT = HERE.parent.parent
 SEAL_JSON = ROOT / "ostrakon-seal" / "conformance" / "vectors-v2-draft" / "seal.json"
-ALL_PORTS = ("python", "go", "rust")
+ALL_PORTS = ("python", "go", "rust", "c")
 
 sys.path.insert(0, str(ROOT / "ostrakon-seal" / "python"))
 
@@ -64,6 +66,12 @@ def build(port: str, bindir: Path) -> list[str]:
                        check=True, cwd=HERE / "rust")
         out = bindir / "rust_ostrakon_seal_runner"
         shutil.copy2(target / "release" / "ostrakon_seal_runner", out)
+        return [str(out)]
+    if port == "c":
+        cdir = HERE / "c"
+        subprocess.run(["make", "-s", "ostrakon_seal_runner"], check=True, cwd=cdir)
+        out = bindir / "c_ostrakon_seal_runner"
+        shutil.copy2(cdir / "ostrakon_seal_runner", out)
         return [str(out)]
     raise ValueError(port)
 
@@ -116,7 +124,7 @@ def open_records(cases: list[dict], envelopes: dict[str, str], sealer: str) -> l
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--ports", default=" ".join(ALL_PORTS),
-                    help="space-separated subset of: python go rust (default: all three)")
+                    help="space-separated subset of: python go rust c (default: all four)")
     args = ap.parse_args(argv)
     ports = args.ports.split()
     if not ports or any(p not in ALL_PORTS for p in ports):

@@ -32,6 +32,7 @@ ostrakon-id/c/test_hlc_tsan
 ostrakon-id/cpp/test_hlc_threads_tsan
 ostrakon-hash/c/test_ostrakon_hash
 ostrakon-seal/c/test_ostrakon_seal
+ostrakon-seal/c/test_ostrakon_seal_v2
 ostrakon-seal/c/bench_ostrakon_seal
 common/c/test_common
 common/c/test_common_san

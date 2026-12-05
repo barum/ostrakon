@@ -20,6 +20,18 @@
 #                     early-return  return as soon as the commitment check fails;
 #                     memcmp        compare the commitment tag with memcmp().
 #                   If either is not reported, step 1 proves nothing and the run fails.
+#   1b. v2 memcheck  The same for the OstrakonSeal v2 DRAFT open path (TSEAL-00094):
+#                   tools/ct/ct_harness_v2.c against ostrakon-seal/c/ostrakon_seal_v2.c,
+#                   the KEM shared secret of every candidate stanza and the file key
+#                   marked undefined; only the verdicts SPEC-v2 section 11 branches on
+#                   (which stanza opens, header MAC, payload commitment, each chunk
+#                   tag) are declassified. Every failure class at 1 KiB and 40 KiB,
+#                   plain, signed + padded and anonymous.
+#   2b. v2 calibration  Two planted leaks in a copy of ostrakon_seal_v2.c MUST each be
+#                   reported: memcmp on the header MAC (open_header) and an early
+#                   return on the payload commitment (chunked_open).
+#                   v2 has no callgrind step: SPEC-v2 11 stops at the first failing
+#                   step by design, so the work differs by failure class.
 #   3. callgrind    Instruction counts of one decrypt per failure class (bad commit,
 #                   bad AEAD tag, bad AEAD ciphertext, bad nonce, bad AD, bad header,
 #                   bad ML-KEM ciphertext, bad X25519 ephemeral) at 1 KiB and 1 MiB
@@ -51,7 +63,7 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 MODE="${1:-all}"
 case "$MODE" in
   all|memcheck|callgrind) ;;
-  -h|--help) sed -n '4,47p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  -h|--help) sed -n '4,58p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
   *) echo "memcheck.sh: unknown mode '$MODE' (all|memcheck|callgrind)" >&2; exit 2 ;;
 esac
 TOL="${CT_TOLERANCE_PCT:-0.5}"
@@ -85,6 +97,7 @@ export LD_LIBRARY_PATH="$OSSL_LIBDIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/ostrakon_ct.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 SEAL_C="$ROOT/ostrakon-seal/c/ostrakon_seal.c"
+SEAL_V2_C="$ROOT/ostrakon-seal/c/ostrakon_seal_v2.c"
 
 # Production-like optimisation, with debug info for the stack traces.
 # -fno-builtin-memcmp keeps the planted memcmp leak a real library call.
@@ -94,6 +107,15 @@ build() {  # build <seal source> <output>
     -I"$VALGRIND_INCLUDE" -I"$ROOT/ostrakon-seal/c" -I"$ROOT/common/c" $OSSL_CFLAGS \
     -DOSTRAKON_CT_SEAL_SRC="\"$1\"" \
     "$HERE/ct_harness.c" "$ROOT/common/c/hkdf_sha3.c" \
+    -o "$2" -L"$OSSL_LIBDIR" -lcrypto
+}
+
+build_v2() {  # build_v2 <v2 source> <output>
+  # shellcheck disable=SC2086  # OSSL_CFLAGS is a flag list
+  "${CC:-cc}" -O3 -g -std=c11 -Wall -Wextra -Werror -fno-builtin-memcmp \
+    -I"$VALGRIND_INCLUDE" -I"$ROOT/ostrakon-seal/c" $OSSL_CFLAGS \
+    -DOSTRAKON_CT_SEAL_V2_SRC="\"$1\"" \
+    "$HERE/ct_harness_v2.c" \
     -o "$2" -L"$OSSL_LIBDIR" -lcrypto
 }
 
@@ -145,6 +167,54 @@ if [ "$MODE" != "callgrind" ]; then
     else
       echo "FAIL planted leak '$leak' NOT reported at open_after_kem (valgrind exit $rc)"
       sed 's/^/  | /' "$WORK/$leak.log" | tail -n 60
+      FAILED=1
+    fi
+  done
+fi
+
+# --- 1b / 2b. OstrakonSeal v2 (TSEAL-00094) ---------------------------------------------
+if [ "$MODE" != "callgrind" ]; then
+  echo "== 1b. v2 memcheck: KEM secrets and file key undefined, open verdicts declassified"
+  build_v2 "$SEAL_V2_C" "$WORK/ct_v2_clean"
+  rc="$(run_memcheck "$WORK/ct_v2_clean" "$WORK/v2_clean.log")"
+  if [ "$rc" = "0" ]; then
+    echo "ok   v2 clean build: $(grep -o 'ERROR SUMMARY: .*' "$WORK/v2_clean.log")"
+  else
+    echo "FAIL v2 clean build: valgrind exit $rc"
+    sed 's/^/  | /' "$WORK/v2_clean.log" | tail -n 120
+    FAILED=1
+  fi
+
+  echo "== 2b. v2 calibration: planted leaks must be reported"
+  V2_MAC_ANCHOR='            unsigned mac_ok = ct_eq(mac, h->mac, MAC_LEN);'
+  V2_COMMIT_ANCHOR='    unsigned commit_ok = ct_eq(head + SALT_LEN, k.commitment, COMMIT_LEN);'
+  for a in "$V2_MAC_ANCHOR" "$V2_COMMIT_ANCHOR"; do
+    [ "$(grep -cxF "$a" "$SEAL_V2_C")" = "1" ] || {
+      echo "FAIL v2 calibration anchor not found exactly once in $SEAL_V2_C:"
+      echo "     $a"
+      exit 1; }
+  done
+  plant_v2() {  # plant_v2 <name> <anchor> <awk program>; writes $WORK/<name>.c
+    awk -v anchor="$2" "$3" "$SEAL_V2_C" >"$WORK/$1.c"
+    if cmp -s "$SEAL_V2_C" "$WORK/$1.c"; then
+      echo "FAIL planted leak '$1' did not change the source"; exit 1
+    fi
+  }
+  # Leak 1: memcmp on the header MAC.
+  plant_v2 v2-mac-memcmp "$V2_MAC_ANCHOR" '$0 == anchor { sub(/ct_eq\(mac, h->mac, MAC_LEN\)/, "(unsigned)(memcmp(mac, h->mac, MAC_LEN) == 0)") } { print }'
+  # Leak 2: early return on the payload commitment, before its verdict is declassified.
+  plant_v2 v2-commit-early-return "$V2_COMMIT_ANCHOR" '{ print } $0 == anchor { print "    if (!commit_ok) { OPENSSL_cleanse(&k, sizeof(k)); return OSTRAKON_SEAL_V2_E_DECRYPT_FAILED; }" }'
+  for leak in v2-mac-memcmp:open_header v2-commit-early-return:chunked_open; do
+    name="${leak%%:*}"
+    site="${leak##*:}"
+    build_v2 "$WORK/$name.c" "$WORK/ct_$name"
+    rc="$(run_memcheck "$WORK/ct_$name" "$WORK/$name.log")"
+    if [ "$rc" = "99" ] && grep -q 'Conditional jump or move depends on uninitialised value' "$WORK/$name.log" \
+       && grep -q "$site" "$WORK/$name.log"; then
+      echo "ok   planted leak '$name' reported: $(grep -o 'ERROR SUMMARY: .*' "$WORK/$name.log")"
+    else
+      echo "FAIL planted leak '$name' NOT reported at $site (valgrind exit $rc)"
+      sed 's/^/  | /' "$WORK/$name.log" | tail -n 60
       FAILED=1
     fi
   done

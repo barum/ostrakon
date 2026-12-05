@@ -1,0 +1,902 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+
+/*
+ * test_ostrakon_seal_v2.c — unit tests for the OstrakonSeal v2 DRAFT C port
+ * (TSEAL-00094). Built with OSTRAKON_SEAL_TEST_SEAMS against
+ * ostrakon_seal_v2_testseams.o; `make test` runs it after the v1 suite.
+ *
+ *   1. Wycheproof hpke_mlkem1024_decrypt and _encap (every record) through the
+ *      hand-written RFC 9180 key schedule (tools/upstream-vectors/data/).
+ *   2. Wycheproof c2sp_chunked_encryption_aes_256_gcm, every Cobblestone-256
+ *      record (the ciphertexts ship zlib-compressed, so this test links zlib).
+ *   3. The byte-exact sealing KATs conformance/vectors-v2-draft/unit/seal_kat.json
+ *      replayed through ostrakon_seal_v2_test_seal_fixed (file key, salt,
+ *      stanza order, stanzas and signature fixed), then opened.
+ *   4. Behaviour: streaming with unknown length, the release rule, error
+ *      classes and their order, decapsulator identities, epoch keys, rewrap,
+ *      argument checks.
+ *
+ * The draft vector files (vectors-v2-draft) are checked by the C seal
+ * runner in the harness, not here.
+ */
+#define _POSIX_C_SOURCE 200809L
+#include "ostrakon_seal_v2.h"
+
+#include <openssl/core_names.h>
+#include <openssl/evp.h>
+#include <openssl/params.h>
+#include <zlib.h>
+
+#include <ctype.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int g_fail = 0, g_pass = 0;
+
+#define CHECK(cond, ...) do { \
+    if (cond) { g_pass++; } else { g_fail++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } \
+} while (0)
+
+#define CHECK_RC(rc, want, what) CHECK((rc) == (want), "%s: rc=%d (%s), want %d (%s)", what, rc, \
+    ostrakon_seal_v2_strerror(rc), want, ostrakon_seal_v2_strerror(want))
+
+static const char *UPSTREAM = "../../tools/upstream-vectors/data/";
+static const char *SEAL_KAT = "../conformance/vectors-v2-draft/unit/seal_kat.json";
+
+/* ---------------------------------------------------------------------------
+ * Helpers
+ * ------------------------------------------------------------------------- */
+
+static void *xmalloc(size_t n) {
+    void *p = malloc(n ? n : 1);
+    if (!p) { fprintf(stderr, "out of memory\n"); exit(2); }
+    return p;
+}
+
+static int hexval(int c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+/* Decode `n` hex characters; "-" alone is the empty string. */
+static uint8_t *unhex_n(const char *s, size_t n, size_t *len) {
+    if (n == 1 && s[0] == '-') n = 0;
+    uint8_t *out = xmalloc(n / 2 + 1);
+    for (size_t i = 0; i < n / 2; i++) out[i] = (uint8_t)(hexval((unsigned char)s[2 * i]) << 4 | hexval((unsigned char)s[2 * i + 1]));
+    *len = n / 2;
+    return out;
+}
+
+static uint8_t *unhex(const char *s, size_t *len) { return unhex_n(s, strlen(s), len); }
+
+static char *slurp(const char *path) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return NULL;
+    fseek(f, 0, SEEK_END);
+    long n = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    char *buf = xmalloc((size_t)n + 1);
+    size_t got = fread(buf, 1, (size_t)n, f);
+    fclose(f);
+    buf[got] = '\0';
+    return buf;
+}
+
+static void sha512(const uint8_t *p, size_t n, uint8_t out[64]) {
+    unsigned l = 0;
+    EVP_Digest(p, n, out, &l, EVP_sha512(), NULL);
+}
+
+
+typedef struct { const uint8_t *p; size_t n, off, piece; } rd_t;
+typedef struct { uint8_t *p; size_t n, cap; size_t fail_after; } wr_t;
+
+static int rd_fn(void *ctx, uint8_t *buf, size_t cap, size_t *got) {
+    rd_t *r = ctx;
+    size_t n = r->n - r->off;
+    if (n > cap) n = cap;
+    if (r->piece && n > r->piece) n = r->piece;
+    memcpy(buf, r->p + r->off, n);
+    r->off += n;
+    *got = n;
+    return 0;
+}
+
+static int wr_fn(void *ctx, const uint8_t *buf, size_t n) {
+    wr_t *w = ctx;
+    if (w->fail_after && w->n + n > w->fail_after) return -1;
+    if (w->n + n > w->cap) {
+        w->cap = (w->n + n) * 2 + 64;
+        w->p = realloc(w->p, w->cap);
+        if (!w->p) return -1;
+    }
+    memcpy(w->p + w->n, buf, n);
+    w->n += n;
+    return 0;
+}
+
+/* A source that yields `n` bytes i mod 251 without telling its length. */
+typedef struct { uint64_t n, off; } gen_t;
+
+static int gen_fn(void *ctx, uint8_t *buf, size_t cap, size_t *got) {
+    gen_t *g = ctx;
+    size_t k = 0;
+    while (k < cap && g->off < g->n) buf[k++] = (uint8_t)(g->off++ % 251);
+    *got = k;
+    return 0;
+}
+
+static int fail_read(void *ctx, uint8_t *buf, size_t cap, size_t *got) {
+    (void)ctx; (void)buf; (void)cap; (void)got;
+    return -1;
+}
+
+/* ---------------------------------------------------------------------------
+ * 1. Wycheproof HPKE (KEM 0x0042, KDF HKDF-SHA384, AEAD AES-256-GCM)
+ * ------------------------------------------------------------------------- */
+
+static void test_wycheproof_hpke_decrypt(void) {
+    char path[512];
+    snprintf(path, sizeof(path), "%swycheproof-hpke-mlkem1024-decrypt.txt", UPSTREAM);
+    char *buf = slurp(path);
+    CHECK(buf != NULL, "cannot read %s", path);
+    if (!buf) return;
+    int n = 0;
+    for (char *line = strtok(buf, "\n"), *next; line; line = next) {
+        next = strtok(NULL, "\n");
+        if (line[0] == '#' || !line[0]) continue;
+        char *save = NULL, *f[9];
+        int k = 0;
+        for (char *p = strtok_r(line, " ", &save); p && k < 9; p = strtok_r(NULL, " ", &save)) f[k++] = p;
+        if (k != 9) continue;
+        size_t sl, il, al, el, cl, pl;
+        uint8_t *seed = unhex(f[3], &sl), *info = unhex(f[4], &il), *aad = unhex(f[5], &al),
+                *enc = unhex(f[6], &el), *ct = unhex(f[7], &cl), *pt = unhex(f[8], &pl);
+        uint8_t *out = xmalloc(cl + 1);
+        size_t ol = 0;
+        int rc = ostrakon_seal_v2_test_hpke_open(seed, sl, enc, el, info, il, aad, al, ct, cl, out, cl + 1, &ol);
+        if (!strcmp(f[1], "valid")) {
+            CHECK(rc == OSTRAKON_SEAL_V2_OK && ol == pl && !memcmp(out, pt, pl), "hpke decrypt tc%s: rc=%d", f[0], rc);
+        } else if (!strcmp(f[1], "invalid")) {
+            CHECK(rc == OSTRAKON_SEAL_V2_E_DECRYPT_FAILED, "hpke decrypt tc%s (invalid): rc=%d", f[0], rc);
+        } else {   /* acceptable: either outcome, but a success must be right */
+            CHECK(rc != OSTRAKON_SEAL_V2_OK || (ol == pl && !memcmp(out, pt, pl)), "hpke decrypt tc%s (acceptable)", f[0]);
+        }
+        n++;
+        free(seed); free(info); free(aad); free(enc); free(ct); free(pt); free(out);
+    }
+    CHECK(n == 45, "hpke decrypt: %d records, want 45", n);
+    free(buf);
+}
+
+static void test_wycheproof_hpke_encap(void) {
+    char path[512];
+    snprintf(path, sizeof(path), "%swycheproof-hpke-mlkem1024-encap.txt", UPSTREAM);
+    char *buf = slurp(path);
+    CHECK(buf != NULL, "cannot read %s", path);
+    if (!buf) return;
+    int n = 0;
+    for (char *line = strtok(buf, "\n"), *next; line; line = next) {
+        next = strtok(NULL, "\n");
+        if (line[0] == '#' || !line[0]) continue;
+        char *save = NULL, *f[10];
+        int k = 0;
+        for (char *p = strtok_r(line, " ", &save); p && k < 10; p = strtok_r(NULL, " ", &save)) f[k++] = p;
+        if (k != 10) continue;
+        size_t pkl, il, infl, al, ptl, el, cl;
+        uint8_t *pk = unhex(f[3], &pkl), *ikm = unhex(f[4], &il), *info = unhex(f[5], &infl), *aad = unhex(f[6], &al),
+                *pt = unhex(f[7], &ptl), *enc = unhex(f[8], &el), *ct = unhex(f[9], &cl);
+        size_t cap = OSTRAKON_SEAL_V2_P1_ENC_BYTES + ptl + 16, ol = 0;
+        uint8_t *out = xmalloc(cap);
+        int rc = il == 32 ? ostrakon_seal_v2_test_hpke_seal(pk, pkl, ikm, info, infl, aad, al, pt, ptl, out, cap, &ol)
+                          : OSTRAKON_SEAL_V2_E_INVALID_ARG;
+        if (!strcmp(f[1], "valid")) {
+            CHECK(rc == OSTRAKON_SEAL_V2_OK && ol == el + cl && !memcmp(out, enc, el) && !memcmp(out + el, ct, cl),
+                  "hpke encap tc%s: rc=%d", f[0], rc);
+        } else {
+            /* Invalid public keys: the FIPS 203 check refuses them as BAD_KEY,
+             * and so does the public constructor. */
+            ostrakon_seal_v2_recipient *r = NULL;
+            int rc2 = ostrakon_seal_v2_recipient_from_bytes(1, pk, pkl, &r);
+            ostrakon_seal_v2_recipient_free(r);
+            CHECK((rc == OSTRAKON_SEAL_V2_E_BAD_KEY || pkl != OSTRAKON_SEAL_V2_P1_PUBLIC_KEY_BYTES)
+                  && rc2 == OSTRAKON_SEAL_V2_E_BAD_KEY, "hpke encap tc%s (invalid): rc=%d rc2=%d", f[0], rc, rc2);
+        }
+        n++;
+        free(pk); free(ikm); free(info); free(aad); free(pt); free(enc); free(ct); free(out);
+    }
+    CHECK(n == 22, "hpke encap: %d records, want 22", n);
+    free(buf);
+}
+
+/* ---------------------------------------------------------------------------
+ * 2. Wycheproof c2sp.org/chunked-encryption, Cobblestone-256
+ * ------------------------------------------------------------------------- */
+
+static uint8_t *inflate_all(const uint8_t *in, size_t in_len, size_t *out_len) {
+    size_t cap = in_len * 4 + 1024, n = 0;
+    uint8_t *out = xmalloc(cap);
+    z_stream z;
+    memset(&z, 0, sizeof(z));
+    if (inflateInit(&z) != Z_OK) { free(out); return NULL; }
+    z.next_in = (Bytef *)in;
+    z.avail_in = (uInt)in_len;
+    int zr;
+    do {
+        if (n == cap) { cap *= 2; out = realloc(out, cap); if (!out) exit(2); }
+        z.next_out = out + n;
+        z.avail_out = (uInt)(cap - n);
+        zr = inflate(&z, Z_NO_FLUSH);
+        n = cap - z.avail_out;
+    } while (zr == Z_OK);
+    inflateEnd(&z);
+    if (zr != Z_STREAM_END) { free(out); return NULL; }
+    *out_len = n;
+    return out;
+}
+
+static void test_wycheproof_chunked(void) {
+    char path[512];
+    snprintf(path, sizeof(path), "%swycheproof-c2sp-chunked-aes-256-gcm.txt", UPSTREAM);
+    char *buf = slurp(path);
+    CHECK(buf != NULL, "cannot read %s", path);
+    if (!buf) return;
+    int n = 0;
+    for (char *line = strtok(buf, "\n"), *next; line; line = next) {
+        next = strtok(NULL, "\n");
+        if (line[0] == '#' || !line[0]) continue;
+        char *save = NULL, *f[8];
+        int k = 0;
+        for (char *p = strtok_r(line, " ", &save); p && k < 8; p = strtok_r(NULL, " ", &save)) f[k++] = p;
+        if (k != 8) continue;
+        size_t kl, cl, zl, ctl = 0;
+        uint8_t *key = unhex(f[3], &kl), *ctx = unhex(f[4], &cl), *zct = unhex(f[7], &zl);
+        uint8_t *ct = inflate_all(zct, zl, &ctl);
+        CHECK(ct != NULL, "chunked tc%s: zlib", f[0]);
+        uint8_t *pt = NULL;
+        size_t pl = 0;
+        int rc = (ct && kl == 32) ? ostrakon_seal_v2_test_chunked_open(key, ctx, cl, ct, ctl, &pt, &pl)
+                                  : OSTRAKON_SEAL_V2_E_DECRYPT_FAILED;
+        if (!strcmp(f[1], "valid")) {
+            uint8_t want[64], got[64];
+            size_t wl;
+            uint8_t *w = unhex(f[6], &wl);
+            memcpy(want, w, 64);
+            free(w);
+            if (pt) sha512(pt, pl, got);
+            CHECK(rc == OSTRAKON_SEAL_V2_OK && pl == strtoull(f[5], NULL, 10) && !memcmp(got, want, 64),
+                  "chunked tc%s: rc=%d len=%zu", f[0], rc, pl);
+        } else {
+            CHECK(rc == OSTRAKON_SEAL_V2_E_DECRYPT_FAILED && pt == NULL, "chunked tc%s (invalid): rc=%d", f[0], rc);
+        }
+        n++;
+        if (pt) ostrakon_seal_v2_free_buffer(pt, pl);
+        free(key); free(ctx); free(zct); free(ct);
+    }
+    CHECK(n == 35, "chunked: %d records, want 35", n);
+    free(buf);
+}
+
+/* ---------------------------------------------------------------------------
+ * 3. Byte-exact sealing KATs (unit/seal_kat.json) through the test seams.
+ *    The file is machine-written JSON; these helpers read one record's
+ *    flat fields and arrays by key.
+ * ------------------------------------------------------------------------- */
+
+static const char *key_in(const char *obj, const char *end, const char *key) {
+    char pat[96];
+    snprintf(pat, sizeof(pat), "\"%s\":", key);
+    size_t pl = strlen(pat);
+    for (const char *p = obj; p + pl < end; p++)
+        if (!memcmp(p, pat, pl)) { p += pl; while (*p == ' ') p++; return p; }
+    return NULL;
+}
+
+static char *str_in(const char *obj, const char *end, const char *key) {
+    const char *v = key_in(obj, end, key);
+    if (!v || *v != '"') return NULL;
+    const char *q = strchr(v + 1, '"');
+    char *s = xmalloc((size_t)(q - v));
+    memcpy(s, v + 1, (size_t)(q - v - 1));
+    s[q - v - 1] = '\0';
+    return s;
+}
+
+static uint8_t *hex_in(const char *obj, const char *end, const char *key, size_t *len) {
+    char *s = str_in(obj, end, key);
+    if (!s) return NULL;
+    uint8_t *b = unhex(s, len);
+    free(s);
+    return b;
+}
+
+static uint64_t num_in(const char *obj, const char *end, const char *key) {
+    const char *v = key_in(obj, end, key);
+    return v ? strtoull(v, NULL, 10) : 0;
+}
+
+static int bool_in(const char *obj, const char *end, const char *key) {
+    const char *v = key_in(obj, end, key);
+    return v && !strncmp(v, "true", 4);
+}
+
+/* Each quoted string of the array value of `key` (one level, no nesting). */
+static size_t strs_in(const char *obj, const char *end, const char *key, char ***out) {
+    const char *v = key_in(obj, end, key);
+    *out = NULL;
+    if (!v || *v != '[') return 0;
+    size_t n = 0;
+    char **list = NULL;
+    for (const char *p = v + 1; *p && *p != ']';) {
+        if (*p == '"') {
+            const char *q = strchr(p + 1, '"');
+            list = realloc(list, (n + 1) * sizeof(char *));
+            list[n] = xmalloc((size_t)(q - p));
+            memcpy(list[n], p + 1, (size_t)(q - p - 1));
+            list[n][q - p - 1] = '\0';
+            n++;
+            p = q + 1;
+        } else {
+            p++;
+        }
+    }
+    *out = list;
+    return n;
+}
+
+static size_t nums_in(const char *obj, const char *end, const char *key, size_t *out, size_t cap) {
+    const char *v = key_in(obj, end, key);
+    size_t n = 0;
+    if (!v || *v != '[') return 0;
+    for (const char *p = v + 1; *p && *p != ']' && n < cap;) {
+        if (isdigit((unsigned char)*p)) { char *e; out[n++] = strtoull(p, &e, 10); p = e; }
+        else p++;
+    }
+    return n;
+}
+
+static void test_seal_kat(void) {
+    char *buf = slurp(SEAL_KAT);
+    CHECK(buf != NULL, "cannot read %s", SEAL_KAT);
+    if (!buf) return;
+    int replayed = 0;
+    /* Records are the spans between consecutive "name" keys (the first key of
+     * every record; nested recipient objects have none). */
+    for (const char *obj = strstr(buf, "\"name\": "); obj; obj = strstr(obj + 1, "\"name\": ")) {
+        const char *end = strstr(obj + 1, "\"name\": ");
+        if (!end) end = obj + strlen(obj);
+        char *op = str_in(obj, end, "op"), *name = str_in(obj, end, "name");
+        int is_kat = op && !strcmp(op, "v2_seal_kat") && key_in(obj, end, "message_hex");
+        free(op);
+        if (!is_kat) { free(name); continue; }
+        size_t ml, adl, fkl, sl, el, sigl = 0, sdl = 0;
+        uint8_t *m = hex_in(obj, end, "message_hex", &ml), *ad = hex_in(obj, end, "ad_hex", &adl),
+                *fk = hex_in(obj, end, "file_key_hex", &fkl), *salt = hex_in(obj, end, "salt_hex", &sl),
+                *exp = hex_in(obj, end, "expected_envelope_hex", &el),
+                *sig = hex_in(obj, end, "signature_hex", &sigl), *sseed = hex_in(obj, end, "signer_seed_hex", &sdl);
+        char **seeds = NULL, **stz = NULL;
+        size_t nseeds = strs_in(obj, end, "recipients", &seeds);   /* the seed_hex strings */
+        size_t nst = strs_in(obj, end, "stanzas_hex", &stz);
+        /* "recipients" holds objects {"profile": .., "seed_hex": ".."}: keep the hex ones. */
+        size_t nr = 0;
+        for (size_t i = 0; i < nseeds; i++) {
+            if (strlen(seeds[i]) == 128 && nr < 16) seeds[nr++] = seeds[i];
+            else free(seeds[i]);
+        }
+        size_t order[16];
+        size_t no = nums_in(obj, end, "order", order, 16);
+        ostrakon_seal_v2_identity *ids[16] = { 0 };
+        const ostrakon_seal_v2_recipient *pubs[16];
+        uint8_t *stanzas[16];
+        for (size_t i = 0; i < nr; i++) {
+            size_t l;
+            uint8_t *s = unhex(seeds[i], &l);
+            CHECK_RC(ostrakon_seal_v2_identity_from_seed(1, s, l, &ids[i]), OSTRAKON_SEAL_V2_OK, "kat identity");
+            pubs[i] = ostrakon_seal_v2_identity_public_key(ids[i]);
+            free(s);
+        }
+        for (size_t i = 0; i < nst; i++) { size_t l; stanzas[i] = unhex(stz[i], &l); }
+        ostrakon_seal_v2_signer_key *signer = NULL;
+        if (sseed) CHECK_RC(ostrakon_seal_v2_signer_key_from_seed(sseed, sdl, &signer), OSTRAKON_SEAL_V2_OK, "kat signer");
+        ostrakon_seal_v2_seal_options o;
+        ostrakon_seal_v2_seal_options_init(&o);
+        o.ts_ms = num_in(obj, end, "ts_ms");
+        o.pad = bool_in(obj, end, "pad");
+        o.anonymous = bool_in(obj, end, "anonymous");
+        o.signer = signer;
+        ostrakon_seal_v2_test_fixed fx = { fk, salt, order, (const uint8_t *const *)stanzas, sig };
+        uint8_t *env = NULL;
+        size_t envl = 0;
+        int rc = ostrakon_seal_v2_test_seal_fixed(m, ml, pubs, nr, ad, adl, (uint8_t)num_in(obj, end, "profile"),
+                                                  &o, &fx, &env, &envl);
+        CHECK(rc == OSTRAKON_SEAL_V2_OK && no == nr && envl == el && !memcmp(env, exp, el),
+              "seal_kat %s: rc=%d len=%zu want %zu", name, rc, envl, el);
+        /* The recorded stanzas and signature are genuine: every recipient opens. */
+        for (size_t i = 0; rc == OSTRAKON_SEAL_V2_OK && i < nr; i++) {
+            const ostrakon_seal_v2_identity *one[1] = { ids[i] };
+            const ostrakon_seal_v2_signer_public *tr[1] = { signer ? ostrakon_seal_v2_signer_key_public(signer) : NULL };
+            ostrakon_seal_v2_open_options oo;
+            ostrakon_seal_v2_open_options_init(&oo);
+            oo.trusted_signers = tr;
+            oo.n_trusted_signers = signer ? 1 : 0;
+            uint8_t *pt = NULL;
+            size_t pl = 0;
+            ostrakon_seal_v2_open_result res;
+            int orc = ostrakon_seal_v2_open(env, envl, one, 1, ad, adl, &oo, &pt, &pl, &res);
+            CHECK(orc == OSTRAKON_SEAL_V2_OK && pl == ml && !memcmp(pt, m, ml)
+                  && res.signer == (signer ? OSTRAKON_SEAL_V2_SIGNER_VERIFIED : OSTRAKON_SEAL_V2_UNSIGNED),
+                  "seal_kat %s: recipient %zu opens (rc=%d)", name, i, orc);
+            ostrakon_seal_v2_free_buffer(pt, pl);
+        }
+        replayed++;
+        ostrakon_seal_v2_free_buffer(env, envl);
+        for (size_t i = 0; i < nr; i++) ostrakon_seal_v2_identity_free(ids[i]);
+        for (size_t i = 0; i < nst; i++) { free(stanzas[i]); free(stz[i]); }
+        for (size_t i = 0; i < nr; i++) free(seeds[i]);
+        free(seeds); free(stz);
+        ostrakon_seal_v2_signer_key_free(signer);
+        free(m); free(ad); free(fk); free(salt); free(exp); free(sig); free(sseed); free(name);
+    }
+    CHECK(replayed == 6, "seal_kat: replayed %d records, want 6", replayed);
+    free(buf);
+}
+
+/* ---------------------------------------------------------------------------
+ * 4. Behaviour
+ * ------------------------------------------------------------------------- */
+
+typedef struct {
+    ostrakon_seal_v2_identity *a, *b, *c;
+    ostrakon_seal_v2_signer_key *s;
+} keys_t;
+
+static void keys_make(keys_t *k) {
+    CHECK_RC(ostrakon_seal_v2_identity_generate(1, &k->a), OSTRAKON_SEAL_V2_OK, "generate A");
+    CHECK_RC(ostrakon_seal_v2_identity_generate(1, &k->b), OSTRAKON_SEAL_V2_OK, "generate B");
+    CHECK_RC(ostrakon_seal_v2_identity_generate(1, &k->c), OSTRAKON_SEAL_V2_OK, "generate C");
+    CHECK_RC(ostrakon_seal_v2_signer_key_generate(&k->s), OSTRAKON_SEAL_V2_OK, "generate S");
+}
+
+static void keys_free(keys_t *k) {
+    ostrakon_seal_v2_identity_free(k->a);
+    ostrakon_seal_v2_identity_free(k->b);
+    ostrakon_seal_v2_identity_free(k->c);
+    ostrakon_seal_v2_signer_key_free(k->s);
+}
+
+#define PUB(id) ostrakon_seal_v2_identity_public_key(id)
+
+static int open1(const uint8_t *env, size_t el, const ostrakon_seal_v2_identity *id, const uint8_t *ad, size_t adl,
+                 const ostrakon_seal_v2_open_options *o, uint8_t **pt, size_t *pl, ostrakon_seal_v2_open_result *r) {
+    const ostrakon_seal_v2_identity *one[1] = { id };
+    return ostrakon_seal_v2_open(env, el, one, 1, ad, adl, o, pt, pl, r);
+}
+
+static void test_roundtrip_and_flags(const keys_t *k) {
+    static const uint8_t ad[] = "record-41";
+    const ostrakon_seal_v2_recipient *rs[2] = { PUB(k->a), PUB(k->b) };
+    size_t sizes[] = { 0, 1, 16383, 16384, 16385, 70000 };
+    for (size_t si = 0; si < sizeof(sizes) / sizeof(sizes[0]); si++) {
+        for (int flags = 0; flags < 8; flags++) {
+            size_t n = sizes[si];
+            uint8_t *m = xmalloc(n);
+            for (size_t i = 0; i < n; i++) m[i] = (uint8_t)(i * 7 + flags);
+            ostrakon_seal_v2_seal_options o;
+            ostrakon_seal_v2_seal_options_init(&o);
+            o.ts_ms = 1764892800000ull;
+            o.signer = (flags & 1) ? k->s : NULL;
+            o.anonymous = (flags & 2) != 0;
+            o.pad = (flags & 4) != 0;
+            uint8_t *env = NULL;
+            size_t el = 0;
+            int rc = ostrakon_seal_v2_seal(m, n, rs, 2, ad, sizeof(ad), 1, &o, &env, &el);
+            CHECK_RC(rc, OSTRAKON_SEAL_V2_OK, "seal");
+            if (!(flags & 1) && !(flags & 4))   /* SPEC-v2 4.6 */
+                CHECK(el == ostrakon_seal_v2_envelope_size(1, 2, sizeof(ad), n), "size n=%zu flags=%d: %zu", n, flags, el);
+            const ostrakon_seal_v2_signer_public *tr[1] = { ostrakon_seal_v2_signer_key_public(k->s) };
+            ostrakon_seal_v2_open_options oo;
+            ostrakon_seal_v2_open_options_init(&oo);
+            oo.trusted_signers = tr;
+            oo.n_trusted_signers = 1;
+            const ostrakon_seal_v2_identity *ids[2] = { k->a, k->b };
+            for (int who = 0; who < 2; who++) {
+                uint8_t *pt = NULL;
+                size_t pl = 0;
+                ostrakon_seal_v2_open_result res;
+                rc = open1(env, el, ids[who], ad, sizeof(ad), &oo, &pt, &pl, &res);
+                uint8_t kid[48];
+                ostrakon_seal_v2_identity_recipient_kid(ids[who], kid);
+                CHECK(rc == OSTRAKON_SEAL_V2_OK && pl == n && (!n || !memcmp(pt, m, n)) && res.flags == flags
+                      && res.nrecip == 2 && res.message_length == n && !memcmp(res.recipient_kid, kid, 48)
+                      && res.signer == ((flags & 1) ? OSTRAKON_SEAL_V2_SIGNER_VERIFIED : OSTRAKON_SEAL_V2_UNSIGNED),
+                      "round trip n=%zu flags=%d who=%d rc=%d", n, flags, who, rc);
+                ostrakon_seal_v2_free_buffer(pt, pl);
+            }
+            /* C holds no stanza: NO_MATCHING_RECIPIENT when tagged, DECRYPT_FAILED when anonymous. */
+            uint8_t *pt = NULL;
+            size_t pl = 0;
+            rc = open1(env, el, k->c, ad, sizeof(ad), NULL, &pt, &pl, NULL);
+            CHECK_RC(rc, (flags & 2) ? OSTRAKON_SEAL_V2_E_DECRYPT_FAILED : OSTRAKON_SEAL_V2_E_NO_MATCHING_RECIPIENT, "C opens");
+            /* Wrong AD: DECRYPT_FAILED. */
+            rc = open1(env, el, k->a, ad, sizeof(ad) - 1, NULL, &pt, &pl, NULL);
+            CHECK_RC(rc, OSTRAKON_SEAL_V2_E_DECRYPT_FAILED, "wrong AD");
+            /* require_signer on an unsigned envelope, or with an untrusted signer: SIGNER_ERROR. */
+            ostrakon_seal_v2_open_options rq;
+            ostrakon_seal_v2_open_options_init(&rq);
+            rq.require_signer = 1;
+            rc = open1(env, el, k->a, ad, sizeof(ad), &rq, &pt, &pl, NULL);
+            CHECK_RC(rc, OSTRAKON_SEAL_V2_E_SIGNER, "require_signer");
+            CHECK(pt == NULL, "no plaintext on failure");
+            ostrakon_seal_v2_free_buffer(env, el);
+            free(m);
+        }
+    }
+}
+
+/* Every single-bit flip in every region of a small signed envelope fails with
+ * one of the classes the spec allows for that region, and never opens. */
+static void test_bit_flips(const keys_t *k) {
+    const ostrakon_seal_v2_recipient *rs[1] = { PUB(k->a) };
+    static const uint8_t ad[] = "ad";
+    uint8_t m[40000];
+    for (size_t i = 0; i < sizeof(m); i++) m[i] = (uint8_t)i;
+    ostrakon_seal_v2_seal_options o;
+    ostrakon_seal_v2_seal_options_init(&o);
+    o.ts_ms = 5;
+    uint8_t *env = NULL;
+    size_t el = 0;
+    CHECK_RC(ostrakon_seal_v2_seal(m, sizeof(m), rs, 1, ad, sizeof(ad), 1, &o, &env, &el), OSTRAKON_SEAL_V2_OK, "seal");
+    size_t hdr = 16 + 1620 + 64 + sizeof(ad);
+    size_t positions[] = { 0, 5, 6, 7, 8, 9, 13, 15, 16, 17, 19, 20, 900, 16 + 4 + 1568, 16 + 1619, 16 + 1620,
+                           16 + 1620 + 63, hdr - 1, hdr, hdr + 23, hdr + 24, hdr + 55, hdr + 56, hdr + 16400,
+                           el - 17, el - 1 };
+    for (size_t pi = 0; pi < sizeof(positions) / sizeof(positions[0]); pi++) {
+        size_t p = positions[pi];
+        env[p] ^= 0x01;
+        uint8_t *pt = NULL;
+        size_t pl = 0;
+        int rc = open1(env, el, k->a, ad, sizeof(ad), NULL, &pt, &pl, NULL);
+        CHECK(rc != OSTRAKON_SEAL_V2_OK && pt == NULL, "flip at %zu opened", p);
+        /* TAG and HPKE_ENC feed the tag: the tag no longer matches (public). */
+        if (p >= 16 && p < 16 + 4 + 1568) CHECK_RC(rc, OSTRAKON_SEAL_V2_E_NO_MATCHING_RECIPIENT, "tag / enc flip");
+        else if (p >= 16 + 4 + 1568) CHECK_RC(rc, OSTRAKON_SEAL_V2_E_DECRYPT_FAILED, "flip after HPKE_ENC");
+        else if (p == 6 || p == 7 || p == 8 || p == 15) CHECK_RC(rc, OSTRAKON_SEAL_V2_E_INVALID_FORMAT, "fixed flip");
+        env[p] ^= 0x01;
+    }
+    /* Truncation anywhere in the header is INVALID_FORMAT, in the payload DECRYPT_FAILED; trailing data too. */
+    for (size_t cut = 0; cut < el; cut += (cut < hdr + 64 ? 97 : 4099)) {
+        uint8_t *pt = NULL;
+        size_t pl = 0;
+        int rc = open1(env, cut, k->a, ad, sizeof(ad), NULL, &pt, &pl, NULL);
+        CHECK_RC(rc, cut < hdr ? OSTRAKON_SEAL_V2_E_INVALID_FORMAT : OSTRAKON_SEAL_V2_E_DECRYPT_FAILED, "truncated");
+    }
+    uint8_t *longer = xmalloc(el + 1);
+    memcpy(longer, env, el);
+    longer[el] = 0;
+    uint8_t *pt = NULL;
+    size_t pl = 0;
+    CHECK_RC(open1(longer, el + 1, k->a, ad, sizeof(ad), NULL, &pt, &pl, NULL), OSTRAKON_SEAL_V2_E_DECRYPT_FAILED, "trailing byte");
+    free(longer);
+    ostrakon_seal_v2_free_buffer(env, el);
+}
+
+/* Header MAC before any payload byte (SPEC-v2 7, 11): with the MAC flipped the
+ * opener never reads past SALT || COMMITMENT and releases nothing. */
+typedef struct { const uint8_t *p; size_t n, off, max_off; } trace_t;
+
+static int trace_read(void *ctx, uint8_t *buf, size_t cap, size_t *got) {
+    trace_t *t = ctx;
+    size_t n = t->n - t->off < cap ? t->n - t->off : cap;
+    memcpy(buf, t->p + t->off, n);
+    t->off += n;
+    if (t->off > t->max_off) t->max_off = t->off;
+    *got = n;
+    return 0;
+}
+
+static void test_mac_before_payload(const keys_t *k) {
+    const ostrakon_seal_v2_recipient *rs[1] = { PUB(k->a) };
+    uint8_t m[50000] = { 1 };
+    ostrakon_seal_v2_seal_options o;
+    ostrakon_seal_v2_seal_options_init(&o);
+    uint8_t *env = NULL;
+    size_t el = 0;
+    CHECK_RC(ostrakon_seal_v2_seal(m, sizeof(m), rs, 1, NULL, 0, 1, &o, &env, &el), OSTRAKON_SEAL_V2_OK, "seal");
+    size_t hdr = 16 + 1620 + 64;
+    env[hdr - 1] ^= 0x80;   /* last header-MAC byte */
+    trace_t t = { env, el, 0, 0 };
+    wr_t w = { 0 };
+    const ostrakon_seal_v2_identity *one[1] = { k->a };
+    int rc = ostrakon_seal_v2_open_stream(trace_read, &t, wr_fn, &w, one, 1, NULL, 0, NULL, NULL);
+    CHECK_RC(rc, OSTRAKON_SEAL_V2_E_DECRYPT_FAILED, "MAC flip");
+    CHECK(w.n == 0 && t.max_off == hdr, "MAC flip: read %zu bytes (header %zu), released %zu", t.max_off, hdr, w.n);
+    env[hdr - 1] ^= 0x80;
+    /* A flipped last chunk releases the earlier verified chunks only, and the
+     * one-shot API returns nothing. */
+    env[el - 1] ^= 1;
+    t.off = t.max_off = 0;
+    rc = ostrakon_seal_v2_open_stream(trace_read, &t, wr_fn, &w, one, 1, NULL, 0, NULL, NULL);
+    CHECK(rc == OSTRAKON_SEAL_V2_E_DECRYPT_FAILED && w.n == 3 * 16384, "last chunk flip: rc=%d released %zu", rc, w.n);
+    free(w.p);
+    ostrakon_seal_v2_free_buffer(env, el);
+}
+
+static void test_streaming(const keys_t *k) {
+    const ostrakon_seal_v2_recipient *rs[1] = { PUB(k->a) };
+    gen_t g = { 3 * 16384 + 1000, 0 };
+    wr_t env = { 0 };
+    ostrakon_seal_v2_seal_options o;
+    ostrakon_seal_v2_seal_options_init(&o);
+    o.signer = k->s;
+    int rc = ostrakon_seal_v2_seal_stream(gen_fn, &g, wr_fn, &env, rs, 1, NULL, 0, 1, &o);
+    CHECK_RC(rc, OSTRAKON_SEAL_V2_OK, "seal_stream unknown length");
+    rd_t rd = { env.p, env.n, 0, 333 };
+    wr_t out = { 0 };
+    const ostrakon_seal_v2_identity *one[1] = { k->a };
+    ostrakon_seal_v2_open_result res;
+    rc = ostrakon_seal_v2_open_stream(rd_fn, &rd, wr_fn, &out, one, 1, NULL, 0, NULL, &res);
+    int ok = rc == OSTRAKON_SEAL_V2_OK && out.n == g.n && res.signer == OSTRAKON_SEAL_V2_SIGNER_UNVERIFIED;
+    for (size_t i = 0; ok && i < out.n; i++) ok = out.p[i] == (uint8_t)(i % 251);
+    CHECK(ok, "stream round trip: rc=%d n=%zu signer=%d", rc, out.n, res.signer);
+    free(out.p);
+    /* pad needs a known length; declared length must match the source. */
+    o.pad = 1;
+    g.off = 0;
+    wr_t e2 = { 0 };
+    CHECK_RC(ostrakon_seal_v2_seal_stream(gen_fn, &g, wr_fn, &e2, rs, 1, NULL, 0, 1, &o), OSTRAKON_SEAL_V2_E_INVALID_FORMAT, "pad unknown length");
+    CHECK(e2.n == 0, "nothing written before the argument checks");
+    o.length = g.n - 1;
+    g.off = 0;
+    CHECK_RC(ostrakon_seal_v2_seal_stream(gen_fn, &g, wr_fn, &e2, rs, 1, NULL, 0, 1, &o), OSTRAKON_SEAL_V2_E_INVALID_FORMAT, "source longer");
+    o.length = g.n + 1;
+    g.off = 0;
+    CHECK_RC(ostrakon_seal_v2_seal_stream(gen_fn, &g, wr_fn, &e2, rs, 1, NULL, 0, 1, &o), OSTRAKON_SEAL_V2_E_INVALID_FORMAT, "source shorter");
+    free(e2.p);
+    /* I/O errors are IO, never an authentication class. */
+    wr_t e3 = { 0 };
+    CHECK_RC(ostrakon_seal_v2_open_stream(fail_read, NULL, wr_fn, &e3, one, 1, NULL, 0, NULL, NULL), OSTRAKON_SEAL_V2_E_IO, "read error");
+    rd_t rd2 = { env.p, env.n, 0, 0 };
+    wr_t bad = { 0 };
+    bad.fail_after = 1;
+    CHECK_RC(ostrakon_seal_v2_open_stream(rd_fn, &rd2, wr_fn, &bad, one, 1, NULL, 0, NULL, NULL), OSTRAKON_SEAL_V2_E_IO, "write error");
+    free(bad.p);
+    free(env.p);
+}
+
+static void test_seal_arguments(const keys_t *k) {
+    const ostrakon_seal_v2_recipient *rs[2] = { PUB(k->a), PUB(k->a) };
+    uint8_t *env = NULL;
+    size_t el = 0;
+    ostrakon_seal_v2_seal_options o;
+    ostrakon_seal_v2_seal_options_init(&o);
+    CHECK_RC(ostrakon_seal_v2_seal((const uint8_t *)"m", 1, rs, 2, NULL, 0, 1, &o, &env, &el), OSTRAKON_SEAL_V2_E_BAD_KEY, "duplicate");
+    CHECK_RC(ostrakon_seal_v2_seal((const uint8_t *)"m", 1, rs, 0, NULL, 0, 1, &o, &env, &el), OSTRAKON_SEAL_V2_E_INVALID_FORMAT, "none");
+    CHECK_RC(ostrakon_seal_v2_seal((const uint8_t *)"m", 1, rs, 1, NULL, 0, 3, &o, &env, &el), OSTRAKON_SEAL_V2_E_INVALID_FORMAT, "profile 3");
+    CHECK_RC(ostrakon_seal_v2_seal((const uint8_t *)"m", 1, rs, 1, NULL, 0, 2, &o, &env, &el), OSTRAKON_SEAL_V2_E_BAD_KEY, "0x01 key under 0x02");
+    uint8_t *big = calloc(1, 65537);
+    CHECK_RC(ostrakon_seal_v2_seal((const uint8_t *)"m", 1, rs, 1, big, 65537, 1, &o, &env, &el), OSTRAKON_SEAL_V2_E_INVALID_FORMAT, "AD 65537");
+    free(big);
+    o.ts_ms = 1ull << 48;
+    CHECK_RC(ostrakon_seal_v2_seal((const uint8_t *)"m", 1, rs, 1, NULL, 0, 1, &o, &env, &el), OSTRAKON_SEAL_V2_E_INVALID_FORMAT, "TS 2^48");
+    o.ts_ms = 0;
+    uint8_t kids[96] = { 0 };
+    o.signer_recipient_kids = kids;
+    o.signer_recipient_kids_len = 48;
+    CHECK_RC(ostrakon_seal_v2_seal((const uint8_t *)"m", 1, rs, 1, NULL, 0, 1, &o, &env, &el), OSTRAKON_SEAL_V2_E_INVALID_FORMAT, "kids without signer");
+    o.signer = k->s;
+    o.signer_recipient_kids_len = 96;
+    CHECK_RC(ostrakon_seal_v2_seal((const uint8_t *)"m", 1, rs, 1, NULL, 0, 1, &o, &env, &el), OSTRAKON_SEAL_V2_E_INVALID_FORMAT, "duplicate kids");
+    o.signer_recipient_kids_len = 47;
+    CHECK_RC(ostrakon_seal_v2_seal((const uint8_t *)"m", 1, rs, 1, NULL, 0, 1, &o, &env, &el), OSTRAKON_SEAL_V2_E_INVALID_FORMAT, "kid length");
+    o.signer_recipient_kids_len = 0;
+    CHECK_RC(ostrakon_seal_v2_seal((const uint8_t *)"m", 1, rs, 1, NULL, 0, 1, &o, &env, &el), OSTRAKON_SEAL_V2_E_INVALID_FORMAT, "empty kids");
+    CHECK(env == NULL, "no output on failure");
+    /* Signed to a kid list without A: A's open is SIGNER_ERROR (forwarding detected). */
+    uint8_t other[48];
+    ostrakon_seal_v2_identity_recipient_kid(k->b, other);
+    o.signer_recipient_kids = other;
+    o.signer_recipient_kids_len = 48;
+    CHECK_RC(ostrakon_seal_v2_seal((const uint8_t *)"m", 1, rs, 1, NULL, 0, 1, &o, &env, &el), OSTRAKON_SEAL_V2_OK, "seal to listed B");
+    uint8_t *pt = NULL;
+    size_t pl = 0;
+    CHECK_RC(open1(env, el, k->a, NULL, 0, NULL, &pt, &pl, NULL), OSTRAKON_SEAL_V2_E_SIGNER, "A not listed");
+    /* The archive path: A supplies B's kid as its own record (trusted input). */
+    ostrakon_seal_v2_open_options oo;
+    ostrakon_seal_v2_open_options_init(&oo);
+    oo.recipient_kid = other;
+    oo.recipient_kid_len = 48;
+    CHECK_RC(open1(env, el, k->a, NULL, 0, &oo, &pt, &pl, NULL), OSTRAKON_SEAL_V2_OK, "supplied kid");
+    ostrakon_seal_v2_free_buffer(pt, pl);
+    oo.recipient_kid_len = 47;
+    CHECK_RC(open1(env, el, k->a, NULL, 0, &oo, &pt, &pl, NULL), OSTRAKON_SEAL_V2_E_INVALID_FORMAT, "supplied kid length");
+    ostrakon_seal_v2_free_buffer(env, el);
+}
+
+/* Decapsulator identities (SPEC-v2 14): a custodian wrapping a local seed. */
+typedef struct { const ostrakon_seal_v2_identity *id; int mode, calls; } custodian_t;
+
+static int custodian(void *ctx, const uint8_t *enc, size_t enc_len, uint8_t *ss, size_t cap, size_t *ss_len) {
+    custodian_t *c = ctx;
+    c->calls++;
+    if (c->mode == 1) return -1;                         /* transport failure */
+    /* The custodian holds the seed and runs ML-KEM-1024 Decaps itself
+     * through OpenSSL, as a KMS would behind its API. */
+    uint8_t seed[64];
+    if (ostrakon_seal_v2_identity_seed(c->id, seed) != OSTRAKON_SEAL_V2_OK) return -1;
+    EVP_PKEY_CTX *kc = EVP_PKEY_CTX_new_from_name(NULL, "ML-KEM-1024", NULL);
+    EVP_PKEY *k = NULL;
+    OSSL_PARAM params[] = { OSSL_PARAM_octet_string(OSSL_PKEY_PARAM_ML_KEM_SEED, seed, 64), OSSL_PARAM_END };
+    int ok = kc && EVP_PKEY_fromdata_init(kc) > 0 && EVP_PKEY_fromdata(kc, &k, EVP_PKEY_KEYPAIR, params) > 0;
+    EVP_PKEY_CTX_free(kc);
+    EVP_PKEY_CTX *dc = ok ? EVP_PKEY_CTX_new_from_pkey(NULL, k, NULL) : NULL;
+    size_t l = cap;
+    ok = ok && dc && EVP_PKEY_decapsulate_init(dc, NULL) > 0 && EVP_PKEY_decapsulate(dc, ss, &l, enc, enc_len) > 0;
+    EVP_PKEY_CTX_free(dc);
+    EVP_PKEY_free(k);
+    *ss_len = c->mode == 2 ? l - 1 : l;                  /* mode 2: a short reply */
+    return ok ? 0 : -1;
+}
+
+static void test_decapsulator(const keys_t *k) {
+    const ostrakon_seal_v2_recipient *rs[2] = { PUB(k->b), PUB(k->a) };
+    ostrakon_seal_v2_seal_options o;
+    ostrakon_seal_v2_seal_options_init(&o);
+    uint8_t *env = NULL, *pt = NULL;
+    size_t el = 0, pl = 0;
+    CHECK_RC(ostrakon_seal_v2_seal((const uint8_t *)"kms", 3, rs, 2, NULL, 0, 1, &o, &env, &el), OSTRAKON_SEAL_V2_OK, "seal");
+    for (int mode = 0; mode < 3; mode++) {
+        custodian_t c = { k->a, mode, 0 };
+        ostrakon_seal_v2_identity *d = NULL;
+        CHECK_RC(ostrakon_seal_v2_identity_from_decapsulator(PUB(k->a), custodian, &c, &d), OSTRAKON_SEAL_V2_OK, "decap identity");
+        uint8_t seed[64];
+        CHECK_RC(ostrakon_seal_v2_identity_seed(d, seed), OSTRAKON_SEAL_V2_E_BAD_KEY, "decap identity has no seed");
+        int rc = open1(env, el, d, NULL, 0, NULL, &pt, &pl, NULL);
+        if (mode == 0) CHECK(rc == OSTRAKON_SEAL_V2_OK && pl == 3 && !memcmp(pt, "kms", 3) && c.calls == 1, "custodian open rc=%d calls=%d", rc, c.calls);
+        else CHECK_RC(rc, OSTRAKON_SEAL_V2_E_CUSTODY, "failing custodian");
+        ostrakon_seal_v2_free_buffer(pt, pl);
+        pt = NULL;
+        ostrakon_seal_v2_identity_free(d);
+    }
+    CHECK_RC(ostrakon_seal_v2_identity_from_decapsulator(PUB(k->a), NULL, NULL, &(ostrakon_seal_v2_identity *){ NULL }),
+             OSTRAKON_SEAL_V2_E_BAD_KEY, "no callable");
+    ostrakon_seal_v2_free_buffer(env, el);
+}
+
+static void test_epoch_and_rewrap(const keys_t *k) {
+    ostrakon_seal_v2_identity *e = NULL;
+    uint8_t *bundle = NULL;
+    size_t bl = 0;
+    CHECK_RC(ostrakon_seal_v2_issue_epoch_key(k->s, 1, 7, 1000, 0, &e, &bundle, &bl), OSTRAKON_SEAL_V2_OK, "issue");
+    CHECK(bl == OSTRAKON_SEAL_V2_P1_EPOCH_BUNDLE_BYTES && ostrakon_seal_v2_identity_is_epoch(e), "bundle length %zu", bl);
+    const ostrakon_seal_v2_signer_public *pins[1] = { ostrakon_seal_v2_signer_key_public(k->s) };
+    ostrakon_seal_v2_epoch_policy p;
+    ostrakon_seal_v2_epoch_policy_init(&p);
+    p.pinned = pins;
+    p.n_pinned = 1;
+    p.now_unix = 1000;
+    ostrakon_seal_v2_recipient *er = NULL;
+    CHECK_RC(ostrakon_seal_v2_epoch_recipient(bundle, bl, 1, &p, &er), OSTRAKON_SEAL_V2_OK, "epoch recipient");
+    p.now_unix = 1000 + OSTRAKON_SEAL_V2_EPOCH_MAX_LIFETIME;
+    ostrakon_seal_v2_recipient *er2 = NULL;
+    CHECK_RC(ostrakon_seal_v2_epoch_recipient(bundle, bl, 1, &p, &er2), OSTRAKON_SEAL_V2_E_BAD_KEY, "expired");
+    p.now_unix = 1000;
+    p.min_seq = 8;
+    CHECK_RC(ostrakon_seal_v2_epoch_recipient(bundle, bl, 1, &p, &er2), OSTRAKON_SEAL_V2_E_BAD_KEY, "rollback");
+    p.n_pinned = 0;
+    CHECK_RC(ostrakon_seal_v2_epoch_recipient(bundle, bl, 1, &p, &er2), OSTRAKON_SEAL_V2_E_BAD_KEY, "unpinned");
+    uint8_t ikid[48], skid[48];
+    ostrakon_seal_v2_signer_public_key_id(pins[0], skid);
+    CHECK(ostrakon_seal_v2_recipient_epoch_identity_kid(er, ikid) && !memcmp(ikid, skid, 48), "epoch kid");
+
+    /* Seal signed to the epoch key: the trailer lists the identity kid. */
+    const ostrakon_seal_v2_recipient *rs[1] = { er };
+    ostrakon_seal_v2_seal_options o;
+    ostrakon_seal_v2_seal_options_init(&o);
+    o.signer = k->s;
+    uint8_t *env = NULL, *pt = NULL, *arch = NULL;
+    size_t el = 0, pl = 0, al = 0;
+    CHECK_RC(ostrakon_seal_v2_seal((const uint8_t *)"fs", 2, rs, 1, NULL, 0, 1, &o, &env, &el), OSTRAKON_SEAL_V2_OK, "seal to epoch");
+    ostrakon_seal_v2_open_options oo;
+    ostrakon_seal_v2_open_options_init(&oo);
+    oo.trusted_signers = pins;
+    oo.n_trusted_signers = 1;
+    ostrakon_seal_v2_open_result res;
+    CHECK_RC(open1(env, el, e, NULL, 0, &oo, &pt, &pl, &res), OSTRAKON_SEAL_V2_OK, "epoch open");
+    CHECK(!memcmp(res.recipient_kid, skid, 48) && res.signer == OSTRAKON_SEAL_V2_SIGNER_VERIFIED, "epoch open result");
+    ostrakon_seal_v2_free_buffer(pt, pl);
+    oo.recipient_kid = skid;
+    oo.recipient_kid_len = 48;
+    CHECK_RC(open1(env, el, e, NULL, 0, &oo, &pt, &pl, NULL), OSTRAKON_SEAL_V2_E_INVALID_FORMAT, "supplied kid with epoch identity");
+
+    /* Re-wrap to the archive key A; payload bytes unchanged; open with the record. */
+    const ostrakon_seal_v2_identity *opener[1] = { e };
+    const ostrakon_seal_v2_recipient *arch_r[1] = { PUB(k->a) };
+    CHECK_RC(ostrakon_seal_v2_rewrap(env, el, opener, 1, arch_r, 1, &arch, &al), OSTRAKON_SEAL_V2_OK, "rewrap");
+    CHECK(al == el && !memcmp(env + 16 + 1620 + 64, arch + 16 + 1620 + 64, el - 1700) && !memcmp(env, arch, 14), "payload kept");
+    uint8_t record[48];
+    ostrakon_seal_v2_identity_recipient_kid(e, record);
+    oo.recipient_kid = record;
+    oo.require_signer = 1;
+    CHECK_RC(open1(arch, al, k->a, NULL, 0, &oo, &pt, &pl, NULL), OSTRAKON_SEAL_V2_OK, "archive open with record");
+    ostrakon_seal_v2_free_buffer(pt, pl);
+    oo.recipient_kid = NULL;
+    CHECK_RC(open1(arch, al, k->a, NULL, 0, &oo, &pt, &pl, NULL), OSTRAKON_SEAL_V2_E_SIGNER, "archive open without record");
+    CHECK_RC(open1(arch, al, e, NULL, 0, NULL, &pt, &pl, NULL), OSTRAKON_SEAL_V2_E_NO_MATCHING_RECIPIENT, "epoch key dropped");
+
+    /* Epoch identity from the seed + bundle; another identity's seed is BAD_KEY. */
+    uint8_t seed[64];
+    CHECK_RC(ostrakon_seal_v2_identity_seed(e, seed), OSTRAKON_SEAL_V2_OK, "epoch seed");
+    ostrakon_seal_v2_identity *e2 = NULL;
+    CHECK_RC(ostrakon_seal_v2_identity_from_epoch_seed(seed, 64, bundle, bl, pins, 1, &e2), OSTRAKON_SEAL_V2_OK, "from_epoch_seed");
+    ostrakon_seal_v2_identity_free(e2);
+    CHECK_RC(ostrakon_seal_v2_identity_seed(k->b, seed), OSTRAKON_SEAL_V2_OK, "B seed");
+    CHECK_RC(ostrakon_seal_v2_identity_from_epoch_seed(seed, 64, bundle, bl, pins, 1, &e2), OSTRAKON_SEAL_V2_E_BAD_KEY, "wrong seed");
+    bundle[bl - 1] ^= 1;
+    CHECK_RC(ostrakon_seal_v2_identity_from_epoch_seed(seed, 64, bundle, bl, pins, 1, &e2), OSTRAKON_SEAL_V2_E_BAD_KEY, "bad signature");
+
+    /* Rewrap errors: duplicate new recipients BAD_KEY; none INVALID_FORMAT. */
+    const ostrakon_seal_v2_identity *byA[1] = { k->a };
+    const ostrakon_seal_v2_recipient *dup[2] = { PUB(k->b), PUB(k->b) };
+    uint8_t *x = NULL;
+    size_t xl = 0;
+    CHECK_RC(ostrakon_seal_v2_rewrap(arch, al, byA, 1, dup, 2, &x, &xl), OSTRAKON_SEAL_V2_E_BAD_KEY, "rewrap duplicate");
+    CHECK_RC(ostrakon_seal_v2_rewrap(arch, al, byA, 1, dup, 0, &x, &xl), OSTRAKON_SEAL_V2_E_INVALID_FORMAT, "rewrap none");
+    ostrakon_seal_v2_free_buffer(arch, al);
+    ostrakon_seal_v2_free_buffer(env, el);
+    ostrakon_seal_v2_free_buffer(bundle, bl);
+    ostrakon_seal_v2_recipient_free(er);
+    ostrakon_seal_v2_identity_free(e);
+}
+
+static void test_keys_and_helpers(void) {
+    uint8_t seed[64] = { 1 }, pk[1568];
+    ostrakon_seal_v2_identity *id = NULL;
+    CHECK_RC(ostrakon_seal_v2_identity_from_seed(1, seed, 63, &id), OSTRAKON_SEAL_V2_E_BAD_KEY, "seed 63");
+    CHECK_RC(ostrakon_seal_v2_identity_from_seed(2, seed, 32, &id), OSTRAKON_SEAL_V2_E_UNSUPPORTED, "profile 2");
+    CHECK_RC(ostrakon_seal_v2_identity_from_seed(0, seed, 64, &id), OSTRAKON_SEAL_V2_E_INVALID_FORMAT, "profile 0");
+    CHECK_RC(ostrakon_seal_v2_identity_from_seed(1, seed, 64, &id), OSTRAKON_SEAL_V2_OK, "seed 64");
+    size_t l = 0;
+    memcpy(pk, ostrakon_seal_v2_recipient_bytes(PUB(id), &l), 1568);
+    ostrakon_seal_v2_recipient *r = NULL;
+    CHECK_RC(ostrakon_seal_v2_recipient_from_bytes(1, pk, 1567, &r), OSTRAKON_SEAL_V2_E_BAD_KEY, "pk 1567");
+    CHECK_RC(ostrakon_seal_v2_recipient_from_bytes(2, pk, 1568, &r), OSTRAKON_SEAL_V2_E_BAD_KEY, "pk 1568 as 0x02");
+    CHECK_RC(ostrakon_seal_v2_recipient_from_bytes(3, pk, 1568, &r), OSTRAKON_SEAL_V2_E_INVALID_FORMAT, "profile 3");
+    memset(pk, 0xFF, 2);   /* first coefficient 0xFFF >= q */
+    CHECK_RC(ostrakon_seal_v2_recipient_from_bytes(1, pk, 1568, &r), OSTRAKON_SEAL_V2_E_BAD_KEY, "coefficient >= q");
+    ostrakon_seal_v2_identity_free(id);
+    ostrakon_seal_v2_signer_key *s = NULL;
+    CHECK_RC(ostrakon_seal_v2_signer_key_from_seed(seed, 31, &s), OSTRAKON_SEAL_V2_E_BAD_KEY, "signer seed 31");
+    CHECK(strcmp(ostrakon_seal_v2_strerror(OSTRAKON_SEAL_V2_E_DECRYPT_FAILED), "envelope failed authentication") == 0, "strerror");
+    CHECK(ostrakon_seal_v2_padme(0) == 0 && ostrakon_seal_v2_padme(9) == 10 && ostrakon_seal_v2_padme(1000) == 1024, "padme");
+    CHECK(ostrakon_seal_v2_envelope_size(1, 1, 0, 0) == 1772, "SPEC-v2 4.6 example");
+    ostrakon_seal_v2_identity_free(NULL);
+    ostrakon_seal_v2_recipient_free(NULL);
+    ostrakon_seal_v2_signer_key_free(NULL);
+    ostrakon_seal_v2_signer_public_free(NULL);
+    ostrakon_seal_v2_inspection_free(NULL);
+    ostrakon_seal_v2_free_buffer(NULL, 0);
+}
+
+int main(void) {
+    test_wycheproof_hpke_decrypt();
+    test_wycheproof_hpke_encap();
+    test_wycheproof_chunked();
+    test_seal_kat();
+    test_keys_and_helpers();
+    keys_t k = { 0 };
+    keys_make(&k);
+    test_roundtrip_and_flags(&k);
+    test_bit_flips(&k);
+    test_mac_before_payload(&k);
+    test_streaming(&k);
+    test_seal_arguments(&k);
+    test_decapsulator(&k);
+    test_epoch_and_rewrap(&k);
+    keys_free(&k);
+    printf("OstrakonSeal v2 C: %d passed, %d failed\n", g_pass, g_fail);
+    return g_fail == 0 ? 0 : 1;
+}

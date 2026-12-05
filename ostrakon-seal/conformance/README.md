@@ -188,12 +188,14 @@ Not covered yet (each waits for its reference code): opening profile `0x02` enve
 import for MLKEM1024-P384 in `cryptography` 51), decapsulator identities
 (V2.9), and byte-exact sealing KATs with fixed HPKE encapsulation randomness (from the
 Go port's `crypto/mlkem/mlkemtest` seam, V2.4). Runners: Python (TSEAL-00070), Go and Rust
-(TSEAL-00073), listed in `v2_draft_supported()` in `tools/conformance/run.sh`; the Rust runner runs
+(TSEAL-00073), C (TSEAL-00094, profile `0x01`; it SKIPs the profile `0x02` records and, by op, the
+`range.json` random-access records, and passes everything else), listed in `v2_draft_supported()` in `tools/conformance/run.sh`; the Rust runner runs
 the profile `0x02` records since TSEAL-00097 and SKIPs only the one wrong-length signer-kid record
 (not expressible in its API), allow-listed in `expected.json`; it runs every `epoch.json` record
 (TSEAL-00082, `recipient_p2` since TSEAL-00097). `generate_v2_draft.py --write --only epoch.json`
-rewrites one file without re-sealing the others. The cross-port matrix of V2.6 (every Tier 1
-port seals, every port opens, profile `0x01`) is `tools/conformance/seal_v2_matrix.py`, run by
+rewrites one file without re-sealing the others. The C unit test replays `unit/seal_kat.json`
+byte for byte through its `OSTRAKON_SEAL_TEST_SEAMS` seams (TSEAL-00094). The cross-port matrix of
+V2.6 (Python, Go, Rust and C each seal, every port opens, profile `0x01`) is `tools/conformance/seal_v2_matrix.py`, run by
 `tools/check/all.sh matrix` and the CI job `seal-v2-matrix`. The Java v2 draft port (TSEAL-00096)
 has no seal runner: its unit suite (`make -C ostrakon-seal/java test-v2`) reads every file here with
 the Python runner's record semantics, SKIPs only `seal.json` `p2_seal_only` and, by op, every

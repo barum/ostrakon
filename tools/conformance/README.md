@@ -49,7 +49,9 @@ summary or from `expected.json`.
 
 `run.sh` also feeds `ostrakon-seal/conformance/vectors-v2-draft/*.json` (top level only; `unit/` is never
 harness input) to the seal runners of the languages listed in `v2_draft_supported()`: Python
-(TSEAL-00070), Go and Rust (TSEAL-00073). The Go handlers are in
+(TSEAL-00070), Go and Rust (TSEAL-00073), and C (TSEAL-00094: [`c/seal_v2_ops.c`](c/seal_v2_ops.c)
+over `ostrakon-seal/c/ostrakon_seal_v2.h`, profile `0x01`; like Rust it SKIPs the profile `0x02`
+records, allow-listed in `expected.json`, but it does express the wrong-length signer-kid record). The Go handlers are in
 [`go/ostrakon_seal_runner/v2.go`](go/ostrakon_seal_runner/v2.go), the Rust ones in
 [`rust/src/seal_v2.rs`](rust/src/seal_v2.rs); both use the public v2 API only and keep their own
 PASS/FAIL path (never piped to `judge.py`). Both ports implement profiles `0x01` and `0x02`
@@ -69,8 +71,8 @@ reads only `conformance/vectors/`), and their pins live in a separate `"_draft"`
 `expected.json`, `{"_draft": {"<lang>": {"<path>": {...}}}}`, which `verify` checks like any pin,
 `update` writes, and `grow` (`check-expected-growth.sh`) ignores, so records may be rewritten or removed.
 
-**Cross-port matrix (TSEAL-00073).** [`seal_v2_matrix.py`](seal_v2_matrix.py) has every Tier 1 v2 port
-seal and every one of them open: each seal runner seals the profile `0x01` `v2_seal_open` cases of
+**Cross-port matrix (TSEAL-00073).** [`seal_v2_matrix.py`](seal_v2_matrix.py) has every v2 port
+(Python, Go, Rust, and C since TSEAL-00094) seal and every one of them open: each seal runner seals the profile `0x01` `v2_seal_open` cases of
 `seal.json` that name an identity (`<runner> --v2-seal <cases.json>` prints `SEALED <name> <hex>`), and
 the driver feeds each port's envelopes to every port's ordinary runner as `v2_open` records whose
 expected results (recipient kid, signer kid, header fields) it computes with the Python reference.
