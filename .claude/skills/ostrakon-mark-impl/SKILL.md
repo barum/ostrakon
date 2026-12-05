@@ -3,7 +3,7 @@ name: ostrakon-mark-impl
 description: This skill should be used when the user wants to "add an OstrakonMark feature", "port OstrakonMark across languages", "change the OstrakonMark wire format", "add an OstrakonMark profile", "regenerate OstrakonMark vectors", "fix an OstrakonMark cross-language mismatch", "audit OstrakonMark invariants", "work on the TesseraMark redesign", "implement spec v0.2 / Tardos scoring", "touch KMAC256 or FF1 in OstrakonMark", "add the OstrakonMark Go port", or any request that touches variant byte 0x05, the 16-byte mark record, profiles TM24–TM64, the keyed check/binding tags, the A/B segment channel, accusation or false-match math, or the polyglot implementations under ostrakon-mark/.
 version: 1.4.0
 created: 2026-12-04T00:00:00Z
-updated: 2026-12-05T02:56:21Z
+updated: 2026-12-05T23:45:00Z
 ---
 
 # ostrakon-mark-impl — Working on OstrakonMark (variant `0x05`)
@@ -116,7 +116,7 @@ umbrella discipline is in [../../../CLAUDE.md](../../../CLAUDE.md).
 |-----|----------|
 | Invalid accusation bound, one-cycle re-stamping, TM32 misses `< 1e-9` at `N = 1e6`, PRP mode/epoch not in the record | T4.3: closed in the design by SPEC v0.2 (TMARK-00004), in the Python reference by TMARK-00009 (`test_v0_flaws.py` flipped) and in the Rust and TypeScript ports by TMARK-00010 and TMARK-00011 |
 | "FIPS mode" below SP 800-185 / 800-38G limits | T4.4: term dropped in SPEC v0.2 §2; FF1 is MODE `0x02` with SP 800-38G limits (§4.2) |
-| Variable-time tag comparison, no `verify_binding`, unchecked ranges/arithmetic, divergent text grammar, zeroisation claim, §6 string encodings unimplemented | T4.5: closed in every existing port — Rust (TMARK-00006), TypeScript (TMARK-00007) and Python (TMARK-00008) — and carried into v0.2 by TMARK-00009/10/11, which keep the decoding grammar of [docs/spec-v0.md](../../../ostrakon-mark/docs/spec-v0.md) §7 for the v0.2 text form. Only Rust makes a (scoped) zeroisation claim; Python and TypeScript make none |
+| Variable-time tag comparison, no `verify_binding`, unchecked ranges/arithmetic, divergent text grammar, zeroisation claim, §6 string encodings unimplemented | T4.5: closed in every existing port — Rust (TMARK-00006), TypeScript (TMARK-00007) and Python (TMARK-00008) — and carried into v0.2 by TMARK-00009/10/11, which follow the v0.2 text-form grammar in [SPEC.md](../../../ostrakon-mark/SPEC.md) §7. Only Rust makes a (scoped) zeroisation claim; Python and TypeScript make none |
 | Python lacks FF1 and `false_match_probability`; re-vendored `keccak.py`; `ff1.json` generated from Rust | T4.6: closed by TMARK-00005 (Python is the complete reference; `kmac.py` replaces `keccak.py`; every vector file, including `ff1.json` and `false_match.json`, comes from `gen_vectors.py`) |
 | Missing negative vectors, bare JSON numbers above 2^53, vectors not frozen | T4.7: first step done for the v0.2 files by TMARK-00009 (every SPEC §10 code has a negative vector; values that can exceed 2^53 are decimal strings; `context.json` is named records); Rust and TypeScript consume every v0.2 record (TMARK-00010/11). Closes with the freeze |
 | Not in `tools/conformance/run.sh`, `expected.json` or CI | T4.8 |

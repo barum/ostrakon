@@ -3,7 +3,7 @@ name: ostrakon-seal-impl
 description: This skill should be used when the user wants to "add an OstrakonSeal feature", "port OstrakonSeal across languages", "change the OstrakonSeal wire format", "add an OstrakonSeal suite", "modify ML-KEM-1024 binding", "port the hybrid suite 0x06 to a new language", "update OstrakonSeal encoders/decoders", "regenerate OstrakonSeal benchmarks", "fix an OstrakonSeal cross-language mismatch", "audit OstrakonSeal invariants", "add an AEAD construction to OstrakonSeal", "add a seal encrypt vector", "touch the seal encrypt judge", "run the constant-time evidence", "work on the OstrakonSeal v2 draft", "review the side-channel disclaimer", or any request that touches the OstrakonSeal 16-byte header, variant byte 0x04, suite bytes (0x01 / 0x02 / 0x06), ML-KEM-1024 + AES-256-GCM + UtC commit construction, X25519 hybrid combiner, the decapsulator contract, the encrypt op and judge, tools/ct/memcheck.sh, SPEC-v2.md, or polyglot reference implementations under ostrakon-seal/.
 version: 1.8.0
 created: 2026-05-20T00:00:00Z
-updated: 2026-12-05T02:56:21Z
+updated: 2026-12-05T23:45:00Z
 ---
 
 # ostrakon-seal-impl — Working on the OstrakonSeal reference implementations
