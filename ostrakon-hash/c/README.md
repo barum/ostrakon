@@ -29,7 +29,8 @@ make test
 - Test clock: `ostrakon_hash_set_clock_for_testing(fn, ctx)` routes every read through a
   function-pointer call that cannot be hoisted at -O3. `fn = NULL` restores the real clock. The
   `ostrakon_hash_set_now_ms_for_testing` and `_step_for_testing` setters still work and are built on
-  the same hook.
+  the same hook. All three exist only with `-DOSTRAKON_HASH_TEST_HOOKS` (TESS-00062);
+  `libostrakon_hash.a` does not contain them.
 
 ## Install / consumption
 

@@ -47,6 +47,8 @@ make bench
 - Test clock: `ostrakon_id_set_clock_for_testing(fn, ctx)` calls `fn(ctx)` on every read, through a
   function pointer the optimiser cannot fold into a constant. `fn = NULL` restores the real clock.
   `ostrakon_id_set_now_ms_for_testing(v)` still sets a frozen clock, and `UINT64_MAX` restores the real one.
+  Both exist only when the translation unit and `ostrakon_id.c` are compiled with
+  `-DOSTRAKON_ID_TEST_HOOKS` (TESS-00062); `libostrakon_id.a` does not contain them.
 
 ## Install / consumption
 
