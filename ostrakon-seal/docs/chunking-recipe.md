@@ -1,8 +1,7 @@
 # OstrakonSeal interim chunking recipe (large payloads)
 
 **Status: interim guidance.** OstrakonSeal v1 is a deliberately single-shot envelope: one `encrypt()` call, one
-plaintext ≤ 2³² bytes (4 GiB), no streaming API, and the reference CLI **buffers whole files in memory** for both
-`encrypt` and `decrypt`. A native streaming envelope is a v2 work item; until it ships, this document is the
+plaintext ≤ 2³² bytes (4 GiB), no streaming API, and `encrypt()`/`decrypt()` take and return whole buffers. A native streaming envelope is a v2 work item; until it ships, this document is the
 supported pattern for payloads that are too large to buffer (or that must be processed incrementally).
 
 This recipe composes only shipped, normative v1 primitives — it introduces no new wire format. Every chunk is an
@@ -115,13 +114,12 @@ the *authenticated* AD is what places a chunk, never the transport's claim.)
 - **No single commitment over the whole file.** Each chunk is individually key-committing, but there is no
   cross-chunk commitment tag. If you need one, hash the file (e.g. an OstrakonHash), authenticate that hash as above,
   and verify it after assembly.
-- **No constant-memory CLI today.** The reference `ostrakon-seal` CLI still buffers `--in`/stdin entirely; this
-  recipe is a library-level pattern. CLI chunking support is backlog alongside v2 streaming.
+- **Library-level only.** This recipe is a library pattern; OstrakonSeal ships no CLI (deleted by TSEAL-00062).
 - **No resumable/partial-read semantics.** Verify-then-assemble means the application sees all-or-nothing.
 
 ## Related reading
 
-- [../README.md](../README.md) — CLI usage and the whole-file buffering note.
+- [../README.md](../README.md) — library usage.
 - [side-channel-disclaimer.md](side-channel-disclaimer.md) — timing posture, unchanged by chunking.
 - [../CLAUDE.md](../CLAUDE.md) — hard invariants (deterministic nonce, single `DecryptionError` class,
   OstrakonID-as-AD canonical pattern) that this recipe builds on.

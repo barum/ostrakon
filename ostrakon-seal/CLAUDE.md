@@ -77,17 +77,9 @@ Conformance totals are pinned per language and vector file in [tools/conformance
 
 Whitepaper §11 defines one custody contract: a **decapsulator**, KEM ciphertext (1568 B) in, 32-byte ML-KEM-1024 shared secret out, FIPS 203 implicit rejection required. Tier 1 entry points (suites `0x01`/`0x02` only; `0x06` and a header suite that differs from the declared suite are `BadKey`): Python `decrypt_with_decapsulator(envelope, decapsulate, suite, *, expected_ad)`, Go `DecryptWith(env, crypto.Decapsulator, suite, expectedAD)`, Rust `decrypt_with(env, &impl Decapsulator, suite, ad)`. Structural checks run before the custodian is called; authentication failures take the same uniform `DecryptionError` path as `decrypt()`. A failing custodian (error, or a secret that is not 32 bytes) is the **custody-failure class** (`CustodyError` / `ErrCustody` / `Error::CustodyFailed`), distinct from `DecryptionError` and `BadKey`; it is safe to distinguish only because the decapsulation of a correct-length ciphertext never fails for a conforming custodian. Every Tier 1 unit suite runs all frozen decrypt-class records through a decapsulate-only shim (`python/test_ostrakon_seal.py::TestDecapsulator`, `go/decapsulator_test.go`, `rust/tests/decapsulator.rs`). KMS/HSM back ends live outside the library ([docs/kms-decapsulator.md](docs/kms-decapsulator.md)) and must fail closed unless their TLS session negotiated a post-quantum group: custody caps harvest resistance at that channel. Conformance-only ports do not get the interface.
 
-## Plugin protocol (PQCK-00008, keyfile v1.1) — non-normative since TSEAL-00059
+## Key storage: no plugin, keyfile or CLI (TSEAL-00062, owner decision D5)
 
-The `WRAP_KEY`/`UNWRAP_KEY` frames were withdrawn from whitepaper §11 by TSEAL-00059. The code below stays until its removal (T6.6, owner decision D5 = delete); do not extend it.
-
-Stdin/stdout binary frame protocol modeled on age C2SP #5. Reference plugin `ostrakon-seal-plugin-file` ships at `ostrakon-seal/plugin/ostrakon_seal_plugin_file.py`. Plugin protocol helper library at `ostrakon-seal/plugin/protocol.py`. URI form for recipient identifiers: `tseal1file1<base64url-payload>`. See `ostrakon-seal/plugin/ostrakon-seal-plugin-protocol.md` (whitepaper §11 no longer describes it).
-
-Keyfile format **`.tseal-key-v1.1`** (v1.1 of PQCK-00018; the v1.0 `.tseal-key-v1` format is still readable):
-- Argon2id (m=64MB, t=3, p=1) → 32-byte symmetric key.
-- AES-256-GCM wraps the ML-KEM-1024 private key: the 64-byte seed since TSEAL-00055 (older files wrap the 3168-byte expanded key; they still unwrap, but `serve` refuses them because the Python reference loads only seeds — re-issue).
-- v1.1 *embeds the public key* alongside the wrapped private key so plugins can answer `pubkey` queries without unwrapping. Backward-compatible: v1.0 keyfiles still decrypt; v1.1 readers tolerate either layout.
-- Hybrid keyfile support (96-byte seed, 1600-byte pk) is part of the v1.4 hybrid plugin work (PQCK-00031 series).
+The plugin protocol, the reference plugin `ostrakon-seal-plugin-file`, the `.tseal-key-v1.1` keyfile and the Python CLI (`ostrakon-seal keygen|pubkey|encrypt|decrypt|info`) were **deleted** by TSEAL-00062; `argon2-cffi` is no longer a dependency. OstrakonSeal defines no key-on-disk format and ships no key-custody tooling. Storage guidance: **keep the seed in a KMS, an HSM or a secret manager** and open envelopes through a decapsulator ([docs/kms-decapsulator.md](docs/kms-decapsulator.md)), or load the seed into memory from that store and call `decrypt()`. Do not reintroduce a keyfile format, a passphrase-wrapped key or a CLI in this project; an age plugin or a CLI is a separate product ([docs/NOT-DOING.md](../docs/NOT-DOING.md), TP-130/TP-131).
 
 ## Conformance harness integration (PQCK-00009)
 

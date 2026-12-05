@@ -1,8 +1,7 @@
 \section{Key Custody: the Decapsulator Contract}
-\label{sec:plugin-protocol}
 \label{sec:decapsulator}
 
-\pqcrypt{}'s core spec does \emph{not} define a key-on-disk format, and since TSEAL-00059 it does not define a plugin wire protocol either. Key custody is reduced to one contract, the \emph{decapsulator}: the only operation a recipient needs from wherever its private key lives is ML-KEM-1024 decapsulation. A KMS, an HSM, a secure enclave or an in-process key all meet it the same way.
+\pqcrypt{} does \emph{not} define a key-on-disk format or a plugin wire protocol. Key custody is reduced to one contract, the \emph{decapsulator}: the only operation a recipient needs from wherever its private key lives is ML-KEM-1024 decapsulation. A KMS, an HSM, a secure enclave or an in-process key all meet it the same way.
 
 \subsection{The contract}
 
@@ -31,9 +30,9 @@ When the decapsulator is remote, the 32-byte shared secret crosses the channel b
 
 KMS and HSM back ends are not part of the library. \texttt{ostrakon-seal/docs/kms-decapsulator.md} gives a short Go example that enforces the post-quantum channel check before every call.
 
-\subsection{Withdrawn: the plugin frames}
+\subsection{Key storage}
 
-The v1.0 plugin protocol's \texttt{WRAP\_KEY} (\code{0x02}) and \texttt{UNWRAP\_KEY} (\code{0x03}) frames are withdrawn from this specification by TSEAL-00059 and replaced by the decapsulator contract. They moved a private key (or a ``file-key'') across a process boundary where one decapsulation suffices, and they never specified failure classes. The reference plugin \texttt{ostrakon-seal-plugin-file}, the \texttt{tseal-key-v1.1} keyfile and the reference CLI remain in the repository only as non-normative tooling, documented in \texttt{ostrakon-seal/plugin/ostrakon-seal-plugin-protocol.md}, until their scheduled removal; nothing in the wire format depends on them. Storage guidance for v1: keep the seed in a KMS, an HSM or a secret manager and expose only a decapsulator.
+The private key's interchange form is the seed (64 bytes for \code{0x01}/\code{0x02}, 96 bytes for \code{0x06}). Storage guidance for v1: keep the seed in a KMS, an HSM or a secret manager, and give applications only a decapsulator (\texttt{ostrakon-seal/docs/kms-decapsulator.md}); a deployment that must hold the seed in process loads it from that store and decrypts with the local key. \pqcrypt{} ships no keyfile format, no passphrase-based key wrap and no command-line tool: the earlier plugin frames (withdrawn by TSEAL-00059), the reference plugin, its \texttt{.tseal-key-v1.1} keyfile and the reference CLI were deleted by TSEAL-00062. Nothing in the wire format depended on them.
 
 \subsection{What the contract does \emph{not} cover}
 

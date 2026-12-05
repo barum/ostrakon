@@ -15,7 +15,7 @@ Python reference implementation of OstrakonSeal v1. **Readable canonical source*
 
 ```bash
 cd ostrakon-seal/python
-pip install -e .          # installs the ostrakon_seal module + the `ostrakon-seal` CLI (TSEAL-00046)
+pip install -e .          # installs the ostrakon_seal module (TSEAL-00046; no CLI since TSEAL-00062)
 # or, deps only (library used via PYTHONPATH):
 pip install -r requirements.txt
 ```
@@ -55,9 +55,7 @@ Reference numbers under `../benchmarks/python.txt` (refreshed for the `cryptogra
 | `requirements.txt` | Runtime dependency floor (`cryptography >= 51`) |
 | `requirements-generator.txt` | Vector-generator dependencies (runtime + kyber-py + pycryptodome) |
 | `requirements-lock.txt` | Exact, hash-pinned lock of both, installed by CI (TSEAL-00055) |
-| `pyproject.toml` | Packaging metadata + `ostrakon-seal` console entry point (TSEAL-00046) |
-| `ostrakon_seal_cli.py` | CLI implementation (installed module behind the `ostrakon-seal` command) |
-| `cli.py` | From-checkout CLI launcher (`python3 ostrakon-seal/python/cli.py ...`; not installed) |
+| `pyproject.toml` | Packaging metadata (TSEAL-00046); no console command since TSEAL-00062 |
 
 A `ostrakon_seal_fast.py` optimized variant is planned for v1.1 alongside the CPython extension; see the project CLAUDE.md.
 

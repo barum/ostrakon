@@ -13,8 +13,8 @@ Every envelope's session key comes from one ML-KEM-1024 encapsulation to the rec
 (plus, for hybrid suite `0x06`, one X25519 exchange with the recipient's long-term X25519 key). The sender's
 ephemeral material is discarded, but the recipient's private key can always recompute the session key. So:
 
-- **One key compromise opens everything.** Whoever obtains the recipient's private key — by theft, a weak keyfile
-  passphrase, a backup, a memory dump, compelled disclosure — can decrypt every envelope ever sealed to that key,
+- **One key compromise opens everything.** Whoever obtains the recipient's private key — by theft, a weak
+  passphrase on a key store, a backup, a memory dump, compelled disclosure — can decrypt every envelope ever sealed to that key,
   including envelopes recorded years earlier.
 - **"Harvest-now, decrypt-later" resistance is conditional.** It holds only while **both** of these stay true for
   the whole retention period of the data:

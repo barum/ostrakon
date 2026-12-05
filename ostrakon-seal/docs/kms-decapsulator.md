@@ -124,6 +124,6 @@ post-quantum group and the round trip succeeds.
 - **Hybrid `0x06`** has no decapsulator form in v1. Its X25519 half would
   need custody too.
 - **Storage guidance.** Keep the seed (64 bytes) in a KMS, an HSM or a secret
-  manager, and give applications only a decapsulator. The plugin, keyfile and
-  CLI under `ostrakon-seal/plugin/` and `ostrakon-seal/python/` are
-  non-normative tooling and are scheduled for removal (remediation T6.6).
+  manager, and give applications only a decapsulator. OstrakonSeal defines no
+  key-on-disk format: the plugin, the `.tseal-key-v1.1` keyfile and the CLI
+  were deleted by TSEAL-00062 (owner decision D5).

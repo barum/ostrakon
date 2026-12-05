@@ -59,8 +59,8 @@ sufficient.
 
 | Item | Origin | Why not | Reopen condition |
 |------|--------|---------|------------------|
-| **age plugin** (`age-plugin-ostrakon`) and **sops keysource** | TP-130 | D5 deletes the Python plugin protocol, keyfile and CLI once the decapsulator interface (T6.5) exists; an age plugin would rebuild that surface. | OstrakonSeal v2 frozen, the decapsulator interface (T6.5) shipped, the publication gate (TESS-00034) passed, and the name final (trademark search, D2). |
-| **Unified `ostrakon` CLI** and Homebrew formula | TP-131 | Same D5 reasoning: the project is removing its CLI surface, not adding a bigger one. A CLI is a product with its own support load. | Same as the age plugin, **plus** a working release pipeline (Phase 10). |
+| **age plugin** (`age-plugin-ostrakon`) and **sops keysource** | TP-130 | D5 deleted the Python plugin protocol, keyfile and CLI (TSEAL-00062) after the decapsulator interface (T6.5) shipped; an age plugin would rebuild that surface. | OstrakonSeal v2 frozen, the decapsulator interface (T6.5) shipped, the publication gate (TESS-00034) passed, and the name final (trademark search, D2). |
+| **Unified `ostrakon` CLI** and Homebrew formula | TP-131 | Same D5 reasoning: the project removed its CLI surface (TSEAL-00062), it does not add a bigger one. A CLI is a product with its own support load. | Same as the age plugin, **plus** a working release pipeline (Phase 10). |
 | **PostgreSQL extension** for OstrakonID | TP-132 | A database extension is a separately supported product; the extension name is public and permanent. | First tagged release exists, the name is final, **and** a named adopter commits to using it. |
 | **Multicodec registration and in-toto DigestSet bridge** | TP-138 | Registered names are permanent and cite the repository. | The name is final, the repository has passed the publication gate, and the first tagged release exists. |
 | **Evidence-manifest flagship application** | TP-140 | Depends on the CLI and the interop bridges, both on this list. | TP-131 and TP-138 have both been reopened and shipped. |

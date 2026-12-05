@@ -53,12 +53,11 @@ from:
 | Primitive | Where | Published standard |
 |-----------|-------|--------------------|
 | ML-KEM-1024 | OstrakonSeal suites `0x01`, `0x02`, `0x06` | NIST FIPS 203 |
-| AES-256-GCM | OstrakonSeal suite `0x01`, keyfile wrap | NIST FIPS 197, SP 800-38D |
+| AES-256-GCM | OstrakonSeal suite `0x01` | NIST FIPS 197, SP 800-38D |
 | ChaCha20-Poly1305 | OstrakonSeal suite `0x02` | IETF RFC 8439 |
 | X25519 | OstrakonSeal hybrid suite `0x06` | IETF RFC 7748 |
 | SHAKE-256 / Keccak | OstrakonHash; OstrakonSeal key derivation, commitment, hybrid combiner | NIST FIPS 202 |
 | HKDF, HMAC | OstrakonSeal nonce and key derivation | IETF RFC 5869, RFC 2104 |
-| Argon2id | OstrakonSeal reference keyfile | IETF RFC 9106 |
 | FF1 format-preserving encryption | OstrakonMark (variant `0x05`) | NIST SP 800-38G |
 | KMAC256 | OstrakonMark | NIST SP 800-185 |
 
@@ -104,7 +103,7 @@ encryption source code classified under ECCN 5D002 is available at:
 
 Description: "Ostrakon" is a set of open-source reference implementations of
 data formats using ML-KEM-1024 (FIPS 203), AES-256-GCM, ChaCha20-Poly1305,
-X25519, SHAKE-256, HKDF/HMAC, Argon2id, FF1 and KMAC256, implemented in Python,
+X25519, SHAKE-256, HKDF/HMAC, FF1 and KMAC256, implemented in Python,
 C, C++, Go, Rust, TypeScript and Java, published under the Apache License 2.0.
 
 Notifying party: <maintainer name and contact>
