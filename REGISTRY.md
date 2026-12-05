@@ -33,7 +33,7 @@ below.
 | `0x02` | OstrakonID | HLC generator (41-byte ID) | assigned | v1.0 |
 | `0x03` | OstrakonHash | SHAKE-256, 64-byte digest (73-byte hash) | assigned | v1.0 |
 | `0x04` | OstrakonSeal | Encryption envelope v1 (suite byte at offset 7, below) | assigned | v1.0 |
-| `0x05` | OstrakonMark | Keyed forensic mark, 16-byte storage record only (never embedded in the mark channel) — [ostrakon-mark/docs/spec-v0.md](ostrakon-mark/docs/spec-v0.md) §6 (v0, still implemented by Rust and TypeScript); [ostrakon-mark/SPEC.md](ostrakon-mark/SPEC.md) §6 (v0.2 draft; Python reference, TMARK-00009) | assigned | 2026-10-23 |
+| `0x05` | OstrakonMark | Keyed forensic mark, 16-byte storage record only (never embedded in the mark channel) — [ostrakon-mark/docs/spec-v0.md](ostrakon-mark/docs/spec-v0.md) §6 (v0, retired: no port implements it); [ostrakon-mark/SPEC.md](ostrakon-mark/SPEC.md) §6 (v0.2 draft; Python TMARK-00009, Rust TMARK-00010, TypeScript TMARK-00011) | assigned | 2026-10-23 |
 | `0x06` | OstrakonSeal | Envelope v2 (HPKE-PQ stanzas + committing chunked payload) — [ostrakon-seal/SPEC-v2.md](ostrakon-seal/SPEC-v2.md) (draft-00); [decision record](docs/decisions/2026-12-04-ostrakon-seal-v2.md) (D10, D13, D15) | **draft** | 2026-12-04 |
 | `0x07`–`0xFE` | — | Available for new formats | reserved-future | — |
 | `0xFF` | — | Defensive: an all-ones buffer never validates | permanently reserved | v1.0 |
@@ -75,7 +75,7 @@ These are listed so the registry is complete; the owning spec defines them.
 
 | Namespace | Offset | Values | Owner |
 |-----------|--------|--------|-------|
-| OstrakonMark PROFILE | 7 (variant `0x05`) | Spec v0.2 (Python reference, TMARK-00009): `0x06` MS40 assigned; `0x07`–`0x0F` reserved for Tardos-family profiles; `0x01`–`0x05` (v0 TM24, TM32, TM40, TM48, TM64) **retired**, never reissued, rejected by v0.2 decoders; `0x00`, `0xFF` permanently reserved; rest reserved-future. The Rust and TypeScript ports still implement the v0 assignments (`0x01`–`0x05`) until they are ported | [ostrakon-mark/SPEC.md](ostrakon-mark/SPEC.md) §2 (v0.2); [ostrakon-mark/docs/spec-v0.md](ostrakon-mark/docs/spec-v0.md) §2 (v0) |
+| OstrakonMark PROFILE | 7 (variant `0x05`) | Spec v0.2 (Python TMARK-00009, Rust TMARK-00010, TypeScript TMARK-00011): `0x06` MS40 assigned; `0x07`–`0x0F` reserved for Tardos-family profiles; `0x01`–`0x05` (v0 TM24, TM32, TM40, TM48, TM64) **retired**, never reissued, rejected by v0.2 decoders; `0x00`, `0xFF` permanently reserved; rest reserved-future. No port implements the v0 assignments any more | [ostrakon-mark/SPEC.md](ostrakon-mark/SPEC.md) §2 (v0.2); [ostrakon-mark/docs/spec-v0.md](ostrakon-mark/docs/spec-v0.md) §2 (v0) |
 | OstrakonMark MODE | 8 (variant `0x05`, spec v0.2) | `0x01` KMAC256 Feistel, `0x02` FF1-AES-256 (Python reference, TMARK-00009); `0x00`, `0xFF` permanently reserved; `0x03`–`0xFE` reserved-future | [ostrakon-mark/SPEC.md](ostrakon-mark/SPEC.md) §2 |
 | OstrakonSeal v2 PROFILE | 7 (variant `0x06`) | `0x01` (ML-KEM-1024, HKDF-SHA-384, AES-256-GCM) and `0x02` (MLKEM1024-P384, same KDF/AEAD) **draft**; frozen per owner decision D15 | [ostrakon-seal/SPEC-v2.md](ostrakon-seal/SPEC-v2.md) §3.1 |
 
@@ -92,9 +92,9 @@ header beyond it:
 | OstrakonMark record (v0.2) | ATAG (asset tag, not a time) | VARIANT | PROFILE | MODE (8), EPOCH (9–10), CODE (11–15) |
 
 The OstrakonMark record row describes spec v0.2 ([ostrakon-mark/SPEC.md](ostrakon-mark/SPEC.md)
-§6), implemented by the Python reference (TMARK-00009). The Rust and TypeScript ports still
-implement the v0 record `ATAG(6) ‖ VARIANT ‖ PROFILE ‖ CODE(8)`
-([ostrakon-mark/docs/spec-v0.md](ostrakon-mark/docs/spec-v0.md) §6) until they are ported; a v0
+§6), implemented by the Python reference (TMARK-00009), the Rust port (TMARK-00010) and the
+TypeScript port (TMARK-00011). The retired v0 record `ATAG(6) ‖ VARIANT ‖ PROFILE ‖ CODE(8)`
+([ostrakon-mark/docs/spec-v0.md](ostrakon-mark/docs/spec-v0.md) §6) is implemented by no port; a v0
 record carries a retired PROFILE byte, so a v0.2 decoder rejects it as `UNKNOWN_PROFILE` and never
 misreads it.
 

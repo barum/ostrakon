@@ -51,10 +51,10 @@ and reference implementations as the source of truth:
   CSPRNG (getrandom / getentropy / BCryptGenRandom / os.urandom / SecureRandom /
   crypto.getRandomValues / `/dev/urandom`). NO userspace PRNG fallback; CSPRNG failure surfaces
   an error and produces no output.
-- OstrakonMark check and binding tags are keyed and secret-correlated: compare them in constant time
-  (Rust and TypeScript do for both tags since TMARK-00006/7; the Python reference implements spec v0.2
-  since TMARK-00009, which has no check tag, and compares the binding tag with `hmac.compare_digest`;
-  never compare a keyed tag with `==`). Keep the crate `publish = false`
+- OstrakonMark keyed tags are secret-correlated: compare them in constant time. Every port
+  (Python TMARK-00009, Rust TMARK-00010, TypeScript TMARK-00011) implements spec v0.2, which has no
+  check tag; its only keyed tag, the binding tag, is compared through `verify_binding` /
+  `verifyBinding` in constant time. Never compare a keyed tag with `==`. Keep the crate `publish = false`
   and the npm package `"private": true` until remediation Phase 4 exits.
 - OstrakonSeal invariants (key-committing AEAD, single `DecryptionError`, one combined constant-time
   verdict on decrypt with C evidence from `tools/ct/memcheck.sh`, deterministic nonce, no key-on-disk
@@ -62,7 +62,8 @@ and reference implementations as the source of truth:
   [ostrakon-seal/CLAUDE.md](ostrakon-seal/CLAUDE.md) and [CLAUDE.md](CLAUDE.md) §Security invariants.
 - Post-quantum safety (CLAUDE.md invariant 9): classical public-key primitives only inside an
   allow-listed hybrid path (today OstrakonSeal suite `0x06`, and the P-384 half of the v2 draft profile
-  `0x02` in the Python v2 reference), symmetric keys of 256 bits, collision
+  `0x02` in the Python v2 reference, the Go v2 port and the v2 draft vector generator, plus P-384 name
+  tokens in the Rust v2 port, which refuses `0x02`), symmetric keys of 256 bits, collision
   hashes of at least 256 bits, random identifiers of at least 256 bits. Run
   `bash tools/scripts/check-pq-invariant.sh` before pushing; the per-feature statement is in
   [SECURITY.md](SECURITY.md#post-quantum-statement-per-feature).

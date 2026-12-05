@@ -18,7 +18,8 @@
 > Rust) and interoperates with the Python reference in both directions. Draft, unfrozen
 > conformance vectors generated from the Python reference are in
 > [conformance/vectors-v2-draft/](conformance/vectors-v2-draft/) (V2.3, TSEAL-00070); only the
-> Python runner consumes them so far. Where an implementation and
+> Python runner consumes them so far. **No implementation does random-access opening** (section 11,
+> "Random access"): all three open the payload front to back. Where an implementation and
 > this text disagree, this text wins until the freeze; after the freeze the rule in
 > [CLAUDE.md](CLAUDE.md) (whitepaper, then Python) applies, and the whitepaper chapter is generated
 > from this file.
