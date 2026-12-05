@@ -24,4 +24,10 @@ public final class SynchronizedStandardGenerator extends StandardGenerator {
     public synchronized OstrakonId next() {
         return super.next();
     }
+
+    /** {@link StandardGenerator#leadMs()}, serialized on {@code this}. */
+    @Override
+    public synchronized long leadMs() {
+        return super.leadMs();
+    }
 }

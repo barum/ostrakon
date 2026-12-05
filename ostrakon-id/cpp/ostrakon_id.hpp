@@ -48,6 +48,10 @@ inline constexpr std::uint64_t kHLCDefaultDriftMs = kHLCMaxDriftMs;
 // only for OstrakonIDs at or after this epoch.
 inline constexpr std::uint64_t kMinTimestampMs = 1'700'000'000'000ULL;
 
+// Largest timestamp the 48-bit field holds. The Standard generator throws
+// ClockRangeError for a clock reading above it (TESS-00054, TID-00034).
+inline constexpr std::int64_t kMaxTimestampMs = (std::int64_t{1} << 48) - 1;
+
 // --- Error types --------------------------------------------------------
 // Typed taxonomy (TID-00020), mirroring the C status enum and the Python
 // reference's exception classes. OstrakonIdError remains the catch-all base,
@@ -61,6 +65,7 @@ inline constexpr std::uint64_t kMinTimestampMs = 1'700'000'000'000ULL;
 //   OSTRAKON_ID_E_PADDING_BITS      InvalidEncodingError
 //   OSTRAKON_ID_E_UNKNOWN_VARIANT   UnknownVariantError
 //   OSTRAKON_ID_E_HLC_DRIFT         HLCDriftError
+//   OSTRAKON_ID_E_CLOCK_RANGE       ClockRangeError
 class OstrakonIdError : public std::runtime_error {
 public:
     using std::runtime_error::runtime_error;
@@ -87,6 +92,14 @@ public:
 
 // Peer HLC observed more than the drift bound ahead of local physical time.
 class HLCDriftError : public OstrakonIdError {
+public:
+    using OstrakonIdError::OstrakonIdError;
+};
+
+// Standard generator: the clock reading is outside [0, kMaxTimestampMs]
+// (for example a pre-1970 clock), or the counter is exhausted at
+// kMaxTimestampMs. Generator state is left unchanged (TESS-00054, TID-00034).
+class ClockRangeError : public OstrakonIdError {
 public:
     using OstrakonIdError::OstrakonIdError;
 };
@@ -142,30 +155,61 @@ inline void getrandom(std::uint8_t* buf, std::size_t n) {
 }
 
 #ifdef OSTRAKON_ID_TEST_HOOKS
-// Test-only clock override. UINT64_MAX means "use real clock". Compiled only
+// Test-only clock hook (TID-00034, mirroring the C reference's
+// ostrakon_id_set_clock_for_testing). A null function means "use the real
+// clock". Every read is an opaque call through a mutable function pointer,
+// so the optimiser cannot fold the test clock into a constant. Compiled only
 // when the translation unit defines OSTRAKON_ID_TEST_HOOKS (TESS-00062).
-inline std::uint64_t& test_now_ms_override() noexcept {
-    static std::uint64_t v = UINT64_MAX;
-    return v;
+using TestClockFn = std::int64_t (*)(void* ctx);
+struct TestClock {
+    TestClockFn fn = nullptr;
+    void* ctx = nullptr;
+    std::int64_t fixed = 0;  // backing value for set_now_ms_for_testing
+};
+inline TestClock& test_clock() noexcept {
+    static TestClock c;
+    return c;
+}
+inline std::int64_t fixed_test_clock(void* ctx) noexcept {
+    return *static_cast<const std::int64_t*>(ctx);
 }
 #endif
 
-inline std::uint64_t now_ms() noexcept {
+// Signed milliseconds since the Unix epoch, floored, so a pre-1970 clock is
+// a negative reading (rejected by the Standard generator) instead of wrapping
+// to a far-future unsigned value that would poison it (TID-00034).
+inline std::int64_t now_ms() noexcept {
 #ifdef OSTRAKON_ID_TEST_HOOKS
-    auto override_v = test_now_ms_override();
-    if (override_v != UINT64_MAX) return override_v;
+    const auto& tc = test_clock();
+    if (tc.fn != nullptr) return tc.fn(tc.ctx);
 #endif
     using namespace std::chrono;
-    return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
+    return static_cast<std::int64_t>(
+        floor<milliseconds>(system_clock::now().time_since_epoch()).count());
 }
 
 } // namespace detail
 
 #ifdef OSTRAKON_ID_TEST_HOOKS
-// Test-only: override the clock source. Pass UINT64_MAX to restore. Exists
-// only with OSTRAKON_ID_TEST_HOOKS defined (the conformance runner; TESS-00062).
+// Test-only: install a clock function (nullptr restores the real clock).
+// Readings are signed so tests can drive pre-1970 values.
+inline void set_clock_for_testing(detail::TestClockFn fn, void* ctx) noexcept {
+    auto& tc = detail::test_clock();
+    tc.fn = fn;
+    tc.ctx = ctx;
+}
+
+// Test-only: pin the clock to a fixed value. Pass UINT64_MAX to restore.
+// Exists only with OSTRAKON_ID_TEST_HOOKS defined (the conformance runner;
+// TESS-00062). Built on set_clock_for_testing.
 inline void set_now_ms_for_testing(std::uint64_t value_ms) noexcept {
-    detail::test_now_ms_override() = value_ms;
+    auto& tc = detail::test_clock();
+    if (value_ms == UINT64_MAX) {
+        set_clock_for_testing(nullptr, nullptr);
+        return;
+    }
+    tc.fixed = static_cast<std::int64_t>(value_ms);
+    set_clock_for_testing(&detail::fixed_test_clock, &tc.fixed);
 }
 #endif
 
@@ -195,36 +239,71 @@ inline std::uint16_t get_be16(const std::uint8_t* p) noexcept {
 } // namespace detail
 
 // --- Standard generator ------------------------------------------------
+//
+// Never stalls (TESS-00054, whitepaper sec03 "Clock rules"; TID-00034): the
+// clock is read exactly once per call; a reading at or behind last_ts stays
+// on last_ts (timestamps never move backward); counter exhaustion emits at
+// last_ts + 1 with a fresh random counter offset, without consulting the
+// clock. A reading outside [0, kMaxTimestampMs], or exhaustion at
+// kMaxTimestampMs, throws ClockRangeError with the state unchanged.
+// Not internally locked: one per thread, or wrap it externally.
 class StandardGenerator {
-    std::uint64_t last_ts_ = 0;
+    std::int64_t last_ts_ = 0;
     std::uint16_t counter_ = 0;
 public:
     [[nodiscard]] OstrakonId next() {
-        std::uint8_t rnd[33];
+        // rnd[0]: counter step; rnd[1]: counter offset for a new
+        // millisecond or an exhaustion; rnd[2..33]: the 256-bit tail.
+        std::uint8_t rnd[2 + kRandomBytes];
         detail::getrandom(rnd, sizeof(rnd));
-        auto ts = detail::now_ms();
-        if (ts < last_ts_) ts = last_ts_;
+        const std::int64_t now = detail::now_ms();  // read once per call
+        if (now < 0 || now > kMaxTimestampMs)
+            throw ClockRangeError("clock reading outside [0, 2^48 - 1] ms");
 
-        if (ts == last_ts_) {
-            std::uint32_t step = 1u + (rnd[0] & 0x0Fu);
-            std::uint32_t next = static_cast<std::uint32_t>(counter_) + step;
-            if (next > 0xFFFFu) {
-                do { ts = detail::now_ms(); } while (ts <= last_ts_);
-                counter_ = rnd[0];
-            } else {
-                counter_ = static_cast<std::uint16_t>(next);
-            }
+        std::int64_t ts;
+        std::uint16_t counter;
+        if (now > last_ts_) {
+            // New ms: randomized starting offset (0..255).
+            ts = now;
+            counter = rnd[1];
         } else {
-            counter_ = rnd[0];
+            // Same ms, or the clock is behind last_ts: stay on last_ts.
+            ts = last_ts_;
+            std::uint32_t next = static_cast<std::uint32_t>(counter_) +
+                                 1u + (rnd[0] & 0x0Fu);
+            if (next > 0xFFFFu) {
+                // Exhausted: borrow the next millisecond, no spin, no
+                // second clock read. lead_ms() reports the lead.
+                if (last_ts_ >= kMaxTimestampMs)
+                    throw ClockRangeError(
+                        "counter exhausted at the maximum 48-bit timestamp");
+                ts = last_ts_ + 1;
+                counter = rnd[1];
+            } else {
+                counter = static_cast<std::uint16_t>(next);
+            }
         }
         last_ts_ = ts;
+        counter_ = counter;
 
         OstrakonId out;
-        detail::put_be48(out.bytes.data(), ts);
+        detail::put_be48(out.bytes.data(), static_cast<std::uint64_t>(ts));
         out.bytes[kVariantOffset] = kVariantStandard;
-        detail::put_be16(out.bytes.data() + kCounterOffset, counter_);
-        std::memcpy(out.bytes.data() + kRandomOffset, rnd + 1, kRandomBytes);
+        detail::put_be16(out.bytes.data() + kCounterOffset, counter);
+        std::memcpy(out.bytes.data() + kRandomOffset, rnd + 2, kRandomBytes);
         return out;
+    }
+
+    // Milliseconds by which the last emitted timestamp is ahead of the clock
+    // now: max(0, last_ts - now), saturating. Non-zero after a backward clock
+    // step or sustained counter exhaustion; callers may alarm on it.
+    [[nodiscard]] std::uint64_t lead_ms() const noexcept {
+        const std::int64_t now = detail::now_ms();
+        if (now >= last_ts_) return 0;
+        // last_ts_ >= 0 here; compute in unsigned to avoid signed overflow
+        // for very negative readings.
+        return static_cast<std::uint64_t>(last_ts_) -
+               static_cast<std::uint64_t>(now);
     }
 };
 
@@ -266,7 +345,10 @@ public:
     [[nodiscard]] OstrakonId next(const HLCObservation* observe = nullptr) {
         std::uint8_t rnd[kRandomBytes];
         detail::getrandom(rnd, sizeof(rnd));
-        auto pt = detail::now_ms();
+        // A pre-1970 reading maps to 0, as in the C reference; the remaining
+        // HLC clock-range rules are T8.2.
+        const std::int64_t now = detail::now_ms();
+        const std::uint64_t pt = now < 0 ? 0 : static_cast<std::uint64_t>(now);
 
         std::lock_guard guard(m_);
         std::uint64_t l_old = l_;

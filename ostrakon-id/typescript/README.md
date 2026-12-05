@@ -17,11 +17,17 @@ npm test
 ## Usage
 
 ```ts
-import { StandardGenerator, decodeBase64URL } from "./ostrakon_id";
+import { StandardGenerator, encodeBase64URL } from "./ostrakon_id";
 const gen = new StandardGenerator();
-const id = gen.next();
-console.log(id.toBase64URL()); // 55-char canonical text form
+const id = gen.newId();             // 41-byte Uint8Array
+console.log(encodeBase64URL(id));   // 55-char canonical text form
 ```
 
 Decoders validate the variant byte and the encoding pad bits at decode time; unknown variants raise
 `UnknownVariantError`. Version 1.3.1, Apache-2.0.
+
+The Standard generator never stalls (TESS-00054, TID-00034): it reads the clock once per call, stays on
+`lastTs` when the clock is at or behind it, and on counter exhaustion emits at `lastTs + 1` without waiting.
+A clock reading outside `[0, MAX_TIMESTAMP_MS]` (e.g. pre-1970), or exhaustion at `MAX_TIMESTAMP_MS`, throws
+`ClockRangeError` with the generator state unchanged. `gen.leadMs()` (and `standardLeadMs()` for the
+module-level generator behind `newOstrakonId()`) reports how far the generator runs ahead of the clock.

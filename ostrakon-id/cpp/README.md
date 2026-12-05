@@ -9,6 +9,13 @@ layout and error codes this header mirrors. Support tier: **conformance-only** (
 [support table](../../SECURITY.md#support-table)) — it gets no new behaviour and must keep passing the
 frozen vectors.
 
+`StandardGenerator` never stalls (TESS-00054, TID-00034): one clock read per `next()`; at or behind
+`last_ts` it stays on `last_ts`; counter exhaustion emits at `last_ts + 1` without waiting. A reading
+outside `[0, kMaxTimestampMs]` (e.g. pre-1970), or exhaustion at that maximum, throws `ClockRangeError`
+(an `OstrakonIdError`) with state unchanged; `lead_ms()` reports how far the generator runs ahead of the
+clock. The test clock hook (`set_clock_for_testing(fn, ctx)`, `set_now_ms_for_testing`) exists only with
+`-DOSTRAKON_ID_TEST_HOOKS`.
+
 ## Build / test / bench
 
 ```bash
