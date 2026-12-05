@@ -3,7 +3,7 @@ name: ostrakon-conformance
 description: This skill should be used when the user wants to "run the conformance harness", "regenerate KAT vectors", "add a new conformance test", "debug a cross-language mismatch", "fix a failing conformance runner", "skip a language in conformance", "update conformance for a new variant", "add a hybrid_*.json vector", "flip a language to hybrid-supported", "add a seal encrypt record", "pin an upstream (ACVP / Wycheproof) vector", "run the canaries", or any task that touches tools/conformance/, the per-language runners, or the JSON KAT vectors under ostrakon-id/conformance/vectors/, ostrakon-hash/conformance/vectors/, and ostrakon-seal/conformance/vectors/.
 version: 1.12.0
 created: 2026-05-20T00:00:00Z
-updated: 2026-12-05T05:38:54Z
+updated: 2026-12-05T07:32:06Z
 ---
 
 # ostrakon-conformance — Cross-language KAT harness
@@ -32,7 +32,7 @@ The conformance harness is the single quality signal that catches polyglot drift
     - `invalid.json` — bad variant, bad suite, truncated, AD mismatch; TSEAL-00067 appended one-bit flips in every envelope region for suite `0x02` (header CTR and first commit byte for `0x01`) and tampered seeds, all `DECRYPT_FAILED`
     - `commitment.json` — UtC tag KATs (TSEAL-00067 appended three records with a real 16-byte header). The runners' `utc_commit` op recomputes HMAC-SHA3-256 itself, so each port's **unit suite** also feeds every record to the library's own commitment function (Go `commitment_test.go`, Rust `commitment_tests.rs`, Java `testKATCommitment`, C `ostrakon_seal_test_utc_commit` under `OSTRAKON_SEAL_TEST_SEAMS`); see [ostrakon-seal/conformance/README.md](../../../ostrakon-seal/conformance/README.md#commitment-through-the-library-tseal-00067)
     - `min_timestamp.json` — shape-based helper vector
-    - `kyberslash_regression.json` (1 record, append-only) — KyberSlash-class ML-KEM decaps negative KAT; timing flatness is `timing-histogram.py`'s job
+    - `kyberslash_regression.json` (1 record, append-only; file name historical) — functional ML-KEM decapsulation-rejection negative KAT; not KyberSlash coverage and nothing about timing (the timing-histogram gate was retired by TSEAL-00086, T7.8)
     - `hybrid_decrypt.json` (4 records) — KAT round-trip for hybrid suite `0x06`
     - `hybrid_ad_binding.json` (15 records) — hybrid AD binding positive + negative; TSEAL-00067 appended one-bit flips of `hybrid_positive_a` in every region and two tampered seeds (ML-KEM `d` bit, X25519 scalar bit), all `DECRYPT_FAILED`
     - `hybrid_peek_header.json` (1 record) — hybrid header parse
