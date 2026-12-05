@@ -53,6 +53,26 @@
 extern "C" {
 #endif
 
+/* ----- Library version (TSEAL-00075) -----
+ *
+ * The release version of this C library, in lockstep with the other 1.x
+ * release surfaces (the Makefile's `VERSION` and the pkg-config file read it
+ * from here). OSTRAKON_SEAL_VERSION_NUMBER is 0xMMmmpp for comparisons:
+ *
+ *   #if OSTRAKON_SEAL_VERSION_NUMBER >= 0x010301
+ *
+ * Feature macros name API that arrived without a version bump of its own:
+ *   OSTRAKON_SEAL_HAS_DECRYPT_CTX  ostrakon_seal_decrypt_ctx_* (cached key).
+ */
+#define OSTRAKON_SEAL_VERSION_MAJOR             1
+#define OSTRAKON_SEAL_VERSION_MINOR             3
+#define OSTRAKON_SEAL_VERSION_PATCH             1
+#define OSTRAKON_SEAL_VERSION_STRING            "1.3.1"
+#define OSTRAKON_SEAL_VERSION_NUMBER            ((OSTRAKON_SEAL_VERSION_MAJOR << 16) \
+                                                | (OSTRAKON_SEAL_VERSION_MINOR << 8) \
+                                                | OSTRAKON_SEAL_VERSION_PATCH)
+#define OSTRAKON_SEAL_HAS_DECRYPT_CTX           1
+
 /* ----- Constants (match python/ostrakon_seal.py and whitepaper sec03/sec04) ----- */
 
 #define OSTRAKON_SEAL_VARIANT                   0x04
@@ -129,6 +149,24 @@ extern "C" {
  * nonce mismatch). The decrypt path is constant-time across these failures
  * — see whitepaper sec09. Structural failures get distinct codes only
  * because they do not depend on secret-correlated bytes.
+ *
+ * Error classes (TSEAL-00075, seal-c-family-4):
+ *   - OSTRAKON_SEAL_E_DECRYPT_FAILED is returned ONLY for an envelope that
+ *     fails authentication. It never means "out of memory".
+ *   - OSTRAKON_SEAL_E_BAD_KEY means the key (or the key's suite tag) is
+ *     unusable: wrong suite for the envelope or call, a public key OpenSSL
+ *     refuses (FIPS 203 modulus check) or a low-order X25519 half, an
+ *     expanded private key that fails the FIPS 203 hash check or that
+ *     OpenSSL refuses to import. An allocation failure during an import is
+ *     not BAD_KEY: OpenSSL records it (ERR_R_MALLOC_FAILURE) and the library
+ *     reports E_INTERNAL.
+ *   - OSTRAKON_SEAL_E_RNG means OpenSSL's random generator failed: a direct
+ *     RAND_bytes failure, or an ML-KEM key generation / encapsulation
+ *     failure after which the generator also fails a one-byte probe.
+ *   - OSTRAKON_SEAL_E_INTERNAL is every other library failure (allocation,
+ *     missing OpenSSL provider, an OpenSSL older than 3.5 at run time) and
+ *     caller misuse such as a NULL pointer with a non-zero length. Retrying
+ *     the same call may succeed.
  */
 typedef enum {
     OSTRAKON_SEAL_OK                   =  0,
@@ -216,8 +254,10 @@ typedef struct {
  * `suite` selects the AEAD; the same keypair works under any v1 suite.
  *
  * Returns OSTRAKON_SEAL_OK on success, OSTRAKON_SEAL_E_UNKNOWN_SUITE for invalid
- * suite, OSTRAKON_SEAL_E_RNG if OS CSPRNG fails, OSTRAKON_SEAL_E_INTERNAL on any
- * other library-level error.
+ * suite, OSTRAKON_SEAL_E_RNG if OpenSSL's random generator fails,
+ * OSTRAKON_SEAL_E_INTERNAL on any other library-level error (before
+ * TSEAL-00075 every failure was reported as E_RNG). On failure `priv->sk` is
+ * wiped and `priv->suite` is 0.
  */
 int ostrakon_seal_generate_keypair(uint8_t suite,
                              ostrakon_seal_priv_t *priv,
@@ -253,7 +293,8 @@ int ostrakon_seal_generate_seed(uint8_t suite, uint8_t *seed, size_t seed_len);
  * OSTRAKON_SEAL_E_UNKNOWN_SUITE (any suite other than 0x01/0x02 — hybrid
  * keys use ostrakon_seal_keypair_hybrid_from_seed()), OSTRAKON_SEAL_E_BAD_KEY
  * when seed_len != 64 (including a 3168-byte expanded key), or
- * OSTRAKON_SEAL_E_INTERNAL. */
+ * OSTRAKON_SEAL_E_INTERNAL (every 64-byte seed is valid, so an OpenSSL
+ * failure is internal; it was BAD_KEY before TSEAL-00075). */
 int ostrakon_seal_keypair_from_seed(uint8_t suite,
                                     const uint8_t *seed, size_t seed_len,
                                     ostrakon_seal_priv_t *priv,
@@ -296,6 +337,16 @@ int ostrakon_seal_priv_from_expanded_legacy(uint8_t suite,
  *
  * Suites consume identical envelope sizes for the same `pt_len` + `ad_len`
  * because both AEAD constructions have a 12 B nonce + 16 B tag.
+ *
+ * Errors after the size checks: OSTRAKON_SEAL_E_BAD_KEY when OpenSSL refuses
+ * the recipient public key (a coefficient not reduced mod q),
+ * OSTRAKON_SEAL_E_RNG when the random generator fails,
+ * OSTRAKON_SEAL_E_INTERNAL otherwise (see "Error classes"); `*out_len` is
+ * then 0 and `out` holds no usable envelope.
+ *
+ * Memory: the AAD and the UtC commitment input are read in place from
+ * `out`, so a call needs the plaintext plus the envelope and no third copy
+ * (TSEAL-00075). `pt` and `out` must not overlap.
  */
 int ostrakon_seal_encrypt(const uint8_t *pt, size_t pt_len,
                     const ostrakon_seal_pub_t *pub, uint8_t suite,
@@ -334,11 +385,64 @@ size_t ostrakon_seal_encrypt_output_size(size_t pt_len, size_t ad_len);
  * On any authentication-class failure (bad AEAD tag, bad commit, bad KEM
  * ciphertext, AD mismatch, derived nonce mismatch) returns the SAME
  * OSTRAKON_SEAL_E_DECRYPT_FAILED code in constant time. See whitepaper sec09.
+ *
+ * Key: `priv` MUST be a suite 0x01/0x02 key whose suite equals the header's;
+ * anything else (including a struct tagged 0x06, which cannot carry the
+ * X25519 half) is OSTRAKON_SEAL_E_BAD_KEY. An expanded key that fails the
+ * FIPS 203 hash check is also BAD_KEY. This entry imports the key into
+ * OpenSSL on every call; to decrypt many envelopes with one key, create a
+ * decryption context once (ostrakon_seal_decrypt_ctx_new, below).
+ *
+ * Output (TSEAL-00075, seal-c-family-6): `out` receives plaintext only after
+ * every check has passed; on any failure `out` is left without plaintext and
+ * `*out_len` is 0 (except OSTRAKON_SEAL_E_BUF_TOO_SMALL, which reports the
+ * required size). The authenticated path runs the AEAD twice: once into an
+ * internal scratch buffer to check the tag, then into `out`.
+ *
+ * NULL handling: `expected_ad` may be NULL only with expected_ad_len == 0;
+ * `out` may be NULL only when the plaintext is empty; an empty input
+ * (env_len < 16, `env` may be NULL) is OSTRAKON_SEAL_E_INVALID_LEN. Other
+ * NULL pointers are OSTRAKON_SEAL_E_INTERNAL.
  */
 int ostrakon_seal_decrypt(const uint8_t *env, size_t env_len,
                     const ostrakon_seal_priv_t *priv,
                     const uint8_t *expected_ad, size_t expected_ad_len,
                     uint8_t *out, size_t out_cap, size_t *out_len);
+
+/* ----- Decryption context (TSEAL-00075) -----
+ *
+ * Imports a private key into OpenSSL once and keeps it for any number of
+ * decryptions. ostrakon_seal_decrypt() / ostrakon_seal_decrypt_hybrid()
+ * re-import the key on every call (OpenSSL then re-validates it), which
+ * costs more than the decapsulation itself.
+ *
+ * ostrakon_seal_decrypt_ctx_new() takes a suite 0x01/0x02 key,
+ * ostrakon_seal_decrypt_ctx_new_hybrid() a suite 0x06 key. Both return
+ * OSTRAKON_SEAL_OK and set *ctx, or OSTRAKON_SEAL_E_BAD_KEY (wrong suite tag,
+ * failed FIPS 203 hash check, key OpenSSL refuses) or OSTRAKON_SEAL_E_INTERNAL
+ * with *ctx set to NULL. The context holds its own copy of the key material
+ * inside OpenSSL; the caller may zeroize `priv` afterwards.
+ *
+ * ostrakon_seal_decrypt_with_ctx() has exactly the contract of
+ * ostrakon_seal_decrypt() (or _hybrid, for a hybrid context), including the
+ * same constant-time verdict and error codes; the context's suite plays the
+ * role of priv->suite. A context is read-only after creation: one context may
+ * be used from several threads at once.
+ *
+ * ostrakon_seal_decrypt_ctx_free() releases the context and has OpenSSL wipe
+ * the key material it holds. NULL is a no-op.
+ */
+typedef struct ostrakon_seal_decrypt_ctx_st ostrakon_seal_decrypt_ctx_t;
+
+int ostrakon_seal_decrypt_ctx_new(const ostrakon_seal_priv_t *priv,
+                                  ostrakon_seal_decrypt_ctx_t **ctx);
+
+int ostrakon_seal_decrypt_with_ctx(const ostrakon_seal_decrypt_ctx_t *ctx,
+                                   const uint8_t *env, size_t env_len,
+                                   const uint8_t *expected_ad, size_t expected_ad_len,
+                                   uint8_t *out, size_t out_cap, size_t *out_len);
+
+void ostrakon_seal_decrypt_ctx_free(ostrakon_seal_decrypt_ctx_t *ctx);
 
 /* ----- Header inspection (structural, NOT authenticated) -----
  *
@@ -446,8 +550,9 @@ void ostrakon_seal_zeroize_priv(ostrakon_seal_priv_t *priv);
 /* ----- Generate hybrid keypair -----
  *
  * Fills `priv`/`pub` with a fresh ML-KEM-1024 + X25519 hybrid keypair under
- * suite 0x06. Both halves use the OS CSPRNG. Returns OSTRAKON_SEAL_OK,
- * OSTRAKON_SEAL_E_RNG on CSPRNG failure, or OSTRAKON_SEAL_E_INTERNAL.
+ * suite 0x06. Both halves take randomness from OpenSSL's DRBG. Returns
+ * OSTRAKON_SEAL_OK, OSTRAKON_SEAL_E_RNG when the random generator fails, or
+ * OSTRAKON_SEAL_E_INTERNAL.
  */
 int ostrakon_seal_generate_keypair_hybrid(ostrakon_seal_priv_hybrid_t *priv,
                                          ostrakon_seal_pub_hybrid_t  *pub);
@@ -456,8 +561,8 @@ int ostrakon_seal_generate_keypair_hybrid(ostrakon_seal_priv_hybrid_t *priv,
  *
  * Deterministically reconstructs the keypair from
  *   seed = ML-KEM-1024 seed (d || z, 64 B) || X25519 scalar (32 B)
- * matching the Python/Go/Rust seed ordering. Returns OSTRAKON_SEAL_OK,
- * OSTRAKON_SEAL_E_BAD_KEY on a malformed seed, or OSTRAKON_SEAL_E_INTERNAL.
+ * matching the Python/Go/Rust seed ordering. Returns OSTRAKON_SEAL_OK or
+ * OSTRAKON_SEAL_E_INTERNAL (every 96-byte seed is valid).
  */
 int ostrakon_seal_generate_keypair_hybrid_from_seed(
         const uint8_t seed[OSTRAKON_SEAL_HYBRID_SEED_BYTES],
@@ -503,13 +608,18 @@ size_t ostrakon_seal_encrypt_hybrid_output_size(size_t pt_len, size_t ad_len);
  * Same contract as ostrakon_seal_decrypt() for suite 0x06. Rejects a header
  * whose suite != 0x06 with OSTRAKON_SEAL_E_BAD_KEY (priv->suite is 0x06).
  * Every auth-class failure (bad AEAD tag, bad commit, bad ML-KEM ct, mangled
- * X25519 ephemeral, AD mismatch) returns the SAME OSTRAKON_SEAL_E_DECRYPT_FAILED
- * in constant time.
+ * or low-order X25519 ephemeral, AD mismatch) returns the SAME
+ * OSTRAKON_SEAL_E_DECRYPT_FAILED in constant time. Output, NULL handling and
+ * error classes as for ostrakon_seal_decrypt().
  */
 int ostrakon_seal_decrypt_hybrid(const uint8_t *env, size_t env_len,
                            const ostrakon_seal_priv_hybrid_t *priv,
                            const uint8_t *expected_ad, size_t expected_ad_len,
                            uint8_t *out, size_t out_cap, size_t *out_len);
+
+/* Hybrid decryption context; see "Decryption context" above. */
+int ostrakon_seal_decrypt_ctx_new_hybrid(const ostrakon_seal_priv_hybrid_t *priv,
+                                         ostrakon_seal_decrypt_ctx_t **ctx);
 
 /* ----- Hybrid key zeroization ----- */
 void ostrakon_seal_zeroize_priv_hybrid(ostrakon_seal_priv_hybrid_t *priv);

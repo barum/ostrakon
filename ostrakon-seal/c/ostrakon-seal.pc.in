@@ -1,7 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # pkg-config template for the OstrakonSeal C reference implementation.
 # @PREFIX@ and @VERSION@ are substituted by `make ostrakon-seal.pc` (see Makefile).
-# Requires OpenSSL 3.5+ at link time (ML-KEM-1024 EVP provider).
+# Requires OpenSSL 3.5+ (ML-KEM-1024 EVP provider). Only a static archive is
+# installed, so libcrypto is a link dependency of every consumer: it is in
+# Requires (not Requires.private), which makes plain
+# `pkg-config --cflags --libs ostrakon-seal` emit OpenSSL's -I/-L/-lcrypto
+# from its own libcrypto.pc (TSEAL-00075, packaging-api-2).
 prefix=@PREFIX@
 includedir=${prefix}/include/ostrakon
 libdir=${prefix}/lib
@@ -11,5 +15,5 @@ Description: OstrakonSeal post-quantum encryption envelope (ML-KEM-1024 + AES-25
 URL: https://github.com/barum/ostrakon
 Version: @VERSION@
 Cflags: -I${includedir}
+Requires: libcrypto >= 3.5
 Libs: -L${libdir} -lostrakon_seal
-Libs.private: -lcrypto

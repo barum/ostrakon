@@ -7,6 +7,11 @@
  * Build:  make bench
  * Run:    ./bench_ostrakon_seal
  */
+/* clock_gettime / CLOCK_MONOTONIC are POSIX, hidden by -std=c11 on glibc
+ * unless a feature-test macro is set (TSEAL-00075, benchmarks-perf-5). */
+#if !defined(_POSIX_C_SOURCE)
+#  define _POSIX_C_SOURCE 200809L
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -46,6 +51,7 @@ typedef struct {
     size_t         env_cap;
     size_t         env_len;
     uint8_t        suite;
+    ostrakon_seal_decrypt_ctx_t *dctx;   /* cached key (TSEAL-00075) */
 } ctx_t;
 
 static void bench_keygen(void *vctx) {
@@ -71,6 +77,16 @@ static void bench_decrypt(void *vctx) {
     int rc = ostrakon_seal_decrypt(c->env_buf, c->env_len, &c->priv,
                              NULL, 0, out, c->pt_len, &out_len);
     if (rc != OSTRAKON_SEAL_OK) { fprintf(stderr, "decrypt failed: %d\n", rc); free(out); exit(1); }
+    free(out);
+}
+
+static void bench_decrypt_ctx(void *vctx) {
+    ctx_t *c = (ctx_t *)vctx;
+    uint8_t *out = (uint8_t *)malloc(c->pt_len);
+    size_t out_len = c->pt_len;
+    int rc = ostrakon_seal_decrypt_with_ctx(c->dctx, c->env_buf, c->env_len,
+                                            NULL, 0, out, c->pt_len, &out_len);
+    if (rc != OSTRAKON_SEAL_OK) { fprintf(stderr, "decrypt (ctx) failed: %d\n", rc); free(out); exit(1); }
     free(out);
 }
 
@@ -122,6 +138,10 @@ int main(void) {
     /* decrypt_1KB AES-GCM */
     prepare_envelope(&c);
     run_bench("decrypt_1KB (AES-256-GCM)", 5000, 200, bench_decrypt, &c);
+    if (ostrakon_seal_decrypt_ctx_new(&c.priv, &c.dctx) != OSTRAKON_SEAL_OK) {
+        fprintf(stderr, "decrypt ctx failed\n"); return 1;
+    }
+    run_bench("decrypt_1KB (AES-256-GCM, cached key)", 5000, 200, bench_decrypt_ctx, &c);
 
     /* encrypt_1MB AES-GCM */
     c.pt = pt_1mb_buf; c.pt_len = pt_1mb;
@@ -131,6 +151,7 @@ int main(void) {
     /* decrypt_1MB AES-GCM */
     prepare_envelope(&c);
     run_bench("decrypt_1MB (AES-256-GCM)", 200, 20, bench_decrypt, &c);
+    run_bench("decrypt_1MB (AES-256-GCM, cached key)", 200, 20, bench_decrypt_ctx, &c);
 
     /* peek_header (use the 1KB envelope) */
     c.pt = pt_1kb_buf; c.pt_len = pt_1kb;
@@ -144,6 +165,7 @@ int main(void) {
         fprintf(stderr, "chacha keygen failed\n"); return 1;
     }
     ctx_t cc = c;
+    cc.dctx = NULL;
     cc.suite = OSTRAKON_SEAL_SUITE_MLKEM1024_CHACHA;
     cc.pub = pub_c; cc.priv = priv_c;
     cc.pt = pt_1kb_buf; cc.pt_len = pt_1kb;
@@ -152,6 +174,7 @@ int main(void) {
     prepare_envelope(&cc);
     run_bench("decrypt_1KB (ChaCha20-Poly1305)", 5000, 200, bench_decrypt, &cc);
 
+    ostrakon_seal_decrypt_ctx_free(c.dctx);
     free(pt_1kb_buf);
     free(pt_1mb_buf);
     free(env_1kb);

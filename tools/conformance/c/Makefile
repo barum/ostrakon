@@ -18,21 +18,29 @@ CFLAGS += -I$(OSTRAKON_ID_DIR) -I$(OSTRAKON_HASH_DIR) -I$(OSTRAKON_SEAL_DIR) -I$
 # ostrakon_id.c locks its HLC generator with pthread mutexes (TID-00032).
 CFLAGS += -pthread
 
-# OpenSSL discovery for ostrakon-seal (mirrors ostrakon-seal/c/Makefile).
+# OpenSSL discovery for ostrakon-seal (mirrors ostrakon-seal/c/Makefile),
+# with an rpath to the library directory found so the runner starts without
+# LD_LIBRARY_PATH (TSEAL-00075, seal-c-family-3 / harness-seal-scripts-12).
 PKG_CONFIG ?= pkg-config
+comma := ,
 ifdef OPENSSL_PREFIX
   OPENSSL_CFLAGS  ?= -I$(OPENSSL_PREFIX)/include
   OPENSSL_LDFLAGS ?= -L$(OPENSSL_PREFIX)/lib -lcrypto
+  OPENSSL_LIBDIR  ?= $(OPENSSL_PREFIX)/lib
 else ifeq ($(shell command -v $(PKG_CONFIG) >/dev/null 2>&1 && $(PKG_CONFIG) --exists openssl && echo yes),yes)
   OPENSSL_CFLAGS  ?= $(shell $(PKG_CONFIG) --cflags openssl)
   OPENSSL_LDFLAGS ?= $(shell $(PKG_CONFIG) --libs openssl)
+  OPENSSL_LIBDIR  ?= $(shell $(PKG_CONFIG) --variable=libdir openssl)
 else ifneq ($(wildcard /opt/homebrew/opt/openssl@3/include/openssl/evp.h),)
   OPENSSL_CFLAGS  ?= -I/opt/homebrew/opt/openssl@3/include
   OPENSSL_LDFLAGS ?= -L/opt/homebrew/opt/openssl@3/lib -lcrypto
+  OPENSSL_LIBDIR  ?= /opt/homebrew/opt/openssl@3/lib
 else
   OPENSSL_CFLAGS  ?=
   OPENSSL_LDFLAGS ?= -lcrypto
+  OPENSSL_LIBDIR  ?=
 endif
+OPENSSL_RPATH ?= $(if $(strip $(OPENSSL_LIBDIR)),-Wl$(comma)-rpath$(comma)$(strip $(OPENSSL_LIBDIR)))
 
 all: conformance_runner ostrakon_seal_runner
 
@@ -54,7 +62,9 @@ random.o: $(COMMON)/random.c $(COMMON)/random.h
 conformance_runner: conformance_runner.c ostrakon_id.o ostrakon_hash.o keccak.o random.o
 	$(CC) $(CFLAGS) -DOSTRAKON_ID_TEST_HOOKS conformance_runner.c ostrakon_id.o ostrakon_hash.o keccak.o random.o -o conformance_runner $(LDFLAGS)
 
-ostrakon_seal.o: $(OSTRAKON_SEAL_DIR)/ostrakon_seal.c $(OSTRAKON_SEAL_DIR)/ostrakon_seal.h $(COMMON)/hkdf_sha3.h
+# ostrakon_seal.c compiles hkdf_sha3.c into itself with internal linkage
+# (TSEAL-00075); hkdf_sha3.o below supplies the runner's own HMAC calls.
+ostrakon_seal.o: $(OSTRAKON_SEAL_DIR)/ostrakon_seal.c $(OSTRAKON_SEAL_DIR)/ostrakon_seal.h $(COMMON)/hkdf_sha3.h $(COMMON)/hkdf_sha3.c
 	$(CC) $(CFLAGS) $(OPENSSL_CFLAGS) -c $(OSTRAKON_SEAL_DIR)/ostrakon_seal.c -o ostrakon_seal.o
 
 hkdf_sha3.o: $(COMMON)/hkdf_sha3.c $(COMMON)/hkdf_sha3.h
@@ -62,7 +72,7 @@ hkdf_sha3.o: $(COMMON)/hkdf_sha3.c $(COMMON)/hkdf_sha3.h
 
 ostrakon_seal_runner: ostrakon_seal_runner.c ostrakon_seal.o hkdf_sha3.o
 	$(CC) $(CFLAGS) $(OPENSSL_CFLAGS) ostrakon_seal_runner.c ostrakon_seal.o hkdf_sha3.o \
-		-o ostrakon_seal_runner $(LDFLAGS) $(OPENSSL_LDFLAGS)
+		-o ostrakon_seal_runner $(LDFLAGS) $(OPENSSL_LDFLAGS) $(OPENSSL_RPATH)
 
 clean:
 	rm -f *.o conformance_runner ostrakon_seal_runner

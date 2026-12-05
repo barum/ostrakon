@@ -152,6 +152,7 @@ static void keccak_sponge(const uint8_t *in, size_t in_len,
 
 #define SHA3_256_RATE 136   /* (1600 - 2*256)/8 */
 
+OSTRAKON_HKDF_SHA3_LINKAGE
 void ostrakon_sha3_256(const uint8_t *msg, size_t msg_len,
                    uint8_t out[OSTRAKON_SHA3_256_DIGEST_BYTES]) {
     keccak_sponge(msg, msg_len, 0x06, SHA3_256_RATE, out, OSTRAKON_SHA3_256_DIGEST_BYTES);
@@ -159,114 +160,105 @@ void ostrakon_sha3_256(const uint8_t *msg, size_t msg_len,
 
 /* --------------------------- HMAC-SHA3-256 ------------------------------ */
 
-void ostrakon_hmac_sha3_256(const uint8_t *key, size_t key_len,
-                        const uint8_t *msg, size_t msg_len,
-                        uint8_t out[OSTRAKON_SHA3_256_DIGEST_BYTES]) {
+/* XOR one full-rate block into the state and permute. */
+static void absorb_block(uint64_t st[25], const uint8_t block[SHA3_256_RATE]) {
+    for (size_t i = 0; i < SHA3_256_RATE / 8; i++) {
+        uint64_t lane = 0;
+        for (int b = 0; b < 8; b++) lane |= (uint64_t)block[i * 8 + b] << (8 * b);
+        st[i] ^= lane;
+    }
+    keccakf(st);
+}
+
+OSTRAKON_HKDF_SHA3_LINKAGE
+void ostrakon_hmac_sha3_256_init(ostrakon_hmac_sha3_256_ctx *ctx,
+                                 const uint8_t *key, size_t key_len) {
     uint8_t k_block[OSTRAKON_SHA3_256_BLOCK_BYTES];
     uint8_t ipad[OSTRAKON_SHA3_256_BLOCK_BYTES];
-    uint8_t opad[OSTRAKON_SHA3_256_BLOCK_BYTES];
-    uint8_t inner[OSTRAKON_SHA3_256_DIGEST_BYTES];
 
-    /* Step 1: key normalization. If key > block size, hash it. Else pad. */
+    /* Key normalization: hash a key longer than the block, else zero-pad. */
     memset(k_block, 0, sizeof(k_block));
     if (key_len > OSTRAKON_SHA3_256_BLOCK_BYTES) {
         ostrakon_sha3_256(key, key_len, k_block);
-        /* digest is 32 bytes; remaining bytes are zero from memset above */
     } else if (key_len > 0) {
         memcpy(k_block, key, key_len);
     }
-
-    /* Step 2: ipad and opad. */
     for (size_t i = 0; i < OSTRAKON_SHA3_256_BLOCK_BYTES; i++) {
-        ipad[i] = k_block[i] ^ 0x36;
-        opad[i] = k_block[i] ^ 0x5c;
+        ipad[i]      = k_block[i] ^ 0x36;
+        ctx->opad[i] = k_block[i] ^ 0x5c;
     }
 
-    /* Step 3: inner = SHA3-256(ipad || msg). Build in a temp buffer to
-     * keep the keccak_sponge() interface single-pass. For the per-envelope
-     * sizes ostrakon_seal uses (msg ≤ ~few KB), a stack-allocated buffer is
-     * appropriate; for very large msgs the caller should chunk via a
-     * future streaming API. */
-    {
-        /* Heap-free path: build inner-hash input on the stack if it fits,
-         * else fall back to two-call streaming via the keccak_sponge.
-         * For ostrakon_seal v1 messages (header || KEM_CT || AD || AEAD_CT)
-         * the typical size is < 8 KB. Cap stack use at 16 KB. */
-        if (msg_len <= 16384) {
-            uint8_t buf[16384 + OSTRAKON_SHA3_256_BLOCK_BYTES];
-            memcpy(buf, ipad, OSTRAKON_SHA3_256_BLOCK_BYTES);
-            if (msg_len > 0) memcpy(buf + OSTRAKON_SHA3_256_BLOCK_BYTES, msg, msg_len);
-            ostrakon_sha3_256(buf, OSTRAKON_SHA3_256_BLOCK_BYTES + msg_len, inner);
-            /* ipad (key-derived) plus the message copy (secret in HKDF). */
-            secure_wipe(buf, OSTRAKON_SHA3_256_BLOCK_BYTES + msg_len);
-        } else {
-            /* Streaming fallback. Build absorb manually so we don't need
-             * dynamic allocation. This path is used only when msg_len
-             * exceeds 16 KB, which is rare for envelope use. */
-            uint64_t st[25] = {0};
-            uint8_t  block[SHA3_256_RATE];
-            size_t   pos = 0;
+    /* Inner hash starts with ipad, which is exactly one rate block. */
+    memset(ctx->st, 0, sizeof(ctx->st));
+    absorb_block(ctx->st, ipad);
+    ctx->pos = 0;
 
-            /* Absorb ipad (always exactly block-sized). */
-            memcpy(block, ipad, SHA3_256_RATE);
-            for (size_t i = 0; i < SHA3_256_RATE / 8; i++) {
-                uint64_t lane = 0;
-                for (int b = 0; b < 8; b++) lane |= (uint64_t)block[i * 8 + b] << (8 * b);
-                st[i] ^= lane;
-            }
-            keccakf(st);
+    secure_wipe(k_block, sizeof(k_block));
+    secure_wipe(ipad, sizeof(ipad));
+}
 
-            /* Absorb msg in full-rate blocks. */
-            while (msg_len - pos >= SHA3_256_RATE) {
-                memcpy(block, msg + pos, SHA3_256_RATE);
-                for (size_t i = 0; i < SHA3_256_RATE / 8; i++) {
-                    uint64_t lane = 0;
-                    for (int b = 0; b < 8; b++) lane |= (uint64_t)block[i * 8 + b] << (8 * b);
-                    st[i] ^= lane;
-                }
-                keccakf(st);
-                pos += SHA3_256_RATE;
-            }
-            /* Final partial block. */
-            memset(block, 0, SHA3_256_RATE);
-            size_t rem = msg_len - pos;
-            if (rem > 0) memcpy(block, msg + pos, rem);
-            block[rem]                ^= 0x06;
-            block[SHA3_256_RATE - 1]  ^= 0x80;
-            for (size_t i = 0; i < SHA3_256_RATE / 8; i++) {
-                uint64_t lane = 0;
-                for (int b = 0; b < 8; b++) lane |= (uint64_t)block[i * 8 + b] << (8 * b);
-                st[i] ^= lane;
-            }
-            keccakf(st);
-
-            /* Squeeze 32 bytes. */
-            for (size_t i = 0; i < 32; i++) {
-                inner[i] = (uint8_t)(st[i / 8] >> (8 * (i % 8)));
-            }
-            secure_wipe(st, sizeof(st));
-            secure_wipe(block, sizeof(block));
+OSTRAKON_HKDF_SHA3_LINKAGE
+void ostrakon_hmac_sha3_256_update(ostrakon_hmac_sha3_256_ctx *ctx,
+                                   const uint8_t *msg, size_t msg_len) {
+    /* Branches depend on lengths only. `msg` may be NULL when msg_len == 0. */
+    while (msg_len > 0) {
+        size_t take = SHA3_256_RATE - ctx->pos;
+        if (take > msg_len) take = msg_len;
+        memcpy(ctx->buf + ctx->pos, msg, take);
+        ctx->pos += take;
+        msg      += take;
+        msg_len  -= take;
+        if (ctx->pos == SHA3_256_RATE) {
+            absorb_block(ctx->st, ctx->buf);
+            ctx->pos = 0;
         }
     }
+}
 
-    /* Step 4: outer = SHA3-256(opad || inner). */
+OSTRAKON_HKDF_SHA3_LINKAGE
+void ostrakon_hmac_sha3_256_final(ostrakon_hmac_sha3_256_ctx *ctx,
+                                  uint8_t out[OSTRAKON_SHA3_256_DIGEST_BYTES]) {
+    uint8_t inner[OSTRAKON_SHA3_256_DIGEST_BYTES];
+
+    /* Inner hash: pad the final partial block with the SHA3 suffix. */
+    memset(ctx->buf + ctx->pos, 0, SHA3_256_RATE - ctx->pos);
+    ctx->buf[ctx->pos]          ^= 0x06;
+    ctx->buf[SHA3_256_RATE - 1] ^= 0x80;
+    absorb_block(ctx->st, ctx->buf);
+    for (size_t i = 0; i < OSTRAKON_SHA3_256_DIGEST_BYTES; i++) {
+        inner[i] = (uint8_t)(ctx->st[i / 8] >> (8 * (i % 8)));
+    }
+
+    /* Outer hash: SHA3-256(opad || inner). */
     {
         uint8_t outer_buf[OSTRAKON_SHA3_256_BLOCK_BYTES + OSTRAKON_SHA3_256_DIGEST_BYTES];
-        memcpy(outer_buf, opad, OSTRAKON_SHA3_256_BLOCK_BYTES);
+        memcpy(outer_buf, ctx->opad, OSTRAKON_SHA3_256_BLOCK_BYTES);
         memcpy(outer_buf + OSTRAKON_SHA3_256_BLOCK_BYTES, inner, OSTRAKON_SHA3_256_DIGEST_BYTES);
         ostrakon_sha3_256(outer_buf, sizeof(outer_buf), out);
         secure_wipe(outer_buf, sizeof(outer_buf));
     }
 
-    /* Step 5: wipe every key-derived intermediate (c-family-id-hash-7). */
-    secure_wipe(k_block, sizeof(k_block));
-    secure_wipe(ipad, sizeof(ipad));
-    secure_wipe(opad, sizeof(opad));
+    /* Every key-derived intermediate (c-family-id-hash-7): the sponge state,
+     * the buffered message tail, opad and the inner digest. */
+    secure_wipe(ctx, sizeof(*ctx));
     secure_wipe(inner, sizeof(inner));
+}
+
+OSTRAKON_HKDF_SHA3_LINKAGE
+void ostrakon_hmac_sha3_256(const uint8_t *key, size_t key_len,
+                        const uint8_t *msg, size_t msg_len,
+                        uint8_t out[OSTRAKON_SHA3_256_DIGEST_BYTES]) {
+    /* One-shot form of the streaming API above: no copy of the message and
+     * no message-size-dependent stack buffer (TSEAL-00075). */
+    ostrakon_hmac_sha3_256_ctx ctx;
+    ostrakon_hmac_sha3_256_init(&ctx, key, key_len);
+    ostrakon_hmac_sha3_256_update(&ctx, msg, msg_len);
+    ostrakon_hmac_sha3_256_final(&ctx, out);
 }
 
 /* ----------------------------- HKDF ------------------------------------- */
 
+OSTRAKON_HKDF_SHA3_LINKAGE
 void ostrakon_hkdf_sha3_256_extract(const uint8_t *salt, size_t salt_len,
                                 const uint8_t *ikm,  size_t ikm_len,
                                 uint8_t prk[OSTRAKON_SHA3_256_DIGEST_BYTES]) {
@@ -278,6 +270,7 @@ void ostrakon_hkdf_sha3_256_extract(const uint8_t *salt, size_t salt_len,
     ostrakon_hmac_sha3_256(salt, salt_len, ikm, ikm_len, prk);
 }
 
+OSTRAKON_HKDF_SHA3_LINKAGE
 int ostrakon_hkdf_sha3_256_expand(const uint8_t prk[OSTRAKON_SHA3_256_DIGEST_BYTES],
                               const uint8_t *info, size_t info_len,
                               uint8_t *out, size_t out_len) {

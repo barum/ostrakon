@@ -19,33 +19,42 @@ C_DIR    := ../c
 COMMON   := ../../common/c
 CXXFLAGS += -I$(C_DIR) -I$(COMMON) -I.
 
+# The test binary carries an rpath to the OpenSSL library directory found,
+# so `make test` starts without LD_LIBRARY_PATH (TSEAL-00075, seal-c-family-3).
 PKG_CONFIG ?= pkg-config
+comma := ,
 ifdef OPENSSL_PREFIX
   OPENSSL_CFLAGS  ?= -I$(OPENSSL_PREFIX)/include
   OPENSSL_LDFLAGS ?= -L$(OPENSSL_PREFIX)/lib -lcrypto
+  OPENSSL_LIBDIR  ?= $(OPENSSL_PREFIX)/lib
 else ifeq ($(shell command -v $(PKG_CONFIG) >/dev/null 2>&1 && $(PKG_CONFIG) --exists openssl && echo yes),yes)
   OPENSSL_CFLAGS  ?= $(shell $(PKG_CONFIG) --cflags openssl)
   OPENSSL_LDFLAGS ?= $(shell $(PKG_CONFIG) --libs openssl)
+  OPENSSL_LIBDIR  ?= $(shell $(PKG_CONFIG) --variable=libdir openssl)
 else ifneq ($(wildcard /opt/homebrew/opt/openssl@3/include/openssl/evp.h),)
   OPENSSL_CFLAGS  ?= -I/opt/homebrew/opt/openssl@3/include
   OPENSSL_LDFLAGS ?= -L/opt/homebrew/opt/openssl@3/lib -lcrypto
+  OPENSSL_LIBDIR  ?= /opt/homebrew/opt/openssl@3/lib
 else
   OPENSSL_CFLAGS  ?=
   OPENSSL_LDFLAGS ?= -lcrypto
+  OPENSSL_LIBDIR  ?=
 endif
+OPENSSL_RPATH ?= $(if $(strip $(OPENSSL_LIBDIR)),-Wl$(comma)-rpath$(comma)$(strip $(OPENSSL_LIBDIR)))
 
 CXXFLAGS += $(OPENSSL_CFLAGS)
-LDFLAGS  += $(OPENSSL_LDFLAGS)
+LDFLAGS  += $(OPENSSL_LDFLAGS) $(OPENSSL_RPATH)
 
 # The unit test links the C test-seams object (OSTRAKON_SEAL_TEST_SEAMS): it
 # carries the clock override set_now_ms_for_testing wraps (TESS-00062). The
-# shipped C object ostrakon_seal.o does not.
-C_OBJS := $(C_DIR)/ostrakon_seal_testseams.o $(C_DIR)/hkdf_sha3.o
+# shipped C object ostrakon_seal.o does not. The object is self-contained: it
+# compiles common/c/hkdf_sha3.c in with internal linkage (TSEAL-00075).
+C_OBJS := $(C_DIR)/ostrakon_seal_testseams.o
 
 all: test_ostrakon_seal
 
 $(C_OBJS):
-	$(MAKE) -C $(C_DIR) ostrakon_seal_testseams.o hkdf_sha3.o
+	$(MAKE) -C $(C_DIR) ostrakon_seal_testseams.o
 
 test_ostrakon_seal: test_ostrakon_seal.cpp ostrakon_seal.hpp $(C_OBJS)
 	$(CXX) $(CXXFLAGS) -DOSTRAKON_SEAL_TEST_SEAMS test_ostrakon_seal.cpp $(C_OBJS) -o test_ostrakon_seal $(LDFLAGS)

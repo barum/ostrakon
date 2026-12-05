@@ -188,6 +188,41 @@ int main(void) {
               "1f7dfd49a98b93988cd1c0ad6ab34f848063aca63e48b445c116442da812edb1");
     }
 
+    /* Streaming HMAC (TSEAL-00075): every split of the message into two or
+     * three updates, around the 136-byte rate boundary and at the ends,
+     * equals the one-shot tag; final wipes the context. */
+    {
+        static uint8_t msg[700];
+        uint8_t key[32], want[32], got[32];
+        for (size_t i = 0; i < sizeof(msg); i++) msg[i] = (uint8_t)(i * 13 + 7);
+        for (size_t i = 0; i < sizeof(key); i++) key[i] = (uint8_t)(0x80 ^ i);
+        int ok = 1;
+        static const size_t lens[] = {0, 1, 135, 136, 137, 271, 272, 273, 700};
+        for (size_t li = 0; li < sizeof(lens) / sizeof(lens[0]) && ok; li++) {
+            size_t n = lens[li];
+            ostrakon_hmac_sha3_256(key, sizeof(key), msg, n, want);
+            for (size_t a = 0; a <= n && ok; a++) {
+                size_t b = a + (n - a) / 2;
+                ostrakon_hmac_sha3_256_ctx ctx;
+                ostrakon_hmac_sha3_256_init(&ctx, key, sizeof(key));
+                ostrakon_hmac_sha3_256_update(&ctx, msg, a);
+                ostrakon_hmac_sha3_256_update(&ctx, NULL, 0);
+                ostrakon_hmac_sha3_256_update(&ctx, msg + a, b - a);
+                ostrakon_hmac_sha3_256_update(&ctx, msg + b, n - b);
+                ostrakon_hmac_sha3_256_final(&ctx, got);
+                if (memcmp(got, want, sizeof(want)) != 0) ok = 0;
+                const uint8_t *raw = (const uint8_t *)&ctx;
+                for (size_t i = 0; i < sizeof(ctx); i++) if (raw[i] != 0) ok = 0;
+            }
+        }
+        if (ok) {
+            printf("PASS hmac-sha3-256 streaming == one-shot, ctx wiped\n");
+        } else {
+            printf("FAIL hmac-sha3-256 streaming != one-shot (or ctx not wiped)\n");
+            fails++;
+        }
+    }
+
     /* HMAC with a NULL key/message of length 0 is defined (empty input). */
     {
         uint8_t a[32], b[32];

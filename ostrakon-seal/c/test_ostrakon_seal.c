@@ -24,6 +24,8 @@
 #include <string.h>
 #include <sys/mman.h>
 
+#include <openssl/crypto.h>   /* CRYPTO_set_mem_functions (TSEAL-00075) */
+
 /* ---------------------------------------------------------------------------
  * Minimal JSON tooling: we only need to scan our vector files for
  * specific keys. We don't link a JSON library — these vectors are
@@ -130,6 +132,405 @@ static int g_pass = 0, g_fail = 0;
 } while (0)
 
 #define PASS(name) do { printf("PASS %s\n", name); g_pass++; } while (0)
+
+/* ---------------------------------------------------------------------------
+ * TSEAL-00075 (remediation T9.1): error classes, API edges, decryption
+ * context, version macro.
+ * ------------------------------------------------------------------------- */
+
+static void test_version_macros(void) {
+    const char *name = "t91:version_macros";
+    char buf[32];
+    snprintf(buf, sizeof(buf), "%d.%d.%d", OSTRAKON_SEAL_VERSION_MAJOR,
+             OSTRAKON_SEAL_VERSION_MINOR, OSTRAKON_SEAL_VERSION_PATCH);
+    if (strcmp(buf, OSTRAKON_SEAL_VERSION_STRING) != 0) {
+        fprintf(stderr, "FAIL %s: %s != %s\n", name, buf, OSTRAKON_SEAL_VERSION_STRING);
+        g_fail++;
+        return;
+    }
+    ASSERT_EQ(OSTRAKON_SEAL_VERSION_NUMBER,
+              (OSTRAKON_SEAL_VERSION_MAJOR << 16) | (OSTRAKON_SEAL_VERSION_MINOR << 8)
+              | OSTRAKON_SEAL_VERSION_PATCH, name);
+    ASSERT_EQ(OSTRAKON_SEAL_HAS_DECRYPT_CTX, 1, name);
+    PASS(name);
+done:
+    return;
+}
+
+/* A non-hybrid key struct tagged 0x06 carries no X25519 half. It used to
+ * reach decapsulation for a 0x06 envelope (seed_seal-11); it is now BAD_KEY
+ * before any KEM work, on the one-shot path and for a context. */
+static void test_nonhybrid_struct_tagged_0x06(void) {
+    const char *name = "t91:nonhybrid_struct_tagged_0x06";
+    static ostrakon_seal_priv_hybrid_t hpriv;
+    static ostrakon_seal_pub_hybrid_t hpub;
+    static ostrakon_seal_priv_t priv;
+    ostrakon_seal_decrypt_ctx_t *ctx = NULL;
+    uint8_t env[2048]; size_t env_len = sizeof(env);
+    uint8_t out[64]; size_t out_len = sizeof(out);
+    ASSERT_OK(ostrakon_seal_generate_keypair_hybrid(&hpriv, &hpub), name);
+    ASSERT_OK(ostrakon_seal_encrypt_hybrid((const uint8_t *)"x", 1, &hpub, NULL, 0, 1, 0,
+                                           env, sizeof(env), &env_len), name);
+    /* The ML-KEM half of the genuine hybrid key, in a non-hybrid struct. */
+    priv.suite = OSTRAKON_SEAL_SUITE_HYBRID_X25519_MLKEM1024_AESGCM;
+    memcpy(priv.sk, hpriv.sk, OSTRAKON_SEAL_MLKEM1024_SK_BYTES);
+    ASSERT_RC(ostrakon_seal_decrypt(env, env_len, &priv, NULL, 0, out, sizeof(out), &out_len),
+              OSTRAKON_SEAL_E_BAD_KEY, name);
+    ASSERT_EQ(out_len, 0, name);
+    ASSERT_RC(ostrakon_seal_decrypt_ctx_new(&priv, &ctx), OSTRAKON_SEAL_E_BAD_KEY, name);
+    ASSERT_EQ(ctx == NULL, 1, name);
+    PASS(name);
+done:
+    ostrakon_seal_decrypt_ctx_free(ctx);
+    ostrakon_seal_zeroize_priv(&priv);
+    ostrakon_seal_zeroize_priv_hybrid(&hpriv);
+}
+
+/* API edges (seal-c-family-7): NULL expected_ad with a length, NULL out with
+ * a capacity, an empty input. None may crash. */
+static void test_decrypt_api_edges(void) {
+    const char *name = "t91:decrypt_api_edges";
+    ostrakon_seal_priv_t priv;
+    ostrakon_seal_pub_t pub;
+    uint8_t env[2048]; size_t env_len = sizeof(env);
+    uint8_t out[64]; size_t out_len = sizeof(out);
+    const uint8_t ad[16] = {1, 2, 3};
+    ASSERT_OK(ostrakon_seal_generate_keypair(OSTRAKON_SEAL_SUITE_MLKEM1024_AESGCM, &priv, &pub), name);
+    ASSERT_OK(ostrakon_seal_encrypt((const uint8_t *)"abc", 3, &pub, OSTRAKON_SEAL_SUITE_MLKEM1024_AESGCM,
+                                    ad, sizeof(ad), 1, 0, env, sizeof(env), &env_len), name);
+    ASSERT_RC(ostrakon_seal_decrypt(env, env_len, &priv, NULL, sizeof(ad), out, sizeof(out), &out_len),
+              OSTRAKON_SEAL_E_INTERNAL, name);
+    out_len = sizeof(out);
+    ASSERT_RC(ostrakon_seal_decrypt(env, env_len, &priv, ad, sizeof(ad), NULL, 4096, &out_len),
+              OSTRAKON_SEAL_E_INTERNAL, name);
+    ASSERT_RC(ostrakon_seal_decrypt(NULL, 0, &priv, NULL, 0, out, sizeof(out), &out_len),
+              OSTRAKON_SEAL_E_INVALID_LEN, name);
+    ASSERT_RC(ostrakon_seal_decrypt(NULL, 64, &priv, NULL, 0, out, sizeof(out), &out_len),
+              OSTRAKON_SEAL_E_INTERNAL, name);
+    out_len = sizeof(out);
+    ASSERT_OK(ostrakon_seal_decrypt(env, env_len, &priv, ad, sizeof(ad), out, sizeof(out), &out_len), name);
+    ASSERT_EQ(out_len, 3, name);
+    PASS(name);
+done:
+    ostrakon_seal_zeroize_priv(&priv);
+}
+
+/* seal-c-family-6: no plaintext reaches `out` before the verdict. Every
+ * authentication failure leaves the caller's buffer exactly as it was and
+ * sets *out_len to 0. */
+static void test_out_untouched_on_auth_failure(void) {
+    const char *name = "t91:out_untouched_on_auth_failure";
+    static ostrakon_seal_priv_t priv;
+    static ostrakon_seal_pub_t pub;
+    static ostrakon_seal_priv_hybrid_t hpriv;
+    static ostrakon_seal_pub_hybrid_t hpub;
+    static uint8_t pt[5000], env[8192], out[5000];
+    for (size_t i = 0; i < sizeof(pt); i++) pt[i] = (uint8_t)(i * 7 + 1);
+    ASSERT_OK(ostrakon_seal_generate_keypair(OSTRAKON_SEAL_SUITE_MLKEM1024_CHACHA, &priv, &pub), name);
+    ASSERT_OK(ostrakon_seal_generate_keypair_hybrid(&hpriv, &hpub), name);
+    for (int hybrid = 0; hybrid < 2; hybrid++) {
+        size_t env_len = sizeof(env);
+        if (hybrid) {
+            ASSERT_OK(ostrakon_seal_encrypt_hybrid(pt, sizeof(pt), &hpub, NULL, 0, 1, 0,
+                                                   env, sizeof(env), &env_len), name);
+        } else {
+            ASSERT_OK(ostrakon_seal_encrypt(pt, sizeof(pt), &pub, OSTRAKON_SEAL_SUITE_MLKEM1024_CHACHA,
+                                            NULL, 0, 1, 0, env, sizeof(env), &env_len), name);
+        }
+        /* Flip the last commit byte, the last AEAD-tag byte, a ciphertext
+         * byte: each must leave `out` untouched. */
+        const size_t flips[3] = { env_len - 1,
+                                  env_len - OSTRAKON_SEAL_COMMIT_BYTES - 1,
+                                  env_len - OSTRAKON_SEAL_COMMIT_BYTES
+                                          - OSTRAKON_SEAL_AEAD_TAG_BYTES - 100 };
+        for (int f = 0; f < 3; f++) {
+            env[flips[f]] ^= 0x01;
+            memset(out, 0xA5, sizeof(out));
+            size_t out_len = 12345;
+            int rc = hybrid
+                ? ostrakon_seal_decrypt_hybrid(env, env_len, &hpriv, NULL, 0, out, sizeof(out), &out_len)
+                : ostrakon_seal_decrypt(env, env_len, &priv, NULL, 0, out, sizeof(out), &out_len);
+            env[flips[f]] ^= 0x01;
+            ASSERT_RC(rc, OSTRAKON_SEAL_E_DECRYPT_FAILED, name);
+            ASSERT_EQ(out_len, 0, name);
+            for (size_t i = 0; i < sizeof(out); i++) {
+                if (out[i] != 0xA5) {
+                    fprintf(stderr, "FAIL %s: hybrid=%d flip=%d wrote out[%zu]\n", name, hybrid, f, i);
+                    g_fail++;
+                    goto done;
+                }
+            }
+        }
+    }
+    PASS(name);
+done:
+    ostrakon_seal_zeroize_priv(&priv);
+    ostrakon_seal_zeroize_priv_hybrid(&hpriv);
+}
+
+/* A malformed private key is BAD_KEY (FIPS 203 hash check), not the
+ * authentication-class DECRYPT_FAILED it used to be (seal-c-family-4). */
+static void test_malformed_priv_is_bad_key(void) {
+    const char *name = "t91:malformed_priv_is_bad_key";
+    static ostrakon_seal_priv_t priv;
+    static ostrakon_seal_pub_t pub;
+    ostrakon_seal_decrypt_ctx_t *ctx = NULL;
+    uint8_t env[2048]; size_t env_len = sizeof(env);
+    uint8_t out[64]; size_t out_len = sizeof(out);
+    ASSERT_OK(ostrakon_seal_generate_keypair(OSTRAKON_SEAL_SUITE_MLKEM1024_AESGCM, &priv, &pub), name);
+    ASSERT_OK(ostrakon_seal_encrypt((const uint8_t *)"x", 1, &pub, OSTRAKON_SEAL_SUITE_MLKEM1024_AESGCM,
+                                    NULL, 0, 1, 0, env, sizeof(env), &env_len), name);
+    priv.sk[1536 + 5] ^= 0x10;   /* inside the embedded ek: H(ek) no longer matches */
+    ASSERT_RC(ostrakon_seal_decrypt(env, env_len, &priv, NULL, 0, out, sizeof(out), &out_len),
+              OSTRAKON_SEAL_E_BAD_KEY, name);
+    ASSERT_RC(ostrakon_seal_decrypt_ctx_new(&priv, &ctx), OSTRAKON_SEAL_E_BAD_KEY, name);
+    PASS(name);
+done:
+    ostrakon_seal_decrypt_ctx_free(ctx);
+    ostrakon_seal_zeroize_priv(&priv);
+}
+
+/* Decryption context (benchmarks-perf-3): same results as the one-shot
+ * entries on every suite, for success and for each failure class, and the
+ * context works after the caller wipes its key struct. */
+static void test_decrypt_ctx_matches_oneshot(void) {
+    const char *name = "t91:decrypt_ctx_matches_oneshot";
+    static ostrakon_seal_priv_t priv[2];
+    static ostrakon_seal_pub_t pub[2];
+    static ostrakon_seal_priv_hybrid_t hpriv;
+    static ostrakon_seal_pub_hybrid_t hpub;
+    ostrakon_seal_decrypt_ctx_t *ctx[3] = {NULL, NULL, NULL};
+    static uint8_t env[4096], out1[1024], out2[1024];
+    const uint8_t suites[2] = { OSTRAKON_SEAL_SUITE_MLKEM1024_AESGCM, OSTRAKON_SEAL_SUITE_MLKEM1024_CHACHA };
+    const uint8_t ad[7] = { 'r', 'o', 'u', 't', 'i', 'n', 'g' };
+    const uint8_t pt[] = "decryption context";
+    for (int s = 0; s < 2; s++) {
+        ASSERT_OK(ostrakon_seal_generate_keypair(suites[s], &priv[s], &pub[s]), name);
+        ASSERT_OK(ostrakon_seal_decrypt_ctx_new(&priv[s], &ctx[s]), name);
+    }
+    ASSERT_OK(ostrakon_seal_generate_keypair_hybrid(&hpriv, &hpub), name);
+    ASSERT_OK(ostrakon_seal_decrypt_ctx_new_hybrid(&hpriv, &ctx[2]), name);
+    /* Wrong-kind constructors. */
+    {
+        ostrakon_seal_decrypt_ctx_t *bad = NULL;
+        ostrakon_seal_priv_hybrid_t h2 = hpriv;
+        h2.suite = OSTRAKON_SEAL_SUITE_MLKEM1024_AESGCM;
+        ASSERT_RC(ostrakon_seal_decrypt_ctx_new_hybrid(&h2, &bad), OSTRAKON_SEAL_E_BAD_KEY, name);
+        ostrakon_seal_zeroize_priv_hybrid(&h2);
+        ASSERT_RC(ostrakon_seal_decrypt_ctx_new(NULL, &bad), OSTRAKON_SEAL_E_INTERNAL, name);
+        ASSERT_RC(ostrakon_seal_decrypt_with_ctx(NULL, env, 100, NULL, 0, out1, 1, NULL),
+                  OSTRAKON_SEAL_E_INTERNAL, name);
+        ostrakon_seal_decrypt_ctx_free(NULL);
+    }
+    for (int k = 0; k < 3; k++) {
+        size_t env_len = sizeof(env);
+        if (k < 2) {
+            ASSERT_OK(ostrakon_seal_encrypt(pt, sizeof(pt) - 1, &pub[k], suites[k], ad, sizeof(ad),
+                                            UINT64_MAX, 0, env, sizeof(env), &env_len), name);
+        } else {
+            ASSERT_OK(ostrakon_seal_encrypt_hybrid(pt, sizeof(pt) - 1, &hpub, ad, sizeof(ad),
+                                                   UINT64_MAX, 0, env, sizeof(env), &env_len), name);
+        }
+        /* case 0: intact; 1: header CTR flip; 2: KEM_CT flip; 3: AD flip;
+         * 4: wrong expected AD; 5: commit flip; 6: wrong-suite context. */
+        for (int c = 0; c < 7; c++) {
+            size_t pos = 0;
+            const uint8_t *exp_ad = ad;
+            const ostrakon_seal_decrypt_ctx_t *use = ctx[k];
+            if (c == 1) pos = OSTRAKON_SEAL_CTR_OFFSET + 1;
+            if (c == 2) pos = OSTRAKON_SEAL_HEADER_BYTES + 10;
+            if (c == 3) pos = env_len - OSTRAKON_SEAL_COMMIT_BYTES - OSTRAKON_SEAL_AEAD_TAG_BYTES
+                              - (sizeof(pt) - 1) - OSTRAKON_SEAL_AEAD_NONCE_BYTES - 1;
+            if (c == 4) exp_ad = (const uint8_t *)"Routing";
+            if (c == 5) pos = env_len - 1;
+            if (c == 6) use = ctx[(k + 1) % 3];
+            if (pos) env[pos] ^= 0x01;
+            size_t l1 = sizeof(out1), l2 = sizeof(out2);
+            int rc1 = k < 2
+                ? ostrakon_seal_decrypt(env, env_len, use == ctx[k] ? &priv[k] : &priv[(k + 1) % 2],
+                                        exp_ad, sizeof(ad), out1, sizeof(out1), &l1)
+                : ostrakon_seal_decrypt_hybrid(env, env_len, &hpriv, exp_ad, sizeof(ad),
+                                               out1, sizeof(out1), &l1);
+            int rc2 = ostrakon_seal_decrypt_with_ctx(use, env, env_len, exp_ad, sizeof(ad),
+                                                     out2, sizeof(out2), &l2);
+            if (pos) env[pos] ^= 0x01;
+            int want = c == 0 ? OSTRAKON_SEAL_OK
+                     : c == 6 ? OSTRAKON_SEAL_E_BAD_KEY
+                     : OSTRAKON_SEAL_E_DECRYPT_FAILED;
+            ASSERT_RC(rc2, want, name);
+            if (!(k == 2 && c == 6)) ASSERT_RC(rc1, want, name);
+            if (c == 0) {
+                ASSERT_EQ(l1, sizeof(pt) - 1, name);
+                ASSERT_EQ(l2, sizeof(pt) - 1, name);
+                ASSERT_BYTES_EQ(out1, pt, l1, name);
+                ASSERT_BYTES_EQ(out2, pt, l2, name);
+            }
+        }
+    }
+    /* The context keeps its own key: wipe the struct, decrypt again. */
+    {
+        size_t env_len = sizeof(env), l = sizeof(out1);
+        ASSERT_OK(ostrakon_seal_encrypt(pt, sizeof(pt) - 1, &pub[0], suites[0], NULL, 0,
+                                        UINT64_MAX, 0, env, sizeof(env), &env_len), name);
+        ostrakon_seal_zeroize_priv(&priv[0]);
+        ASSERT_OK(ostrakon_seal_decrypt_with_ctx(ctx[0], env, env_len, NULL, 0,
+                                                 out1, sizeof(out1), &l), name);
+        ASSERT_BYTES_EQ(out1, pt, l, name);
+    }
+    PASS(name);
+done:
+    for (int k = 0; k < 3; k++) ostrakon_seal_decrypt_ctx_free(ctx[k]);
+    ostrakon_seal_zeroize_priv(&priv[0]);
+    ostrakon_seal_zeroize_priv(&priv[1]);
+    ostrakon_seal_zeroize_priv_hybrid(&hpriv);
+}
+
+/* Every frozen decrypt-class KAT record through a decryption context:
+ * byte-identical plaintext and identical error codes. Reuses the one-shot
+ * loop by re-running it with the context entry swapped in. */
+static int g_use_ctx = 0;
+
+static int kat_decrypt_dispatch(const uint8_t *env, size_t env_len,
+                                const ostrakon_seal_priv_t *priv,
+                                const uint8_t *ad, size_t ad_len,
+                                uint8_t *out, size_t out_cap, size_t *out_len) {
+    if (!g_use_ctx) return ostrakon_seal_decrypt(env, env_len, priv, ad, ad_len, out, out_cap, out_len);
+    ostrakon_seal_decrypt_ctx_t *ctx = NULL;
+    int rc = ostrakon_seal_decrypt_ctx_new(priv, &ctx);
+    if (rc != OSTRAKON_SEAL_OK) {
+        /* Same precedence as the one-shot entry: structural errors first. */
+        int one = ostrakon_seal_decrypt(env, env_len, priv, ad, ad_len, out, out_cap, out_len);
+        return one == OSTRAKON_SEAL_OK ? -100 : one;
+    }
+    rc = ostrakon_seal_decrypt_with_ctx(ctx, env, env_len, ad, ad_len, out, out_cap, out_len);
+    ostrakon_seal_decrypt_ctx_free(ctx);
+    return rc;
+}
+
+/* ---------------------------------------------------------------------------
+ * Allocation-failure injection (seal-c-family-4). OpenSSL's allocator is
+ * replaced at the start of main(); when g_fail_at > 0 the g_fail_at-th
+ * allocation after arming fails. An allocation failure must never surface
+ * as DECRYPT_FAILED (a valid envelope reported as tampered) or as RNG.
+ * ------------------------------------------------------------------------- */
+
+static long g_alloc_count = 0, g_fail_at = 0;
+static int g_injected = 0;
+
+static void *inj_malloc(size_t n, const char *file, int line) {
+    (void)file; (void)line;
+    if (g_fail_at > 0 && ++g_alloc_count == g_fail_at) { g_injected = 1; return NULL; }
+    return malloc(n);
+}
+static void *inj_realloc(void *p, size_t n, const char *file, int line) {
+    (void)file; (void)line;
+    if (g_fail_at > 0 && ++g_alloc_count == g_fail_at) { g_injected = 1; return NULL; }
+    return realloc(p, n);
+}
+static void inj_free(void *p, const char *file, int line) {
+    (void)file; (void)line;
+    free(p);
+}
+
+static int g_inj_installed = 0;
+
+static void arm(long at) { g_alloc_count = 0; g_injected = 0; g_fail_at = at; }
+static void disarm(void) { g_fail_at = 0; }
+
+static void test_alloc_failure_classes(void) {
+    const char *name = "t91:alloc_failure_classes";
+    if (!g_inj_installed) {
+        printf("SKIP %s (CRYPTO_set_mem_functions refused)\n", name);
+        return;
+    }
+    static ostrakon_seal_priv_t priv;
+    static ostrakon_seal_pub_t pub;
+    static ostrakon_seal_priv_hybrid_t hpriv;
+    static ostrakon_seal_pub_hybrid_t hpub;
+    static uint8_t pt[20000], env[24000], env2[24000], out[20000];
+    ostrakon_seal_decrypt_ctx_t *ctx = NULL, *hctx = NULL;
+    size_t env_len = sizeof(env), henv_len = sizeof(env2);
+    long points = 0;
+    int counts[16] = {0};
+    for (size_t i = 0; i < sizeof(pt); i++) pt[i] = (uint8_t)i;
+    ASSERT_OK(ostrakon_seal_generate_keypair(OSTRAKON_SEAL_SUITE_MLKEM1024_AESGCM, &priv, &pub), name);
+    ASSERT_OK(ostrakon_seal_generate_keypair_hybrid(&hpriv, &hpub), name);
+    ASSERT_OK(ostrakon_seal_encrypt(pt, sizeof(pt), &pub, OSTRAKON_SEAL_SUITE_MLKEM1024_AESGCM,
+                                    NULL, 0, 1, 0, env, sizeof(env), &env_len), name);
+    ASSERT_OK(ostrakon_seal_encrypt_hybrid(pt, sizeof(pt), &hpub, NULL, 0, 1, 0,
+                                           env2, sizeof(env2), &henv_len), name);
+    ASSERT_OK(ostrakon_seal_decrypt_ctx_new(&priv, &ctx), name);
+    ASSERT_OK(ostrakon_seal_decrypt_ctx_new_hybrid(&hpriv, &hctx), name);
+
+    /* op 0: one-shot decrypt 0x01; 1: one-shot hybrid decrypt; 2: context
+     * decrypt 0x01; 3: context hybrid decrypt; 4: encrypt 0x01;
+     * 5: encrypt hybrid; 6: keygen 0x01; 7: keygen hybrid; 8: keypair from
+     * a seed; 9: decryption-context creation. */
+    for (int op = 0; op < 10; op++) {
+        for (long at = 1; at < 100000; at++) {
+            size_t ol = sizeof(out);
+            int rc;
+            arm(at);
+            switch (op) {
+            case 0: rc = ostrakon_seal_decrypt(env, env_len, &priv, NULL, 0, out, sizeof(out), &ol); break;
+            case 1: rc = ostrakon_seal_decrypt_hybrid(env2, henv_len, &hpriv, NULL, 0, out, sizeof(out), &ol); break;
+            case 2: rc = ostrakon_seal_decrypt_with_ctx(ctx, env, env_len, NULL, 0, out, sizeof(out), &ol); break;
+            case 3: rc = ostrakon_seal_decrypt_with_ctx(hctx, env2, henv_len, NULL, 0, out, sizeof(out), &ol); break;
+            case 4: { static uint8_t e[24000]; size_t el = sizeof(e);
+                      rc = ostrakon_seal_encrypt(pt, sizeof(pt), &pub, OSTRAKON_SEAL_SUITE_MLKEM1024_AESGCM,
+                                                 NULL, 0, 1, 0, e, sizeof(e), &el); break; }
+            case 5: { static uint8_t e[24000]; size_t el = sizeof(e);
+                      rc = ostrakon_seal_encrypt_hybrid(pt, sizeof(pt), &hpub, NULL, 0, 1, 0,
+                                                        e, sizeof(e), &el); break; }
+            case 6: { ostrakon_seal_priv_t p2; ostrakon_seal_pub_t q2;
+                      rc = ostrakon_seal_generate_keypair(OSTRAKON_SEAL_SUITE_MLKEM1024_AESGCM, &p2, &q2);
+                      ostrakon_seal_zeroize_priv(&p2); break; }
+            case 7: { static ostrakon_seal_priv_hybrid_t p2; static ostrakon_seal_pub_hybrid_t q2;
+                      rc = ostrakon_seal_generate_keypair_hybrid(&p2, &q2);
+                      ostrakon_seal_zeroize_priv_hybrid(&p2); break; }
+            case 8: { ostrakon_seal_priv_t p2; ostrakon_seal_pub_t q2;
+                      rc = ostrakon_seal_keypair_from_seed(OSTRAKON_SEAL_SUITE_MLKEM1024_AESGCM,
+                                                           pt, OSTRAKON_SEAL_MLKEM1024_SEED_BYTES, &p2, &q2);
+                      ostrakon_seal_zeroize_priv(&p2); break; }
+            default: { ostrakon_seal_decrypt_ctx_t *c2 = NULL;
+                       rc = ostrakon_seal_decrypt_ctx_new_hybrid(&hpriv, &c2);
+                       ostrakon_seal_decrypt_ctx_free(c2); break; }
+            }
+            int injected = g_injected;
+            disarm();
+            if (!injected) {
+                ASSERT_RC(rc, OSTRAKON_SEAL_OK, name);
+                break;
+            }
+            points++;
+            counts[-rc < 16 && rc <= 0 ? -rc : 15]++;
+            /* A failed allocation is INTERNAL (or OpenSSL recovered and
+             * the call succeeded): never "tampered", never "bad key", never
+             * "RNG". Checked on OpenSSL 3.5.9 and 4.1.0. */
+            int ok = rc == OSTRAKON_SEAL_OK || rc == OSTRAKON_SEAL_E_INTERNAL;
+            if (!ok) {
+                fprintf(stderr, "FAIL %s: op %d, failed allocation #%ld -> rc %d\n", name, op, at, rc);
+                g_fail++;
+                goto done;
+            }
+        }
+    }
+    printf("     %s: %ld injection points: OK=%d INTERNAL=%d BAD_KEY=%d\n", name, points,
+           counts[0], counts[8], counts[7]);
+    if (points == 0) {
+        fprintf(stderr, "FAIL %s: no allocation was intercepted\n", name);
+        g_fail++;
+        goto done;
+    }
+    PASS(name);
+done:
+    disarm();
+    ostrakon_seal_decrypt_ctx_free(ctx);
+    ostrakon_seal_decrypt_ctx_free(hctx);
+    ostrakon_seal_zeroize_priv(&priv);
+    ostrakon_seal_zeroize_priv_hybrid(&hpriv);
+}
+
 
 /* ---------------------------------------------------------------------------
  * Self-contained round-trip tests
@@ -1081,7 +1482,7 @@ static void test_kat_decrypt(void) {
         }
 
         size_t out_len = pt_cap;
-        int rc = ostrakon_seal_decrypt(env, env_len, &priv,
+        int rc = kat_decrypt_dispatch(env, env_len, &priv,
                                  ad_len ? ad : NULL, ad_len,
                                  out, pt_cap, &out_len);
         if (rc != OSTRAKON_SEAL_OK) {
@@ -1167,7 +1568,7 @@ static void test_kat_ad_binding(void) {
         }
 
         uint8_t out[1024]; size_t out_len = sizeof(out);
-        int rc = ostrakon_seal_decrypt(env, env_len, &priv,
+        int rc = kat_decrypt_dispatch(env, env_len, &priv,
                                  ad_len ? ad : NULL, ad_len,
                                  out, sizeof(out), &out_len);
         int passed = expect_fail
@@ -1801,6 +2202,9 @@ static void test_hybrid_low_order_x25519_bad_key(void) {
 }
 
 int main(void) {
+    /* Must precede every OpenSSL allocation (TSEAL-00075 fault injection). */
+    g_inj_installed = CRYPTO_set_mem_functions(inj_malloc, inj_realloc, inj_free);
+
     test_roundtrip_aesgcm();
     test_roundtrip_chacha();
     test_ad_binding_positive();
@@ -1833,6 +2237,19 @@ int main(void) {
     test_kat_encrypt_byte_exact();
     test_kat_commitment_through_library();
     test_hybrid_low_order_x25519_bad_key();
+    test_version_macros();
+    test_nonhybrid_struct_tagged_0x06();
+    test_decrypt_api_edges();
+    test_out_untouched_on_auth_failure();
+    test_malformed_priv_is_bad_key();
+    test_decrypt_ctx_matches_oneshot();
+    /* The frozen decrypt-class KATs again, through a decryption context. */
+    g_use_ctx = 1;
+    test_kat_decrypt();
+    test_kat_ad_binding();
+    g_use_ctx = 0;
+    /* Last: injected allocation failures can leave OpenSSL caches cold. */
+    test_alloc_failure_classes();
 #ifdef HAVE_64BIT_SIZE
     test_decrypt_over_max_rejected_first();
     test_large_roundtrips();
