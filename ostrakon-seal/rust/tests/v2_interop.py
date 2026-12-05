@@ -13,7 +13,12 @@ Two fixtures carry envelopes in each direction:
 
 Both sides derive the same identities and signer from fixed labels, so each
 checker opens the other's envelopes with keys it derives itself and also
-compares key identifiers. Envelopes are random (fresh file keys, KEM
+compares key identifiers. The "epoch" section (TSEAL-00082, SPEC-v2.md 13)
+carries an epoch bundle issued by the sealing side under the identity key
+"I" (a fresh epoch seed, as issue_epoch_key always draws), a signed envelope
+sealed to the verified bundle, and its re-wrap to identity A; the checker
+verifies the bundle against its own pinned "I", binds the epoch seed to it
+and opens both. Envelopes are random (fresh file keys, KEM
 randomness and salts); a fixture is one sample, regenerated at will.
 
 Usage (from the repository root; Python with cryptography >= 51):
@@ -45,6 +50,11 @@ def seed(label: str, n: int) -> bytes:
 
 def pattern(n: int) -> bytes:
     return bytes((i * 31 + 7) & 0xFF for i in range(n))
+
+
+EPOCH_NOT_BEFORE = 1_764_892_800      # 2025-12-05T00:00:00Z
+EPOCH_NOW = EPOCH_NOT_BEFORE + 3_600
+EPOCH_AD = b"epoch interop ad"
 
 
 def keys():
@@ -84,12 +94,18 @@ def gen(out: Path) -> None:
     rec["original"] = original.hex()
     cases.append(rec)
     h = v.Identity.generate(v.PROFILE_MLKEM1024_P384)
+    identity_key = v.SignerKey.from_seed(seed("I", 32))
+    epoch, bundle = v.issue_epoch_key(identity_key, v.PROFILE_MLKEM1024, seq=1, not_before=EPOCH_NOT_BEFORE)
+    r = v.epoch_recipient(bundle.to_bytes(), identity_key.public_key, v.PROFILE_MLKEM1024, now=EPOCH_NOW)
+    epoch_env = v.seal(pattern(700), [r], EPOCH_AD, v.PROFILE_MLKEM1024, signer=signer)
     doc = {
         "doc": DOC,
         "sealed_by": "python",
         "kids": {**{x: v.key_id(ids[x]).hex() for x in "ABC"}, "S": v.key_id(signer).hex()},
         "cases": cases,
         "profile_02": v.seal(b"p384", [h.public_key], b"", v.PROFILE_MLKEM1024_P384).hex(),
+        "epoch": epoch_record(bundle.to_bytes(), epoch.seed(), epoch_env,
+                              v.rewrap(epoch_env, epoch, [ids["A"].public_key])),
     }
     out.write_text(json.dumps(doc, indent=1) + "\n", encoding="ascii")
 
@@ -100,6 +116,60 @@ def case_record(name, opener, ad, msg, env, trusted, signer_status):
     if len(msg) <= 1000:
         rec["message"] = msg.hex()
     return rec
+
+
+def epoch_record(bundle: bytes, epoch_seed: bytes, env: bytes, archived: bytes) -> dict:
+    return {"identity_kid": v.key_id(v.SignerKey.from_seed(seed("I", 32))).hex(), "now": EPOCH_NOW,
+            "bundle": bundle.hex(), "epoch_seed": epoch_seed.hex(), "ad": EPOCH_AD.hex(),
+            "message": pattern(700).hex(), "envelope": env.hex(), "archived_to_A": archived.hex()}
+
+
+def check_epoch(e: dict, ids, signer) -> int:
+    """Epoch section of a fixture sealed by another port (SPEC-v2.md 13)."""
+    identity_key = v.SignerKey.from_seed(seed("I", 32))
+    kid_i = v.key_id(identity_key)
+    assert e["identity_kid"] == kid_i.hex(), "identity kid"
+    bundle = bytes.fromhex(e["bundle"])
+    b = v.EpochBundle.from_bytes(bundle)
+    assert b.identity_kid == kid_i and b.not_before <= e["now"] < b.not_after, "bundle fields"
+    r = v.epoch_recipient(bundle, identity_key.public_key, v.PROFILE_MLKEM1024, now=e["now"])
+    assert r.epoch_identity_kid == kid_i
+    for bad_now in (b.not_before - 1, b.not_after):
+        try:
+            v.epoch_recipient(bundle, identity_key.public_key, v.PROFILE_MLKEM1024, now=bad_now)
+        except v.BadKey:
+            pass
+        else:
+            raise AssertionError("bundle accepted outside its window")
+    try:
+        v.epoch_recipient(bundle, signer.public_key, v.PROFILE_MLKEM1024, now=e["now"])
+    except v.BadKey:
+        pass
+    else:
+        raise AssertionError("bundle accepted under the wrong pinned identity")
+    ident = v.Identity.from_epoch_seed(bytes.fromhex(e["epoch_seed"]), bundle, identity_key.public_key)
+    assert ident.recipient_kid == kid_i and v.key_id(ident) == v.key_id(r)
+    ad, msg = bytes.fromhex(e["ad"]), bytes.fromhex(e["message"])
+    pt, res = v.open_envelope(bytes.fromhex(e["envelope"]), ident, ad,
+                              trusted_signers=[signer.public_key], require_signer=True)
+    assert pt == msg and res.signer == "verified" and res.recipient_kid == kid_i, "epoch open"
+    try:
+        v.open_envelope(bytes.fromhex(e["envelope"]), ident, ad, recipient_kid=kid_i)
+    except v.InvalidFormat:
+        pass
+    else:
+        raise AssertionError("supplied recipient_kid accepted with an epoch identity")
+    arch = bytes.fromhex(e["archived_to_A"])
+    pt, res = v.open_envelope(arch, ids["A"], ad, trusted_signers=[signer.public_key],
+                              require_signer=True, recipient_kid=kid_i)
+    assert pt == msg and res.signer == "verified", "archive open"
+    try:
+        v.open_envelope(arch, ids["A"], ad, trusted_signers=[signer.public_key])
+    except v.SignerError:
+        pass
+    else:
+        raise AssertionError("archive open without the recorded kid succeeded")
+    return 6
 
 
 def check(path: Path) -> int:
@@ -162,6 +232,7 @@ def check(path: Path) -> int:
     ins = v.inspect(by_name["multi_recipient"], [ids[x].public_key for x in "ABC"])
     assert sorted(len(m) for m in ins.matching_stanzas) == [1, 1, 1]
     assert sorted(m[0] for m in ins.matching_stanzas) == [0, 1, 2]
+    n += check_epoch(doc["epoch"], ids, signer)
     return n + 1
 
 

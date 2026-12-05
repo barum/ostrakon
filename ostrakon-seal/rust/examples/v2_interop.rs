@@ -5,11 +5,17 @@
 //! `python/test_ostrakon_seal_v2.py::TestRustInterop` reads the committed
 //! `tests/data/v2_interop_rust.json`, and `tests/v2_interop.sh` runs the
 //! live round trip. Case list and key derivation mirror
-//! `tests/v2_interop.py`.
+//! `tests/v2_interop.py`, including the epoch section (TSEAL-00082): an
+//! epoch key issued here under identity key "I", a signed envelope sealed to
+//! the verified bundle and its re-wrap to identity A.
 //!
 //! cargo run --release --example v2_interop -- OUT.json
 
-use ostrakon_seal::v2::{self, Identity, PROFILE_MLKEM1024, SealOptions, SignerKey};
+use ostrakon_seal::v2::{self, EpochPolicy, Identity, PROFILE_MLKEM1024, SealOptions, SignerKey};
+
+const EPOCH_NOT_BEFORE: u64 = 1_764_892_800; // 2025-12-05T00:00:00Z
+const EPOCH_NOW: u64 = EPOCH_NOT_BEFORE + 3_600;
+const EPOCH_AD: &[u8] = b"epoch interop ad";
 use serde_json::{Value, json};
 use sha2::{Digest, Sha512};
 
@@ -78,6 +84,16 @@ fn main() {
     let mut rec = record("rewrapped", "C", b"rw", &pattern(500), &rewrapped, false, "unsigned");
     rec["original"] = json!(hex(&original));
     recs.push(rec);
+    // Epoch section: a fresh epoch seed, signed by identity key "I".
+    let identity_key = SignerKey::from_seed(&seed("I", 32)).unwrap();
+    let (epoch, bundle) =
+        v2::issue_epoch_key(&identity_key, PROFILE_MLKEM1024, Some(EPOCH_NOT_BEFORE), None, 1).unwrap();
+    let pinned = [identity_key.public_key()];
+    let policy = EpochPolicy { now_unix: Some(EPOCH_NOW), ..EpochPolicy::new(&pinned) };
+    let r = v2::epoch_recipient(&bundle.to_bytes(), PROFILE_MLKEM1024, &policy).unwrap();
+    let epoch_env = v2::seal(&pattern(700), &[&r], EPOCH_AD, PROFILE_MLKEM1024,
+                             &SealOptions { signer: Some(&signer), ..Default::default() }).unwrap();
+    let archived = v2::rewrap(&epoch_env, &[&epoch], &[ids[0].public_key()]).unwrap();
     let doc = json!({
         "doc": "OstrakonSeal v2 DRAFT interop fixture (TSEAL-00069). Not a conformance vector: regenerate with ostrakon-seal/rust/tests/v2_interop.py gen / cargo run --example v2_interop.",
         "sealed_by": "rust",
@@ -86,6 +102,11 @@ fn main() {
             "S": hex(&signer.key_id()),
         },
         "cases": recs,
+        "epoch": {
+            "identity_kid": hex(&identity_key.key_id()), "now": EPOCH_NOW,
+            "bundle": hex(&bundle.to_bytes()), "epoch_seed": hex(epoch.seed()), "ad": hex(EPOCH_AD),
+            "message": hex(&pattern(700)), "envelope": hex(&epoch_env), "archived_to_A": hex(&archived),
+        },
     });
     std::fs::write(&out, serde_json::to_string_pretty(&doc).unwrap() + "\n").unwrap();
     println!("wrote {out}");

@@ -22,8 +22,9 @@
 use std::collections::HashMap;
 
 use ostrakon_seal::v2::{
-    self, Error, Identity, KEY_ID_LEN, MAX_RECIPIENTS, OpenOptions, OpenResult, PREFIX_LEN,
-    RecipientPublicKey, SealOptions, SignerKey, SignerPublicKey, SignerStatus,
+    self, DEFAULT_EPOCH_MAX_LIFETIME, EpochBundle, EpochPolicy, Error, Identity, KEY_ID_LEN,
+    MAX_RECIPIENTS, OpenOptions, OpenResult, PREFIX_LEN, RecipientPublicKey, SealOptions, SignerKey,
+    SignerPublicKey, SignerStatus,
 };
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha512};
@@ -35,7 +36,6 @@ pub enum V2Outcome {
 }
 
 const P2_DEFERRED: &str = "profile 0x02 deferred in the Rust v2 port, TSEAL-00069";
-const EPOCH_DEFERRED: &str = "epoch bundles not yet in the Rust v2 port, TSEAL-00078 follow-up";
 
 /// A record-level failure: either a real failure or the profile 0x02 skip.
 enum Stop {
@@ -575,11 +575,113 @@ fn dispatch(r: &Value) -> V2Outcome {
         "v2_recipient_key" => done(run_recipient_key(r)),
         "v2_recipient_key_should_fail" => want_kind(r, recipient(r), "imported"),
         "v2_padme" => done(run_padme(r)),
-        // Epoch bundles (SPEC-v2.md 13, TSEAL-00078) are in Python and Go
-        // only; every epoch.json record is allow-listed as a SKIP in
-        // expected.json until the Rust port gains them (V2.8 follow-up).
-        op if op.starts_with("v2_epoch_") => V2Outcome::Skip(EPOCH_DEFERRED.into()),
-        op =>V2Outcome::Fail(format!("unknown op {op:?}")),
+        // Epoch bundles (SPEC-v2.md 13; TSEAL-00078 Python/Go, TSEAL-00082 Rust).
+        "v2_epoch_recipient" => done(run_epoch_recipient(r)),
+        "v2_epoch_recipient_should_fail" => want_kind(r, epoch_recipient_call(r), "accepted"),
+        "v2_epoch_identity_should_fail" => want_kind(r, epoch_identity(r), "imported"),
+        "v2_epoch_open" => done(run_epoch_open(r)),
+        "v2_epoch_open_should_fail" => want_kind(r, epoch_open_call(r), "opened"),
+        "v2_epoch_rewrap_then_open" => done(run_epoch_rewrap_then_open(r)),
+        op => V2Outcome::Fail(format!("unknown op {op:?}")),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Epoch bundles (SPEC-v2.md 13; TSEAL-00082). Same records and pass/fail
+// rules as tools/conformance/python/seal_v2_epoch_ops.py, through the public
+// API (epoch_recipient, EpochBundle::from_bytes, Identity::from_epoch_seed,
+// open, rewrap). Epoch-specific inputs sit under each record's "epoch"
+// object. A profile 0x02 bundle is Unsupported here: the P2_DEFERRED skip.
+// ---------------------------------------------------------------------------
+
+fn epoch_pinned(ep: &Value) -> Result<Vec<SignerPublicKey>, Error> {
+    list(ep, "pinned_hex")
+        .iter()
+        .map(|p| SignerPublicKey::from_bytes(&hex::decode(p.as_str().unwrap_or("")).expect("hex")))
+        .collect()
+}
+
+fn epoch_recipient_call(r: &Value) -> Result<RecipientPublicKey, Error> {
+    let ep = &r["epoch"];
+    let pins = epoch_pinned(ep)?;
+    let pr = refs(&pins);
+    let policy = EpochPolicy {
+        pinned: &pr,
+        now_unix: Some(u(ep, "now")),
+        max_lifetime: ep.get("max_lifetime").and_then(Value::as_u64).unwrap_or(DEFAULT_EPOCH_MAX_LIFETIME),
+        min_seq: u(ep, "min_seq"),
+    };
+    v2::epoch_recipient(&h(ep, "bundle_hex"), profile(r), &policy)
+}
+
+fn epoch_identity(r: &Value) -> Result<Identity, Error> {
+    let ep = &r["epoch"];
+    let pins = epoch_pinned(ep)?;
+    Identity::from_epoch_seed(&h(ep, "seed_hex"), &h(ep, "bundle_hex"), &refs(&pins))
+}
+
+fn run_epoch_recipient(r: &Value) -> R<()> {
+    let rk = epoch_recipient_call(r).map_err(lib("epoch recipient"))?;
+    let b = EpochBundle::from_bytes(&h(&r["epoch"], "bundle_hex")).map_err(lib("parse"))?;
+    let got = json!({
+        "identity_kid_hex": rk.epoch_identity_kid().map(hex::encode).unwrap_or_default(),
+        "not_before": b.not_before, "not_after": b.not_after, "seq": b.seq,
+        "epoch_public_key_hex": hex::encode(rk.to_bytes()),
+        "epoch_key_id_hex": hex::encode(rk.key_id()),
+    });
+    let d = diff(&got, &r["expected"]);
+    if d.is_empty() { Ok(()) } else { Err(Stop::Fail(d)) }
+}
+
+fn epoch_open_call(r: &Value) -> Result<(Vec<u8>, OpenResult), Error> {
+    let id = epoch_identity(r)?;
+    let ts = trusted(r)?;
+    let tr = refs(&ts);
+    let opts = open_options(r, &tr);
+    v2::open(&h(r, "envelope_hex"), &[&id], &h(r, "expected_ad_hex"), &opts)
+}
+
+fn run_epoch_open(r: &Value) -> R<()> {
+    let (pt, res) = epoch_open_call(r).map_err(lib("open"))?;
+    let exp = &r["expected"];
+    if !plaintext_matches(&pt, exp) {
+        return Err(Stop::Fail("plaintext differs".into()));
+    }
+    let d = diff(&result_fields(&res, &pt), exp);
+    if d.is_empty() { Ok(()) } else { Err(Stop::Fail(d)) }
+}
+
+fn run_epoch_rewrap_then_open(r: &Value) -> R<()> {
+    let ep = &r["epoch"];
+    let exp = &r["expected"];
+    let id = epoch_identity(r).map_err(lib("epoch identity"))?;
+    let archive = Identity::from_seed(profile(&ep["archive"]), &h(&ep["archive"], "seed_hex"))
+        .map_err(lib("archive identity"))?;
+    let env = h(r, "envelope_hex");
+    let arch = v2::rewrap(&env, &[&id], &[archive.public_key()]).map_err(lib("rewrap"))?;
+    let record = id.recipient_kid();
+    if hex::encode(record) != s(exp, "archive_recipient_kid_hex") {
+        return Err(Stop::Fail("archive record kid differs".into()));
+    }
+    let ts = trusted(r).map_err(lib("trusted signer"))?;
+    let tr = refs(&ts);
+    let opts = open_options(r, &tr);
+    let ad = h(r, "expected_ad_hex");
+    let with_record = OpenOptions { recipient_kid: Some(record), require_signer: true, ..opts };
+    let (pt, res) = v2::open(&arch, &[&archive], &ad, &with_record).map_err(lib("archive open"))?;
+    if !plaintext_matches(&pt, exp) || signer_name(&res.signer) != s(exp, "signer") {
+        return Err(Stop::Fail("archive open: plaintext or signer differs".into()));
+    }
+    let h_old = v2::inspect(&env, &[]).map_err(lib("inspect"))?.header_length;
+    let h_new = v2::inspect(&arch, &[]).map_err(lib("inspect"))?.header_length;
+    if env[h_old..] != arch[h_new..] {
+        return Err(Stop::Fail("payload bytes changed by rewrap".into()));
+    }
+    let want = s(exp, "without_record_error_kind");
+    match v2::open(&arch, &[&archive], &ad, &opts) {
+        Err(e) if kind(&e) == want => Ok(()),
+        Err(e) => Err(Stop::Fail(format!("without record: got={} want={want}", kind(&e)))),
+        Ok(_) => Err(Stop::Fail("archive open without the recorded kid succeeded".into())),
     }
 }
 
