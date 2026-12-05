@@ -89,6 +89,9 @@ has its own tag in `barum/ostrakon`:
 workflow ([.github/workflows/release.yml](../.github/workflows/release.yml)) creates only a **draft**
 release, which creates no tag; tags are cut when the draft is published, which waits for the
 publication gate and remediation task T10.7. Nothing has been tagged.
+Each draft carries `SHA256SUMS`, GitHub build-provenance attestations (classical) and, once the
+owner has provisioned the release key, an ML-DSA-87 signature `SHA256SUMS.mldsa87.sig`
+([release-signing.md](release-signing.md), TESS-00072).
 
 ## Where versions are not
 

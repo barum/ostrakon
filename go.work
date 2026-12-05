@@ -9,4 +9,5 @@ use (
 	./ostrakon-seal/go
 	./tools/conformance/go
 	./tools/conformance/go/ostrakon_seal_runner
+	./tools/release/pqsign
 )
