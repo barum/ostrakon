@@ -208,10 +208,13 @@ in generator order), every kept record agrees with two independent generations, 
 file passes the Python runner (`unit/seal_kat.json`: the seam replay). A value equal in both
 generations is deterministic and must match exactly: key material, descriptions, outcomes, fixed
 envelopes such as `structural_short_fixed_*`, every `envelope_segments` cut point
-(`from`/`start`/`end`), and a hex literal's XOR against the base bytes it replaces. A value that
-differs between them is random (envelopes, epoch bundles, stanza tags, stanzas, signatures) and must
-match in JSON type and length; the stanza order (`expected.matching_stanzas`) is compared by shape
-only. `unit/seal_kat.json`'s `synthetic_4gib_plus_17` is carried over unchanged and checked only by
+(`from`/`start`/`end`). A value that differs between them is random (envelopes, epoch bundles,
+stanza tags, stanzas, signatures) and must match in JSON type and length. Small random values are
+never taken as deterministic because two generations may agree by chance: the stanza order
+(`expected.matching_stanzas`) is compared by shape only, and an `envelope_segments` hex literal
+(a one-byte flip of a random byte agrees with probability 1/256) by length, plus its XOR against
+the base bytes it replaces when that delta is the same in both generations, or exactly when it has
+no base and is the same in both. `unit/seal_kat.json`'s `synthetic_4gib_plus_17` is carried over unchanged and checked only by
 the unit suite with `OSTRAKON_SEAL_V2_SLOW=1`. Files are written only after every check passed,
 through a temporary file and a rename. `matrix:seal-v2-draft-append`
 (`scripts/test_generate_v2_draft.py`, CI job `seal-v2-matrix`) plants each fault (moved tamper

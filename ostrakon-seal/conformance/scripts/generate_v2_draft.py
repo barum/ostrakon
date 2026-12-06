@@ -1994,15 +1994,24 @@ def check(slow: bool) -> int:
 # from/start/end cut point. A value that differs between the two comes from
 # fresh randomness (HPKE encapsulation, file key, payload salt, hedged
 # ML-DSA-87): the shipped value must have the same JSON type and, for a
-# string, the same length, and the Python runner checks what it means. An
-# envelope_segments hex literal that differs between generations is also
-# compared through its delta (XOR) against the base envelope bytes it
-# replaces: if that delta is the same in both generations (a bit flip of a
-# random byte), the shipped literal must have it too. Fields listed in
-# ALWAYS_RANDOM have so little entropy (the stanza shuffle) that both
-# generations may agree by chance; only their shape is compared. A path names
-# dict keys from the record's top level; list elements share their list's
-# path.
+# string, the same length, and the Python runner checks what it means.
+# Values with a small random domain can agree in both generations by chance,
+# so "equal in both" is not taken as deterministic for them:
+#   - envelope_segments hex literals: a one-byte flip of a random envelope
+#     byte agrees with probability 1/256. Their bytes are compared by length
+#     only; a literal aligned with a base must keep the delta (XOR) against
+#     the base bytes it replaces whenever that delta is the same in both
+#     generations (a flip), and a literal with no base (an extension, a fixed
+#     byte string) must match exactly when it is the same in both
+#     (_record_drift). Every aligned literal of today's generator whose delta
+#     is random is 20 bytes long, so a chance agreement of deltas is
+#     negligible.
+#   - ALWAYS_RANDOM (the stanza shuffle in expected.matching_stanzas): shape
+#     only.
+# The remaining random fields are at least 4 bytes (inspect stanza tags; a
+# chance agreement has probability 2^-32 per tag) or whole envelopes, bundles,
+# stanzas and signatures. A path names dict keys from the record's top level;
+# list elements share their list's path.
 ALWAYS_RANDOM = frozenset({("expected", "matching_stanzas")})
 
 
@@ -2026,7 +2035,7 @@ def _shape(s, w, path: tuple) -> list:
 def _drift(s, w, w2, path: tuple = ()) -> list:
     """Paths at which a shipped value `s` disagrees with the generator: `w`
     and `w2` are the same value from two independent generations."""
-    if path in ALWAYS_RANDOM or type(w) is not type(w2):
+    if path in ALWAYS_RANDOM or path == ("envelope_segments", "hex") or type(w) is not type(w2):
         return _shape(s, w, path)
     if type(s) is not type(w):
         return [path + ("<type>",)]
@@ -2077,15 +2086,28 @@ def _literal_deltas(segs: list, bases: dict) -> list:
 
 
 def _record_drift(s: dict, w: dict, w2: dict, bases: tuple) -> list:
-    """_drift plus the literal-delta rule for envelope_segments."""
+    """_drift plus the literal rules for envelope_segments. _drift compares a
+    hex literal by length only: a one-byte flip of a random envelope byte is
+    itself random but equal in two generations with probability 1/256, so its
+    bytes say nothing. Instead, a literal aligned with a base is compared
+    through its delta (XOR) against that base when the delta is the same in
+    both generations (a flip: deterministic), and a literal with no base (an
+    extension, a fixed byte string) exactly when it is the same in both."""
     drift = _drift(s, w, w2)
     if drift or "envelope_segments" not in w:
         return drift
-    ds, d1, d2 = (_literal_deltas(r["envelope_segments"], b) for r, b in zip((s, w, w2), bases))
+    segs = [r["envelope_segments"] for r in (s, w, w2)]
+    ds, d1, d2 = (_literal_deltas(sg, b) for sg, b in zip(segs, bases))
+    ls, l1, l2 = ([x["hex"] for x in sg if "hex" in x] for sg in segs)
     if not (len(ds) == len(d1) == len(d2)):
         return [("envelope_segments", "<literal count>")]
-    return [("envelope_segments", "hex", f"<literal {k} delta>") for k, (a, b, c) in enumerate(zip(ds, d1, d2))
-            if b is not None and b == c and a != b]
+    out = []
+    for k in range(len(d1)):
+        if d1[k] is not None and d1[k] == d2[k] and ds[k] != d1[k]:
+            out.append(("envelope_segments", "hex", f"<literal {k} delta>"))
+        elif d1[k] is None and l1[k] == l2[k] and ls[k] != l1[k]:
+            out.append(("envelope_segments", "hex", f"<literal {k}>"))
+    return out
 
 
 def _runner_failures(fname: str, text: str) -> list:

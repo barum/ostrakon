@@ -19,6 +19,7 @@ written). Two generations are made once and shared by every case. Needs
 from __future__ import annotations
 
 import contextlib
+import copy
 import importlib.util
 import io
 import json
@@ -151,6 +152,34 @@ class AppendTest(unittest.TestCase):
         self.edit(OSF, name, flip)
         self.refused([OSF], f"{name!r} no longer matches the generator at envelope_segments.hex.<literal {k} delta>",
                      runner=False)
+
+    def test_flip_literal_equal_by_chance_in_both_generations(self):
+        # A one-byte flip of a random byte agrees in two generations with
+        # probability 1/256. Construct that case: give gen2 gen1's literal and
+        # gen1's base byte under it (so the delta stays a flip). The clean
+        # shipped tree must still be accepted.
+        shipped = {r["name"]: r for r in self.load(OSF)}
+        b1 = g._envelopes(self.files[OSF])
+        files2 = {**self.files2, OSF: copy.deepcopy(self.files2[OSF])}
+        recs2 = {r["name"]: r for r in files2[OSF]}
+        for r1 in self.files[OSF]:
+            segs1 = r1.get("envelope_segments") or []
+            for i, x in enumerate(segs1):
+                prev = segs1[i - 1] if i else None
+                if not ("hex" in x and len(x["hex"]) == 2 and prev and "from" in prev):
+                    continue
+                segs2 = recs2[r1["name"]]["envelope_segments"]
+                ship = shipped[r1["name"]]["envelope_segments"]
+                if segs2[i]["hex"] == x["hex"] or ship[i]["hex"] == x["hex"]:
+                    continue
+                segs2[i]["hex"] = x["hex"]
+                base2 = recs2[prev["from"]]
+                env2 = bytearray.fromhex(base2["envelope_hex"])
+                env2[prev["end"]] = b1[prev["from"]][prev["end"]]
+                base2["envelope_hex"] = env2.hex()
+                g.append_texts(self.files, files2, [OSF], runner=False)   # must not raise
+                return
+        self.fail("no one-byte flip literal in open_should_fail.json")
 
     def test_shortened_fixed_envelope(self):
         def shorten(r):
