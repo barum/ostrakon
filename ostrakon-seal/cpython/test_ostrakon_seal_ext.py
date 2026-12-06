@@ -64,6 +64,10 @@ def assert_exact(fn, exc, name):
     return 1
 
 
+class _NoGIL(Exception):
+    """The interpreter has no GIL, so the GIL checks do not apply."""
+
+
 def _t92_checks(sk, pk, env):
     """TSEAL-00084 / remediation T9.2 regressions."""
     import gc, threading, time, tracemalloc
@@ -224,60 +228,164 @@ def _t92_checks(sk, pk, env):
         print(f"FAIL t92:suite_key: {type(e).__name__}: {e}"); fails += 1
 
     # seal-c-family-9: encrypt and decrypt release the GIL when every input
-    # is an exact `bytes` object, so a Python thread keeps running during a long operation. The
-    # ticker records the longest gap between two of its iterations while the
-    # call runs; with the GIL held that gap is the whole call.
+    # is an exact `bytes` object, so a Python thread keeps running during a
+    # long operation, and keep it for every other buffer (TSEAL-00110).
+    #
+    # A ticker thread loops in Python, which needs the GIL. On every
+    # iteration it stamps time.perf_counter() and its own CPU time
+    # (time.thread_time()), and records each gap between two consecutive
+    # stamps longer than 1 ms as an interval. measure() runs one call and
+    # waits, yielding the GIL, until the ticker has stamped both before and
+    # after it, so the reading never depends on when the ticker happens to
+    # be scheduled. (The old test read the gap straight after the call; when
+    # the ticker had not yet re-taken the GIL it saw nothing: macOS run
+    # 47596544737, "stall 0.0 ms of 44.3 ms".)
+    #
+    # Keeps the GIL: while the extension holds the GIL the ticker cannot
+    # stamp, so one recorded gap covers the whole C section. That gap is at
+    # least the section's wall time, which is at least its CPU time, which is
+    # about the call's CPU time on the main thread. So "longest gap
+    # overlapping the call >= half the call's CPU time" holds whatever the
+    # load, the scheduler or the GIL switch interval. This is the only
+    # keeps-GIL condition. A GIL-releasing call on a contended core shows
+    # scheduler-timeslice gaps (about 50 ms with 8 copies on one core).
+    # The calls are 64 MiB, a few hundred ms of CPU, so such gaps stay far
+    # below the bound.
+    #
+    # Releases the GIL: the ticker must accrue CPU time of its own during the
+    # call, at least a quarter of the call's CPU time. Wall-clock gaps are no
+    # use here: under CPU contention they grow while the main thread's CPU
+    # time does not. A ticker sharing a busy core with the main thread still
+    # gets its fair share. A ticker blocked on the GIL accrues CPU only in
+    # the hand-off around the call. When the call returns, the main thread
+    # gives the GIL up at its next eval-breaker check, and the ticker runs
+    # until the main thread's timed GIL wait fires: one switch interval on
+    # Linux (5 ms), about 20-25 ms on macOS, whose timed waits wake late
+    # (run 47628118868). That slice does not grow with the call. At 64 MiB
+    # it stays well under a quarter of the call's CPU time. The check is
+    # retried, and a retry cannot make a GIL-holding call pass, because the
+    # slice is the same on every attempt. The switch interval is pinned to
+    # CPython's 5 ms default for the block and restored after, so the slice
+    # does not depend on what the caller configured.
+    saved_switch = sys.getswitchinterval()
     try:
-        big = bytes(16 * 1024 * 1024)
-        st = {"last": 0.0, "max": 0.0}
+        if hasattr(sys, "_is_gil_enabled") and not sys._is_gil_enabled():
+            raise _NoGIL("the interpreter runs without a GIL (for example "
+                         "PYTHON_GIL=0), so holding it does not protect a "
+                         "mutable buffer; the extension's guarantee does not "
+                         "hold here")
+        sys.setswitchinterval(0.005)
+        big = bytes(64 * 1024 * 1024)
+        gaps = []                       # (start, end) of ticker gaps > 1 ms
+        # "stamp": the ticker's latest (perf_counter, thread_time); once
+        # "t1" is set, its first stamp after t1 goes to "after".
+        state = {"stamp": (0.0, 0.0), "t1": None, "after": None}
         stop = threading.Event()
 
         def ticker():
+            last = time.perf_counter()
             while not stop.is_set():
                 now = time.perf_counter()
-                gap = now - st["last"]
-                if gap > st["max"]:
-                    st["max"] = gap
-                st["last"] = now
+                cpu = time.thread_time()
+                if now - last > 0.001:
+                    gaps.append((last, now))
+                last = now
+                state["stamp"] = (now, cpu)
+                t1 = state["t1"]
+                if t1 is not None and now > t1 and state["after"] is None:
+                    state["after"] = (now, cpu)
 
-        def longest_stall(fn):
-            time.sleep(0.02)
-            st["last"] = time.perf_counter()
-            st["max"] = 0.0
+        def wait_for(cond, what):
+            deadline = time.perf_counter() + 30.0
+            while not cond():
+                if time.perf_counter() > deadline:
+                    raise RuntimeError(f"ticker made no progress for 30 s ({what})")
+                time.sleep(0.001)       # yields the GIL to the ticker
+
+        def measure(fn):
+            """Run fn(); return (result, longest ticker gap overlapping the
+            call, ticker CPU time across the call, the call's CPU time on
+            this thread)."""
+            mark = time.perf_counter()
+            wait_for(lambda: state["stamp"][0] > mark, "before the call")
+            state["t1"] = None
+            state["after"] = None
+            gaps.clear()
+            s0 = state["stamp"]         # a ticker stamp taken before t0
             t0 = time.perf_counter()
+            c0 = time.thread_time()
             out = fn()
-            return out, time.perf_counter() - t0, st["max"]
+            c1 = time.thread_time()
+            t1 = time.perf_counter()
+            state["t1"] = t1
+            # The ticker's first stamp after the call closes the gap that
+            # covers it and gives its CPU time at the end of the call.
+            wait_for(lambda: state["after"] is not None, "after the call")
+            longest = max((b - a for a, b in list(gaps) if b > t0 and a < t1),
+                          default=0.0)
+            ticker_cpu = state["after"][1] - s0[1]
+            return out, longest, ticker_cpu, c1 - c0
+
+        def released(fn):
+            """True if, in some attempt, the ticker ran during the call."""
+            for _ in range(5):
+                out, gap, tcpu, cpu = measure(fn)
+                msg = (f"ticker CPU {tcpu*1e3:.1f} ms during a call of "
+                       f"CPU {cpu*1e3:.1f} ms, gap {gap*1e3:.1f} ms")
+                if tcpu >= cpu / 4:
+                    return out, True, msg
+            return out, False, msg + " (5 attempts)"
+
+        def kept(fn):
+            out, gap, tcpu, cpu = measure(fn)
+            return out, gap >= cpu / 2, (f"gap {gap*1e3:.1f} ms, call CPU "
+                                         f"{cpu*1e3:.1f} ms, ticker CPU {tcpu*1e3:.1f} ms")
 
         t = threading.Thread(target=ticker, daemon=True)
         t.start()
         try:
-            e_big, d_enc, s_enc = longest_stall(lambda: tseal.encrypt(big, pk))
-            pt_big, d_dec, s_dec = longest_stall(lambda: tseal.decrypt(e_big, sk))
+            # 64 MiB inputs: each result is compared and dropped at once, so
+            # only a few 64 MiB buffers are alive at a time.
+            e_big, ok_enc, m_enc = released(lambda: tseal.encrypt(big, pk))
+            pt, ok_dec, m_dec = released(lambda: tseal.decrypt(e_big, sk))
+            rt_big = pt == big
+            del pt
             # A read-only memoryview over a bytearray has readonly=1, but the
             # bytearray can still be changed in place by another thread: the
-            # call must keep the GIL for it (the stall is the whole call).
-            ro_view = memoryview(bytearray(e_big)).toreadonly()
-            pt_ro, d_ro, s_ro = longest_stall(lambda: tseal.decrypt(ro_view, sk))
-            ro_pt = memoryview(bytearray(big)).toreadonly()
-            _, d_roe, s_roe = longest_stall(lambda: tseal.encrypt(ro_pt, pk))
+            # call must keep the GIL for it (the gap covers the whole call).
+            ba_env = bytearray(e_big)
+            ro_view = memoryview(ba_env).toreadonly()
+            pt, ok_ro, m_ro = kept(lambda: tseal.decrypt(ro_view, sk))
+            rt_ro = pt == big
+            del pt
+            ro_view.release()
+            # A writable bytearray keeps the GIL too.
+            pt, ok_ba, m_ba = kept(lambda: tseal.decrypt(ba_env, sk))
+            rt_ba = pt == big
+            del pt, ba_env
+            ba_pt = bytearray(big)
+            ro_pt = memoryview(ba_pt).toreadonly()
+            env_ro, ok_roe, m_roe = kept(lambda: tseal.encrypt(ro_pt, pk))
+            ro_pt.release()
+            del ba_pt, env_ro
         finally:
             stop.set()
             t.join()
-        fails += assert_eq(pt_big == big, True, "t92:gil_roundtrip")
-        fails += assert_eq(s_enc < d_enc / 2, True,
-                           f"t92:gil_released_encrypt (stall {s_enc*1e3:.1f} ms of {d_enc*1e3:.1f} ms)")
-        fails += assert_eq(s_dec < d_dec / 2, True,
-                           f"t92:gil_released_decrypt (stall {s_dec*1e3:.1f} ms of {d_dec*1e3:.1f} ms)")
-        fails += assert_eq(pt_ro == big, True, "t92:readonly_view_roundtrip")
-        fails += assert_eq(s_ro >= d_ro / 2, True,
-                           f"t92:readonly_view_keeps_gil_decrypt (stall {s_ro*1e3:.1f} ms of {d_ro*1e3:.1f} ms)")
-        fails += assert_eq(s_roe >= d_roe / 2, True,
-                           f"t92:readonly_view_keeps_gil_encrypt (stall {s_roe*1e3:.1f} ms of {d_roe*1e3:.1f} ms)")
+        fails += assert_eq(rt_big, True, "t92:gil_roundtrip")
+        fails += assert_eq(ok_enc, True, f"t92:gil_released_encrypt ({m_enc})")
+        fails += assert_eq(ok_dec, True, f"t92:gil_released_decrypt ({m_dec})")
+        fails += assert_eq(rt_ro, True, "t92:readonly_view_roundtrip")
+        fails += assert_eq(ok_ro, True, f"t92:readonly_view_keeps_gil_decrypt ({m_ro})")
+        fails += assert_eq(ok_roe, True, f"t92:readonly_view_keeps_gil_encrypt ({m_roe})")
+        fails += assert_eq(ok_ba, True, f"t92:bytearray_keeps_gil_decrypt ({m_ba})")
         # A writable input keeps the GIL (no mid-call mutation) but works.
-        fails += assert_eq(tseal.decrypt(bytearray(e_big), sk) == big, True,
-                           "t92:writable_input_roundtrip")
+        fails += assert_eq(rt_ba, True, "t92:writable_input_roundtrip")
+    except _NoGIL as e:
+        print(f"SKIP t92:gil: {e}")
     except Exception as e:
         print(f"FAIL t92:gil: {type(e).__name__}: {e}"); fails += 1
+    finally:
+        sys.setswitchinterval(saved_switch)
 
     return fails
 
