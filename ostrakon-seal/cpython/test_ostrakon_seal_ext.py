@@ -246,24 +246,27 @@ def _t92_checks(sk, pk, env):
     # least the section's wall time, which is at least its CPU time, which is
     # about the call's CPU time on the main thread. So "longest gap
     # overlapping the call >= half the call's CPU time" holds whatever the
-    # load, the scheduler or the GIL switch interval. The ticker's own CPU
-    # time during the call must also stay below half the call's CPU time
-    # (see below: a blocked ticker gets only the hand-offs). On a contended
-    # core a GIL-releasing call can still show timeslice gaps near half the
-    # call's CPU time, and this second bound is what catches it there.
+    # load, the scheduler or the GIL switch interval. This is the only
+    # keeps-GIL condition. A GIL-releasing call on a contended core shows
+    # scheduler-timeslice gaps (about 50 ms with 8 copies on one core).
+    # The calls are 64 MiB, a few hundred ms of CPU, so such gaps stay far
+    # below the bound.
     #
     # Releases the GIL: the ticker must accrue CPU time of its own during the
     # call, at least a quarter of the call's CPU time. Wall-clock gaps are no
     # use here: under CPU contention they grow while the main thread's CPU
-    # time does not. CPU time works both ways. A ticker blocked on the GIL
-    # accrues CPU only in the GIL hand-offs before the C entry and after the
-    # C exit (a switch interval or two, 5 ms each by default). A ticker
-    # sharing a busy core with the main thread still gets its fair share.
-    # The check is retried, and a retry cannot make a GIL-holding call pass,
-    # because for such a call the ticker's CPU stays at those hand-offs on
-    # every attempt. The switch interval is pinned to CPython's 5 ms default
-    # for the block (and restored after), so those hand-offs stay short
-    # next to a call of about 100 ms CPU whatever the caller configured.
+    # time does not. A ticker sharing a busy core with the main thread still
+    # gets its fair share. A ticker blocked on the GIL accrues CPU only in
+    # the hand-off around the call. When the call returns, the main thread
+    # gives the GIL up at its next eval-breaker check, and the ticker runs
+    # until the main thread's timed GIL wait fires: one switch interval on
+    # Linux (5 ms), about 20-25 ms on macOS, whose timed waits wake late
+    # (run 47628118868). That slice does not grow with the call. At 64 MiB
+    # it stays well under a quarter of the call's CPU time. The check is
+    # retried, and a retry cannot make a GIL-holding call pass, because the
+    # slice is the same on every attempt. The switch interval is pinned to
+    # CPython's 5 ms default for the block and restored after, so the slice
+    # does not depend on what the caller configured.
     saved_switch = sys.getswitchinterval()
     try:
         if hasattr(sys, "_is_gil_enabled") and not sys._is_gil_enabled():
@@ -272,7 +275,7 @@ def _t92_checks(sk, pk, env):
                          "mutable buffer; the extension's guarantee does not "
                          "hold here")
         sys.setswitchinterval(0.005)
-        big = bytes(16 * 1024 * 1024)
+        big = bytes(64 * 1024 * 1024)
         gaps = []                       # (start, end) of ticker gaps > 1 ms
         # "stamp": the ticker's latest (perf_counter, thread_time); once
         # "t1" is set, its first stamp after t1 goes to "after".
@@ -335,38 +338,48 @@ def _t92_checks(sk, pk, env):
 
         def kept(fn):
             out, gap, tcpu, cpu = measure(fn)
-            ok = gap >= cpu / 2 and tcpu < cpu / 2
-            return out, ok, (f"gap {gap*1e3:.1f} ms, call CPU {cpu*1e3:.1f} ms, "
-                             f"ticker CPU {tcpu*1e3:.1f} ms")
+            return out, gap >= cpu / 2, (f"gap {gap*1e3:.1f} ms, call CPU "
+                                         f"{cpu*1e3:.1f} ms, ticker CPU {tcpu*1e3:.1f} ms")
 
         t = threading.Thread(target=ticker, daemon=True)
         t.start()
         try:
+            # 64 MiB inputs: each result is compared and dropped at once, so
+            # only a few 64 MiB buffers are alive at a time.
             e_big, ok_enc, m_enc = released(lambda: tseal.encrypt(big, pk))
-            pt_big, ok_dec, m_dec = released(lambda: tseal.decrypt(e_big, sk))
+            pt, ok_dec, m_dec = released(lambda: tseal.decrypt(e_big, sk))
+            rt_big = pt == big
+            del pt
             # A read-only memoryview over a bytearray has readonly=1, but the
             # bytearray can still be changed in place by another thread: the
             # call must keep the GIL for it (the gap covers the whole call).
-            ro_view = memoryview(bytearray(e_big)).toreadonly()
-            pt_ro, ok_ro, m_ro = kept(lambda: tseal.decrypt(ro_view, sk))
-            ro_pt = memoryview(bytearray(big)).toreadonly()
-            _, ok_roe, m_roe = kept(lambda: tseal.encrypt(ro_pt, pk))
-            # A writable bytearray keeps the GIL too.
             ba_env = bytearray(e_big)
-            _, ok_ba, m_ba = kept(lambda: tseal.decrypt(ba_env, sk))
+            ro_view = memoryview(ba_env).toreadonly()
+            pt, ok_ro, m_ro = kept(lambda: tseal.decrypt(ro_view, sk))
+            rt_ro = pt == big
+            del pt
+            ro_view.release()
+            # A writable bytearray keeps the GIL too.
+            pt, ok_ba, m_ba = kept(lambda: tseal.decrypt(ba_env, sk))
+            rt_ba = pt == big
+            del pt, ba_env
+            ba_pt = bytearray(big)
+            ro_pt = memoryview(ba_pt).toreadonly()
+            env_ro, ok_roe, m_roe = kept(lambda: tseal.encrypt(ro_pt, pk))
+            ro_pt.release()
+            del ba_pt, env_ro
         finally:
             stop.set()
             t.join()
-        fails += assert_eq(pt_big == big, True, "t92:gil_roundtrip")
+        fails += assert_eq(rt_big, True, "t92:gil_roundtrip")
         fails += assert_eq(ok_enc, True, f"t92:gil_released_encrypt ({m_enc})")
         fails += assert_eq(ok_dec, True, f"t92:gil_released_decrypt ({m_dec})")
-        fails += assert_eq(pt_ro == big, True, "t92:readonly_view_roundtrip")
+        fails += assert_eq(rt_ro, True, "t92:readonly_view_roundtrip")
         fails += assert_eq(ok_ro, True, f"t92:readonly_view_keeps_gil_decrypt ({m_ro})")
         fails += assert_eq(ok_roe, True, f"t92:readonly_view_keeps_gil_encrypt ({m_roe})")
         fails += assert_eq(ok_ba, True, f"t92:bytearray_keeps_gil_decrypt ({m_ba})")
         # A writable input keeps the GIL (no mid-call mutation) but works.
-        fails += assert_eq(tseal.decrypt(bytearray(e_big), sk) == big, True,
-                           "t92:writable_input_roundtrip")
+        fails += assert_eq(rt_ba, True, "t92:writable_input_roundtrip")
     except _NoGIL as e:
         print(f"SKIP t92:gil: {e}")
     except Exception as e:
