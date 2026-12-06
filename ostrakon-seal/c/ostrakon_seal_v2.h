@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
 /*
- * ostrakon_seal_v2.h — C API for the OstrakonSeal v2 DRAFT, profile 0x01
- * (TSEAL-00094, remediation task V2.13).
+ * ostrakon_seal_v2.h — C API for the OstrakonSeal v2 DRAFT, profiles 0x01
+ * (TSEAL-00094, remediation task V2.13) and 0x02 (TSEAL-00114).
  *
  * DRAFT. Do not seal data you need to keep with this API. It implements
  * ../SPEC-v2.md (draft-00 with the TSEAL-00065 / TSEAL-00072 amendments);
@@ -18,6 +18,20 @@
  *   - profile 0x01 (HPKE KEM 0x0042 ML-KEM-1024, KDF 0x0002 HKDF-SHA384,
  *     AEAD 0x0002 AES-256-GCM), with the RFC 9180 base-mode key schedule
  *     written over OpenSSL EVP (OpenSSL's own HPKE has no ML-KEM KEM ids);
+ *   - profile 0x02 (HPKE KEM 0x0051 MLKEM1024-P384 of draft-ietf-hpke-pq-05,
+ *     same KDF and AEAD; TSEAL-00114, owner decision
+ *     docs/decisions/2026-12-06-seal-v2-profile-0x02-all-ports.md): the KEM
+ *     combiner SHA3-256(ss_PQ || ss_T || ct_T || ek_T || "MLKEM1024-P384"),
+ *     the 32-byte seed expanded with SHAKE-256 as Go's crypto/hpke does
+ *     (64 bytes to the ML-KEM-1024 seed, then 48-byte P-384 scalar
+ *     candidates until one is in [1, n-1]; this differs from the draft,
+ *     which reads exactly 112 bytes and fails on a rejected candidate, only
+ *     for about 2^-190 of seeds: C follows Go on purpose, as Python and Rust
+ *     do), public key = ML-KEM-1024 key ||
+ *     97-byte SEC 1 uncompressed P-384 point. The P-384 half of a received
+ *     HPKE_ENC is validated from public bytes before any KEM step or
+ *     custodian call (SPEC-v2 11 step 4, issue I2): an invalid point is a
+ *     failed candidate, never CUSTODY. Draft until the D15 freeze gate;
  *   - the fixed header, stanzas, tags, ANONYMOUS, the 64-byte header MAC
  *     (checked in constant time before any payload byte), the
  *     c2sp.org/chunked-encryption@v1 Cobblestone-256 payload, Padme, the
@@ -26,10 +40,8 @@
  *   - streaming in constant memory through read/write callbacks, plus
  *     one-shot wrappers over memory buffers.
  *
- * Not here: profile 0x02 (HPKE KEM 0x0051). Its envelopes parse (inspect
- * works, and an identity list without a profile 0x02 identity is BAD_KEY on
- * open), but every call that needs a profile 0x02 key returns
- * OSTRAKON_SEAL_V2_E_UNSUPPORTED.
+ * Since TSEAL-00114 no call returns OSTRAKON_SEAL_V2_E_UNSUPPORTED (it was
+ * the profile 0x02 refusal of TSEAL-00094); the code stays reserved.
  *
  * Random-access opening (SPEC-v2 11 "Random access", TSEAL-00104; the C
  * counterpart of TSEAL-00099 in Python, Go and Rust):
@@ -46,12 +58,15 @@
  * end of input confirmed before the final chunk is released.
  *
  * Primitives: OpenSSL >= 3.5 only (EVP ML-KEM-1024, EVP ML-DSA-87, SHA-384,
- * SHA-512, HMAC, AES-256-GCM, CRYPTO_memcmp). No other dependency.
+ * SHA-512, HMAC, AES-256-GCM; for profile 0x02 also EVP_PKEY EC P-384 with
+ * EVP_PKEY_derive, EC_POINT_mul for the public point of a derived scalar,
+ * SHA3-256 and SHAKE-256). No other dependency.
  *
  * Randomness: every secret draw (file key, recipient / epoch / signer seeds)
  * comes from RAND_priv_bytes (decision TSEAL-00093); the payload salt and the
- * stanza shuffle from RAND_bytes; ML-KEM encapsulation and hedged ML-DSA-87
- * signing draw inside the OpenSSL provider. OpenSSL's DRBGs are seeded from
+ * stanza shuffle from RAND_bytes; ML-KEM encapsulation, the ephemeral P-384
+ * key of a profile 0x02 encapsulation and hedged ML-DSA-87 signing draw
+ * inside the OpenSSL provider (its private DRBG for private keys). OpenSSL's DRBGs are seeded from
  * the OS. There is no exported or runner-reachable way to fix any of them;
  * the derandomised entry points below exist only when the library is built
  * with OSTRAKON_SEAL_TEST_SEAMS (the unit-test build), as in v1.
@@ -77,7 +92,8 @@ extern "C" {
 
 /* ----- Wire constants (SPEC-v2 sections 3, 4, 16) ----- */
 #define OSTRAKON_SEAL_V2_VARIANT              0x06
-#define OSTRAKON_SEAL_V2_PROFILE_MLKEM1024    0x01   /* the only profile this port seals and opens */
+#define OSTRAKON_SEAL_V2_PROFILE_MLKEM1024    0x01   /* HPKE KEM 0x0042 ML-KEM-1024 */
+#define OSTRAKON_SEAL_V2_PROFILE_MLKEM1024_P384 0x02 /* HPKE KEM 0x0051 MLKEM1024-P384 (TSEAL-00114) */
 
 #define OSTRAKON_SEAL_V2_FLAG_SIGNED          0x0001
 #define OSTRAKON_SEAL_V2_FLAG_ANONYMOUS       0x0002
@@ -104,7 +120,17 @@ extern "C" {
 #define OSTRAKON_SEAL_V2_P1_SEED_BYTES        64     /* FIPS 203 d || z: the only private-key form */
 #define OSTRAKON_SEAL_V2_P1_ENC_BYTES         1568
 #define OSTRAKON_SEAL_V2_P1_STANZA_BYTES      1620
-#define OSTRAKON_SEAL_V2_KEM_SS_BYTES         32     /* decapsulator reply */
+#define OSTRAKON_SEAL_V2_KEM_SS_BYTES         32     /* ML-KEM-1024 decapsulator reply */
+
+/* Profile 0x02, MLKEM1024-P384 (SPEC-v2 3.2; TSEAL-00114). */
+#define OSTRAKON_SEAL_V2_P384_POINT_BYTES     97     /* SEC 1 uncompressed 0x04 || X || Y */
+#define OSTRAKON_SEAL_V2_P384_SS_BYTES        48     /* P-384 exchange reply: x-coordinate */
+#define OSTRAKON_SEAL_V2_P2_PUBLIC_KEY_BYTES  1665   /* ML-KEM-1024 key || P-384 point */
+#define OSTRAKON_SEAL_V2_P2_SEED_BYTES        32     /* draft-ietf-hpke-pq seed: the only private-key form */
+#define OSTRAKON_SEAL_V2_P2_ENC_BYTES         1665   /* ML-KEM-1024 ciphertext || ephemeral P-384 point */
+#define OSTRAKON_SEAL_V2_P2_STANZA_BYTES      1717
+#define OSTRAKON_SEAL_V2_MAX_PUBLIC_KEY_BYTES OSTRAKON_SEAL_V2_P2_PUBLIC_KEY_BYTES
+#define OSTRAKON_SEAL_V2_MAX_SEED_BYTES       OSTRAKON_SEAL_V2_P1_SEED_BYTES
 
 #define OSTRAKON_SEAL_V2_MLDSA87_SEED_BYTES   32
 #define OSTRAKON_SEAL_V2_MLDSA87_PK_BYTES     2592
@@ -120,6 +146,7 @@ extern "C" {
 #define OSTRAKON_SEAL_V2_EPOCH_OVERLAP        86400u
 #define OSTRAKON_SEAL_V2_EPOCH_MAX_LIFETIME   (OSTRAKON_SEAL_V2_EPOCH_PERIOD + OSTRAKON_SEAL_V2_EPOCH_OVERLAP)
 #define OSTRAKON_SEAL_V2_P1_EPOCH_BUNDLE_BYTES (74 + OSTRAKON_SEAL_V2_P1_PUBLIC_KEY_BYTES + OSTRAKON_SEAL_V2_MLDSA87_SIG_BYTES)
+#define OSTRAKON_SEAL_V2_P2_EPOCH_BUNDLE_BYTES (74 + OSTRAKON_SEAL_V2_P2_PUBLIC_KEY_BYTES + OSTRAKON_SEAL_V2_MLDSA87_SIG_BYTES)
 
 /* Sentinels. */
 #define OSTRAKON_SEAL_V2_NOW                  UINT64_MAX  /* ts_ms / not_before / now: read the clock */
@@ -133,7 +160,7 @@ extern "C" {
 #define OSTRAKON_SEAL_V2_E_CUSTODY             (-104) /* a decapsulator failed or returned != 32 bytes; retryable */
 #define OSTRAKON_SEAL_V2_E_DECRYPT_FAILED      (-105) /* every authentication failure; one class, never split */
 #define OSTRAKON_SEAL_V2_E_SIGNER              (-106) /* signer trailer / require_signer, after the payload authenticated */
-#define OSTRAKON_SEAL_V2_E_UNSUPPORTED         (-107) /* profile 0x02 (not in this port) */
+#define OSTRAKON_SEAL_V2_E_UNSUPPORTED         (-107) /* reserved; no longer returned (TSEAL-00114) */
 #define OSTRAKON_SEAL_V2_E_RNG                 (-108) /* the random generator failed; no output */
 #define OSTRAKON_SEAL_V2_E_INTERNAL            (-109) /* allocation or OpenSSL failure not caused by the input */
 #define OSTRAKON_SEAL_V2_E_IO                  (-110) /* a read or write callback reported an error */
@@ -162,9 +189,12 @@ typedef struct ostrakon_seal_v2_signer_key_st    ostrakon_seal_v2_signer_key;   
 typedef struct ostrakon_seal_v2_signer_public_st ostrakon_seal_v2_signer_public;  /* ML-DSA-87 public key */
 
 /* A recipient public key: profile 0x01 is the 1 568-byte ML-KEM-1024
- * encapsulation key; the FIPS 203 encapsulation-key check runs here. Wrong
- * length or a coefficient >= q: BAD_KEY. Unknown profile: INVALID_FORMAT.
- * Profile 0x02: UNSUPPORTED. */
+ * encapsulation key; profile 0x02 the 1 665-byte MLKEM1024-P384 key (the
+ * ML-KEM-1024 key, then the 97-byte SEC 1 uncompressed P-384 point). The
+ * FIPS 203 encapsulation-key check, and for profile 0x02 the point check
+ * (tag 0x04, coordinates below p, on the curve), run here. Wrong length, a
+ * coefficient >= q, a compressed, hybrid-form or off-curve point: BAD_KEY.
+ * Unknown profile: INVALID_FORMAT. */
 int ostrakon_seal_v2_recipient_from_bytes(uint8_t profile, const uint8_t *data, size_t len,
                                           ostrakon_seal_v2_recipient **out);
 void ostrakon_seal_v2_recipient_free(ostrakon_seal_v2_recipient *r);
@@ -181,11 +211,13 @@ void ostrakon_seal_v2_recipient_key_id(const ostrakon_seal_v2_recipient *r,
 int ostrakon_seal_v2_recipient_epoch_identity_kid(const ostrakon_seal_v2_recipient *r,
                                                   uint8_t out[OSTRAKON_SEAL_V2_KEY_ID_BYTES]);
 
-/* An identity from the 64-byte FIPS 203 seed (the only interchange form;
- * any other length, e.g. a 3 168-byte expanded key, is BAD_KEY). */
+/* An identity from its seed, the only interchange form (SPEC-v2 3.2):
+ * profile 0x01 the 64-byte FIPS 203 seed, profile 0x02 the 32-byte
+ * MLKEM1024-P384 seed (expanded as draft-ietf-hpke-pq-05 / Go's crypto/hpke
+ * do). Any other length, e.g. a 3 168-byte expanded key, is BAD_KEY. */
 int ostrakon_seal_v2_identity_from_seed(uint8_t profile, const uint8_t *seed, size_t seed_len,
                                         ostrakon_seal_v2_identity **out);
-/* A fresh identity from RAND_priv_bytes. */
+/* A fresh identity from a RAND_priv_bytes seed (64 or 32 bytes). */
 int ostrakon_seal_v2_identity_generate(uint8_t profile, ostrakon_seal_v2_identity **out);
 
 /* Decapsulator (custodian) callback, section 14: ML-KEM-1024 Decaps with
@@ -211,13 +243,39 @@ typedef int (*ostrakon_seal_v2_decapsulate_fn)(void *ctx, const uint8_t *enc, si
 int ostrakon_seal_v2_identity_from_decapsulator(const ostrakon_seal_v2_recipient *public_key,
                                                 ostrakon_seal_v2_decapsulate_fn decapsulate, void *ctx,
                                                 ostrakon_seal_v2_identity **out);
+
+/* Profile 0x02 P-384 key-agreement custodian (SPEC-v2 14, TSEAL-00114; Go
+ * ecdh.KeyExchanger, Python `exchange`, Rust P384KeyExchange): ECDH with the
+ * recipient's P-384 private key. `point` is the peer's 97-byte SEC 1
+ * uncompressed point, already validated by the opener (issue I2); write the
+ * 48-byte x-coordinate of the shared point to `ss`, set *ss_len, return 0.
+ * A non-zero return or a reply that is not 48 bytes: E_CUSTODY. */
+typedef int (*ostrakon_seal_v2_p384_exchange_fn)(void *ctx, const uint8_t *point, size_t point_len,
+                                                 uint8_t *ss, size_t ss_cap, size_t *ss_len);
+/* A profile 0x02 identity whose private key stays with custodians: the
+ * ML-KEM-1024 half behind `decapsulate` (1 568-byte ciphertext in, 32 bytes
+ * out) and the P-384 half behind `exchange`; the draft-ietf-hpke-pq combiner
+ * runs here. Per candidate stanza the opener calls `decapsulate` once and
+ * then `exchange` once, only after the stanza's P-384 point passed the
+ * public check. `public_key` must be a profile 0x02 key (any other profile,
+ * or a NULL callback: BAD_KEY); ostrakon_seal_v2_identity_from_decapsulator
+ * refuses a profile 0x02 key (BAD_KEY: it needs the P-384 custodian too).
+ * Contexts are borrowed; the public key is TRUSTED INPUT as above. */
+int ostrakon_seal_v2_identity_from_decapsulator_p384(const ostrakon_seal_v2_recipient *public_key,
+                                                     ostrakon_seal_v2_decapsulate_fn decapsulate, void *decap_ctx,
+                                                     ostrakon_seal_v2_p384_exchange_fn exchange, void *exchange_ctx,
+                                                     ostrakon_seal_v2_identity **out);
 void ostrakon_seal_v2_identity_free(ostrakon_seal_v2_identity *id);
 uint8_t ostrakon_seal_v2_identity_profile(const ostrakon_seal_v2_identity *id);
 /* Borrowed; valid while the identity lives. */
 const ostrakon_seal_v2_recipient *ostrakon_seal_v2_identity_public_key(const ostrakon_seal_v2_identity *id);
-/* Copies the 64-byte seed. BAD_KEY for a decapsulator identity. */
+/* Copies the seed: 64 bytes for profile 0x01, 32 for profile 0x02 (the rest
+ * of `out` is left untouched; ostrakon_seal_v2_identity_seed_length gives
+ * the length). BAD_KEY for a decapsulator identity. */
 int ostrakon_seal_v2_identity_seed(const ostrakon_seal_v2_identity *id,
-                                   uint8_t out[OSTRAKON_SEAL_V2_P1_SEED_BYTES]);
+                                   uint8_t out[OSTRAKON_SEAL_V2_MAX_SEED_BYTES]);
+/* 64 (profile 0x01), 32 (profile 0x02), or 0 for a decapsulator identity or NULL. */
+size_t ostrakon_seal_v2_identity_seed_length(const ostrakon_seal_v2_identity *id);
 /* The kid this identity is checked under in a signer trailer (9.3 step 3):
  * the bundle's IDENTITY_KID for an epoch identity, its own kid otherwise.
  * A recipient that re-wraps to an archive key records this value. */
@@ -547,10 +605,12 @@ typedef struct {
     uint8_t profile;
     uint8_t identity_kid[OSTRAKON_SEAL_V2_KEY_ID_BYTES];
     uint64_t not_before, not_after, seq;          /* Unix seconds; SEQ */
-    uint8_t epoch_public_key[OSTRAKON_SEAL_V2_P1_PUBLIC_KEY_BYTES];
+    uint8_t epoch_public_key[OSTRAKON_SEAL_V2_MAX_PUBLIC_KEY_BYTES];
+    size_t epoch_public_key_len;                  /* Npk of the profile: 1 568 or 1 665 */
 } ostrakon_seal_v2_epoch_bundle_info;
 
-/* Structural parse only (every failure BAD_KEY; profile 0x02 UNSUPPORTED).
+/* Structural parse only (every failure BAD_KEY; profile 0x02 bundles parse
+ * since TSEAL-00114).
  * NOTHING here is verified: `epoch_public_key` is raw bytes for display, and
  * a recipient built from them with ostrakon_seal_v2_recipient_from_bytes is
  * an ordinary key, not an epoch recipient (SPEC-v2 13, review B5). Seal to
@@ -620,6 +680,15 @@ int ostrakon_seal_v2_identity_from_epoch_decapsulator(const ostrakon_seal_v2_rec
                                                       const ostrakon_seal_v2_signer_public *const *pinned,
                                                       size_t n_pinned,
                                                       ostrakon_seal_v2_identity **out);
+/* The same for a profile 0x02 epoch key held by two custodians (see
+ * ostrakon_seal_v2_identity_from_decapsulator_p384; TSEAL-00114). */
+int ostrakon_seal_v2_identity_from_epoch_decapsulator_p384(const ostrakon_seal_v2_recipient *public_key,
+                                                           ostrakon_seal_v2_decapsulate_fn decapsulate, void *decap_ctx,
+                                                           ostrakon_seal_v2_p384_exchange_fn exchange, void *exchange_ctx,
+                                                           const uint8_t *bundle, size_t bundle_len,
+                                                           const ostrakon_seal_v2_signer_public *const *pinned,
+                                                           size_t n_pinned,
+                                                           ostrakon_seal_v2_identity **out);
 
 /* Issue a new epoch key: a FRESH seed from RAND_priv_bytes (never derived
  * from a long-term secret, issue I1) and its bundle signed by
@@ -671,6 +740,12 @@ int ostrakon_seal_v2_test_hpke_open(const uint8_t *seed, size_t seed_len,
                                     const uint8_t *enc, size_t enc_len,
                                     const uint8_t *info, size_t info_len, const uint8_t *aad, size_t aad_len,
                                     const uint8_t *ct, size_t ct_len, uint8_t *pt, size_t pt_cap, size_t *pt_len);
+/* The KEM shared secret of `profile` (HPKE Decap) for `enc` under the
+ * identity derived from `seed` (TSEAL-00114: the draft-ietf-hpke-pq
+ * MLKEM1024-P384 vector). Returns OK, BAD_KEY, or DECRYPT_FAILED for an
+ * invalid P-384 point. */
+int ostrakon_seal_v2_test_kem_decap(uint8_t profile, const uint8_t *seed, size_t seed_len,
+                                    const uint8_t *enc, size_t enc_len, uint8_t ss[OSTRAKON_SEAL_V2_KEM_SS_BYTES]);
 /* c2sp.org/chunked-encryption Cobblestone-256 open of `ct` (salt ||
  * commitment || chunks) under `key` (32 bytes) and `context`. *pt is
  * malloc'd on success. Returns OK or DECRYPT_FAILED. */

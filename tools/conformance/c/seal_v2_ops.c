@@ -11,11 +11,10 @@
  * built against the library without OSTRAKON_SEAL_TEST_SEAMS, so no
  * derandomised seam is reachable from here (TSEAL-00063 rule).
  *
- * Profile 0x02 (HPKE KEM 0x0051) is not in the C v2 port: a record that
- * needs a profile 0x02 key gets OSTRAKON_SEAL_V2_E_UNSUPPORTED from the
- * library and is reported as SKIP. Those SKIPs are allow-listed by name in
- * tools/conformance/expected.json ("_draft" section), so a new one fails the
- * harness.
+ * Both profiles run here: 0x01 (TSEAL-00094) and, since TSEAL-00114,
+ * 0x02 (HPKE KEM 0x0051 MLKEM1024-P384). The runner SKIPs no record except
+ * the doc pseudo-records; the library no longer returns
+ * OSTRAKON_SEAL_V2_E_UNSUPPORTED, and a record that gets it FAILs.
  *
  * TSEAL-00102: a record's `max_anonymous_stanzas` (0 included) is passed as
  * a pointer to its value (absent: NULL, the default), and an epoch record's
@@ -276,11 +275,6 @@ static result fail(const char *fmt, ...) {
     return r;
 }
 
-static result skip_p2(void) {
-    result r = { R_SKIP, "profile 0x02 not in the C v2 port, TSEAL-00094" };
-    return r;
-}
-
 static const char *kind(int rc) {
     switch (rc) {
         case OSTRAKON_SEAL_V2_E_INVALID_FORMAT: return "INVALID_FORMAT";
@@ -298,9 +292,8 @@ static const char *kind(int rc) {
     }
 }
 
-/* A setup or must-succeed call failed: UNSUPPORTED is the profile 0x02 skip. */
+/* A setup or must-succeed call failed. */
 static result lib(const char *what, int rc) {
-    if (rc == OSTRAKON_SEAL_V2_E_UNSUPPORTED) return skip_p2();
     return fail("%s: %s", what, kind(rc));
 }
 
@@ -308,7 +301,6 @@ static result lib(const char *what, int rc) {
 static result want_kind(json *r, int rc, const char *verb) {
     const char *want = jstr(r, "error_kind");
     if (rc == OSTRAKON_SEAL_V2_OK) return fail("expected %s, %s", want, verb);
-    if (rc == OSTRAKON_SEAL_V2_E_UNSUPPORTED) return skip_p2();
     if (strcmp(kind(rc), want) == 0) return pass();
     return fail("got=%s want=%s", kind(rc), want);
 }
@@ -596,7 +588,6 @@ static result run_open_should_fail(json *r) {
     rd_t rd = { env.p, env.n, 0 };
     rc = ostrakon_seal_v2_open_stream(rd_fn, &rd, wr_fn, &wr, CIDS(ids), ids.n, ad.p, ad.n, &o, NULL);
     if (rc == OSTRAKON_SEAL_V2_OK) { out = fail("expected %s, opened %zu bytes", want, wr.n); goto done; }
-    if (rc == OSTRAKON_SEAL_V2_E_UNSUPPORTED) { out = skip_p2(); goto done; }
     if (strcmp(kind(rc), want) != 0) { out = fail("got=%s want=%s", kind(rc), want); goto done; }
     uint64_t max = ju64(r, "max_released_bytes");
     if (wr.n > max) { out = fail("released %zu bytes before failing, max %llu", wr.n, (unsigned long long)max); goto done; }

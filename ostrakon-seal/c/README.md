@@ -1,7 +1,7 @@
 # ostrakon-seal/c
 
-C implementation of OstrakonSeal v1, and of the OstrakonSeal v2 **draft** for profile `0x01`
-(`ostrakon_seal_v2.h`, TSEAL-00094; see [below](#ostrakonseal-v2-draft-profile-0x01-tseal-00094)). C is a **conformance-only** port for OstrakonSeal (owner decision D4;
+C implementation of OstrakonSeal v1, and of the OstrakonSeal v2 **draft** for profiles `0x01`
+(`ostrakon_seal_v2.h`, TSEAL-00094) and `0x02` (TSEAL-00114); see [below](#ostrakonseal-v2-draft-profiles-0x01-and-0x02-tseal-00094-tseal-00114). C is a **conformance-only** port for OstrakonSeal (owner decision D4;
 see the [support table](../../SECURITY.md#support-table)): `ostrakon_seal.h` defines the C port's own ABI, which
 the C++ and CPython wrappers bind, and has **no authority** over the Tier 1 ports (Python, Go, Rust). See the
 authority order in [`../CLAUDE.md`](../CLAUDE.md).
@@ -117,12 +117,15 @@ may be used from several threads at once. `make bench` prints the one-shot and c
 | `test_ostrakon_seal_v2.c` | v2 unit tests: Wycheproof HPKE ML-KEM-1024 and Cobblestone-256, byte-exact `unit/seal_kat.json` replay through the test seams, behaviour and error classes (links zlib for the compressed Wycheproof ciphertexts) |
 | `Makefile` | Build orchestration with OpenSSL auto-detection |
 
-## OstrakonSeal v2 draft, profile 0x01 (TSEAL-00094)
+## OstrakonSeal v2 draft, profiles 0x01 and 0x02 (TSEAL-00094, TSEAL-00114)
 
 **Draft: do not seal data you need to keep.** `ostrakon_seal_v2.h` implements
 [../SPEC-v2.md](../SPEC-v2.md) for profile `0x01` (HPKE KEM `0x0042` ML-KEM-1024, HKDF-SHA384,
-AES-256-GCM) in its own header and object; the v1 ABI above is untouched and the C++ / CPython
-wrappers do not bind v2. OpenSSL's HPKE has no ML-KEM KEM ids, so the RFC 9180 base-mode key schedule
+AES-256-GCM) and, since TSEAL-00114, profile `0x02` (HPKE KEM `0x0051` MLKEM1024-P384 of
+draft-ietf-hpke-pq-05, same KDF and AEAD; owner decision
+[docs/decisions/2026-12-06-seal-v2-profile-0x02-all-ports.md](../../docs/decisions/2026-12-06-seal-v2-profile-0x02-all-ports.md))
+in its own header and object; the v1 ABI above is untouched, the C++ wrapper binds v2 in
+`../cpp/ostrakon_seal_v2.hpp` (TSEAL-00107) and the CPython wrapper does not. OpenSSL's HPKE has no ML-KEM KEM ids, so the RFC 9180 base-mode key schedule
 is written by hand over EVP (checked against Wycheproof `hpke_mlkem1024_*`).
 
 ```c
@@ -154,8 +157,11 @@ ostrakon_seal_v2_identity_free(alice);
   `_open` returns nothing on failure.
 - **Errors** in SPEC-v2 §15 order: `OSTRAKON_SEAL_V2_E_INVALID_FORMAT`, `_BAD_KEY`,
   `_NO_MATCHING_RECIPIENT`, `_CUSTODY`, `_DECRYPT_FAILED` (one code, never split), `_SIGNER`; local
-  codes `_UNSUPPORTED` (profile `0x02`), `_RNG`, `_INTERNAL`, `_IO`, `_INVALID_ARG`.
-- **Keys:** recipient private keys are the 64-byte seed only; ML-DSA-87 signer keys the 32-byte seed.
+  codes `_RNG`, `_INTERNAL`, `_IO`, `_INVALID_ARG` (`_UNSUPPORTED`, the profile `0x02` refusal of
+  TSEAL-00094, is reserved and no longer returned).
+- **Keys:** recipient private keys are the seed only: 64 bytes (FIPS 203) for profile `0x01`, 32
+  bytes for profile `0x02` (`ostrakon_seal_v2_identity_seed_length` tells which); ML-DSA-87 signer
+  keys the 32-byte seed.
   `ostrakon_seal_v2_identity_from_decapsulator` takes a custodian callback (a v1 KMS decapsulator
   serves profile `0x01` unchanged); `ostrakon_seal_v2_issue_epoch_key`,
   `ostrakon_seal_v2_epoch_recipient` and `ostrakon_seal_v2_identity_from_epoch_seed` implement epoch
@@ -199,14 +205,39 @@ ostrakon_seal_v2_identity_free(alice);
 - **Randomness:** secret draws from `RAND_priv_bytes`, salt and stanza order from `RAND_bytes`, KEM
   encapsulation and hedged signing inside OpenSSL. Derandomised entry points exist only in the
   `OSTRAKON_SEAL_TEST_SEAMS` build of the unit test.
-- **Not here:** profile `0x02` (envelopes parse; every `0x02` key is `UNSUPPORTED`), a file API
+- **Profile `0x02` (TSEAL-00114).** The KEM is written over OpenSSL following draft-ietf-hpke-pq-05
+  (with one deliberate divergence in seed expansion, below): the public key is the ML-KEM-1024 key followed by the 97-byte SEC 1 uncompressed P-384
+  point (a compressed, hybrid-form or off-curve point, or a coordinate ≥ p, is `BAD_KEY`);
+  `Encap` draws an ephemeral P-384 key inside OpenSSL, `enc` = ML-KEM ciphertext ‖ ephemeral point
+  (1 665 bytes), and the shared secret is
+  `SHA3-256(ss_PQ ‖ ss_T ‖ ct_T ‖ ek_T ‖ "MLKEM1024-P384")`. The 32-byte seed is expanded as Go's
+  `crypto/hpke` does: SHAKE-256 over the seed, the first 64 bytes the ML-KEM-1024 seed, then 48-byte
+  big-endian candidates until one is a P-384 scalar in [1, n-1]; the public point is computed with
+  `EC_POINT_mul` and the pair imported into one `EVP_PKEY`. **Divergence from the draft, on purpose:**
+  draft-ietf-hpke-pq-05 (through draft-irtf-cfrg-concrete-hybrid-kems) reads exactly 112 bytes of
+  SHAKE-256 output and its `RandomScalar` fails when the 48-byte candidate is rejected, while Go (and
+  the Python and Rust ports) keep reading further candidates. C follows Go so that every port derives
+  the same key from every seed; the two rules differ only for seeds whose first candidate is
+  rejected, about 2^-190 of them. On open, the P-384 half of every
+  candidate stanza's `HPKE_ENC` is validated from public bytes **before** any KEM step or custodian
+  call (SPEC-v2 §11 step 4, issue I2): an invalid point is a failed candidate (`DECRYPT_FAILED` if
+  nothing else opens), never `CUSTODY`. A custodian identity of profile `0x02` takes two callbacks,
+  `ostrakon_seal_v2_identity_from_decapsulator_p384(pk, decapsulate, ctx, exchange, ctx)` (and
+  `_from_epoch_decapsulator_p384`): the ML-KEM-1024 decapsulator (32 bytes) is called first, then the
+  P-384 `ostrakon_seal_v2_p384_exchange_fn` (the 48-byte x-coordinate); any other reply is
+  `CUSTODY`. Checked against the draft-ietf-hpke-pq KEM `0x0051` vector
+  (`../python/testdata/hpke_pq_mlkem1024_p384.json`), every profile-`0x02` draft vector and the
+  cross-port matrix with Python, Go and Rust. Draft until the D15 freeze gate.
+- **Not here:** a file API
   (callers that write plaintext to a file must apply SPEC-v2 §11 "Release of plaintext" themselves:
   exclusive `0600` temporary file, rename only after success).
 - **Tests:** `make test` runs `test_ostrakon_seal_v2` (including every `range.json` record and the
   random-access negative cases); the C seal runner runs every draft vector (`v2_*` ops, including
   `v2_open_range` / `v2_open_range_should_fail` since TSEAL-00104);
-  `tools/conformance/seal_v2_matrix.py` cross-opens with Python, Go and Rust; `tools/ct/memcheck.sh`
-  checks the full open path (steps 1b/2b) and, since TSEAL-00109, the random-access open and read
+  `tools/conformance/seal_v2_matrix.py` cross-opens with Python, Go and Rust (both profiles since
+  TSEAL-00114); `tools/ct/memcheck.sh`
+  checks the full open path (steps 1b/2b; profile `0x02` too since TSEAL-00114, with the ML-KEM and
+  P-384 component secrets undefined) and, since TSEAL-00109, the random-access open and read
   (Memcheck step 1c, planted leaks 2c, per-position callgrind counts 3b with the early-exit
   calibration 3c).
 

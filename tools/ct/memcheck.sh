@@ -26,7 +26,10 @@
 #                   marked undefined; only the verdicts SPEC-v2 section 11 branches on
 #                   (which stanza opens, header MAC, payload commitment, each chunk
 #                   tag) are declassified. Every failure class at 1 KiB and 40 KiB,
-#                   plain, signed + padded and anonymous.
+#                   plain, signed + padded and anonymous, for profile 0x01 and
+#                   (TSEAL-00114) profile 0x02 MLKEM1024-P384, whose ML-KEM-1024
+#                   and P-384 component secrets are marked undefined too. The
+#                   harness must report exactly the number of opens it makes.
 #   2b. v2 calibration  Two planted leaks in a copy of ostrakon_seal_v2.c MUST each be
 #                   reported: memcmp on the header MAC (open_header) and an early
 #                   return on the payload commitment (chunked_open).
@@ -37,8 +40,8 @@
 #                   ostrakon_seal_v2_random_access_read for every failure class
 #                   (header MAC, stanza, AD, payload commitment, final chunk at open;
 #                   a tampered middle chunk on read, then the spent reader) at 1 KiB
-#                   and 40 KiB, plain, signed + padded and anonymous, with the same
-#                   secrets undefined. The harness must also report exactly the
+#                   and 40 KiB, plain, signed + padded and anonymous, for profile 0x01
+#                   and (TSEAL-00114) profile 0x02, with the same secrets undefined. The harness must also report exactly the
 #                   number of opens and reads it was written to make, so a run that
 #                   skipped them is red, not vacuously green.
 #   2c. v2 random-access calibration  Three planted leaks in a copy of
@@ -179,7 +182,10 @@ run_memcheck() {  # run_memcheck <binary> <log> [harness mode]; prints valgrind'
 
 # What ct_harness_v2 prints after its random-access runs (TSEAL-00109). The counts
 # are fixed by the harness's loops; a different line means it skipped work.
-V2_RA_MEMCHECK_DONE='ct_harness_v2: ra-memcheck OK opens=39 reads=18'
+# Profiles 0x01 and 0x02 (TSEAL-00114): 39 opens and 18 reads each.
+V2_RA_MEMCHECK_DONE='ct_harness_v2: ra-memcheck OK opens=78 reads=36'
+# Step 1b: 2 profiles x 2 sizes x 3 variants x 7 classes (TSEAL-00114).
+V2_MEMCHECK_DONE='ct_harness_v2: memcheck OK opens=84'
 V2_RA_CALLGRIND_DUMPS=48      # 2 sizes x 2 variants x 10 open faults + 40 KiB x 2 variants x 4 reads
 V2_RA_CALLGRIND_GROUPS=18     # 2 x 2 x 4 open classes (ad is reference only) + 2 read classes (40 KiB)
 V2_RA_CALLGRIND_CAL_GROUPS=4  # the commitment class at 2 sizes x 2 variants
@@ -245,10 +251,10 @@ if [ "$MODE" != "callgrind" ]; then
   echo "== 1b. v2 memcheck: KEM secrets and file key undefined, open verdicts declassified"
   build_v2 "$SEAL_V2_C" "$WORK/ct_v2_clean"
   rc="$(run_memcheck "$WORK/ct_v2_clean" "$WORK/v2_clean.log")"
-  if [ "$rc" = "0" ]; then
-    echo "ok   v2 clean build: $(grep -o 'ERROR SUMMARY: .*' "$WORK/v2_clean.log")"
+  if [ "$rc" = "0" ] && grep -qxF "$V2_MEMCHECK_DONE" "$WORK/v2_clean.log"; then
+    echo "ok   v2 clean build: $(grep -o 'ERROR SUMMARY: .*' "$WORK/v2_clean.log"); $V2_MEMCHECK_DONE"
   else
-    echo "FAIL v2 clean build: valgrind exit $rc"
+    echo "FAIL v2 clean build: valgrind exit $rc (want 0 and the line '$V2_MEMCHECK_DONE')"
     sed 's/^/  | /' "$WORK/v2_clean.log" | tail -n 120
     FAILED=1
   fi

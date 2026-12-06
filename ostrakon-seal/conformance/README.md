@@ -143,7 +143,7 @@ under `vectors/` and become append-only.
 **Regeneration re-seals.** HPKE encapsulation randomness comes from `cryptography`, which has no
 derandomised entry, and ML-DSA-87 signing is hedged, so `--write` produces new envelope bytes every
 time; key material is deterministic (seeds derived from fixed labels), the profile `0x02` identity H
-included (fixed 32-byte seed since TSEAL-00103; C, TypeScript and Java SKIP its records by name). `--check` (run by
+included (fixed 32-byte seed since TSEAL-00103; every port opens its records: C since TSEAL-00114, TypeScript since TSEAL-00115, Java since TSEAL-00116). `--check` (run by
 `validator:seal-v2-draft-vectors` in `tools/check/all.sh`) therefore does not compare bytes: it
 requires exactly the generator's file set and record names, and the Python runner to PASS every harness
 record. The byte-exact *open* direction is what every record pins.
@@ -195,8 +195,8 @@ Decapsulator identities (V2.9) are an API, not a wire behaviour: no draft record
 each port's unit suite does (Python, Go, Rust, C, Java). Byte-exact sealing KATs are
 `unit/seal_kat.json` (not harness input), replayed through private seams by the Python reference,
 the C unit test and the Java unit test. Runners: Python (TSEAL-00070), Go and Rust
-(TSEAL-00073), C (TSEAL-00094, profile `0x01`; it SKIPs the profile `0x02` records and passes everything else,
-every `range.json` record included since TSEAL-00104), listed in `v2_draft_supported()` in `tools/conformance/run.sh`; the Rust runner runs
+(TSEAL-00073), C (TSEAL-00094; profile `0x02` since TSEAL-00114, so it SKIPs only the `doc` pseudo-records and passes
+every other record, every `range.json` record included since TSEAL-00104), listed in `v2_draft_supported()` in `tools/conformance/run.sh`; the Rust runner runs
 the profile `0x02` records since TSEAL-00097 and SKIPs only the one wrong-length signer-kid record
 (not expressible in its API), allow-listed in `expected.json`; it runs every `epoch.json` record
 (TSEAL-00082, `recipient_p2` since TSEAL-00097). `generate_v2_draft.py --write --only epoch.json`

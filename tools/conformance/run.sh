@@ -299,10 +299,9 @@ fed_lang() {
 # TSEAL-00097), and C (TSEAL-00094, V2.13, profile 0x01 over
 # ostrakon-seal/c/ostrakon_seal_v2.h). Apart from the doc pseudo-records, the
 # Rust runner's only SKIP is seal.json's signer_kid_wrong_length (a 47-byte kid
-# the [u8; 48] Rust API cannot express); the C runner SKIPs the profile 0x02
-# records (C has no profile 0x02; it reads range.json through its
-# random-access API since TSEAL-00104). Every SKIP is allow-listed by name in
-# expected.json.
+# the [u8; 48] Rust API cannot express); the C runner SKIPs none (profile
+# 0x02 since TSEAL-00114; it reads range.json through its random-access API
+# since TSEAL-00104). Every SKIP is allow-listed by name in expected.json.
 # The cross-port seal/open matrix is
 # tools/conformance/seal_v2_matrix.py. The unit/ subdirectory is never harness
 # input.

@@ -22,6 +22,12 @@
  *   6. Random-access opening (TSEAL-00104): every record of
  *      vectors-v2-draft/range.json, agreement with a full open, the read
  *      bound, a spent reader, a shrinking source, MAC before payload.
+ *   7. Profile 0x02, MLKEM1024-P384 (TSEAL-00114): the draft-ietf-hpke-pq
+ *      KEM 0x0051 vector (seed -> public key, Decap -> shared secret), key
+ *      and point checks, round trips for every flag, profile/key mismatch,
+ *      the I2 point check with local and custodian identities (no custodian
+ *      call for an invalid point), P-384 custodians, rewrap, random access
+ *      and epoch keys.
  *
  * The other draft vector files (vectors-v2-draft) are checked by the C seal
  * runner in the harness, not here.
@@ -29,8 +35,10 @@
 #define _POSIX_C_SOURCE 200809L
 #include "ostrakon_seal_v2.h"
 
+#include <openssl/bn.h>
 #include <openssl/core_names.h>
 #include <openssl/evp.h>
+#include <openssl/param_build.h>
 #include <openssl/params.h>
 #include <zlib.h>
 
@@ -1349,7 +1357,7 @@ static void test_epoch_tseal00102(const keys_t *k) {
     ostrakon_seal_v2_epoch_bundle_info info;
     CHECK_RC(ostrakon_seal_v2_epoch_bundle_parse(b7, l7, &info), OSTRAKON_SEAL_V2_OK, "parse");
     ostrakon_seal_v2_recipient *raw = NULL;
-    CHECK_RC(ostrakon_seal_v2_recipient_from_bytes(1, info.epoch_public_key, sizeof(info.epoch_public_key), &raw), OSTRAKON_SEAL_V2_OK, "raw");
+    CHECK_RC(ostrakon_seal_v2_recipient_from_bytes(1, info.epoch_public_key, info.epoch_public_key_len, &raw), OSTRAKON_SEAL_V2_OK, "raw");
     CHECK(!ostrakon_seal_v2_recipient_epoch_identity_kid(raw, NULL), "raw EPOCH_PK is not an epoch recipient");
     ostrakon_seal_v2_recipient_free(raw);
 
@@ -1975,7 +1983,7 @@ static void test_keys_and_helpers(void) {
     uint8_t seed[64] = { 1 }, pk[1568];
     ostrakon_seal_v2_identity *id = NULL;
     CHECK_RC(ostrakon_seal_v2_identity_from_seed(1, seed, 63, &id), OSTRAKON_SEAL_V2_E_BAD_KEY, "seed 63");
-    CHECK_RC(ostrakon_seal_v2_identity_from_seed(2, seed, 32, &id), OSTRAKON_SEAL_V2_E_UNSUPPORTED, "profile 2");
+    CHECK_RC(ostrakon_seal_v2_identity_from_seed(2, seed, 64, &id), OSTRAKON_SEAL_V2_E_BAD_KEY, "profile 2, 64-byte seed");
     CHECK_RC(ostrakon_seal_v2_identity_from_seed(0, seed, 64, &id), OSTRAKON_SEAL_V2_E_INVALID_FORMAT, "profile 0");
     CHECK_RC(ostrakon_seal_v2_identity_from_seed(1, seed, 64, &id), OSTRAKON_SEAL_V2_OK, "seed 64");
     size_t l = 0;
@@ -2000,12 +2008,467 @@ static void test_keys_and_helpers(void) {
     ostrakon_seal_v2_free_buffer(NULL, 0);
 }
 
+/* ---------------------------------------------------------------------------
+ * 7. Profile 0x02, MLKEM1024-P384 (TSEAL-00114, draft-ietf-hpke-pq-05)
+ * ------------------------------------------------------------------------- */
+
+static const char *HPKE_PQ_P384 = "../python/testdata/hpke_pq_mlkem1024_p384.json";
+
+/* The hex string value of "key" in a flat JSON object (test input only). */
+static uint8_t *json_hex(const char *buf, const char *key, size_t *len) {
+    char pat[64];
+    snprintf(pat, sizeof(pat), "\"%s\"", key);
+    const char *p = strstr(buf, pat);
+    if (!p) { *len = 0; return NULL; }
+    p = strchr(p + strlen(pat), '"');
+    if (!p) { *len = 0; return NULL; }
+    p++;
+    const char *e = strchr(p, '"');
+    return unhex_n(p, (size_t)(e - p), len);
+}
+
+/* The draft-ietf-hpke-pq MLKEM1024-P384 vector (KEM 0x0051): the 32-byte
+ * seed derives pkRm, and Decap(enc) is shared_secret. The same file checks
+ * the Python reference (TSEAL-00098) and Rust (TSEAL-00097). */
+static void test_p2_hpke_pq_vector(void) {
+    char *buf = slurp(HPKE_PQ_P384);
+    CHECK(buf != NULL, "cannot read %s", HPKE_PQ_P384);
+    if (!buf) return;
+    size_t sl, pl, el, ssl;
+    uint8_t *seed = json_hex(buf, "skRm", &sl), *pk = json_hex(buf, "pkRm", &pl);
+    uint8_t *enc = json_hex(buf, "enc", &el), *want = json_hex(buf, "shared_secret", &ssl);
+    CHECK(sl == 32 && pl == 1665 && el == 1665 && ssl == 32, "vector sizes %zu %zu %zu %zu", sl, pl, el, ssl);
+    ostrakon_seal_v2_identity *id = NULL;
+    CHECK_RC(ostrakon_seal_v2_identity_from_seed(2, seed, sl, &id), OSTRAKON_SEAL_V2_OK, "p2 vector seed");
+    size_t l = 0;
+    const uint8_t *got = id ? ostrakon_seal_v2_recipient_bytes(PUB(id), &l) : NULL;
+    CHECK(got && l == pl && !memcmp(got, pk, pl), "p2 vector: seed derives pkRm");
+    uint8_t ss[32];
+    CHECK_RC(ostrakon_seal_v2_test_kem_decap(2, seed, sl, enc, el, ss), OSTRAKON_SEAL_V2_OK, "p2 vector decap");
+    CHECK(!memcmp(ss, want, 32), "p2 vector: Decap(enc) = shared_secret");
+    /* Wrong-length enc (public): refused before any KEM step. */
+    CHECK_RC(ostrakon_seal_v2_test_kem_decap(2, seed, sl, enc, el - 1, ss), OSTRAKON_SEAL_V2_E_INVALID_ARG, "p2 enc 1664");
+    CHECK_RC(ostrakon_seal_v2_test_kem_decap(2, seed, sl, enc, 1568, ss), OSTRAKON_SEAL_V2_E_INVALID_ARG, "p2 enc 1568");
+    /* An invalid P-384 half (issue I2): no shared secret. */
+    enc[el - 1] ^= 1;
+    CHECK_RC(ostrakon_seal_v2_test_kem_decap(2, seed, sl, enc, el, ss), OSTRAKON_SEAL_V2_E_DECRYPT_FAILED, "p2 off-curve enc");
+    enc[el - 1] ^= 1;
+    enc[1568] = 0x02;
+    CHECK_RC(ostrakon_seal_v2_test_kem_decap(2, seed, sl, enc, el, ss), OSTRAKON_SEAL_V2_E_DECRYPT_FAILED, "p2 compressed tag in enc");
+    /* A flipped ML-KEM half: implicit rejection, a different secret, no error. */
+    enc[1568] = 0x04;
+    enc[0] ^= 1;
+    CHECK_RC(ostrakon_seal_v2_test_kem_decap(2, seed, sl, enc, el, ss), OSTRAKON_SEAL_V2_OK, "p2 ML-KEM half flip");
+    CHECK(memcmp(ss, want, 32) != 0, "p2 ML-KEM half flip changes the secret");
+    ostrakon_seal_v2_identity_free(id);
+    free(seed); free(pk); free(enc); free(want); free(buf);
+}
+
+/* A P-384 point with x = 2 (y a square root of 2^3 - 3*2 + b mod p), and the
+ * same x written unreduced as 2 + p: (2 + p, y) is the valid point (2, y)
+ * except for the range of X, so refusing it isolates the coordinate-range
+ * check from the on-curve check. */
+static const char P384_X2_HEX[] =
+    "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000002";
+static const char P384_X2_PLUS_P_HEX[] =
+    "fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffeffffffff000000000000000100000001";
+static const char P384_Y_FOR_X2_HEX[] =
+    "8cdeadbbd04911a3c1931e26df3fa6439dca9c7eb286fbd46fc319f0e2bb780232baf57825fc0c1912ada2fefe84024c";
+
+static void test_p2_keys(void) {
+    uint8_t seed[64] = { 7 };
+    ostrakon_seal_v2_identity *id = NULL;
+    CHECK_RC(ostrakon_seal_v2_identity_from_seed(2, seed, 31, &id), OSTRAKON_SEAL_V2_E_BAD_KEY, "p2 seed 31");
+    CHECK_RC(ostrakon_seal_v2_identity_from_seed(2, seed, 33, &id), OSTRAKON_SEAL_V2_E_BAD_KEY, "p2 seed 33");
+    CHECK_RC(ostrakon_seal_v2_identity_from_seed(2, seed, 64, &id), OSTRAKON_SEAL_V2_E_BAD_KEY, "p2 seed 64");
+    CHECK_RC(ostrakon_seal_v2_identity_from_seed(1, seed, 32, &id), OSTRAKON_SEAL_V2_E_BAD_KEY, "p1 seed 32");
+    CHECK_RC(ostrakon_seal_v2_identity_from_seed(2, seed, 32, &id), OSTRAKON_SEAL_V2_OK, "p2 seed 32");
+    uint8_t out[64] = { 0 };
+    CHECK_RC(ostrakon_seal_v2_identity_seed(id, out), OSTRAKON_SEAL_V2_OK, "p2 seed export");
+    CHECK(ostrakon_seal_v2_identity_seed_length(id) == 32 && !memcmp(out, seed, 32), "p2 seed round trip");
+    ostrakon_seal_v2_identity *again = NULL;
+    CHECK_RC(ostrakon_seal_v2_identity_from_seed(2, out, 32, &again), OSTRAKON_SEAL_V2_OK, "p2 re-import");
+    size_t l1 = 0, l2 = 0;
+    const uint8_t *a = ostrakon_seal_v2_recipient_bytes(PUB(id), &l1), *b = ostrakon_seal_v2_recipient_bytes(PUB(again), &l2);
+    CHECK(l1 == 1665 && l2 == 1665 && !memcmp(a, b, l1) && a[1568] == 0x04, "p2 derivation deterministic, point uncompressed");
+    ostrakon_seal_v2_identity_free(again);
+    uint8_t pk[1665];
+    memcpy(pk, a, sizeof(pk));
+    ostrakon_seal_v2_recipient *r = NULL;
+    CHECK_RC(ostrakon_seal_v2_recipient_from_bytes(2, pk, 1665, &r), OSTRAKON_SEAL_V2_OK, "p2 pk");
+    uint8_t kid[48], kid2[48];
+    ostrakon_seal_v2_recipient_key_id(r, kid);
+    ostrakon_seal_v2_identity_recipient_kid(id, kid2);
+    CHECK(!memcmp(kid, kid2, 48), "p2 kid");
+    ostrakon_seal_v2_recipient_free(r);
+    r = NULL;
+    CHECK_RC(ostrakon_seal_v2_recipient_from_bytes(2, pk, 1664, &r), OSTRAKON_SEAL_V2_E_BAD_KEY, "p2 pk 1664");
+    CHECK_RC(ostrakon_seal_v2_recipient_from_bytes(1, pk, 1665, &r), OSTRAKON_SEAL_V2_E_BAD_KEY, "p2 pk as 0x01");
+    static const uint8_t tags[] = { 0x00, 0x02, 0x03, 0x06, 0x07 };   /* identity, compressed, hybrid forms */
+    for (size_t i = 0; i < sizeof(tags); i++) {
+        pk[1568] = tags[i];
+        CHECK_RC(ostrakon_seal_v2_recipient_from_bytes(2, pk, 1665, &r), OSTRAKON_SEAL_V2_E_BAD_KEY, "p2 point tag");
+    }
+    pk[1568] = 0x04;
+    pk[1664] ^= 1;   /* Y changed: off the curve */
+    CHECK_RC(ostrakon_seal_v2_recipient_from_bytes(2, pk, 1665, &r), OSTRAKON_SEAL_V2_E_BAD_KEY, "p2 off curve");
+    pk[1664] ^= 1;
+    uint8_t save[96];
+    memcpy(save, pk + 1569, 96);
+    size_t hl = 0;
+    uint8_t *x2 = unhex(P384_X2_HEX, &hl), *x2p = unhex(P384_X2_PLUS_P_HEX, &hl), *y2 = unhex(P384_Y_FOR_X2_HEX, &hl);
+    memcpy(pk + 1569, x2, 48);
+    memcpy(pk + 1617, y2, 48);
+    CHECK_RC(ostrakon_seal_v2_recipient_from_bytes(2, pk, 1665, &r), OSTRAKON_SEAL_V2_OK, "p2 point (2, y) is valid");
+    ostrakon_seal_v2_recipient_free(r);
+    r = NULL;
+    memcpy(pk + 1569, x2p, 48);      /* the same point with X = 2 + p, not reduced */
+    CHECK_RC(ostrakon_seal_v2_recipient_from_bytes(2, pk, 1665, &r), OSTRAKON_SEAL_V2_E_BAD_KEY, "p2 X = 2 + p");
+    free(x2); free(x2p); free(y2);
+    memcpy(pk + 1569, save, 96);
+    memset(pk, 0xFF, 2);   /* ML-KEM half: first coefficient >= q */
+    CHECK_RC(ostrakon_seal_v2_recipient_from_bytes(2, pk, 1665, &r), OSTRAKON_SEAL_V2_E_BAD_KEY, "p2 ML-KEM coefficient >= q");
+    CHECK(r == NULL, "no key on failure");
+    CHECK(ostrakon_seal_v2_envelope_size(2, 1, 0, 0) == 1772 + 97, "p2 envelope size");
+    ostrakon_seal_v2_identity_free(id);
+}
+
+/* Profile 0x02 custodians: the test re-derives the keys from the 32-byte seed
+ * the way draft-ietf-hpke-pq / Go do (SHAKE-256, 64 bytes for ML-KEM-1024,
+ * then the first 48-byte scalar below n), independently of the library, and
+ * imports the P-384 key with the library's public point: a wrong derivation
+ * on either side makes the open fail. */
+typedef struct { const ostrakon_seal_v2_identity *id; int mode, decap_calls, exch_calls; } custodian2_t;
+
+static int custodian2_keys(const ostrakon_seal_v2_identity *id, EVP_PKEY **mk, EVP_PKEY **ek) {
+    uint8_t seed[64], s[64 + 48 * 4];
+    *mk = *ek = NULL;
+    if (ostrakon_seal_v2_identity_seed(id, seed) != OSTRAKON_SEAL_V2_OK) return 0;
+    EVP_MD_CTX *md = EVP_MD_CTX_new();
+    int ok = md && EVP_DigestInit_ex2(md, EVP_shake256(), NULL) == 1 && EVP_DigestUpdate(md, seed, 32) == 1
+             && EVP_DigestFinalXOF(md, s, sizeof(s)) == 1;
+    EVP_MD_CTX_free(md);
+    EVP_PKEY_CTX *kc = EVP_PKEY_CTX_new_from_name(NULL, "ML-KEM-1024", NULL);
+    OSSL_PARAM mp[] = { OSSL_PARAM_octet_string(OSSL_PKEY_PARAM_ML_KEM_SEED, s, 64), OSSL_PARAM_END };
+    ok = ok && kc && EVP_PKEY_fromdata_init(kc) > 0 && EVP_PKEY_fromdata(kc, mk, EVP_PKEY_KEYPAIR, mp) > 0;
+    EVP_PKEY_CTX_free(kc);
+    BIGNUM *n = NULL, *k = NULL;
+    ok = ok && BN_hex2bn(&n, "ffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973");
+    for (int c = 0; ok && c < 4; c++) {
+        k = BN_bin2bn(s + 64 + 48 * c, 48, k);
+        if (k && !BN_is_zero(k) && BN_cmp(k, n) < 0) break;
+        if (c == 3) ok = 0;
+    }
+    size_t l = 0;
+    const uint8_t *pk = ostrakon_seal_v2_recipient_bytes(ostrakon_seal_v2_identity_public_key(id), &l);
+    OSSL_PARAM_BLD *bld = OSSL_PARAM_BLD_new();
+    OSSL_PARAM *ep = NULL;
+    ok = ok && bld && OSSL_PARAM_BLD_push_utf8_string(bld, OSSL_PKEY_PARAM_GROUP_NAME, "P-384", 0)
+         && OSSL_PARAM_BLD_push_BN(bld, OSSL_PKEY_PARAM_PRIV_KEY, k)
+         && OSSL_PARAM_BLD_push_octet_string(bld, OSSL_PKEY_PARAM_PUB_KEY, pk + 1568, 97)
+         && (ep = OSSL_PARAM_BLD_to_param(bld)) != NULL;
+    EVP_PKEY_CTX *ec = ok ? EVP_PKEY_CTX_new_from_name(NULL, "EC", NULL) : NULL;
+    ok = ok && ec && EVP_PKEY_fromdata_init(ec) > 0 && EVP_PKEY_fromdata(ec, ek, EVP_PKEY_KEYPAIR, ep) > 0;
+    EVP_PKEY_CTX_free(ec);
+    OSSL_PARAM_free(ep);
+    OSSL_PARAM_BLD_free(bld);
+    BN_free(n);
+    BN_clear_free(k);
+    return ok;
+}
+
+static int custodian2_decap(void *ctx, const uint8_t *enc, size_t enc_len, uint8_t *ss, size_t cap, size_t *ss_len) {
+    custodian2_t *c = ctx;
+    c->decap_calls++;
+    if (c->mode == 1) return -1;
+    EVP_PKEY *mk = NULL, *ek = NULL;
+    int ok = enc_len == 1568 && custodian2_keys(c->id, &mk, &ek);
+    EVP_PKEY_CTX *dc = ok ? EVP_PKEY_CTX_new_from_pkey(NULL, mk, NULL) : NULL;
+    size_t l = cap;
+    ok = ok && dc && EVP_PKEY_decapsulate_init(dc, NULL) > 0 && EVP_PKEY_decapsulate(dc, ss, &l, enc, enc_len) > 0;
+    EVP_PKEY_CTX_free(dc);
+    EVP_PKEY_free(mk);
+    EVP_PKEY_free(ek);
+    *ss_len = l;
+    return ok ? 0 : -1;
+}
+
+static int custodian2_exchange(void *ctx, const uint8_t *point, size_t point_len, uint8_t *ss, size_t cap, size_t *ss_len) {
+    custodian2_t *c = ctx;
+    c->exch_calls++;
+    if (c->mode == 2) return -1;                         /* the P-384 custodian fails */
+    EVP_PKEY *mk = NULL, *ek = NULL, *peer = NULL;
+    int ok = point_len == 97 && custodian2_keys(c->id, &mk, &ek);
+    EVP_PKEY_CTX *pc = ok ? EVP_PKEY_CTX_new_from_name(NULL, "EC", NULL) : NULL;
+    OSSL_PARAM pp[] = {
+        OSSL_PARAM_utf8_string(OSSL_PKEY_PARAM_GROUP_NAME, (char *)"P-384", 0),
+        OSSL_PARAM_octet_string(OSSL_PKEY_PARAM_PUB_KEY, (void *)point, 97), OSSL_PARAM_END,
+    };
+    ok = ok && pc && EVP_PKEY_fromdata_init(pc) > 0 && EVP_PKEY_fromdata(pc, &peer, EVP_PKEY_PUBLIC_KEY, pp) > 0;
+    EVP_PKEY_CTX_free(pc);
+    EVP_PKEY_CTX *dc = ok ? EVP_PKEY_CTX_new_from_pkey(NULL, ek, NULL) : NULL;
+    size_t l = cap;
+    ok = ok && dc && EVP_PKEY_derive_init(dc) > 0 && EVP_PKEY_derive_set_peer(dc, peer) > 0 && EVP_PKEY_derive(dc, ss, &l) > 0;
+    EVP_PKEY_CTX_free(dc);
+    EVP_PKEY_free(peer);
+    EVP_PKEY_free(mk);
+    EVP_PKEY_free(ek);
+    *ss_len = c->mode == 3 ? 32 : l;                     /* mode 3: a 32-byte reply instead of 48 */
+    return ok ? 0 : -1;
+}
+
+/* Every flag combination and size across chunk boundaries, two recipients,
+ * profile/key mismatches, the I2 point check (local and custodian), rewrap,
+ * random access and epoch keys, all on profile 0x02. */
+static void test_p2_behaviour(const keys_t *k) {
+    ostrakon_seal_v2_identity *x = NULL, *y = NULL;
+    CHECK_RC(ostrakon_seal_v2_identity_generate(2, &x), OSTRAKON_SEAL_V2_OK, "generate p2 X");
+    CHECK_RC(ostrakon_seal_v2_identity_generate(2, &y), OSTRAKON_SEAL_V2_OK, "generate p2 Y");
+    if (!x || !y) return;
+    CHECK(ostrakon_seal_v2_identity_profile(x) == 2 && ostrakon_seal_v2_identity_seed_length(x) == 32, "p2 identity");
+    static const uint8_t ad[] = "p2-ad";
+    const ostrakon_seal_v2_recipient *rs[2] = { PUB(x), PUB(y) };
+    const ostrakon_seal_v2_signer_public *tr[1] = { ostrakon_seal_v2_signer_key_public(k->s) };
+    ostrakon_seal_v2_open_options oo;
+    ostrakon_seal_v2_open_options_init(&oo);
+    oo.trusted_signers = tr;
+    oo.n_trusted_signers = 1;
+    size_t sizes[] = { 0, 16384, 16385 };
+    for (size_t si = 0; si < 3; si++) {
+        for (int flags = 0; flags < 8; flags++) {
+            size_t n = sizes[si];
+            uint8_t *m = xmalloc(n);
+            for (size_t i = 0; i < n; i++) m[i] = (uint8_t)(i * 3 + flags);
+            ostrakon_seal_v2_seal_options o;
+            ostrakon_seal_v2_seal_options_init(&o);
+            o.signer = (flags & 1) ? k->s : NULL;
+            o.anonymous = (flags & 2) != 0;
+            o.pad = (flags & 4) != 0;
+            uint8_t *env = NULL, *pt = NULL;
+            size_t el = 0, pl = 0;
+            CHECK_RC(ostrakon_seal_v2_seal(m, n, rs, 2, ad, sizeof(ad), 2, &o, &env, &el), OSTRAKON_SEAL_V2_OK, "p2 seal");
+            if (!env) { free(m); continue; }
+            CHECK(env[7] == 2, "p2 PROFILE byte");
+            if (!(flags & 5)) CHECK(el == ostrakon_seal_v2_envelope_size(2, 2, sizeof(ad), n), "p2 size n=%zu", n);
+            for (int who = 0; who < 2; who++) {
+                ostrakon_seal_v2_open_result res;
+                int rc = open1(env, el, who ? y : x, ad, sizeof(ad), &oo, &pt, &pl, &res);
+                CHECK(rc == OSTRAKON_SEAL_V2_OK && pl == n && (!n || !memcmp(pt, m, n)) && res.profile == 2
+                      && res.signer == ((flags & 1) ? OSTRAKON_SEAL_V2_SIGNER_VERIFIED : OSTRAKON_SEAL_V2_UNSIGNED),
+                      "p2 round trip n=%zu flags=%d who=%d rc=%d", n, flags, who, rc);
+                ostrakon_seal_v2_free_buffer(pt, pl);
+                pt = NULL;
+            }
+            /* A profile 0x01 identity cannot open a profile 0x02 envelope. */
+            CHECK_RC(open1(env, el, k->a, ad, sizeof(ad), NULL, &pt, &pl, NULL), OSTRAKON_SEAL_V2_E_BAD_KEY, "p1 identity, p2 envelope");
+            CHECK_RC(open1(env, el, x, ad, 1, NULL, &pt, &pl, NULL), OSTRAKON_SEAL_V2_E_DECRYPT_FAILED, "p2 wrong AD");
+            ostrakon_seal_v2_free_buffer(env, el);
+            free(m);
+        }
+    }
+
+    /* Profile/key consistency at seal (BAD_KEY) and open. */
+    uint8_t *env = NULL, *pt = NULL;
+    size_t el = 0, pl = 0;
+    const ostrakon_seal_v2_recipient *mixed[2] = { PUB(x), PUB(k->a) };
+    CHECK_RC(ostrakon_seal_v2_seal((const uint8_t *)"m", 1, mixed, 2, NULL, 0, 2, NULL, &env, &el), OSTRAKON_SEAL_V2_E_BAD_KEY, "p1 key in a p2 list");
+    CHECK_RC(ostrakon_seal_v2_seal((const uint8_t *)"m", 1, rs, 1, NULL, 0, 1, NULL, &env, &el), OSTRAKON_SEAL_V2_E_BAD_KEY, "p2 key under p1");
+    const ostrakon_seal_v2_recipient *dup[2] = { PUB(x), PUB(x) };
+    CHECK_RC(ostrakon_seal_v2_seal((const uint8_t *)"m", 1, dup, 2, NULL, 0, 2, NULL, &env, &el), OSTRAKON_SEAL_V2_E_BAD_KEY, "p2 duplicate");
+    const ostrakon_seal_v2_recipient *ra1[1] = { PUB(k->a) };
+    CHECK_RC(ostrakon_seal_v2_seal((const uint8_t *)"m", 1, ra1, 1, NULL, 0, 1, NULL, &env, &el), OSTRAKON_SEAL_V2_OK, "p1 seal");
+    CHECK_RC(open1(env, el, x, NULL, 0, NULL, &pt, &pl, NULL), OSTRAKON_SEAL_V2_E_BAD_KEY, "p2 identity, p1 envelope");
+    ostrakon_seal_v2_free_buffer(env, el);
+    env = NULL;
+
+    /* Issue I2: an anonymous envelope whose first stanza's P-384 point is off
+     * the curve. The local identity skips it and opens the second; a
+     * custodian identity is never called for the invalid stanza; with only
+     * the invalid stanza the open is DECRYPT_FAILED, never CUSTODY. */
+    ostrakon_seal_v2_seal_options o;
+    ostrakon_seal_v2_seal_options_init(&o);
+    o.anonymous = 1;
+    const ostrakon_seal_v2_recipient *xx[2] = { PUB(y), PUB(x) };
+    CHECK_RC(ostrakon_seal_v2_seal((const uint8_t *)"i2", 2, xx, 2, NULL, 0, 2, &o, &env, &el), OSTRAKON_SEAL_V2_OK, "p2 anon seal");
+    const size_t st = OSTRAKON_SEAL_V2_P2_STANZA_BYTES, pt_off = 16 + 4 + 1568;
+    for (size_t s = 0; s < 2 && env; s++) {
+        env[16 + s * st + 4 + 1568 + 96] ^= 1;    /* last Y byte of stanza s */
+        custodian2_t c = { x, 0, 0, 0 };
+        ostrakon_seal_v2_identity *d = NULL;
+        CHECK_RC(ostrakon_seal_v2_identity_from_decapsulator_p384(PUB(x), custodian2_decap, &c, custodian2_exchange, &c, &d),
+                 OSTRAKON_SEAL_V2_OK, "p2 decapsulator");
+        int rc_local = open1(env, el, x, NULL, 0, NULL, &pt, &pl, NULL);
+        ostrakon_seal_v2_free_buffer(pt, pl);
+        pt = NULL;
+        int rc_cust = open1(env, el, d, NULL, 0, NULL, &pt, &pl, NULL);
+        ostrakon_seal_v2_free_buffer(pt, pl);
+        pt = NULL;
+        /* X's stanza is somewhere: only the stanza with the valid point of X's
+         * encapsulation opens. Both identities give the same class. */
+        CHECK(rc_local == rc_cust && (rc_local == OSTRAKON_SEAL_V2_OK || rc_local == OSTRAKON_SEAL_V2_E_DECRYPT_FAILED),
+              "I2 stanza %zu: local %d, custodian %d", s, rc_local, rc_cust);
+        CHECK(c.decap_calls == 1 && c.exch_calls == 1, "I2 stanza %zu: custodian calls %d / %d", s, c.decap_calls, c.exch_calls);
+        ostrakon_seal_v2_identity_free(d);
+        env[16 + s * st + 4 + 1568 + 96] ^= 1;
+    }
+    /* Both points invalid: DECRYPT_FAILED with zero custodian calls. */
+    if (env) {
+        env[pt_off + 96] ^= 1;
+        env[pt_off + st + 96] ^= 1;
+        custodian2_t c = { x, 0, 0, 0 };
+        ostrakon_seal_v2_identity *d = NULL;
+        CHECK_RC(ostrakon_seal_v2_identity_from_decapsulator_p384(PUB(x), custodian2_decap, &c, custodian2_exchange, &c, &d),
+                 OSTRAKON_SEAL_V2_OK, "p2 decapsulator");
+        CHECK_RC(open1(env, el, d, NULL, 0, NULL, &pt, &pl, NULL), OSTRAKON_SEAL_V2_E_DECRYPT_FAILED, "I2: both points invalid");
+        CHECK(c.decap_calls == 0 && c.exch_calls == 0, "I2: no custodian call (%d, %d)", c.decap_calls, c.exch_calls);
+        CHECK_RC(open1(env, el, x, NULL, 0, NULL, &pt, &pl, NULL), OSTRAKON_SEAL_V2_E_DECRYPT_FAILED, "I2: both points invalid, local");
+        ostrakon_seal_v2_identity_free(d);
+        env[pt_off + 96] ^= 1;
+        env[pt_off + st + 96] ^= 1;
+        /* The ephemeral point's tag rewritten to a compressed (0x02 / 0x03)
+         * or hybrid (0x06 / 0x07) form on both stanzas: OpenSSL alone would
+         * accept a 97-byte hybrid-form point, the explicit 0x04 check must
+         * refuse it. Local and custodian identities: DECRYPT_FAILED, and the
+         * custodian is never called. */
+        static const uint8_t bad_tags[] = { 0x02, 0x03, 0x06, 0x07 };
+        for (size_t ti = 0; ti < sizeof(bad_tags); ti++) {
+            env[pt_off] = env[pt_off + st] = bad_tags[ti];
+            custodian2_t ct2 = { x, 0, 0, 0 };
+            ostrakon_seal_v2_identity *dt = NULL;
+            CHECK_RC(ostrakon_seal_v2_identity_from_decapsulator_p384(PUB(x), custodian2_decap, &ct2, custodian2_exchange, &ct2, &dt),
+                     OSTRAKON_SEAL_V2_OK, "p2 decapsulator");
+            CHECK_RC(open1(env, el, x, NULL, 0, NULL, &pt, &pl, NULL), OSTRAKON_SEAL_V2_E_DECRYPT_FAILED, "I2: point tag, local");
+            CHECK_RC(open1(env, el, dt, NULL, 0, NULL, &pt, &pl, NULL), OSTRAKON_SEAL_V2_E_DECRYPT_FAILED, "I2: point tag, custodian");
+            CHECK(ct2.decap_calls == 0 && ct2.exch_calls == 0, "I2: tag 0x%02x, no custodian call", bad_tags[ti]);
+            ostrakon_seal_v2_identity_free(dt);
+            env[pt_off] = env[pt_off + st] = 0x04;
+        }
+        /* A hybrid-form tag on one stanza only: whichever stanza it is, the
+         * open fails as DECRYPT_FAILED (X's own stanza is skipped by the
+         * point check; a change to Y's stanza is caught by the header MAC,
+         * which covers every stanza). */
+        for (size_t s1 = 0; s1 < 2; s1++) {
+            env[pt_off + s1 * st] = 0x06;
+            CHECK_RC(open1(env, el, x, NULL, 0, NULL, &pt, &pl, NULL), OSTRAKON_SEAL_V2_E_DECRYPT_FAILED,
+                     "hybrid tag on one stanza");
+            env[pt_off + s1 * st] = 0x04;
+        }
+    }
+
+    /* Decapsulator identities: custody failures and constructor checks. */
+    for (int mode = 0; mode < 4 && env; mode++) {
+        custodian2_t c = { x, mode, 0, 0 };
+        ostrakon_seal_v2_identity *d = NULL;
+        CHECK_RC(ostrakon_seal_v2_identity_from_decapsulator_p384(PUB(x), custodian2_decap, &c, custodian2_exchange, &c, &d),
+                 OSTRAKON_SEAL_V2_OK, "p2 decapsulator");
+        uint8_t sd[64];
+        CHECK_RC(ostrakon_seal_v2_identity_seed(d, sd), OSTRAKON_SEAL_V2_E_BAD_KEY, "p2 decapsulator has no seed");
+        int rc = open1(env, el, d, NULL, 0, NULL, &pt, &pl, NULL);
+        if (mode == 0) CHECK(rc == OSTRAKON_SEAL_V2_OK && pl == 2 && !memcmp(pt, "i2", 2), "p2 custodian open rc=%d", rc);
+        else CHECK_RC(rc, OSTRAKON_SEAL_V2_E_CUSTODY, "p2 failing custodian");
+        if (mode == 1) CHECK(c.exch_calls == 0, "ML-KEM custodian asked first");
+        ostrakon_seal_v2_free_buffer(pt, pl);
+        pt = NULL;
+        ostrakon_seal_v2_identity_free(d);
+    }
+    ostrakon_seal_v2_identity *bad = NULL;
+    custodian2_t c0 = { x, 0, 0, 0 };
+    CHECK_RC(ostrakon_seal_v2_identity_from_decapsulator(PUB(x), custodian2_decap, &c0, &bad), OSTRAKON_SEAL_V2_E_BAD_KEY,
+             "p2 key needs the P-384 custodian");
+    CHECK_RC(ostrakon_seal_v2_identity_from_decapsulator_p384(PUB(x), custodian2_decap, &c0, NULL, NULL, &bad),
+             OSTRAKON_SEAL_V2_E_BAD_KEY, "p2 NULL exchange");
+    CHECK_RC(ostrakon_seal_v2_identity_from_decapsulator_p384(PUB(k->a), custodian2_decap, &c0, custodian2_exchange, &c0, &bad),
+             OSTRAKON_SEAL_V2_E_BAD_KEY, "p1 key with an exchange");
+    CHECK(bad == NULL, "no identity on failure");
+
+    /* Rewrap X's envelope to Y (same profile) and refuse a profile 0x01 key. */
+    const ostrakon_seal_v2_identity *ox[1] = { x };
+    const ostrakon_seal_v2_recipient *ny[1] = { PUB(y) };
+    uint8_t *re = NULL;
+    size_t rl = 0;
+    CHECK_RC(ostrakon_seal_v2_rewrap(env, el, ox, 1, ny, 1, &re, &rl), OSTRAKON_SEAL_V2_OK, "p2 rewrap");
+    CHECK(rl == el - st, "p2 rewrap length");
+    CHECK_RC(open1(re, rl, y, NULL, 0, NULL, &pt, &pl, NULL), OSTRAKON_SEAL_V2_OK, "p2 rewrap open");
+    ostrakon_seal_v2_free_buffer(pt, pl);
+    pt = NULL;
+    ostrakon_seal_v2_free_buffer(re, rl);
+    re = NULL;
+    CHECK_RC(ostrakon_seal_v2_rewrap(env, el, ox, 1, ra1, 1, &re, &rl), OSTRAKON_SEAL_V2_E_BAD_KEY, "p2 rewrap to p1 key");
+
+    /* Random access over a profile 0x02 envelope. */
+    ostrakon_seal_v2_random_access *ra = NULL;
+    CHECK_RC(ostrakon_seal_v2_open_random_access_buffer(env, el, ox, 1, NULL, 0, NULL, &ra), OSTRAKON_SEAL_V2_OK, "p2 random access");
+    uint8_t two[2];
+    size_t got = 0;
+    CHECK(ra && ostrakon_seal_v2_random_access_read(ra, 0, two, 2, &got) == OSTRAKON_SEAL_V2_OK && got == 2 && !memcmp(two, "i2", 2),
+          "p2 random access read");
+    ostrakon_seal_v2_random_access_free(ra);
+    ostrakon_seal_v2_free_buffer(env, el);
+    env = NULL;
+
+    /* Epoch keys of profile 0x02 (SPEC-v2 13): a fresh 32-byte seed. */
+    ostrakon_seal_v2_identity *e = NULL;
+    uint8_t *bundle = NULL;
+    size_t bl = 0;
+    CHECK_RC(ostrakon_seal_v2_issue_epoch_key(k->s, 2, 1, 1000, 0, &e, &bundle, &bl), OSTRAKON_SEAL_V2_OK, "p2 issue");
+    CHECK(bl == OSTRAKON_SEAL_V2_P2_EPOCH_BUNDLE_BYTES && e && ostrakon_seal_v2_identity_seed_length(e) == 32, "p2 bundle %zu", bl);
+    ostrakon_seal_v2_epoch_bundle_info info;
+    CHECK_RC(ostrakon_seal_v2_epoch_bundle_parse(bundle, bl, &info), OSTRAKON_SEAL_V2_OK, "p2 bundle parse");
+    CHECK(info.profile == 2 && info.epoch_public_key_len == 1665, "p2 bundle info");
+    const ostrakon_seal_v2_signer_public *pins[1] = { ostrakon_seal_v2_signer_key_public(k->s) };
+    ostrakon_seal_v2_epoch_policy p;
+    ostrakon_seal_v2_epoch_policy_init(&p);
+    p.pinned = pins;
+    p.n_pinned = 1;
+    ostrakon_seal_v2_recipient *er = NULL;
+    CHECK_RC(ostrakon_seal_v2_epoch_recipient(bundle, bl, 1, &p, &er), OSTRAKON_SEAL_V2_E_BAD_KEY, "p2 bundle as p1");
+    CHECK_RC(ostrakon_seal_v2_epoch_recipient(bundle, bl, 2, &p, &er), OSTRAKON_SEAL_V2_OK, "p2 epoch recipient");
+    const ostrakon_seal_v2_recipient *ers[1] = { er };
+    ostrakon_seal_v2_seal_options so;
+    ostrakon_seal_v2_seal_options_init(&so);
+    so.signer = k->s;
+    CHECK_RC(ostrakon_seal_v2_seal((const uint8_t *)"epoch", 5, ers, 1, NULL, 0, 2, &so, &env, &el), OSTRAKON_SEAL_V2_OK, "p2 epoch seal");
+    uint8_t sd[64];
+    CHECK_RC(ostrakon_seal_v2_identity_seed(e, sd), OSTRAKON_SEAL_V2_OK, "p2 epoch seed");
+    ostrakon_seal_v2_identity *eo = NULL;
+    CHECK_RC(ostrakon_seal_v2_identity_from_epoch_seed(sd, 32, bundle, bl, pins, 1, &eo), OSTRAKON_SEAL_V2_OK, "p2 epoch identity");
+    ostrakon_seal_v2_open_result res;
+    uint8_t skid[48];
+    ostrakon_seal_v2_signer_public_key_id(pins[0], skid);
+    CHECK_RC(open1(env, el, eo, NULL, 0, &oo, &pt, &pl, &res), OSTRAKON_SEAL_V2_OK, "p2 epoch open");
+    CHECK(!memcmp(res.recipient_kid, skid, 48) && res.signer == OSTRAKON_SEAL_V2_SIGNER_VERIFIED, "p2 epoch recipient kid");
+    ostrakon_seal_v2_free_buffer(pt, pl);
+    pt = NULL;
+    custodian2_t ce = { e, 0, 0, 0 };
+    ostrakon_seal_v2_identity *ed = NULL;
+    CHECK_RC(ostrakon_seal_v2_identity_from_epoch_decapsulator_p384(PUB(e), custodian2_decap, &ce, custodian2_exchange, &ce,
+                                                                     bundle, bl, pins, 1, &ed), OSTRAKON_SEAL_V2_OK, "p2 epoch decapsulator");
+    CHECK_RC(open1(env, el, ed, NULL, 0, &oo, &pt, &pl, &res), OSTRAKON_SEAL_V2_OK, "p2 epoch decapsulator open");
+    CHECK(ostrakon_seal_v2_identity_is_epoch(ed) && !memcmp(res.recipient_kid, skid, 48), "p2 epoch decapsulator kid");
+    ostrakon_seal_v2_free_buffer(pt, pl);
+    pt = NULL;
+    CHECK_RC(ostrakon_seal_v2_identity_from_epoch_decapsulator_p384(PUB(x), custodian2_decap, &ce, custodian2_exchange, &ce,
+                                                                     bundle, bl, pins, 1, &bad), OSTRAKON_SEAL_V2_E_BAD_KEY,
+             "p2 epoch decapsulator, key is not EPOCH_PK");
+    CHECK_RC(ostrakon_seal_v2_identity_from_epoch_seed(sd, 64, bundle, bl, pins, 1, &bad), OSTRAKON_SEAL_V2_E_BAD_KEY, "p2 epoch seed 64");
+    ostrakon_seal_v2_identity_free(ed);
+    ostrakon_seal_v2_identity_free(eo);
+    ostrakon_seal_v2_recipient_free(er);
+    ostrakon_seal_v2_identity_free(e);
+    ostrakon_seal_v2_free_buffer(bundle, bl);
+    ostrakon_seal_v2_free_buffer(env, el);
+    ostrakon_seal_v2_identity_free(x);
+    ostrakon_seal_v2_identity_free(y);
+}
+
 int main(void) {
     test_wycheproof_hpke_decrypt();
     test_wycheproof_hpke_encap();
     test_wycheproof_chunked();
     test_seal_kat();
     test_keys_and_helpers();
+    test_p2_hpke_pq_vector();
+    test_p2_keys();
     keys_t k = { 0 };
     keys_make(&k);
     test_roundtrip_and_flags(&k);
@@ -2026,6 +2489,7 @@ int main(void) {
     test_declared_length(&k);
     test_count_overflow(&k);
     test_epoch_tseal00102(&k);
+    test_p2_behaviour(&k);
     ostrakon_seal_v2_test_set_epoch_now(OSTRAKON_SEAL_V2_NOW);
     test_range_vectors();
     test_random_access(&k);

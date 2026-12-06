@@ -28,8 +28,9 @@ manifest that drops a required cell.
 ### OstrakonSeal v2 draft (TSEAL-00103)
 
 Gap 3 of the [v2 internal AI review](../../docs/reviews/2026-12-05-v2-internal-ai-review.md): one canary
-per v2 invariant in each port the canaries job runs — Python, Go, Rust and C (profile `0x01`; C has no
-profile `0x02`, so no `v2-p384-point` cell). 47 cells (the v1 plan capped the file at about 40).
+per v2 invariant in each port the canaries job runs — Python, Go, Rust and C. 47 cells at first (C had
+no profile `0x02`, so no `v2-p384-point` cell; the v1 plan capped the file at about 40); 48 since
+TSEAL-00114 added profile `0x02` and its `v2-p384-point` cell to C.
 Anchors sit on the full-open path; random-access opening has its own cells since TSEAL-00109 (below);
 rewrap repeats some checks in its own code and is not canaried. The vectors are unfrozen until V2.12:
 after regenerating `vectors-v2-draft/`, re-run these canaries with `--all-killers`.
@@ -45,7 +46,7 @@ after regenerating `vectors-v2-draft/`, re-run these canaries with `--all-killer
 | `v2-padding-zero` | §9.2 | `padding_nonzero_pad` |
 | `v2-signer-binding` | §9.3 step 3 | `signer_forwarded_unlisted_trusted` |
 | `v2-epoch-pinned` | §13 | `epoch.json` `signature_flipped`, `not_after_extended`, `epoch_key_swapped` |
-| `v2-p384-point` | §11 step 4 (I2) | the ports' invalid-point unit tests (no custodian or KEM call); Python, Go, Rust |
+| `v2-p384-point` | §11 step 4 (I2) | the ports' invalid-point unit tests (no custodian or KEM call); Python, Go, Rust, C (TSEAL-00114: in C the mutant also fails the `p2_invalid_point_*` runner records) |
 | `v2-mac-failure-stop` | §11 step 5 | `open_should_fail.json` `mac_failure_stop_*` (stanzas `[A(fk2), B(fk1)]`, opened with `[A, B]`) |
 | `v2-tagged-bound` | §6.5 | `tagged_bound_fifth_not_attempted` |
 | `v2-seal-epoch-window` | §10 step 1 | the ports' seal-time window unit tests (the sealing clock is not expressible as a vector) |

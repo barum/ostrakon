@@ -9,11 +9,15 @@
 //    runner), driven through the C++ wrapper only. The per-file PASS count
 //    and the set of SKIPped records must equal the C pins in
 //    tools/conformance/expected.json ("_draft" -> "c"): the C++ wrapper SKIPs
-//    exactly what C SKIPs (the profile 0x02 records, D15) and nothing else;
-//    range.json runs in full through RandomAccessReader.
+//    exactly what C SKIPs (only the doc pseudo-records since TSEAL-00114,
+//    which brought profile 0x02 to C); range.json runs in full through
+//    RandomAccessReader.
 // 2. Round trips, the error-class mapping, C++ exceptions thrown through every
 //    callback (read, write, read-at, decapsulate), move semantics, epoch keys,
 //    decapsulator identities and random access.
+// 3. Profile 0x02, MLKEM1024-P384 (TSEAL-00114): round trips, the 32-byte
+//    seed, profile/key mismatch, two-custodian identities and the I2 point
+//    check.
 //
 // The byte-exact sealing KATs (vectors-v2-draft/unit/seal_kat.json) need the
 // C derandomised seal seam; the C unit test replays them and the wrapper does
@@ -22,8 +26,10 @@
 
 #include "ostrakon_seal_v2.hpp"
 
+#include <openssl/bn.h>
 #include <openssl/core_names.h>
 #include <openssl/evp.h>
+#include <openssl/param_build.h>
 #include <openssl/params.h>
 
 #include <algorithm>
@@ -234,7 +240,6 @@ struct Result {
 };
 static Result pass() { return {}; }
 static Result fail(std::string m) { return {Result::Fail, std::move(m)}; }
-static Result skip_p2() { return {Result::Skip, "profile 0x02 not in the C v2 port, TSEAL-00094"}; }
 
 // The kind name the vectors use for the exception in flight.
 static std::string kind_of_current() {
@@ -262,7 +267,6 @@ static std::string kind_of(F&& f) {
 static Result want_kind(const J& r, const std::string& got, const char* verb) {
     std::string want = r.str("error_kind");
     if (got.empty()) return fail("expected " + want + ", " + verb);
-    if (got == "UNSUPPORTED") return skip_p2();
     if (got == want) return pass();
     return fail("got=" + got + " want=" + want);
 }
@@ -429,7 +433,6 @@ static Result run_open_should_fail(const J& r) {
     Bytes out;
     std::string got = kind_of([&] { (void)v2::open_stream(reader_over(env, off), writer_into(out), refs(ids), ad, o); });
     if (got.empty()) return fail("expected " + want + ", opened " + std::to_string(out.size()) + " bytes");
-    if (got == "UNSUPPORTED") return skip_p2();
     if (got != want) return fail("got=" + got + " want=" + want);
     if (out.size() > r.u64("max_released_bytes"))
         return fail("released " + std::to_string(out.size()) + " bytes before failing");
@@ -827,9 +830,8 @@ static Result dispatch(const J& r) {
         if (op == "v2_open_range") return run_open_range(r);
         if (op == "v2_open_range_should_fail") return run_open_range_should_fail(r);
     } catch (...) {
-        // A setup or must-succeed call threw: Unsupported is the profile 0x02 skip.
+        // A setup or must-succeed call threw.
         std::string k = kind_of_current();
-        if (k == "UNSUPPORTED") return skip_p2();
         return fail("unexpected " + k);
     }
     return fail("unknown op \"" + op + "\"");
@@ -998,7 +1000,7 @@ static void test_error_mapping() {
            "short recipient key");
     EXPECT(kind_of([&] { (void)v2::Identity::from_seed(v2::kProfileMLKEM1024, Bytes(3168)); }) == "BAD_KEY",
            "expanded key refused");
-    EXPECT(kind_of([&] { (void)v2::Identity::generate(0x02); }) == "UNSUPPORTED", "profile 0x02 unsupported");
+    EXPECT(kind_of([&] { (void)v2::Identity::generate(0x02); }).empty(), "profile 0x02 supported (TSEAL-00114)");
     EXPECT(kind_of([&] { (void)v2::Identity::generate(0x07); }) == "INVALID_FORMAT", "unknown profile");
     EXPECT(kind_of([&] { (void)v2::seal(msg, {}, ad); }) == "INVALID_FORMAT", "no recipients");
     EXPECT(kind_of([&] { (void)v2::seal(msg, {a.public_key(), a.public_key()}, ad); }) == "BAD_KEY",
@@ -1377,6 +1379,146 @@ static void test_epoch() {
     EXPECT(v2::open(v2::seal(msg, {er}, ad), {ek.identity}, ad).message == msg, "clock restored");
 }
 
+// Profile 0x02, MLKEM1024-P384 (TSEAL-00114): round trips, the 32-byte seed,
+// profile/key mismatch, and a two-custodian identity (ML-KEM-1024 + P-384)
+// whose keys this test derives from the seed itself, as draft-ietf-hpke-pq /
+// Go's crypto/hpke define it (SHAKE-256: 64 bytes for ML-KEM-1024, then the
+// first 48-byte P-384 scalar below n).
+struct P2Keys {
+    EVP_PKEY* mk = nullptr;
+    EVP_PKEY* ek = nullptr;
+    ~P2Keys() { EVP_PKEY_free(mk); EVP_PKEY_free(ek); }
+};
+
+static bool p2_keys(const v2::Identity& id, P2Keys& out) {
+    v2::SecretBytes seed = id.seed();
+    unsigned char s[64 + 48 * 4];
+    EVP_MD_CTX* md = EVP_MD_CTX_new();
+    bool ok = seed.size() == 32 && md && EVP_DigestInit_ex2(md, EVP_shake256(), nullptr) == 1
+              && EVP_DigestUpdate(md, seed.data(), seed.size()) == 1 && EVP_DigestFinalXOF(md, s, sizeof(s)) == 1;
+    EVP_MD_CTX_free(md);
+    EVP_PKEY_CTX* kc = EVP_PKEY_CTX_new_from_name(nullptr, "ML-KEM-1024", nullptr);
+    OSSL_PARAM mp[] = {OSSL_PARAM_octet_string(OSSL_PKEY_PARAM_ML_KEM_SEED, s, 64), OSSL_PARAM_END};
+    ok = ok && kc && EVP_PKEY_fromdata_init(kc) > 0 && EVP_PKEY_fromdata(kc, &out.mk, EVP_PKEY_KEYPAIR, mp) > 0;
+    EVP_PKEY_CTX_free(kc);
+    BIGNUM* n = nullptr;
+    BIGNUM* k = nullptr;
+    ok = ok && BN_hex2bn(&n, "ffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973");
+    bool found = false;
+    for (int c = 0; ok && c < 4 && !found; c++) {
+        k = BN_bin2bn(s + 64 + 48 * c, 48, k);
+        found = k && !BN_is_zero(k) && BN_cmp(k, n) < 0;
+    }
+    ok = ok && found;
+    Bytes pk = id.public_key().to_bytes();
+    OSSL_PARAM_BLD* bld = OSSL_PARAM_BLD_new();
+    OSSL_PARAM* ep = nullptr;
+    ok = ok && bld && OSSL_PARAM_BLD_push_utf8_string(bld, OSSL_PKEY_PARAM_GROUP_NAME, "P-384", 0)
+         && OSSL_PARAM_BLD_push_BN(bld, OSSL_PKEY_PARAM_PRIV_KEY, k)
+         && OSSL_PARAM_BLD_push_octet_string(bld, OSSL_PKEY_PARAM_PUB_KEY, pk.data() + 1568, 97)
+         && (ep = OSSL_PARAM_BLD_to_param(bld)) != nullptr;
+    EVP_PKEY_CTX* ec = ok ? EVP_PKEY_CTX_new_from_name(nullptr, "EC", nullptr) : nullptr;
+    ok = ok && ec && EVP_PKEY_fromdata_init(ec) > 0 && EVP_PKEY_fromdata(ec, &out.ek, EVP_PKEY_KEYPAIR, ep) > 0;
+    EVP_PKEY_CTX_free(ec);
+    OSSL_PARAM_clear_free(ep);
+    OSSL_PARAM_BLD_free(bld);
+    BN_free(n);
+    BN_clear_free(k);
+    OPENSSL_cleanse(s, sizeof(s));
+    return ok;
+}
+
+static void test_profile_p2() {
+    auto x = v2::Identity::generate(v2::kProfileMLKEM1024P384);
+    auto y = v2::Identity::generate(v2::kProfileMLKEM1024P384);
+    auto a = v2::Identity::generate();
+    EXPECT(x.profile() == 0x02 && x.public_key().to_bytes().size() == v2::kP2PublicBytes, "p2 identity");
+    v2::SecretBytes seed = x.seed();
+    EXPECT(seed.size() == v2::kP2SeedBytes, "p2 seed is 32 bytes");
+    auto x2 = v2::Identity::from_seed(v2::kProfileMLKEM1024P384, seed);
+    EXPECT(x2.public_key().to_bytes() == x.public_key().to_bytes(), "p2 seed round trip");
+    EXPECT(kind_of([&] { (void)v2::Identity::from_seed(v2::kProfileMLKEM1024P384, Bytes(64)); }) == "BAD_KEY",
+           "p2 seed of 64 bytes");
+    Bytes pk = x.public_key().to_bytes();
+    pk[1568] = 0x02;
+    EXPECT(kind_of([&] { (void)v2::Recipient::from_bytes(v2::kProfileMLKEM1024P384, pk); }) == "BAD_KEY",
+           "p2 compressed point");
+
+    Bytes msg = pattern(v2::kChunkBytes + 5), ad = text("p2");
+    v2::SealOptions o;
+    o.pad = true;
+    Bytes env = v2::seal(msg, {x.public_key(), y.public_key()}, ad, o, v2::kProfileMLKEM1024P384);
+    EXPECT(env.size() > 8 && env[7] == 0x02, "p2 PROFILE byte");
+    EXPECT(v2::open(env, {y}, ad).message == msg, "p2 round trip");
+    EXPECT(kind_of([&] { (void)v2::open(env, {a}, ad); }) == "BAD_KEY", "p1 identity, p2 envelope");
+    EXPECT(kind_of([&] { (void)v2::seal(msg, {x.public_key()}, ad); }) == "BAD_KEY", "p2 key under p1");
+    EXPECT(kind_of([&] { (void)v2::seal(msg, {a.public_key()}, ad, {}, v2::kProfileMLKEM1024P384); }) == "BAD_KEY",
+           "p1 key under p2");
+
+    P2Keys keys;
+    EXPECT(p2_keys(x, keys), "p2 custodian keys");
+    int mode = 0, decaps = 0, exchanges = 0;
+    auto decap = [&](std::span<const std::uint8_t> enc) -> v2::SecretBytes {
+        ++decaps;
+        EVP_PKEY_CTX* dc = EVP_PKEY_CTX_new_from_pkey(nullptr, keys.mk, nullptr);
+        v2::SecretBytes ss(32);
+        std::size_t l = ss.size();
+        bool ok = dc && EVP_PKEY_decapsulate_init(dc, nullptr) > 0
+                  && EVP_PKEY_decapsulate(dc, ss.data(), &l, enc.data(), enc.size()) > 0;
+        EVP_PKEY_CTX_free(dc);
+        if (!ok) throw std::runtime_error("decapsulate");
+        return ss;
+    };
+    auto exchange = [&](std::span<const std::uint8_t> point) -> v2::SecretBytes {
+        ++exchanges;
+        if (mode == 1) throw Boom();
+        EVP_PKEY_CTX* pc = EVP_PKEY_CTX_new_from_name(nullptr, "EC", nullptr);
+        EVP_PKEY* peer = nullptr;
+        OSSL_PARAM pp[] = {
+            OSSL_PARAM_utf8_string(OSSL_PKEY_PARAM_GROUP_NAME, const_cast<char*>("P-384"), 0),
+            OSSL_PARAM_octet_string(OSSL_PKEY_PARAM_PUB_KEY, const_cast<std::uint8_t*>(point.data()), point.size()),
+            OSSL_PARAM_END};
+        bool ok = pc && EVP_PKEY_fromdata_init(pc) > 0 && EVP_PKEY_fromdata(pc, &peer, EVP_PKEY_PUBLIC_KEY, pp) > 0;
+        EVP_PKEY_CTX_free(pc);
+        EVP_PKEY_CTX* dc = ok ? EVP_PKEY_CTX_new_from_pkey(nullptr, keys.ek, nullptr) : nullptr;
+        v2::SecretBytes ss(48);
+        std::size_t l = ss.size();
+        ok = ok && dc && EVP_PKEY_derive_init(dc) > 0 && EVP_PKEY_derive_set_peer(dc, peer) > 0
+             && EVP_PKEY_derive(dc, ss.data(), &l) > 0;
+        EVP_PKEY_CTX_free(dc);
+        EVP_PKEY_free(peer);
+        if (!ok) throw std::runtime_error("exchange");
+        if (mode == 2) ss.resize(32);   // the ML-KEM length, not the P-384 one
+        return ss;
+    };
+    auto d = v2::Identity::from_decapsulator(x.public_key(), decap, exchange);
+    v2::Opened got = v2::open(env, {d}, ad);
+    EXPECT(got.message == msg && decaps >= 1 && decaps == exchanges, "p2 custodians open (%d, %d)", decaps, exchanges);
+    EXPECT(got.result.recipient_kid == x.public_key().key_id(), "p2 custodian recipient kid");
+    mode = 1;
+    EXPECT(kind_of([&] { (void)v2::open(env, {d}, ad); }) == "CUSTODY_ERROR", "throwing P-384 custodian");
+    mode = 2;
+    EXPECT(kind_of([&] { (void)v2::open(env, {d}, ad); }) == "CUSTODY_ERROR", "32-byte P-384 reply");
+    mode = 0;
+    EXPECT(kind_of([&] { (void)v2::Identity::from_decapsulator(x.public_key(), decap); }) == "BAD_KEY",
+           "p2 key needs the P-384 custodian");
+    EXPECT(kind_of([&] { (void)v2::Identity::from_decapsulator(a.public_key(), decap, exchange); }) == "BAD_KEY",
+           "p1 key with a P-384 custodian");
+    EXPECT(kind_of([&] { (void)v2::Identity::from_decapsulator(x.public_key(), decap, nullptr); }) == "BAD_KEY",
+           "empty P-384 custodian");
+    // Issue I2: an invalid P-384 point in the only stanza is a failed
+    // candidate, decided before any custodian call (never CustodyError).
+    auto z = v2::Identity::generate(v2::kProfileMLKEM1024P384);
+    v2::SealOptions an;
+    an.anonymous = true;
+    Bytes one = v2::seal(msg, {x.public_key()}, ad, an, v2::kProfileMLKEM1024P384);
+    one[v2::kFixedBytes + v2::kTagBytes + 1568 + 96] ^= 0x01;
+    decaps = exchanges = 0;
+    EXPECT(kind_of([&] { (void)v2::open(one, {d}, ad); }) == "DECRYPT_FAILED" && decaps == 0 && exchanges == 0,
+           "I2: invalid point, no custodian call");
+    OPENSSL_cleanse(seed.data(), seed.size());
+}
+
 int main() {
     test_draft_vectors();
     test_roundtrip_and_flags();
@@ -1387,6 +1529,7 @@ int main() {
     test_move_semantics();
     test_moved_from();
     test_epoch();
+    test_profile_p2();
     std::printf("ostrakon_seal_v2.hpp: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

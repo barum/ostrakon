@@ -57,7 +57,8 @@ MANIFEST = HERE / "canaries.toml"
 # adds 28 for random-access opening (7 invariants x the same four ports: that path repeats the
 # AD, commitment, final-chunk, chunk-tag and padding checks in its own code and adds the spent
 # reader rule), so the cap is 110: still a cap, so a manifest that keeps growing has to be argued
-# for again, not merely appended to.
+# for again, not merely appended to. TSEAL-00114 adds the C v2-p384-point canary (C gained
+# profile 0x02): 105 entries, inside the cap.
 MAX_ENTRIES = 110
 PORTS = ("python", "go", "rust", "c")
 V1_INVARIANTS = (
@@ -114,10 +115,9 @@ for _p in ("python", "go", "rust"):
     ]
 REQUIRED += [("ostrakon-seal", "c", "commitment-check")]
 # OstrakonSeal v2 draft (TSEAL-00103): every v2 invariant in each port the canaries job runs.
-# Profile 0x02 (and so the I2 point check) exists in Python, Go and Rust only.
+# Profile 0x02 (and so the I2 point check) exists in all four since TSEAL-00114 (C).
 for _p in ("python", "go", "rust", "c"):
-    REQUIRED += [("ostrakon-seal", _p, _inv) for _inv in V2_INVARIANTS
-                 if not (_p == "c" and _inv == "v2-p384-point")]
+    REQUIRED += [("ostrakon-seal", _p, _inv) for _inv in V2_INVARIANTS]
 
 CANARY_KEYS = {
     "id": str, "project": str, "port": str, "invariant": str, "file": str, "anchor": str,

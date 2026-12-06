@@ -100,7 +100,7 @@ ostrakon_seal_testseams.o: ostrakon_seal.c ostrakon_seal.h $(COMMON)/hkdf_sha3.h
 test_ostrakon_seal: test_ostrakon_seal.c ostrakon_seal_testseams.o
 	$(CC) $(CFLAGS) -DOSTRAKON_SEAL_TEST_SEAMS test_ostrakon_seal.c ostrakon_seal_testseams.o -o test_ostrakon_seal $(LDFLAGS)
 
-# OstrakonSeal v2 DRAFT, profile 0x01 (TSEAL-00094): its own object and
+# OstrakonSeal v2 DRAFT, profiles 0x01 (TSEAL-00094) and 0x02 (TSEAL-00114): its own object and
 # header (ostrakon_seal_v2.{h,c}); the v1 ABI above is untouched. OpenSSL only.
 ostrakon_seal_v2.o: ostrakon_seal_v2.c ostrakon_seal_v2.h
 	$(CC) $(CFLAGS) -c ostrakon_seal_v2.c -o ostrakon_seal_v2.o
