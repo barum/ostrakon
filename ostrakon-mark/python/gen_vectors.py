@@ -38,8 +38,6 @@ def allow_bound_digits() -> None:
         sys.set_int_max_str_digits(BOUND_MAX_DIGITS)
 
 
-allow_bound_digits()
-
 MASTER = bytes(range(0x40, 0x60))
 TENANT = b"tenant-demo"
 # 41-byte OstrakonID-shaped asset / session ids (fixed bytes, variant 0x01 at offset 6).
@@ -567,6 +565,7 @@ def build_invalid():
 
 def build():
     """Every vector file body, keyed by file stem."""
+    allow_bound_digits()
     k_asset = asset_key()
     return {"context": build_context(k_asset), "kmac": build_kmac(), "allocate": build_allocate(k_asset),
             "pattern": build_pattern(k_asset), "score": build_score(k_asset),

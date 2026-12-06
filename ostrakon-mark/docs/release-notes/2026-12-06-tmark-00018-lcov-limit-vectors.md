@@ -27,8 +27,8 @@ which are unchanged:
 
 The records cover a mid-range bound (`j = L/2 + 64`), both sides of the `α = 10⁻⁹` accusation
 boundary `j*(N, L_cov)` for `N = 10⁶` (`j* = 8701` at both limits) and `N = 2^40` (`j* = 8802`), and
-a bound that rounds to a subnormal double. The subnormal records test the single rounding of a
-~4 900-digit fraction, ties to even. "Accusable" is still not an accusation: SPEC §5.5 stays
+a bound that rounds to a subnormal double. The subnormal records test a single correctly-rounded conversion of a
+~4 900-digit fraction into the subnormal range (neither value is near a tie). "Accusable" is still not an accusation: SPEC §5.5 stays
 suspended.
 
 All four ports (Python, Rust, Go, TypeScript) already agreed with the Python reference on every new
@@ -38,8 +38,8 @@ CPython refuses `int` ↔ decimal `str` conversions above 4 300 digits by defaul
 CVE-2020-10735 guard), so the generator could not write these records. That limitation is why the
 TMARK-00017 records were chosen to clamp. `gen_vectors.py` now has `BOUND_MAX_DIGITS`, an upper
 bound on the digits of `2^MAX_L_COV` (4 933), and `allow_bound_digits()`, which raises the
-process limit to that value. It never lowers the limit and never removes it. Three places call it:
-the generator, `test_ostrakon_mark` (which checks the committed fractions) and the Python mark
+process limit to that value. It never lowers the limit and never removes it. Three places call it, never at import:
+the generator's `build()`, `test_ostrakon_mark` (which checks the committed fractions) and the Python mark
 runner `tools/conformance/python/mark_runner.py`. The reference library `ostrakon_mark.py` does not
 change, and neither does any process-wide setting outside those three. The Rust vector test's
 pinned record count for `false_match.json` goes from 15 to 25.
@@ -53,7 +53,7 @@ and TypeScript. The pins only grow.
 ## Migration guidance
 
 None for consumers. A third-party implementation that writes the exact bound as decimal text has to
-handle about 4 950 digits at `L_cov = 2^14`. In Python, that means raising
+handle up to 4 933 digits at `L_cov = 2^14`. In Python, that means raising
 `sys.set_int_max_str_digits`.
 
 ## Test plan
