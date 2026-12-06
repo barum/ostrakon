@@ -37,7 +37,9 @@
 #               0x02 among Python, Go and Rust, each case sealed twice for freshness,
 #               TSEAL-00103), plus
 #               the Go <-> Python interop test with OSTRAKON_SEAL_V2_INTEROP=require and
-#               the live Go <-> Rust profile 0x02 interop (TSEAL-00097)
+#               the live Go <-> Rust profile 0x02 interop (TSEAL-00097), and the
+#               self-test of the v2 draft generator's --write --append (planted drifted
+#               records must be refused, nothing written; TSEAL-00111)
 #   slow        the statistical OstrakonMark Python tests (marked `slow` in
 #               ostrakon-mark/python/conftest.py) that `unit` deselects (TMARK-00015)
 #   packaging   build every release artefact (tools/release/build-artifacts.sh: verified crates,
@@ -199,6 +201,7 @@ advisories - advisories:npm bash tools/scripts/check-advisories.sh npm
 matrix - matrix:seal-v2 python3 -B tools/conformance/seal_v2_matrix.py
 matrix - matrix:seal-v2-go-interop cd ostrakon-seal/go/v2 && OSTRAKON_PYTHON="$(command -v python3)" OSTRAKON_SEAL_V2_INTEROP=require go test -count=1 -run '^TestInteropPython$' .
 matrix - matrix:seal-v2-go-rust-p384 bash ostrakon-seal/rust/tests/v2_go_interop.sh
+matrix - matrix:seal-v2-draft-append python3 -B ostrakon-seal/conformance/scripts/test_generate_v2_draft.py
 packaging - packaging:artifacts d="$(mktemp -d "${TMPDIR:-/tmp}/ostrakon_pkg.XXXXXX")"; trap 'rm -rf "$d"' EXIT; bash tools/release/build-artifacts.sh "$d/out" && python3 -B tools/release/lint_artifacts.py "$d/out"
 packaging - packaging:go-consumption python3 -B tools/release/check_go_consumption.py
 slow python slow:python:ostrakon-mark cd ostrakon-mark/python && python3 -m pytest -q -p no:cacheprovider -m slow test_ostrakon_mark.py test_v0_flaws.py

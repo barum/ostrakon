@@ -202,7 +202,25 @@ the profile `0x02` records since TSEAL-00097 and SKIPs only the one wrong-length
 (TSEAL-00082, `recipient_p2` since TSEAL-00097). `generate_v2_draft.py --write --only epoch.json`
 rewrites one file without re-sealing the others; adding `--append` (TSEAL-00108) keeps that file's
 shipped records byte for byte and appends only the generator's new, self-contained records (no
-`envelope_segments`). The C unit test replays `unit/seal_kat.json`
+`envelope_segments`). Since TSEAL-00111 `--append` fails closed and writes no file unless the
+shipped record names are unique and a prefix of the generator's (so the appended records come last
+in generator order), every kept record agrees with two independent generations, and the resulting
+file passes the Python runner (`unit/seal_kat.json`: the seam replay). A value equal in both
+generations is deterministic and must match exactly: key material, descriptions, outcomes, fixed
+envelopes such as `structural_short_fixed_*`, every `envelope_segments` cut point
+(`from`/`start`/`end`). A value that differs between them is random (envelopes, epoch bundles,
+stanza tags, stanzas, signatures) and must match in JSON type and length. Small random values are
+never taken as deterministic because two generations may agree by chance: the stanza order
+(`expected.matching_stanzas`) is compared by shape only, and an `envelope_segments` hex literal
+(a one-byte flip of a random byte agrees with probability 1/256) by length, plus its XOR against
+the base bytes it replaces when that delta is the same in both generations, or exactly when it has
+no base and is the same in both. `unit/seal_kat.json`'s `synthetic_4gib_plus_17` is carried over unchanged and checked only by
+the unit suite with `OSTRAKON_SEAL_V2_SLOW=1`. Files are written only after every check passed,
+through a temporary file and a rename. `matrix:seal-v2-draft-append`
+(`scripts/test_generate_v2_draft.py`, CI job `seal-v2-matrix`) plants each fault (moved tamper
+offset, changed literal delta, shortened fixed envelope, shortened random envelope, mutated
+deterministic field, runner and replay failures, duplicate and reordered names) in a private copy
+and requires the refusal. The C unit test replays `unit/seal_kat.json`
 byte for byte through its `OSTRAKON_SEAL_TEST_SEAMS` seams (TSEAL-00094). The cross-port matrix of
 V2.6 (Python, Go, Rust and C each seal, every port opens, profile `0x01`) is `tools/conformance/seal_v2_matrix.py`, run by
 `tools/check/all.sh matrix` and the CI job `seal-v2-matrix`. The Java v2 draft port (TSEAL-00096)

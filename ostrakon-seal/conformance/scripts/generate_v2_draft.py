@@ -106,7 +106,20 @@ Modes:
              keep every shipped record byte for byte and append only the
              generator's records the shipped file lacks (TSEAL-00108); they
              must come last in the generator's order and carry no
-             envelope_segments
+             envelope_segments. Fails closed, writing no file, unless the
+             shipped record names are unique and a prefix of the generator's,
+             every kept record agrees with two independent generations (a
+             value equal in both must match exactly: key material, outcomes,
+             fixed envelopes, every envelope_segments cut point, and a hex
+             literal's delta against the base bytes it replaces; a value that
+             differs between them is random and must match in type and
+             length), and the resulting file passes the Python runner
+             (unit/seal_kat.json: the seam replay; its synthetic_4gib_plus_17
+             record is carried over unchanged and checked only by the unit
+             suite with OSTRAKON_SEAL_V2_SLOW=1, or regenerated with --slow)
+             (TSEAL-00111). Files are written only after every check passed,
+             each through a temporary file and a rename. Without --write the
+             same checks run as a dry run.
   --check    the shipped files hold exactly the generator's record names, every
              harness file passes the Python runner, and the unit KATs replay
              (the 4 GiB one only with --slow)
@@ -1974,7 +1987,252 @@ def check(slow: bool) -> int:
     return 1 if bad else 0
 
 
-def main() -> int:
+# --append compares each kept record with TWO independent generations (gen1,
+# gen2). A value equal in both is deterministic and must equal the shipped
+# value exactly: key material, descriptions, expected outcomes, fixed
+# envelopes (structural_short_fixed_*), and every envelope_segments
+# from/start/end cut point. A value that differs between the two comes from
+# fresh randomness (HPKE encapsulation, file key, payload salt, hedged
+# ML-DSA-87): the shipped value must have the same JSON type and, for a
+# string, the same length, and the Python runner checks what it means.
+# Values with a small random domain can agree in both generations by chance,
+# so "equal in both" is not taken as deterministic for them:
+#   - envelope_segments hex literals: a one-byte flip of a random envelope
+#     byte agrees with probability 1/256. Their bytes are compared by length
+#     only; a literal aligned with a base must keep the delta (XOR) against
+#     the base bytes it replaces whenever that delta is the same in both
+#     generations (a flip), and a literal with no base (an extension, a fixed
+#     byte string) must match exactly when it is the same in both
+#     (_record_drift). Every aligned literal of today's generator whose delta
+#     is random is 20 bytes long, so a chance agreement of deltas is
+#     negligible.
+#   - ALWAYS_RANDOM (the stanza shuffle in expected.matching_stanzas): shape
+#     only.
+# The remaining random fields are at least 4 bytes (inspect stanza tags; a
+# chance agreement has probability 2^-32 per tag) or whole envelopes, bundles,
+# stanzas and signatures. A path names dict keys from the record's top level;
+# list elements share their list's path.
+ALWAYS_RANDOM = frozenset({("expected", "matching_stanzas")})
+
+
+def _shape(s, w, path: tuple) -> list:
+    """Same JSON type, dict keys, list lengths and string lengths."""
+    if type(s) is not type(w):
+        return [path + ("<type>",)]
+    if isinstance(w, dict):
+        if set(s) != set(w):
+            return [path + (f"<keys {sorted(set(s) ^ set(w))}>",)]
+        return [p for k in w for p in _shape(s[k], w[k], path + (k,))]
+    if isinstance(w, list):
+        if len(s) != len(w):
+            return [path + ("<length>",)]
+        return [p for a, b in zip(s, w) for p in _shape(a, b, path)]
+    if isinstance(w, str) and len(s) != len(w):
+        return [path + ("<string length>",)]
+    return []
+
+
+def _drift(s, w, w2, path: tuple = ()) -> list:
+    """Paths at which a shipped value `s` disagrees with the generator: `w`
+    and `w2` are the same value from two independent generations."""
+    if path in ALWAYS_RANDOM or path == ("envelope_segments", "hex") or type(w) is not type(w2):
+        return _shape(s, w, path)
+    if type(s) is not type(w):
+        return [path + ("<type>",)]
+    if isinstance(w, dict):
+        if set(s) != set(w):
+            return [path + (f"<keys {sorted(set(s) ^ set(w))}>",)]
+        if set(w2) != set(w):
+            return _shape(s, w, path)
+        return [p for k in w for p in _drift(s[k], w[k], w2[k], path + (k,))]
+    if isinstance(w, list):
+        if len(s) != len(w):
+            return [path + ("<length>",)]
+        if len(w2) != len(w):
+            return _shape(s, w, path)
+        return [p for a, b, c in zip(s, w, w2) for p in _drift(a, b, c, path)]
+    if w == w2:
+        return [] if s == w else [path]
+    return _shape(s, w, path)
+
+
+def _envelopes(recs: list) -> dict:
+    return {r["name"]: bytes.fromhex(r["envelope_hex"]) for r in recs
+            if isinstance(r, dict) and "envelope_hex" in r}
+
+
+def _literal_deltas(segs: list, bases: dict) -> list:
+    """For each hex literal of an envelope_segments list: its XOR against the
+    base bytes it stands in for (the bytes that would continue the preceding
+    slice, or else precede the following slice), or None when it is not
+    aligned with a base (a splice, an extension, or a missing base)."""
+    out = []
+    for i, x in enumerate(segs):
+        if "hex" not in x:
+            continue
+        lit = bytes.fromhex(x["hex"])
+        base = None
+        prev = segs[i - 1] if i else None
+        nxt = segs[i + 1] if i + 1 < len(segs) else None
+        if prev and "from" in prev and prev["from"] in bases:
+            b = bases[prev["from"]]
+            if prev["end"] + len(lit) <= len(b):
+                base = b[prev["end"]: prev["end"] + len(lit)]
+        elif nxt and "from" in nxt and nxt["from"] in bases and nxt["start"] >= len(lit):
+            b = bases[nxt["from"]]
+            base = b[nxt["start"] - len(lit): nxt["start"]]
+        out.append(None if base is None else bytes(p ^ q for p, q in zip(lit, base)))
+    return out
+
+
+def _record_drift(s: dict, w: dict, w2: dict, bases: tuple) -> list:
+    """_drift plus the literal rules for envelope_segments. _drift compares a
+    hex literal by length only: a one-byte flip of a random envelope byte is
+    itself random but equal in two generations with probability 1/256, so its
+    bytes say nothing. Instead, a literal aligned with a base is compared
+    through its delta (XOR) against that base when the delta is the same in
+    both generations (a flip: deterministic), and a literal with no base (an
+    extension, a fixed byte string) exactly when it is the same in both."""
+    drift = _drift(s, w, w2)
+    if drift or "envelope_segments" not in w:
+        return drift
+    segs = [r["envelope_segments"] for r in (s, w, w2)]
+    ds, d1, d2 = (_literal_deltas(sg, b) for sg, b in zip(segs, bases))
+    ls, l1, l2 = ([x["hex"] for x in sg if "hex" in x] for sg in segs)
+    if not (len(ds) == len(d1) == len(d2)):
+        return [("envelope_segments", "<literal count>")]
+    out = []
+    for k in range(len(d1)):
+        if d1[k] is not None and d1[k] == d2[k] and ds[k] != d1[k]:
+            out.append(("envelope_segments", "hex", f"<literal {k} delta>"))
+        elif d1[k] is None and l1[k] == l2[k] and ls[k] != l1[k]:
+            out.append(("envelope_segments", "hex", f"<literal {k}>"))
+    return out
+
+
+def _runner_failures(fname: str, text: str) -> list:
+    """Run the Python runner over `text` as draft file `fname` (in a private
+    temporary directory) and return its non-PASS lines; [] means all PASS."""
+    import tempfile
+    n = len(json.loads(text))
+    with tempfile.TemporaryDirectory() as d:
+        p = Path(d) / Path(fname).name
+        p.write_text(text)
+        r = subprocess.run([sys.executable, "-B", str(RUNNER), str(p)], capture_output=True, text=True)
+    lines = r.stdout.splitlines()
+    fails = [ln for ln in lines if not (ln.startswith("PASS ") or ln == "SKIP doc (doc pseudo-record)")]
+    if r.returncode or fails or len(lines) != n:
+        return fails[:5] or [f"runner rc={r.returncode}, {len(lines)} lines for {n} records: {r.stderr[-300:]}"]
+    return []
+
+
+def _seal_kat_failures(recs: list) -> list:
+    """Replay the byte-exact sealing KATs through the private seams (as
+    python/test_ostrakon_seal_v2.py TestSealKAT does); the synthetic stream is
+    replayed only by the unit suite with OSTRAKON_SEAL_V2_SLOW=1."""
+    bad = []
+    for rec in recs:
+        if rec.get("op") != "v2_seal_kat" or "message_hex" not in rec:
+            continue
+        try:
+            ids_ = [v.Identity.from_seed(i["profile"], bytes.fromhex(i["seed_hex"])) for i in rec["recipients"]]
+            signer = v.SignerKey.from_seed(bytes.fromhex(rec["signer_seed_hex"])) \
+                if "signer_seed_hex" in rec else None
+            sig = bytes.fromhex(rec["signature_hex"]) if "signature_hex" in rec else None
+            m, ad = bytes.fromhex(rec["message_hex"]), bytes.fromhex(rec["ad_hex"])
+            with _Seams(bytes.fromhex(rec["file_key_hex"]), bytes.fromhex(rec["salt_hex"]), rec["order"],
+                        stanzas=[bytes.fromhex(s) for s in rec["stanzas_hex"]], signature=sig):
+                env = v.seal(m, [i.public_key for i in ids_], ad, rec["profile"], ts_ms=rec["ts_ms"],
+                             pad=rec["pad"], anonymous=rec["anonymous"], signer=signer)
+            ok = env.hex() == rec["expected_envelope_hex"]
+            for i in ids_:
+                pt, r = v.open_envelope(env, i, ad, trusted_signers=[signer.public_key] if signer else None)
+                ok = ok and pt == m and r.signer == ("verified" if signer else "unsigned")
+        except Exception as e:  # noqa: BLE001 - any failure is a failed replay
+            ok = False
+            rec = {**rec, "name": f"{rec.get('name')} ({type(e).__name__})"}
+        if not ok:
+            bad.append(f"FAIL {rec['name']} (seam replay)")
+    return bad
+
+
+def append_texts(files: dict, files2: dict, only=None, runner: bool = True) -> dict:
+    """--append: return {file: (text, records)} keeping every shipped record
+    byte for byte and appending the generator's records the shipped file
+    lacks. `files` and `files2` are two independent generations. Fails
+    closed (SystemExit, nothing written) unless, for every selected file: its
+    shipped record names are unique and a prefix of the generator's (so the
+    appended records come last in generator order); each kept record agrees
+    with the generator under _record_drift (deterministic values exactly,
+    random ones by type and length, literal deltas where deterministic); the
+    new records carry no envelope_segments; and the whole resulting file,
+    shipped or not, passes the Python runner (unit/seal_kat.json: the seam
+    replay). `runner=False` skips that last step (self-test only).
+    TSEAL-00111."""
+    out, errors = {}, []
+    for f, recs in files.items():
+        if only and f not in only:
+            continue
+        p = OUT / f
+        if p.exists():
+            shipped = json.loads(p.read_text())
+            sn = [r.get("name") for r in shipped]
+            dup = sorted({n for n in sn if sn.count(n) > 1})
+            if dup:
+                errors.append(f"{f}: duplicate shipped record names {dup}")
+                continue
+            if [r["name"] for r in recs[:len(sn)]] != sn or [r["name"] for r in files2[f]] != \
+                    [r["name"] for r in recs]:
+                errors.append(f"{f}: shipped records are not a prefix of the generator's")
+                continue
+            bases = (_envelopes(shipped), _envelopes(recs), _envelopes(files2[f]))
+            for s, w, w2 in zip(shipped, recs, files2[f]):
+                drift = _record_drift(s, w, w2, bases)
+                if drift:
+                    errors.append(f"{f}: shipped record {s['name']!r} no longer matches the generator at "
+                                  + ", ".join(".".join(map(str, d)) or "<record>" for d in drift[:5]))
+            new = recs[len(sn):]
+            if any("envelope_segments" in r for r in new):
+                errors.append(f"{f}: a new record uses envelope_segments")
+            combined = shipped + new
+            text = p.read_text().rstrip("\n")
+            assert text.endswith("]")
+            if new:
+                text = text[:-1].rstrip("\n") + ",\n" + dump(new)[2:]
+            else:
+                text += "\n"
+            assert json.loads(text) == combined
+        else:
+            combined, text = recs, dump(recs)
+        if runner:
+            fails = _seal_kat_failures(combined) if f.startswith("unit/") else _runner_failures(f, text)
+            if fails:
+                errors.append(f"{f}: the resulting file does not pass: {fails}")
+        out[f] = (text, combined)
+    if errors:
+        raise SystemExit("--append refused, nothing written:\n  " + "\n  ".join(errors))
+    return out
+
+
+def write_atomically(texts: dict) -> None:
+    """Write every file to a temporary sibling first, then rename them all,
+    so a failure while writing leaves no half-written vector file."""
+    tmps = []
+    try:
+        for f, (text, _) in texts.items():
+            p = OUT / f
+            p.parent.mkdir(parents=True, exist_ok=True)
+            t = p.with_name(f".{p.name}.tmp")
+            t.write_text(text)
+            tmps.append((t, p))
+        for t, p in tmps:
+            os.replace(t, p)
+    finally:
+        for t, _ in tmps:
+            t.unlink(missing_ok=True)
+
+
+def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument("--write", action="store_true", help="rewrite the draft vector files")
@@ -1986,41 +2244,27 @@ def main() -> int:
     ap.add_argument("--append", action="store_true",
                     help="with --write: keep every shipped record byte for byte and append only the "
                          "generator's records whose names the shipped file lacks (they must come last in "
-                         "the generator's order and be self-contained: no envelope_segments)")
-    args = ap.parse_args()
+                         "the generator's order and be self-contained: no envelope_segments); refuses, "
+                         "writing nothing, when a kept record no longer matches the generator or the "
+                         "result fails the Python runner")
+    args = ap.parse_args(argv)
     if args.check:
         return check(args.slow)
     files = generate(args.slow)
-    for f, recs in files.items():
-        if args.only and f not in args.only:
-            continue
+    if args.append:
+        texts = append_texts(files, generate(slow=False), args.only)   # second, independent generation
+    else:
+        texts = {f: (dump(recs), recs) for f, recs in files.items() if not args.only or f in args.only}
+    if args.write:
+        write_atomically(texts)
+    for f, (text, recs) in texts.items():
         p = OUT / f
-        if args.append and p.exists():
-            shipped = json.loads(p.read_text())
-            sn = [r["name"] for r in shipped]
-            if [r["name"] for r in recs[:len(sn)]] != sn:
-                raise SystemExit(f"--append: {f}: shipped records are not a prefix of the generator's")
-            new = recs[len(sn):]
-            if any("envelope_segments" in r for r in new):
-                raise SystemExit(f"--append: {f}: a new record uses envelope_segments")
-            recs = shipped + new
-            text = p.read_text().rstrip("\n")
-            assert text.endswith("]")
-            if new:
-                text = text[:-1].rstrip("\n") + ",\n" + dump(new)[2:]
-            else:
-                text += "\n"
-            assert json.loads(text) == recs
-        else:
-            text = dump(recs)
         if args.write:
-            p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(text)
-            print(f"wrote {p.relative_to(REPO)} ({len(recs) - 1} records, {len(text)} bytes)")
+            print(f"wrote {f} ({len(recs) - 1} records, {len(text)} bytes)")
         else:
             state = "new" if not p.exists() else ("unchanged names" if [r["name"] for r in json.loads(
                 p.read_text())] == [r["name"] for r in recs] else "names differ")
-            print(f"dry run: {p.relative_to(REPO)} ({len(recs) - 1} records, {state})")
+            print(f"dry run: {f} ({len(recs) - 1} records, {state})")
     if not args.write:
         print("dry run only; pass --write to rewrite (draft vectors: every envelope is re-sealed)")
     return 0
