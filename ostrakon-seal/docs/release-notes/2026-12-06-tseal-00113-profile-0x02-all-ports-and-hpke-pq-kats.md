@@ -10,7 +10,8 @@ Two parts.
 **A. Owner decision.** [docs/decisions/2026-12-06-seal-v2-profile-0x02-all-ports.md](../../../docs/decisions/2026-12-06-seal-v2-profile-0x02-all-ports.md)
 amends point 5 of the 2026-12-05 record (TSEAL-00093). Before, the C, TypeScript and Java v2 ports
 parsed profile `0x02` (MLKEM1024-P384, HPKE KEM `0x0051`) and refused it until the D15 freeze gate
-opened. Now every v2 port implements profile `0x02`, as draft, against draft-ietf-hpke-pq-05:
+opened. Now every v2 port is to implement profile `0x02`, as draft, against draft-ietf-hpke-pq-05.
+The work is in progress in these PRs:
 
 - C (and C++ over it): TSEAL-00114;
 - TypeScript: TSEAL-00115;
@@ -92,8 +93,9 @@ runner has either (TSEAL-00063), so only the unit tests above check them.
 - **Pins:** the `"_draft"` section of `tools/conformance/expected.json` grows. For Python, Go and Rust,
   `upstream_hpke.json` goes from 22 to 24 PASS. For C, both new records SKIP: profile `0x02` is not in
   the C v2 port yet, so they are allow-listed by name until TSEAL-00114. No pin shrinks.
-- **In-suite tests:** both new records run in the C++, TypeScript and Java tests.
-  `hpke_pq_05_mlkem1024_p384_recipient_key` passes in all three. In TypeScript and Java,
+- **In-suite tests:** both new records run in the C++, TypeScript and Java tests. C++ wraps C and
+  follows the C pins, so it SKIPs both (`upstream_hpke.json`: 22 PASS, 3 SKIP) until TSEAL-00114.
+  `hpke_pq_05_mlkem1024_p384_recipient_key` passes in TypeScript and Java. In both,
   `hpke_pq_05_mlkem1024_p384_identity_from_seed` is a named, allow-listed SKIP until TSEAL-00115 and
   TSEAL-00116 implement profile `0x02` identities. The Java test now treats `Unsupported` from
   `v2_identity_from_seed` as a SKIP, as its other ops already do.

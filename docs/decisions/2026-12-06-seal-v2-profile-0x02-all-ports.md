@@ -1,4 +1,4 @@
-# Decision record: OstrakonSeal v2 profile `0x02` is implemented in every v2 port, as draft
+# Decision record: OstrakonSeal v2 profile `0x02` is to be implemented in every v2 port, as draft
 
 - **Date:** 2026-12-06
 - **Ticket:** TSEAL-00113 (decision and upstream test vectors); port work TSEAL-00114 (C, and C++ over
@@ -76,6 +76,9 @@ test.
   before the change may become unreadable by a later version. Do not seal data you need to keep
   under profile `0x02` until it freezes. The same warning already applies to all of v2 (SPEC-v2.md
   status note).
+- **Java widens a supply-chain rule.** Security invariant 7 has Java take every JCA object from a
+  named JDK provider object (`SunJCE` or `SUN`). The P-384 half adds `SunEC`, so TSEAL-00116 widens
+  that rule to `SunEC` and must say so in invariant 7, as a `sec(...)` change.
 - The risk is bounded. Profile `0x02` is a separate profile value, so a change to it cannot affect
   profile `0x01` envelopes or any v1 envelope.
 
@@ -85,11 +88,13 @@ test.
   ([tools/scripts/check-pq-invariant.sh](../../tools/scripts/check-pq-invariant.sh)) allows classical
   public-key APIs only in the files listed in
   [tools/scripts/pq-invariant-allowlist.txt](../../tools/scripts/pq-invariant-allowlist.txt). Each
-  port PR adds its own profile `0x02` P-384 paths there, as a `sec(...)` change. This record adds no
-  allow-list entry.
+  port PR adds its own profile `0x02` library and test P-384 paths there, as a `sec(...)` change.
+  TSEAL-00113 itself adds only two test-only entries: `tools/upstream-vectors/extract.py` (`P-384`
+  name tokens) and `ostrakon-seal/go/v2/hpke_pq_draft05_test.go` (the vector's P-384 ephemeral and
+  the combiner).
 - **SKIP lists shrink.** The C runner and the C++, TypeScript and Java in-suite tests SKIP the
-  profile `0x02` draft records by name today (allow-listed in `tools/conformance/expected.json` and in
-  the TypeScript and Java tests). Each port PR removes its own entries as its records start to pass.
+  profile `0x02` draft records by name today (allow-listed in `tools/conformance/expected.json`, which
+  C++ follows, and in the TypeScript and Java tests). Each port PR removes its own entries as its records start to pass.
   The `_draft` pins in `expected.json` only grow.
 - **The 2026-12-05 record** keeps its text, with a pointer to this record at point 5. The **v2
   decision record** gets a note in D15 that separates implementation from freezing.
