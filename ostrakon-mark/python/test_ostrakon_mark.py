@@ -3,6 +3,7 @@
 """Tests for the OstrakonMark spec v0.2 Python reference: python3 -B -m unittest -v test_ostrakon_mark"""
 import base64
 import json
+import math
 import os
 import random
 import unittest
@@ -285,6 +286,13 @@ class Scoring(unittest.TestCase):
         with self.assertRaises(TypeError):
             self.m.score(o, [self.src], 1.0)
 
+    def test_l_cov_limit(self):
+        # SPEC §5.3: more than 2^20 distinct covered segments is BAD_COUNT, before any pattern work.
+        over = [(s, 0) for s in range(tm.MAX_L_COV + 1)]
+        code_of(self, "BAD_COUNT", self.m.score, over, [self.src], 1)
+        # Repeated readings do not count: 2^20 + 1 readings of one segment are one covered segment.
+        self.assertEqual(self.m.score([(0, 0)] * (tm.MAX_L_COV + 1), [self.src], 1)[0].l_cov, 1)
+
     def test_empty_observation_set_never_accusable(self):
         s = self.m.score([], [self.src], 1)[0]
         self.assertEqual((s.agreements, s.l_cov, s.bound, s.accusable), (0, 0, 1.0, False))
@@ -303,6 +311,23 @@ class FalseMatch(unittest.TestCase):
         for args in ((1.0, 10, 5), (1, True, 0)):
             with self.assertRaises(TypeError):
                 tm.false_match_probability(*args)
+
+    def test_l_cov_limit(self):
+        # SPEC §5.3 implementation limit: L_cov <= 2^20; above it BAD_COUNT before any work.
+        self.assertEqual(tm.MAX_L_COV, 1 << 20)
+        self.assertEqual(tm.false_match_fraction(1, tm.MAX_L_COV, 0), 1)
+        self.assertEqual(tm.false_match_fraction(5, tm.MAX_L_COV, tm.MAX_L_COV),
+                         Fraction(5, 1 << tm.MAX_L_COV))
+        for l_cov in (tm.MAX_L_COV + 1, 1 << 40, 1 << 64):
+            for j in (0, l_cov):
+                code_of(self, "BAD_COUNT", tm.false_match_probability, 1, l_cov, j)
+                code_of(self, "BAD_COUNT", tm.false_match_fraction, 1, l_cov, j)
+            code_of(self, "BAD_COUNT", tm.accusation_threshold, 1, l_cov)
+
+    def test_tail_sums_either_side(self):
+        for l_cov in (0, 1, 2, 9, 10, 31):
+            for j in range(l_cov + 1):
+                self.assertEqual(tm._tail(l_cov, j), sum(math.comb(l_cov, k) for k in range(j, l_cov + 1)))
 
     def test_matches_analysis_module(self):
         for n in (1, 20, 10**4, 10**6, 10**7):

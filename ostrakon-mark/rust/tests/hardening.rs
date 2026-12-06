@@ -235,6 +235,34 @@ fn score_bad_count_and_empty_capture() {
 }
 
 /// `mark-design-9`: impossible counts are `BAD_COUNT`, never a probability of 0.
+/// SPEC §5.3 implementation limit `L_cov ≤ 2^20`: above it `BAD_COUNT` before any work, so an
+/// `L_cov` near `u64::MAX` neither overflows nor allocates.
+#[test]
+fn l_cov_limit() {
+    assert_eq!(MAX_L_COV, 1 << 20);
+    assert_eq!(false_match_probability(1, MAX_L_COV, 0), Ok(1.0));
+    let f = false_match_fraction(1, MAX_L_COV, 0).unwrap();
+    assert_eq!((f.numerator(), f.denominator()), ("1".into(), "1".into()));
+    assert_eq!(false_match_probability(5, MAX_L_COV, MAX_L_COV), Ok(0.0));
+    for l in [MAX_L_COV + 1, 1 << 40, u64::MAX - 1, u64::MAX] {
+        for j in [0, l] {
+            assert_eq!(false_match_probability(1, l, j), Err(MarkError::BadCount));
+            assert_eq!(
+                false_match_fraction(1, l, j).err(),
+                Some(MarkError::BadCount)
+            );
+        }
+        assert_eq!(accusation_threshold(1, l), Err(MarkError::BadCount));
+    }
+    let m = ms40(PrpMode::Kmac, 1);
+    let c = m.allocate(1).unwrap();
+    let over: Vec<(u64, u8)> = (0..=MAX_L_COV).map(|s| (s, 0)).collect();
+    assert_eq!(m.score(&over, &[c], 1), Err(MarkError::BadCount));
+    // Repeated readings of one segment are one covered segment, not 2^20 + 1.
+    let same = vec![(0u64, 0u8); MAX_L_COV as usize + 1];
+    assert_eq!(m.score(&same, &[c], 1).unwrap()[0].l_cov, 1);
+}
+
 #[test]
 fn false_match_known_values_and_arguments() {
     assert_eq!(false_match_probability(1, 10, 0), Ok(1.0));

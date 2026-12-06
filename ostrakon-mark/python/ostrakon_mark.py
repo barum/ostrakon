@@ -47,6 +47,7 @@ SEGMENT_MAX = (1 << 64) - 1              # segments are I2OSP(s, 8)
 PATTERN_BLOCK_BITS = 4096                # SPEC §4.3: one KMAC call covers 4096 segments
 PATTERN_BLOCK_BYTES = PATTERN_BLOCK_BITS // 8
 ALPHA = Fraction(1, 10**9)               # SPEC §5.5 accusation threshold (exact)
+MAX_L_COV = 1 << 20                      # SPEC §5.3 implementation limit on L_cov (BAD_COUNT above)
 RECORD_B64_LEN = 22                      # SPEC §6: Base64URL, no padding
 RECORD_B32_LEN = 26                      # SPEC §6: Crockford Base32, 128 bits + 2 zero pad bits
 TEXT_BODY_LEN = 13                       # SPEC §7: 64 bits + 1 zero pad bit
@@ -302,24 +303,36 @@ def _check_counts(n_total, l_cov, agreements):
         _need_int(v, name)
     if n_total < 1 or l_cov < 0 or not 0 <= agreements <= l_cov:
         raise MarkError("BAD_COUNT", "need N >= 1, L_cov >= 0 and 0 <= j <= L_cov")
+    if l_cov > MAX_L_COV:
+        raise MarkError("BAD_COUNT", "L_cov above the SPEC §5.3 implementation limit 2^20")
+
+
+def _tail(l_cov: int, j: int) -> int:
+    """sum_{k >= j} C(L_cov, k), exact. Sums the shorter side: the complement 2^L_cov minus the
+    lower tail when j <= L_cov / 2 (so j = 0 is 2^L_cov with no sum at all)."""
+    if 2 * j <= l_cov:
+        return (1 << l_cov) - sum(comb(l_cov, k) for k in range(j))
+    return sum(comb(l_cov, k) for k in range(j, l_cov + 1))
 
 
 def false_match_fraction(n_total: int, l_cov: int, agreements: int) -> Fraction:
-    """SPEC §5.3 exactly: ``min(1, N * P[Bin(L_cov, 1/2) >= j])`` as a Fraction (floor N/2^L_cov)."""
+    """SPEC §5.3 exactly: ``min(1, N * P[Bin(L_cov, 1/2) >= j])`` as a Fraction (floor N/2^L_cov).
+    ``BAD_COUNT`` also for ``L_cov`` above ``MAX_L_COV`` (2^20, the §5.3 implementation limit)."""
     _check_counts(n_total, l_cov, agreements)
-    tail = sum(comb(l_cov, k) for k in range(agreements, l_cov + 1))
+    tail = _tail(l_cov, agreements)
     return min(Fraction(1), Fraction(n_total * tail, 1 << l_cov))
 
 
 def false_match_probability(n_total: int, l_cov: int, agreements: int) -> float:
     """SPEC §5.3 bound rounded once to the nearest float. ``BAD_COUNT`` for N < 1, L_cov < 0,
-    j < 0 or j > L_cov. NOT evidence before the Phase 4 exit (§5.5)."""
+    j < 0, j > L_cov or L_cov > MAX_L_COV. NOT evidence before the Phase 4 exit (§5.5)."""
     return float(false_match_fraction(n_total, l_cov, agreements))
 
 
 def accusation_threshold(n_total: int, l_cov: int):
     """``j*(N, L_cov)``: the smallest j whose §5.3 bound is below ``ALPHA``, or ``None`` when even
-    ``j = L_cov`` cannot reach it. Exact integer arithmetic."""
+    ``j = L_cov`` cannot reach it. Exact integer arithmetic. ``BAD_COUNT`` for N < 1, L_cov < 0
+    or L_cov > MAX_L_COV."""
     _check_counts(n_total, l_cov, 0)
     count, best = 0, None
     for j in range(l_cov, -1, -1):
@@ -432,8 +445,8 @@ class Mark:
         """Scores every candidate code against the §5.1 observation set (SPEC §5.3).
 
         ``n_total`` is N of §5.2: every hypothesis tested for the incident, fixed before the
-        scores are seen. ``BAD_COUNT`` for an empty or duplicated candidate list or ``N`` below the
-        number of candidates; ``BAD_OBSERVATION`` per ``observation_set``; ``CODE_RANGE`` for a
+        scores are seen. ``BAD_COUNT`` for an empty or duplicated candidate list, ``N`` below the
+        number of candidates, or more than ``MAX_L_COV`` distinct covered segments (§5.3 limit); ``BAD_OBSERVATION`` per ``observation_set``; ``CODE_RANGE`` for a
         candidate outside [0, 2^40). Returns ``Score`` records sorted by bound (ascending), then by
         agreements (descending), then by code. Nothing returned is an accusation (§5.5).
         """
@@ -443,6 +456,8 @@ class Mark:
         if not codes or len(set(codes)) != len(codes) or n_total < len(codes):
             raise MarkError("BAD_COUNT", "need distinct candidates and N >= candidates scored")
         l_cov = len(obs)
+        if l_cov > MAX_L_COV:
+            raise MarkError("BAD_COUNT", "more distinct covered segments than the §5.3 limit 2^20")
         by_block = {}
         for s, v in obs:
             by_block.setdefault(s >> 12, []).append((s, v))

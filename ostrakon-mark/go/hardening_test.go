@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"math"
+	"math/big"
 	"testing"
 )
 
@@ -562,10 +563,13 @@ func TestLCovCap(t *testing.T) {
 			t.Errorf("AccusationThreshold L=%d: %v", l, err)
 		}
 	}
-	// At the cap the bound is still computed (j = L_cov keeps the pass to one step).
+	// At the limit the bound is still computed (j = L_cov is one step; j = 0 is 2^L_cov, no pass).
 	f, err := FalseMatchFraction(1, MaxLCov, MaxLCov)
 	if err != nil || f.Num().Int64() != 1 || f.Denom().BitLen() != MaxLCov+1 {
-		t.Errorf("at the cap: %v", err)
+		t.Errorf("at the limit: %v", err)
+	}
+	if f, err := FalseMatchFraction(1, MaxLCov, 0); err != nil || f.Cmp(big.NewRat(1, 1)) != 0 {
+		t.Errorf("at the limit, j = 0: %v %v", f, err)
 	}
 	// Score: more than MaxLCov distinct observed segments is BAD_COUNT.
 	m := ms40(t, ModeKMAC, 1)

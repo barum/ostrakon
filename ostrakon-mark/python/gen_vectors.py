@@ -36,6 +36,7 @@ FALSE_MATCH_CASES = (
     (1, 0, 0), (1, 10, 0), (1, 10, 10), (1, 48, 24), (20, 61, 58), (10**6, 49, 49),
     (10**6, 50, 50), (10**6, 93, 83), (10**6, 130, 109), (10**7, 54, 54), (1 << 40, 64, 60),
     (10, 1000, 700),
+    (1, 1 << 20, 0),  # SPEC §5.3 implementation limit L_cov = 2^20, still scored (tail = 2^L_cov)
 )
 # NIST SP 800-38G FF1-AES256 samples 7-9 (key 2B7E...6A94).
 FF1_KEY = bytes.fromhex("2b7e151628aed2a6abf7158809cf4f3cef4359d8d580aa4f7f036d6f04fc6a94")
@@ -503,6 +504,11 @@ def build_invalid():
         {"name": "score_n_zero", "op": "score", "observations": obs, "candidates": [code], "n_total": "0"},
         {"name": "false_match_j_above_l_cov_zero", "op": "false_match_probability", "n_total": "1",
          "l_cov": 0, "agreements": 1},
+        # SPEC §5.3 implementation limit: L_cov above 2^20 is BAD_COUNT before any work.
+        {"name": "false_match_l_cov_above_limit", "op": "false_match_probability", "n_total": "1",
+         "l_cov": (1 << 20) + 1, "agreements": 0},
+        {"name": "false_match_l_cov_above_limit_j_max", "op": "false_match_probability",
+         "n_total": "1", "l_cov": (1 << 20) + 1, "agreements": (1 << 20) + 1},
         {"name": "ff1_radix_65537", "op": "ff1_encrypt", "key_hex": FF1_KEY.hex(), "radix": 65537,
          "tweak_hex": "", "input": "00"},
         {"name": "ff1_radix_2_len_19", "op": "ff1_encrypt", "key_hex": FF1_KEY.hex(), "radix": 2,

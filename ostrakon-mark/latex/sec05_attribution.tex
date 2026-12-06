@@ -43,6 +43,8 @@ The false-match bound is
 \]
 computed exactly (integer binomial sums, or an upper bound on them; never a normal approximation). The bound is floored at $N / 2^{\Lcov}$ (every covered segment agrees), so no amount of repetition of the same segments can push it lower. Arguments with $j > \Lcov$, $\Lcov < 0$ or $N < 1$ are \code{BAD\_COUNT}.
 
+\paragraph{Implementation limit: $\Lcov \le 2^{20}$.} Every implementation evaluates the bound only for $\Lcov \le L_{\max} = 2^{20}$ (1\,048\,576). \code{false\_match\_probability} (and \code{false\_match\_fraction}) and \code{accusation\_threshold} with $\Lcov > L_{\max}$, and \code{Mark.score} when the observation set of \cref{sec:obs-set} has more than $L_{\max}$ distinct covered segments, are \code{BAD\_COUNT}, raised before any work or allocation that depends on $\Lcov$. Rationale: the exact bound needs integers of about $\Lcov$ bits and binomial sums whose cost grows with $\Lcov^2$, so an unbounded $\Lcov$ is a denial-of-service lever on the scoring service; and the bound's numeric range is exhausted long before the limit (the float form reaches the smallest subnormal, $2^{-1074}$, at $\Lcov \approx 1\,100$ for a clean capture). A clean capture needs $\Lcov \approx 50$ at $N = 10^6$, the largest figure in \cref{sec:numbers} is 348, and $2^{20}$ segments at 2\,s per segment is about 24 days of content.
+
 A score is \textbf{accusable} only if its bound is below $\alpha = 10^{-9}$ (\cref{sec:policy}). Equivalently there is a threshold $j^*(N, \Lcov)$, fixed before scoring, and a candidate is accusable if and only if $j_u \ge j^*$. Implementations decide \code{accusable} on the exact rational value, never on a rounded floating-point number.
 
 \begin{proposition}[Innocent bound]

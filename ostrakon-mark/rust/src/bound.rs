@@ -9,6 +9,11 @@ use crate::big::Big;
 /// SPEC §5.5 accusation threshold `α = 10⁻⁹`, as its denominator.
 const ALPHA_DEN: u64 = 1_000_000_000;
 
+/// SPEC §5.3 implementation limit: the bound is evaluated only for `L_cov ≤ 2^20`. Above it
+/// [`false_match_fraction`], [`false_match_probability`], [`accusation_threshold`] and
+/// [`crate::Mark::score`] are `BAD_COUNT`, before any work or allocation that depends on `L_cov`.
+pub const MAX_L_COV: u64 = 1 << 20;
+
 /// The exact value of the §5.3 bound, `numerator / 2^exponent` in lowest terms.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Bound {
@@ -62,21 +67,22 @@ impl Bound {
     }
 }
 
-/// `BAD_COUNT` unless `N ≥ 1` and `0 ≤ j ≤ L_cov`.
+/// `BAD_COUNT` unless `N ≥ 1`, `0 ≤ j ≤ L_cov` and `L_cov ≤ MAX_L_COV` (SPEC §5.3).
 fn check_counts(n_total: u64, l_cov: u64, agreements: u64) -> Result<(), MarkError> {
-    if n_total < 1 || agreements > l_cov {
+    if n_total < 1 || agreements > l_cov || l_cov > MAX_L_COV {
         return Err(MarkError::BadCount);
     }
     Ok(())
 }
 
 /// Upper tails `T(j) = Σ_{k ≥ j} C(L, k)` for every `j` in `wanted` (each `≤ l`), in the order
-/// given. One downward pass over `k` from `l` to the smallest wanted `j`.
+/// given. One downward pass over `k` from `l` to the smallest wanted `j ≥ 1`; `T(0) = 2^l`
+/// needs no pass at all.
 pub(crate) fn tails(l: u64, wanted: &[u64]) -> Vec<Big> {
-    let Some(&lowest) = wanted.iter().min() else {
-        return Vec::new();
+    let Some(&lowest) = wanted.iter().filter(|&&j| j > 0).min() else {
+        return wanted.iter().map(|_| Big::pow2(l)).collect();
     };
-    let mut sorted: Vec<u64> = wanted.to_vec();
+    let mut sorted: Vec<u64> = wanted.iter().copied().filter(|&j| j > 0).collect();
     sorted.sort_unstable();
     sorted.dedup();
     let mut found: Vec<(u64, Big)> = Vec::with_capacity(sorted.len());
@@ -100,6 +106,9 @@ pub(crate) fn tails(l: u64, wanted: &[u64]) -> Vec<Big> {
     wanted
         .iter()
         .map(|j| {
+            if *j == 0 {
+                return Big::pow2(l);
+            }
             found
                 .iter()
                 .find(|(k, _)| k == j)
@@ -113,15 +122,16 @@ pub(crate) fn bound_from_tail(n_total: u64, l_cov: u64, tail: &Big) -> Bound {
     Bound::new(n_total, tail, l_cov)
 }
 
-/// SPEC §5.3 exactly: `min(1, N · P[Bin(L_cov, 1/2) ≥ j])`. `BAD_COUNT` for `N < 1` or
-/// `j > L_cov`. The cost grows with `L_cov²` (exact binomial tails).
+/// SPEC §5.3 exactly: `min(1, N · P[Bin(L_cov, 1/2) ≥ j])`. `BAD_COUNT` for `N < 1`,
+/// `j > L_cov` or `L_cov > MAX_L_COV`. The cost grows with `L_cov²` (exact binomial tails).
 pub fn false_match_fraction(n_total: u64, l_cov: u64, agreements: u64) -> Result<Bound, MarkError> {
     check_counts(n_total, l_cov, agreements)?;
     let t = tails(l_cov, &[agreements]);
     Ok(Bound::new(n_total, &t[0], l_cov))
 }
 
-/// SPEC §5.3 bound rounded once to the nearest `f64`. `BAD_COUNT` for `N < 1` or `j > L_cov`.
+/// SPEC §5.3 bound rounded once to the nearest `f64`. `BAD_COUNT` for `N < 1`, `j > L_cov` or
+/// `L_cov > MAX_L_COV`.
 /// NOT evidence before the Phase 4 exit (SPEC §5.5).
 pub fn false_match_probability(
     n_total: u64,
@@ -132,7 +142,8 @@ pub fn false_match_probability(
 }
 
 /// `j*(N, L_cov)`: the smallest `j` whose §5.3 bound is below `10⁻⁹`, or `None` when even
-/// `j = L_cov` cannot reach it. Exact integer arithmetic. `BAD_COUNT` for `N < 1`.
+/// `j = L_cov` cannot reach it. Exact integer arithmetic. `BAD_COUNT` for `N < 1` or
+/// `L_cov > MAX_L_COV`.
 pub fn accusation_threshold(n_total: u64, l_cov: u64) -> Result<Option<u64>, MarkError> {
     check_counts(n_total, l_cov, 0)?;
     let limit = Big::pow2(l_cov);

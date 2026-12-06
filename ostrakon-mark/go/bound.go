@@ -11,12 +11,11 @@ import (
 // a score "accusable", which is NOT an accusation: SPEC §5.5 is suspended until the Phase 4 exit.
 var alphaDen = big.NewInt(1_000_000_000)
 
-// MaxLCov is the largest L_cov (distinct covered segments) this port evaluates the §5.3 bound for:
-// 2^20. The exact bound needs binomial sums of L_cov-bit integers, so the cost grows as L_cov²;
-// above the cap FalseMatchFraction, FalseMatchProbability, AccusationThreshold and Mark.Score
-// return ErrBadCount before allocating anything that depends on L_cov. SPEC §9 needs L_cov ≥ 50
-// at N = 10^6, so the cap is far above any capture the bound is meant for. (The Python reference has
-// no cap; a capture this large is outside every conformance vector.)
+// MaxLCov is the SPEC §5.3 implementation limit L_cov ≤ 2^20 (distinct covered segments), the same
+// in every port. Above it FalseMatchFraction, FalseMatchProbability, AccusationThreshold and
+// Mark.Score return ErrBadCount before any work or allocation that depends on L_cov: the exact bound
+// needs binomial sums of L_cov-bit integers, whose cost grows as L_cov². SPEC §9 needs L_cov ≈ 50 at
+// N = 10^6, so the limit is far above any capture the bound is meant for.
 const MaxLCov = 1 << 20
 
 // Alpha returns the exact SPEC §5.5 threshold 1/10^9 (a fresh value on every call).
@@ -30,11 +29,19 @@ func checkCounts(nTotal, lCov, agreements uint64) error {
 }
 
 // tailsAt returns t[j] = Σ_{k=j}^{L} C(L, k) for every j in need (each j ≤ lCov ≤ MaxLCov), in one
-// descending pass that keeps only the running binomial and sum: memory O(len(need) · L) bits.
+// descending pass to the smallest wanted j ≥ 1 that keeps only the running binomial and sum: memory
+// O(len(need) · L) bits. t[0] = 2^L needs no pass.
 func tailsAt(lCov uint64, need []uint64) map[uint64]*big.Int {
-	js := append([]uint64{}, need...)
+	js := make([]uint64, 0, len(need))
+	out := make(map[uint64]*big.Int, len(need))
+	for _, j := range need {
+		if j == 0 {
+			out[0] = new(big.Int).Lsh(big.NewInt(1), uint(lCov))
+		} else {
+			js = append(js, j)
+		}
+	}
 	sort.Slice(js, func(a, b int) bool { return js[a] > js[b] })
-	out := make(map[uint64]*big.Int, len(js))
 	if len(js) == 0 {
 		return out
 	}

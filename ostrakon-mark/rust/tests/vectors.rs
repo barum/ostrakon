@@ -318,7 +318,7 @@ fn score_vectors() {
 #[test]
 fn false_match_vectors() {
     let recs = load("false_match");
-    assert_eq!(recs.len(), 12);
+    assert_eq!(recs.len(), 13);
     for r in &recs {
         let nm = name(r);
         let (nt, l, j) = (dec(&r["n_total"]), n(&r["l_cov"]), n(&r["agreements"]));
@@ -448,7 +448,7 @@ fn invalid_vectors() {
     let c = ctx();
     assert_eq!(c.master.len(), 32);
     let recs = load("invalid");
-    assert_eq!(recs.len(), 107);
+    assert_eq!(recs.len(), 109);
     let unrep: HashMap<&str, &str> = UNREPRESENTABLE.into_iter().collect();
     let mut seen_unrep = BTreeSet::new();
     let mut codes = BTreeSet::new();

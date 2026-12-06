@@ -53,6 +53,8 @@ const PATTERN_BLOCK_BYTES = PATTERN_BLOCK_BITS / 8;
 /** SPEC §5.5 accusation threshold `ALPHA = ALPHA_NUM / ALPHA_DEN` (exact). */
 export const ALPHA_NUM = 1n;
 export const ALPHA_DEN = 10n ** 9n;
+/** SPEC §5.3 implementation limit on L_cov (2^20): above it `BAD_COUNT`, before any work. */
+export const MAX_L_COV = 1 << 20;
 /** SPEC §6 record strings: Base64URL without padding, Crockford Base32 (2 zero pad bits). */
 export const RECORD_B64_LEN = 22 as const;
 export const RECORD_B32_LEN = 26 as const;
@@ -225,17 +227,33 @@ function checkCounts(nTotal: unknown, lCov: unknown, agreements: unknown): void 
   const n = needBigint(nTotal, "nTotal");
   const l = needInt(lCov, "lCov");
   const j = needInt(agreements, "agreements");
-  if (n < 1n || l < 0 || j < 0 || j > l) throw new MarkError("BAD_COUNT");
+  if (n < 1n || l < 0 || j < 0 || j > l || l > MAX_L_COV) throw new MarkError("BAD_COUNT");
 }
 
-/** `tails[j] = sum_{k >= j} C(l, k)` for j in [0, l + 1]. */
-function binomialTails(l: number): bigint[] {
-  const row: bigint[] = new Array(l + 1);
-  row[0] = 1n;
-  for (let k = 1; k <= l; k++) row[k] = (row[k - 1] * BigInt(l - k + 1)) / BigInt(k);
-  const tails: bigint[] = new Array(l + 2).fill(0n);
-  for (let j = l; j >= 0; j--) tails[j] = tails[j + 1] + row[j];
-  return tails;
+/**
+ * `T(j) = sum_{k >= j} C(l, k)` for every j in `wanted` (each in [0, l]): one downward pass from
+ * `k = l` to the smallest wanted `j >= 1`; `T(0) = 2^l` needs no pass.
+ */
+function binomialTails(l: number, wanted: Iterable<number>): Map<number, bigint> {
+  const out = new Map<number, bigint>();
+  const js = [...new Set(wanted)].sort((a, b) => b - a);
+  if (js.includes(0)) out.set(0, 1n << BigInt(l));
+  const need = js.filter((j) => j > 0);
+  if (need.length === 0) return out;
+  const low = need[need.length - 1];
+  let c = 1n; // C(l, l)
+  let sum = 0n;
+  let next = 0;
+  for (let k = l; ; k--) {
+    sum += c;
+    if (need[next] === k) {
+      out.set(k, sum);
+      next++;
+    }
+    if (k === low) break;
+    c = (c * BigInt(k)) / BigInt(l - k + 1); // C(l, k - 1), exact
+  }
+  return out;
 }
 
 function gcd(a: bigint, b: bigint): bigint {
@@ -280,7 +298,7 @@ function ratioToNumber(num: bigint, den: bigint): number {
 /** SPEC §5.3 exactly: `min(1, N * P[Bin(L_cov, 1/2) >= j])` as a reduced fraction (floor N/2^L_cov). */
 export function falseMatchFraction(nTotal: bigint, lCov: number, agreements: number): { num: bigint; den: bigint } {
   checkCounts(nTotal, lCov, agreements);
-  const num = nTotal * binomialTails(lCov)[agreements];
+  const num = nTotal * binomialTails(lCov, [agreements]).get(agreements)!;
   const den = 1n << BigInt(lCov);
   if (num >= den) return { num: 1n, den: 1n };
   const g = gcd(num, den);
@@ -288,8 +306,8 @@ export function falseMatchFraction(nTotal: bigint, lCov: number, agreements: num
 }
 
 /**
- * SPEC §5.3 bound rounded once to the nearest double. `BAD_COUNT` for N < 1, L_cov < 0, j < 0 or
- * j > L_cov. NOT evidence before the Phase 4 exit (§5.5).
+ * SPEC §5.3 bound rounded once to the nearest double. `BAD_COUNT` for N < 1, L_cov < 0, j < 0,
+ * j > L_cov or L_cov > MAX_L_COV. NOT evidence before the Phase 4 exit (§5.5).
  */
 export function falseMatchProbability(nTotal: bigint, lCov: number, agreements: number): number {
   const { num, den } = falseMatchFraction(nTotal, lCov, agreements);
@@ -302,11 +320,15 @@ export function falseMatchProbability(nTotal: bigint, lCov: number, agreements: 
  */
 export function accusationThreshold(nTotal: bigint, lCov: number): number | null {
   checkCounts(nTotal, lCov, 0);
-  const tails = binomialTails(lCov);
+  const limit = ALPHA_NUM << BigInt(lCov);
   let best: number | null = null;
+  let c = 1n; // C(L, L)
+  let sum = 0n;
   for (let j = lCov; j >= 0; j--) {
-    if (nTotal * tails[j] * ALPHA_DEN < ALPHA_NUM << BigInt(lCov)) best = j;
+    sum += c;
+    if (nTotal * sum * ALPHA_DEN < limit) best = j;
     else break;
+    c = (c * BigInt(j)) / BigInt(lCov - j + 1); // C(L, j - 1), exact
   }
   return best;
 }
@@ -443,8 +465,8 @@ export class Mark {
    * Scores every candidate code against the §5.1 observation set (SPEC §5.3).
    *
    * `nTotal` is N of §5.2: every hypothesis tested for the incident, fixed before the scores are
-   * seen. `BAD_COUNT` for an empty or duplicated candidate list or N below the number of
-   * candidates; `BAD_OBSERVATION` per `observationSet`; `CODE_RANGE` for a candidate outside
+   * seen. `BAD_COUNT` for an empty or duplicated candidate list, N below the number of
+   * candidates, or more than MAX_L_COV distinct covered segments (§5.3 limit); `BAD_OBSERVATION` per `observationSet`; `CODE_RANGE` for a candidate outside
    * [0, 2^40). Returns scores sorted by bound (ascending), then agreements (descending), then
    * code. Nothing returned is an accusation (§5.5).
    */
@@ -457,6 +479,7 @@ export class Mark {
       throw new MarkError("BAD_COUNT");
     }
     const lCov = obs.length;
+    if (lCov > MAX_L_COV) throw new MarkError("BAD_COUNT"); // SPEC §5.3 implementation limit
     const byBlock = new Map<bigint, Array<[bigint, number]>>();
     for (const o of obs) {
       const b = o[0] >> 12n;
@@ -464,15 +487,19 @@ export class Mark {
       if (items) items.push(o);
       else byBlock.set(b, [o]);
     }
-    const tails = binomialTails(lCov);
-    const den = 1n << BigInt(lCov);
-    const out: Score[] = codes.map((code) => {
+    const agreements = codes.map((code) => {
       let j = 0;
       for (const [blk, items] of byBlock) {
         const x = this.patternBlock(code, blk);
         for (const [s, v] of items) if (Mark.bit(x, s) === v) j++;
       }
-      const num = nTotal * tails[j];
+      return j;
+    });
+    const tails = binomialTails(lCov, agreements);
+    const den = 1n << BigInt(lCov);
+    const out: Score[] = codes.map((code, i) => {
+      const j = agreements[i];
+      const num = nTotal * tails.get(j)!;
       const bound = num >= den ? 1 : ratioToNumber(num / gcd(num, den), den / gcd(num, den));
       return { code, agreements: j, lCov, bound, accusable: num * ALPHA_DEN < ALPHA_NUM * den };
     });

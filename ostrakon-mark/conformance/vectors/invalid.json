@@ -825,6 +825,22 @@
     "error": "BAD_COUNT"
   },
   {
+    "name": "false_match_l_cov_above_limit",
+    "op": "false_match_probability",
+    "n_total": "1",
+    "l_cov": 1048577,
+    "agreements": 0,
+    "error": "BAD_COUNT"
+  },
+  {
+    "name": "false_match_l_cov_above_limit_j_max",
+    "op": "false_match_probability",
+    "n_total": "1",
+    "l_cov": 1048577,
+    "agreements": 1048577,
+    "error": "BAD_COUNT"
+  },
+  {
     "name": "ff1_radix_65537",
     "op": "ff1_encrypt",
     "key_hex": "2b7e151628aed2a6abf7158809cf4f3cef4359d8d580aa4f7f036d6f04fc6a94",
