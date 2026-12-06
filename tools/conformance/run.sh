@@ -102,14 +102,15 @@ ostrakon_seal_runner_cmd() {
 }
 
 # Per-language OstrakonMark runner (TMARK-00015, remediation T4.8). OstrakonMark
-# ports exist in Python (reference), Rust (Tier 1) and TypeScript
-# (conformance-only); Go joins after T4.10. Every other language skips the mark
+# ports exist in Python (reference), Rust and Go (Tier 1; Go since TMARK-00017,
+# T4.10) and TypeScript (conformance-only). Every other language skips the mark
 # vector directory. Mark runners only REPORT (judge protocol, TESS-00061) and
 # their output always goes through `judge.py mark-records` (rules and value
 # formats: mark_judge.py).
 mark_runner_cmd() {
     case "$1" in
         python)     echo "python3 $HERE/python/mark_runner.py" ;;
+        go)         echo "$BIN/go_ostrakon_mark_runner" ;;
         rust)       echo "$BIN/rust_ostrakon_mark_runner" ;;
         typescript) echo "node $HERE/typescript/dist/mark_runner.js" ;;
         *)          return 1 ;;
@@ -139,7 +140,9 @@ build_lang() {
                       cp conformance_runner "$BIN/cpp_conformance_runner" ) ;;
         go)         ( cd "$HERE/go" && go build -tags ostrakon_testhooks -o "$BIN/go_conformance_runner" . &&
                       cd "$HERE/go/ostrakon_seal_runner" &&
-                      go build -o "$BIN/go_ostrakon_seal_runner" . ) ;;
+                      go build -o "$BIN/go_ostrakon_seal_runner" . &&
+                      cd "$HERE/go/ostrakon_mark_runner" &&
+                      go build -o "$BIN/go_ostrakon_mark_runner" . ) ;;
         rust)       ( tdir="$(cargo_target_dir)" && [ -n "$tdir" ] &&
                       rm -f "$tdir/release/conformance_runner" "$tdir/release/ostrakon_seal_runner" \
                             "$tdir/release/ostrakon_mark_runner" &&

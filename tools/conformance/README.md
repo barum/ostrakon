@@ -227,9 +227,10 @@ the v2 draft ops.
 `run.sh` feeds `ostrakon-mark/conformance/vectors/*.json` (spec v0.2, experimental, pre-1.0) to the
 languages listed in `mark_runner_cmd()`: **Python** (the reference,
 [`python/mark_runner.py`](python/mark_runner.py)), **Rust** (Tier 1,
-[`rust/src/bin/ostrakon_mark_runner.rs`](rust/src/bin/ostrakon_mark_runner.rs)) and **TypeScript**
-(conformance-only, [`typescript/mark_runner.ts`](typescript/mark_runner.ts)). Go joins with its port
-(T4.10); C, C++, Java and the CPython extension have no OstrakonMark port and skip the directory.
+[`rust/src/bin/ostrakon_mark_runner.rs`](rust/src/bin/ostrakon_mark_runner.rs)), **Go** (Tier 1,
+[`go/ostrakon_mark_runner/main.go`](go/ostrakon_mark_runner/main.go), TMARK-00017, T4.10) and
+**TypeScript** (conformance-only, [`typescript/mark_runner.ts`](typescript/mark_runner.ts)); C, C++,
+Java and the CPython extension have no OstrakonMark port and skip the directory.
 The mark runners follow the report protocol above, and `run.sh` always pipes them through
 [`judge.py mark-records <vectors.json>`](judge.py), whose rules live in
 [`mark_judge.py`](mark_judge.py):
@@ -249,8 +250,9 @@ The mark runners follow the report protocol above, and `run.sh` always pipes the
 
 The Rust runner reports `unsupported` for the three `invalid.json` records whose input the Rust API
 types cannot hold (`pattern_segment_2_64`, `score_segment_2_64`: a segment of `2^64` for `u64`;
-`score_negative_variant`: a variant of `-1` for `u8`); `expected.json` allow-lists exactly those
-names. A decoded or scored mark is still not evidence (SPEC §5.5 is suspended).
+`score_negative_variant`: a variant of `-1` for `u8`); the Go runner reports `unsupported` for the
+two `2^64` segment records only (its `Observation.Variant` is an `int`, so the library itself refuses
+`-1` with `BAD_OBSERVATION`). `expected.json` allow-lists exactly those names per language. A decoded or scored mark is still not evidence (SPEC §5.5 is suspended).
 
 The OstrakonMark vectors are **unfrozen** until spec v0.2 is accepted (T4.11): the freeze check
 reports their differences without failing (`[[unfrozen]]` in `freeze-exceptions.toml`), and

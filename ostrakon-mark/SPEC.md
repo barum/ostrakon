@@ -11,8 +11,8 @@
 > one cycle of a victim's stream stamp the victim's mark (`mark-design-1`). v0.2 is a **draft for
 > review**. The Python reference implements v0.2 (TMARK-00009), its vectors are
 > `conformance/vectors/*.json`, and the reproduction tests pass against it. The Rust port
-> (TMARK-00010) and the TypeScript port (TMARK-00011) implement v0.2 too and pass every v0.2
-> vector file. No port implements v0 any more; its text is kept in [docs/spec-v0.md](docs/spec-v0.md)
+> (TMARK-00010), the Go port (TMARK-00017) and the TypeScript port (TMARK-00011) implement v0.2 too
+> and pass every v0.2 vector file, so every Tier 1 port implements v0.2. No port implements v0 any more; its text is kept in [docs/spec-v0.md](docs/spec-v0.md)
 > as history, and the last v0 vectors (`*_v0.json`) were deleted in TMARK-00010. This banner stays until
 > every Tier 1 port implements v0.2 and one external reviewer has read §5 (the Phase 4 exit, T4.11,
 > in
