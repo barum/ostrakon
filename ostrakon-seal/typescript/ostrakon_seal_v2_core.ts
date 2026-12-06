@@ -22,7 +22,8 @@
  *   - ML-DSA-87             @noble/post-quantum 0.7.1 (ml_dsa87; used by ostrakon_seal_v2.ts)
  *   - SHA-384/512, HMAC     @noble/hashes 2.4.0
  *   - AES-256-GCM           @noble/ciphers 2.4.0
- *   - P-384 point check     @noble/curves 2.4.0 (profile 0x02 keys are parsed only)
+ *   - P-384                 @noble/curves 2.4.0 (profile 0x02, TSEAL-00115)
+ *   - SHAKE-256, SHA3-256   @noble/hashes 2.4.0 (MLKEM1024-P384 seed expansion and combiner)
  *
  * HKDF-Expand is written here over HMAC rather than taken from
  * @noble/hashes/hkdf: the v2 schedule expands 32-byte file keys under
@@ -38,6 +39,8 @@ import { ml_kem1024 } from "@noble/post-quantum/ml-kem.js";
 import { gcm } from "@noble/ciphers/aes.js";
 import { sha384, sha512 } from "@noble/hashes/sha2.js";
 import { hmac } from "@noble/hashes/hmac.js";
+import { sha3_256, shake256 } from "@noble/hashes/sha3.js";
+import { p384 } from "@noble/curves/nist.js";
 
 // ---------------------------------------------------------------------------
 // Constants (SPEC-v2.md sections 3, 4, 16, 17)
@@ -45,7 +48,7 @@ import { hmac } from "@noble/hashes/hmac.js";
 
 export const VARIANT = 0x06 as const;
 export const PROFILE_MLKEM1024 = 0x01 as const;       // KEM 0x0042, KDF 0x0002, AEAD 0x0002
-export const PROFILE_MLKEM1024_P384 = 0x02 as const;  // KEM 0x0051 (parsed only in this port)
+export const PROFILE_MLKEM1024_P384 = 0x02 as const;  // KEM 0x0051 MLKEM1024-P384, KDF 0x0002, AEAD 0x0002 (TSEAL-00115)
 
 export const FLAG_SIGNED = 0x0001 as const;
 export const FLAG_ANONYMOUS = 0x0002 as const;
@@ -165,9 +168,9 @@ export class SignerError extends SealV2Error {
         this.name = "SignerError";
     }
 }
-/** A feature this port does not implement yet (profile 0x02 sealing,
- * opening and seed import). Not one of the SPEC-v2 classes: it reports a
- * port limit, like Rust's Error::Unsupported. */
+/** A feature this port does not implement. Since TSEAL-00115 (profile
+ * 0x02) nothing in the v2 API throws it; kept exported so callers that
+ * catch it keep compiling. Not one of the SPEC-v2 classes. */
 export class Unsupported extends SealV2Error {
     constructor(what: string) {
         super(`not implemented in the TypeScript port: ${what}`);
@@ -362,15 +365,199 @@ export function hpkeSealBase(pk: Uint8Array, info: Uint8Array, pt: Uint8Array): 
 export function hpkeOpenBase(sk: Uint8Array, enc: Uint8Array, info: Uint8Array, aad: Uint8Array, ct: Uint8Array): Uint8Array | null {
     if (enc.length !== MLKEM1024_CT_LEN || ct.length < AEAD_TAG_LEN) return null;
     const ss = ml_kem1024.decapsulate(enc, sk);
-    const { key, nonce } = keySchedule(SUITE_ID_0042, ss, info);
+    return openWithSecret(SUITE_ID_0042, ss, info, aad, ct);
+}
+
+/** KeyScheduleR + Open at sequence 0; wipes `ss`. null if the tag fails. */
+function openWithSecret(sid: Uint8Array, ss: Uint8Array, info: Uint8Array, aad: Uint8Array, ct: Uint8Array): Uint8Array | null {
+    const { key, nonce } = keySchedule(sid, ss, info);
     wipe(ss);
     try {
         return gcm(key, nonce, aad).decrypt(ct);
     } catch {
         return null;
     } finally {
-        wipe(key);
+        wipe(key, nonce);
     }
+}
+
+// ---------------------------------------------------------------------------
+// HPKE KEM 0x0051 MLKEM1024-P384 (draft-ietf-hpke-pq-05, profile 0x02,
+// TSEAL-00115), composed from the already-pinned primitives: ML-KEM-1024
+// from @noble/post-quantum, P-384 from @noble/curves, SHAKE-256 and SHA3-256
+// from @noble/hashes. Exactly as Go's crypto/hpke (pq.go), the Python
+// reference (_mlkem1024_p384_from_seed, _open_stanza_with_custodian) and Rust:
+//   - public key  = ek_PQ (1 568) || ek_T (97, SEC 1 uncompressed P-384);
+//   - enc         = ct_PQ (1 568) || ct_T (97, the ephemeral P-384 point);
+//   - private key = the 32-byte seed; SHAKE-256(seed) gives the 64-byte
+//     ML-KEM-1024 seed d || z, then 48-byte big-endian P-384 scalar
+//     candidates from the same stream until one is in [1, n-1] (see below
+//     for how this differs from the draft);
+//   - ss_T        = the 48-byte x-coordinate of the P-384 shared point;
+//   - ss          = SHA3-256(ss_PQ || ss_T || ct_T || ek_T || "MLKEM1024-P384").
+// Scalar candidates: the draft (draft-ietf-hpke-pq-05 with the generic and
+// concrete hybrid-KEM drafts) fixes the SHAKE-256 output at 64 + 48 = 112
+// bytes, so P-384 gets ONE 48-byte candidate and RandomScalar fails if it is
+// rejected. Go, Python, Rust and this port keep reading candidates from the
+// stream instead; that differs from the draft only for seeds whose first
+// candidate is 0 or >= n (about 2^-190 of them), where the draft has no key.
+// Matching Go is the deliberate choice, so every OstrakonSeal port derives
+// the same key from every seed.
+// @noble/post-quantum's own ml_kem1024_p384 (hybrid.js) follows the draft
+// literally (one candidate, throws if rejected); it gives the same bytes for
+// every other seed (checked by test_ostrakon_seal_v2.ts against the draft
+// vector and random seeds), but it would disagree with Go on those seeds and
+// it re-expands the seed on every decapsulation. Hence this composition.
+// ---------------------------------------------------------------------------
+
+export const MLKEM1024_P384_SEED_LEN = 32 as const;
+export const P384_SCALAR_LEN = 48 as const;
+const P384_SS_LEN = 48;
+const SUITE_ID_0051 = suiteId(0x0051);
+const HYBRID_LABEL = te.encode("MLKEM1024-P384");   // draft-ietf-hpke-pq combiner label
+const P384_ORDER: bigint = p384.Point.Fn.ORDER;
+
+/** The expanded MLKEM1024-P384 private key (in memory only). */
+export interface Mlkem1024P384Key {
+    readonly dkPQ: Uint8Array;     // expanded ML-KEM-1024 decapsulation key
+    readonly skT: Uint8Array;      // 48-byte P-384 scalar
+    readonly publicKey: Uint8Array; // ek_PQ || ek_T, 1 665 bytes
+}
+
+/** Expand a 32-byte MLKEM1024-P384 seed (draft-ietf-hpke-pq, as Go's
+ * crypto/hpke NewPrivateKey). Throws RangeError on a wrong length. */
+export function mlkem1024P384FromSeed(seed: Uint8Array): Mlkem1024P384Key {
+    if (seed.length !== MLKEM1024_P384_SEED_LEN) throw new RangeError("MLKEM1024-P384 seed must be 32 bytes");
+    const xof = shake256.create({});
+    xof.update(seed);
+    const seedPQ = xof.xof(MLKEM1024_SEED_LEN);
+    const { publicKey: ekPQ, secretKey: dkPQ } = ml_kem1024.keygen(seedPQ);
+    wipe(seedPQ);
+    const skT = p384ScalarFromStream((n) => xof.xof(n));
+    xof.destroy();
+    const ekT = p384.getPublicKey(skT, false);
+    return { dkPQ, skT, publicKey: concat(ekPQ, ekT) };
+}
+
+/** The first 48-byte big-endian candidate read from `read` that is a valid
+ * P-384 private scalar (1 <= k < n); rejected candidates are wiped. Same
+ * rule as Go's P-384 NewPrivateKey loop in crypto/hpke and the Python
+ * reference's _p384_scalar_from_stream. A candidate is out of range with
+ * probability about 2^-190; exported so the unit suite can drive the loop. */
+export function p384ScalarFromStream(read: (n: number) => Uint8Array): Uint8Array {
+    for (;;) {
+        const cand = read(P384_SCALAR_LEN);
+        const k = beBigint(cand);
+        if (k > 0n && k < P384_ORDER) return cand;
+        wipe(cand);
+    }
+}
+
+/** Whether `point` is a 97-byte SEC 1 uncompressed point on P-384 (not the
+ * identity). The I2 check of SPEC-v2.md 11 step 4, from public bytes only. */
+export function validP384Point(point: Uint8Array): boolean {
+    if (point.length !== P384_POINT_LEN || point[0] !== 0x04) return false;
+    try {
+        // fromBytes checks the point is on the curve. The identity has no
+        // 97-byte uncompressed encoding, so is0() cannot be true here; it is
+        // kept as defence in depth (cheap, and independent of how a future
+        // @noble/curves decodes).
+        return !p384.Point.fromBytes(point).is0();
+    } catch {
+        return false;
+    }
+}
+
+let mlkemDecapsulateObserver: (() => void) | null = null;
+
+/** TEST SEAM ONLY (TESS-00062), like setEpochNowForTesting: this module is
+ * internal and outside the package "exports" map. `f` is called, with no
+ * arguments, right before the ML-KEM-1024 decapsulation of a profile 0x02
+ * HPKE_ENC, so a test can prove the P-384 point check (issue I2) runs first.
+ * It observes only; it cannot change a result. Pass null to remove it. */
+export function onMlkemDecapsulateForTesting(f: (() => void) | null): void {
+    mlkemDecapsulateObserver = f;
+}
+
+function p384X(sk: Uint8Array, point: Uint8Array): Uint8Array {
+    const full = p384.getSharedSecret(sk, point, true);   // 0x02/0x03 || x; validates the point
+    const x = full.slice(1);
+    wipe(full);
+    return x;
+}
+
+function hybridCombine(ssPQ: Uint8Array, ssT: Uint8Array, ctT: Uint8Array, ekT: Uint8Array): Uint8Array {
+    const h = sha3_256.create();
+    h.update(ssPQ).update(ssT).update(ctT).update(ekT).update(HYBRID_LABEL);
+    return h.digest();
+}
+
+/** HPKE SealBase for KEM 0x0051. The public key must already have passed
+ * the FIPS 203 and P-384 point checks. ML-KEM encapsulation randomness and
+ * the ephemeral P-384 scalar come from @noble's randomBytes
+ * (crypto.getRandomValues, the OS CSPRNG). Returns enc || ct. */
+export function hpkeSealBaseP384(pk: Uint8Array, info: Uint8Array, pt: Uint8Array): Uint8Array {
+    const { enc, ss } = mlkem1024P384Encap(pk);
+    const { key, nonce } = keySchedule(SUITE_ID_0051, ss, info);
+    wipe(ss);
+    const ct = gcm(key, nonce).encrypt(pt);
+    wipe(key, nonce);
+    return concat(enc, ct);
+}
+
+/** MLKEM1024-P384 Encap(pk): enc = ct_PQ || ct_T and the 32-byte shared
+ * secret. Randomness from @noble's randomBytes (OS CSPRNG) only; there is
+ * no derandomised variant (TSEAL-00063). */
+export function mlkem1024P384Encap(pk: Uint8Array): { enc: Uint8Array; ss: Uint8Array } {
+    const ekPQ = pk.subarray(0, MLKEM1024_PK_LEN), ekT = pk.subarray(MLKEM1024_PK_LEN);
+    const { cipherText: ctPQ, sharedSecret: ssPQ } = ml_kem1024.encapsulate(ekPQ);
+    const eph = p384.utils.randomSecretKey();
+    let ssT: Uint8Array;
+    try {
+        ssT = p384X(eph, ekT);
+    } catch (e) {
+        wipe(eph, ssPQ);
+        throw e;
+    }
+    const ctT = p384.getPublicKey(eph, false);
+    wipe(eph);
+    const ss = hybridCombine(ssPQ, ssT, ctT, ekT);
+    wipe(ssPQ, ssT);
+    return { enc: concat(ctPQ, ctT), ss };
+}
+
+/** MLKEM1024-P384 Decap(enc, sk): the 32-byte shared secret, or null for a
+ * wrong-length enc or an invalid P-384 point (checked from public bytes
+ * before the ML-KEM step, issue I2). */
+export function mlkem1024P384Decap(sk: Mlkem1024P384Key, enc: Uint8Array): Uint8Array | null {
+    if (enc.length !== MLKEM1024_CT_LEN + P384_POINT_LEN) return null;
+    const ctPQ = enc.subarray(0, MLKEM1024_CT_LEN), ctT = enc.subarray(MLKEM1024_CT_LEN);
+    if (!validP384Point(ctT)) return null;            // I2: before any KEM step
+    mlkemDecapsulateObserver?.();
+    const ssPQ = ml_kem1024.decapsulate(ctPQ, sk.dkPQ);
+    let ssT: Uint8Array;
+    try {
+        ssT = p384X(sk.skT, ctT);
+    } catch {
+        wipe(ssPQ);
+        return null;
+    }
+    if (ssT.length !== P384_SS_LEN) {
+        wipe(ssPQ, ssT);
+        return null;
+    }
+    const ss = hybridCombine(ssPQ, ssT, ctT, sk.publicKey.subarray(MLKEM1024_PK_LEN));
+    wipe(ssPQ, ssT);
+    return ss;
+}
+
+/** HPKE OpenBase for KEM 0x0051. null for every failure: wrong enc length,
+ * an invalid P-384 point (checked before any KEM step, issue I2), AEAD tag. */
+export function hpkeOpenBaseP384(sk: Mlkem1024P384Key, enc: Uint8Array, info: Uint8Array, aad: Uint8Array, ct: Uint8Array): Uint8Array | null {
+    if (ct.length < AEAD_TAG_LEN) return null;
+    const ss = mlkem1024P384Decap(sk, enc);
+    if (ss === null) return null;
+    return openWithSecret(SUITE_ID_0051, ss, info, aad, ct);
 }
 
 // ---------------------------------------------------------------------------

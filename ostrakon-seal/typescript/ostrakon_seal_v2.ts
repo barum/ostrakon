@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * OstrakonSeal v2 DRAFT — TypeScript port, profile 0x01 (TSEAL-00095,
- * remediation V2.13).
+ * OstrakonSeal v2 DRAFT — TypeScript port, profiles 0x01 (TSEAL-00095,
+ * remediation V2.13) and 0x02 (TSEAL-00115).
  *
  * **DRAFT. Do not seal data you need to keep with this module.** It follows
  * ../SPEC-v2.md (draft-00) and the Python draft reference
@@ -17,7 +17,8 @@
  * pyproject.toml.
  *
  * What it implements (SPEC-v2.md section in brackets), for profile 0x01
- * (HPKE KEM 0x0042 ML-KEM-1024, HKDF-SHA384, AES-256-GCM) [3]:
+ * (HPKE KEM 0x0042 ML-KEM-1024, HKDF-SHA384, AES-256-GCM) and profile 0x02
+ * (HPKE KEM 0x0051 MLKEM1024-P384, same KDF and AEAD) [3]:
  *   - the fixed header, stanzas, per-envelope tags, the ANONYMOUS flag [4, 6];
  *   - the RFC 9180 base-mode key schedule written by hand over
  *     @noble/post-quantum ML-KEM-1024, @noble/hashes and @noble/ciphers
@@ -52,12 +53,17 @@
  * padding check [9.2, 10]; openFile's temporary file exclusive, 0600,
  * fsync'ed [11]; key material wiped on every ChunkOpener path.
  *
- * Profile 0x02 (KEM 0x0051 MLKEM1024-P384): recipient public keys are parsed
- * and validated (FIPS 203 check plus a P-384 point check), key ids computed
- * and envelopes inspected; sealing to it, profile 0x02 identities and seed
- * import throw Unsupported, so opening a profile 0x02 envelope is BadKey (no
- * identity of that profile can exist). It waits for D15 (an RFC for
- * draft-ietf-hpke-pq) and a separate PR, as in ../docs/v2-tier2-plan.md.
+ * Profile 0x02 (KEM 0x0051 MLKEM1024-P384, TSEAL-00115, owner decision
+ * ../../docs/decisions/2026-12-06-seal-v2-profile-0x02-all-ports.md): built
+ * against draft-ietf-hpke-pq-05, draft like the rest of v2 (the D15 freeze
+ * rule is unchanged). The KEM is composed in ostrakon_seal_v2_core.ts from
+ * @noble/post-quantum ML-KEM-1024, @noble/curves P-384 and @noble/hashes
+ * SHAKE-256 / SHA3-256 exactly as Go's crypto/hpke and the Python reference:
+ * the 32-byte seed is the private-key interchange form, recipient keys pass
+ * the FIPS 203 check and a P-384 point check (BadKey), and the P-384 half of
+ * every HPKE_ENC is validated from public bytes before any KEM step (a
+ * failed candidate, issue I2). Seal, open, rewrap, inspect, random access
+ * and epoch keys work for it as for profile 0x01.
  *
  *   - random-access opening [11, "Random access"] (TSEAL-00105):
  *     openRandomAccess / RandomAccessReader.readAt, as Python
@@ -100,6 +106,7 @@ import {
     SealV2Error, InvalidFormat, BadKey, NoMatchingRecipient, DecryptionError, SignerError, Unsupported,
     ByteQueue, ChunkOpener, ChunkWriter, beBigint, beBytes, beNumber, bytesEqual, canonical12,
     cobblestoneKeys, compareBytes, concat, copyBytes, ctEqual, headerMac, hpkeOpenBase, hpkeSealBase,
+    hpkeOpenBaseP384, hpkeSealBaseP384, mlkem1024P384FromSeed, MLKEM1024_P384_SEED_LEN, type Mlkem1024P384Key,
     payloadContext, stanzaTag, wipe, epochNowUnix, SEALED_CHUNK, openChunk,
 } from "./ostrakon_seal_v2_core.js";
 
@@ -109,7 +116,7 @@ export {
     COMMITMENT_LEN, CHUNK_SIZE, AEAD_TAG_LEN, MAX_AD_LEN, MAX_RECIPIENTS, MAX_CHUNKS, MAX_PAYLOAD_PLAINTEXT,
     MAX_TAGGED_CANDIDATES, KEY_ID_LEN,
     KEY_ID_ALG_ML_DSA_87, MLDSA87_SEED_LEN, MLDSA87_PK_LEN, MLDSA87_SIG_LEN, TRAILER_FIXED_LEN,
-    TRAILER_MIN_LEN, TRAILER_MAX_LEN, MLKEM1024_PK_LEN, MLKEM1024_SEED_LEN,
+    TRAILER_MIN_LEN, TRAILER_MAX_LEN, MLKEM1024_PK_LEN, MLKEM1024_SEED_LEN, MLKEM1024_P384_SEED_LEN,
     SealV2Error, InvalidFormat, BadKey, NoMatchingRecipient, DecryptionError, SignerError, Unsupported,
 };
 
@@ -179,7 +186,7 @@ function checkRecipientBytes(profile: number, data: Uint8Array): void {
  * A recipient public key of one profile (SPEC-v2.md 3.2): profile 0x01 is
  * the 1 568-byte ML-KEM-1024 encapsulation key; profile 0x02 the 1 665-byte
  * MLKEM1024-P384 key (ML-KEM-1024 key then the SEC 1 uncompressed P-384
- * point), parsed and validated but not sealable in this port.
+ * point), sealable since TSEAL-00115.
  */
 export class RecipientPublicKey {
     readonly profile: number;
@@ -248,44 +255,63 @@ export class RecipientPublicKey {
 }
 
 /**
- * A recipient private key (what an opener supplies). Profile 0x01 only:
- * imported and exported as the 64-byte FIPS 203 seed d || z (SPEC-v2.md
- * 3.2). The expanded key is kept in a private field; the object does not
- * serialise its secrets.
+ * A recipient private key (what an opener supplies), imported and exported
+ * as its seed (SPEC-v2.md 3.2): profile 0x01 the 64-byte FIPS 203 seed
+ * d || z, profile 0x02 the 32-byte draft-ietf-hpke-pq MLKEM1024-P384 seed
+ * (expanded as Go's crypto/hpke, TSEAL-00115). The expanded key is kept in
+ * a private field; the object does not serialise its secrets.
  */
 export class Identity {
     readonly profile: number;
     readonly publicKey: RecipientPublicKey;
-    readonly #sk: Uint8Array;
+    readonly #sk: Uint8Array | null;               // profile 0x01: expanded ML-KEM-1024 key
+    readonly #hybrid: Mlkem1024P384Key | null;     // profile 0x02: expanded MLKEM1024-P384 key
     readonly #seed: Uint8Array;
     readonly #epochKid: Uint8Array | null;
 
-    constructor(token: symbol, seed: Uint8Array, epochKid: Uint8Array | null) {
+    constructor(token: symbol, profile: number, seed: Uint8Array, epochKid: Uint8Array | null) {
         if (token !== CTOR) throw new TypeError("use Identity.fromSeed() or Identity.generate()");
-        const { publicKey, secretKey } = ml_kem1024.keygen(seed);
-        this.profile = PROFILE_MLKEM1024;
-        this.#sk = secretKey;
+        let pk: Uint8Array;
+        if (profile === PROFILE_MLKEM1024_P384) {
+            this.#hybrid = mlkem1024P384FromSeed(seed);
+            this.#sk = null;
+            pk = this.#hybrid.publicKey.slice();
+            checkRecipientBytes(profile, pk);   // the same checks a sender's key passes
+        } else {
+            const { publicKey, secretKey } = ml_kem1024.keygen(seed);
+            this.#sk = secretKey;
+            this.#hybrid = null;
+            pk = publicKey;
+        }
+        this.profile = profile;
         this.#seed = seed;
         this.#epochKid = epochKid;
-        this.publicKey = new RecipientPublicKey(CTOR, PROFILE_MLKEM1024, publicKey, null);
+        this.publicKey = new RecipientPublicKey(CTOR, profile, pk, null);
     }
 
-    /** A fresh identity from a 64-byte OS-CSPRNG seed. */
+    /** A fresh identity from an OS-CSPRNG seed (64 bytes for profile 0x01,
+     * 32 for profile 0x02). */
     static generate(profile: number = PROFILE_MLKEM1024): Identity {
+        if (profile === PROFILE_MLKEM1024_P384) return Identity.fromSeed(profile, randomBytes(MLKEM1024_P384_SEED_LEN));
         return Identity.fromSeed(profile, randomBytes(MLKEM1024_SEED_LEN));
     }
 
-    /** Import from the 64-byte seed. Profile 0x02: Unsupported; unknown
-     * profile: InvalidFormat; any other length (an expanded key included):
-     * BadKey. */
+    /** Import from the seed: 64 bytes for profile 0x01, 32 for profile
+     * 0x02. Unknown profile: InvalidFormat; any other length (an expanded key
+     * included): BadKey. */
     static fromSeed(profile: number, seed: Uint8Array): Identity {
         requireBytes("seed", seed);
-        if (profile === PROFILE_MLKEM1024_P384) throw new Unsupported("profile 0x02 (MLKEM1024-P384) identities");
+        if (profile === PROFILE_MLKEM1024_P384) {
+            if (seed.length !== MLKEM1024_P384_SEED_LEN) {
+                throw new BadKey(`profile 0x02 private key is the 32-byte seed, got ${seed.length} bytes`);
+            }
+            return new Identity(CTOR, profile, copyBytes(seed), null);
+        }
         if (profile !== PROFILE_MLKEM1024) throw new InvalidFormat(`unknown profile 0x${hex2(profile)}`);
         if (seed.length !== MLKEM1024_SEED_LEN) {
             throw new BadKey(`profile 0x01 private key is the 64-byte seed, got ${seed.length} bytes`);
         }
-        return new Identity(CTOR, copyBytes(seed), null);
+        return new Identity(CTOR, profile, copyBytes(seed), null);
     }
 
     /**
@@ -300,7 +326,7 @@ export class Identity {
      * Opener-side checks (SPEC-v2.md 13, TSEAL-00102): the bundle is re-parsed
      * from its bytes (BVER = 0x01, structure), its signature verified under
      * the pinned key named by IDENTITY_KID, its PROFILE is the profile the
-     * seed is imported under (only 0x01 here; a 0x02 bundle is Unsupported),
+     * seed is imported under (0x01: 64-byte seed, 0x02: 32-byte seed),
      * and the seed's public key equals EPOCH_PK byte for byte. The
      * intermediate key used for the comparison is wiped (B13).
      */
@@ -314,15 +340,16 @@ export class Identity {
         } finally {
             plain[WIPE]();
         }
-        return new Identity(CTOR, copyBytes(seed), b.identityKid.slice());
+        return new Identity(CTOR, b.profile, copyBytes(seed), b.identityKid.slice());
     }
 
     /** Best-effort erase of the private key material (module-private). */
     [WIPE](): void {
-        wipe(this.#sk, this.#seed);
+        wipe(this.#sk, this.#seed, this.#hybrid?.dkPQ, this.#hybrid?.skT);
     }
 
-    /** The 64-byte seed (the only private-key interchange form). */
+    /** The seed (the only private-key interchange form): 64 bytes for
+     * profile 0x01, 32 for profile 0x02. */
     seed(): Uint8Array {
         return this.#seed.slice();
     }
@@ -348,7 +375,8 @@ export class Identity {
     }
 
     [OPEN_STANZA](enc: Uint8Array, info: Uint8Array, ct: Uint8Array): Uint8Array | null {
-        return hpkeOpenBase(this.#sk, enc, info, new Uint8Array(0), ct);
+        if (this.#hybrid !== null) return hpkeOpenBaseP384(this.#hybrid, enc, info, new Uint8Array(0), ct);
+        return hpkeOpenBase(this.#sk!, enc, info, new Uint8Array(0), ct);
     }
 
     toJSON(): unknown {
@@ -658,12 +686,13 @@ export function epochRecipient(
 
 /**
  * Issue a new epoch key (SPEC-v2.md 13). The epoch private key comes from a
- * FRESH 64-byte seed drawn from the OS CSPRNG, independent of `identityKey`
+ * FRESH seed (64 bytes for profile 0x01, 32 for 0x02) drawn from the OS CSPRNG, independent of `identityKey`
  * and every other secret (issue I1). `seq` must increase with every bundle
  * the identity issues. `notBefore` defaults to now (Unix seconds),
  * `lifetime` to 8 days. Keep the returned identity's seed only until
  * NOT_AFTER plus a grace period; re-wrap what must stay readable to an
- * archive key first, then destroy it. Profile 0x02: Unsupported.
+ * archive key first, then destroy it. Both profiles (profile 0x02 since
+ * TSEAL-00115: a fresh 32-byte MLKEM1024-P384 seed).
  */
 export function issueEpochKey(
     identityKey: SignerKey, profile: number = PROFILE_MLKEM1024,
@@ -689,7 +718,7 @@ export function issueEpochKey(
         epochPk, sig);
     const seed = epoch.seed();
     epoch[WIPE]();
-    return { identity: new Identity(CTOR, seed, kid.slice()), bundle };
+    return { identity: new Identity(CTOR, profile, seed, kid.slice()), bundle };
 }
 
 // ---------------------------------------------------------------------------
@@ -755,9 +784,9 @@ function shuffle<T>(a: T[]): void {
 
 /** SPEC-v2.md 6.1: HPKE SealBase(pkR, info = label || FIXED, aad = "", file_key). */
 function makeStanza(fileKey: Uint8Array, r: RecipientPublicKey, fixed: Uint8Array, anonymous: boolean): Uint8Array {
-    if (r.profile !== PROFILE_MLKEM1024) throw new Unsupported("profile 0x02 (MLKEM1024-P384) sealing");
     const pk = r.toBytes();
-    const out = hpkeSealBase(pk, concat(WRAP_INFO, fixed), fileKey);
+    const info = concat(WRAP_INFO, fixed);
+    const out = r.profile === PROFILE_MLKEM1024_P384 ? hpkeSealBaseP384(pk, info, fileKey) : hpkeSealBase(pk, info, fileKey);
     const p = PROFILES.get(r.profile)!;
     if (out.length !== p.nenc + HPKE_CT_LEN) throw new SealV2Error("HPKE returned an unexpected length");
     const tag = anonymous ? new Uint8Array(TAG_LEN) : stanzaTag(pk, out.subarray(0, p.nenc));
@@ -873,7 +902,6 @@ class Sealer {
         if (length !== null && (!Number.isSafeInteger(length) || length < 0)) throw new InvalidFormat("negative or non-integer length");
         if (pad && length === null) throw new InvalidFormat("pad needs the message length (opts.length)");
         if (length !== null) checkDeclaredLength(length, trailerLen, pad);          // step 1 (B7)
-        if (profile === PROFILE_MLKEM1024_P384) throw new Unsupported("profile 0x02 (MLKEM1024-P384) sealing");
 
         const anonymous = opts.anonymous === true;
         const flags = (kids !== null ? FLAG_SIGNED : 0) | (anonymous ? FLAG_ANONYMOUS : 0) | (pad ? FLAG_PADDED : 0);
@@ -1115,6 +1143,9 @@ function openHeader(h: Header, identities: Identity[]): { fileKey: Uint8Array; i
     }
     const info = concat(WRAP_INFO, h.fixed);
     for (const [ident, s] of candidates) {                                                    // step 4
+        // Profile 0x02: hpkeOpenBaseP384 validates the P-384 half of HPKE_ENC
+        // from public bytes before any KEM step; an invalid point is a failed
+        // candidate (SPEC-v2.md 11 step 4, issue I2).
         const fileKey = ident[OPEN_STANZA](s.subarray(TAG_LEN, TAG_LEN + p.nenc), info, s.subarray(TAG_LEN + p.nenc));
         if (fileKey === null) continue;
         if (fileKey.length !== FILE_KEY_LEN) throw new DecryptionError();

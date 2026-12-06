@@ -40,7 +40,7 @@ npm test        # tsc && node --test dist/test_ostrakon_seal.js dist/test_ostrak
 The v1 suite consumes the shared KAT vectors under `../conformance/vectors/`; the v2 draft suite is
 described below.
 
-## OstrakonSeal v2 draft, profile `0x01` (TSEAL-00095)
+## OstrakonSeal v2 draft, profiles `0x01` (TSEAL-00095) and `0x02` (TSEAL-00115)
 
 **DRAFT. Do not seal data you need to keep with it.** [`ostrakon_seal_v2.ts`](ostrakon_seal_v2.ts)
 ports the v2 draft ([../SPEC-v2.md](../SPEC-v2.md), variant `0x06`, *draft* in the registry) after the
@@ -55,7 +55,8 @@ loops), so long-term signer and epoch identity keys are the most exposed.
   four `@noble` packages already pinned: **no new dependency**, no HPKE library.
 - **API:** `seal` / `openEnvelope` / `rewrap` / `inspect` (one-shot), `sealStream` / `openStream` /
   `rewrapStream` (Node `Readable` or any async iterable in; a function or Node `Writable` out; constant
-  memory), `openFile(src, dst, ...)`, `Identity` (64-byte seed only), `RecipientPublicKey`,
+  memory), `openFile(src, dst, ...)`, `Identity` (seed only: 64 bytes for profile `0x01`, 32 for
+  `0x02`), `RecipientPublicKey`,
   `SignerKey` / `SignerPublicKey` (ML-DSA-87, 32-byte seed, hedged, empty context), `keyId`, `padme`,
   `envelopeSize`, epoch keys `issueEpochKey` / `epochRecipient` / `verifyEpochBundle` /
   `Identity.fromEpochSeed`; constants `MAX_TAGGED_CANDIDATES`, `MAX_PAYLOAD_PLAINTEXT` (TSEAL-00102).
@@ -70,8 +71,8 @@ loops), so long-term signer and epoch identity keys are the most exposed.
   `O_NOFOLLOW` where available: an existing file or symbolic link is an error), with mode `0600`,
   written through that one handle and `fsync`ed before the rename.
 - **Errors:** `InvalidFormat`, `BadKey`, `NoMatchingRecipient`, `DecryptionError` (one class, one
-  message), `SignerError`, all subclasses of `SealV2Error`; `Unsupported` for what this port does not
-  do yet.
+  message), `SignerError`, all subclasses of `SealV2Error`. `Unsupported` stays exported, but since
+  TSEAL-00115 nothing in the v2 API throws it.
 - **Changes from TSEAL-00102** (fixes from an internal AI adversarial review of the v2 draft; this is
   not the external review of V2.11/V2.12):
   - *Tagged-mode bound:* an opener attempts at most `MAX_TAGGED_CANDIDATES = 4` tag-matching stanzas
@@ -105,10 +106,28 @@ loops), so long-term signer and epoch identity keys are the most exposed.
   - *Key wiping (best effort in JavaScript):* the HKDF output in `cobblestoneKeys`, the payload key on
     every `ChunkOpener` path (success, every failure, a throwing sink, abandonment) and the
     intermediate identity in `Identity.fromEpochSeed`.
-- **Profile `0x02`** (MLKEM1024-P384): recipient keys parse and validate (FIPS 203 check plus a P-384
-  on-curve check), key ids and `inspect` work; sealing, profile `0x02` identities and seed import throw
-  `Unsupported`, so opening a profile `0x02` envelope is `BadKey`. It waits for D15 (an RFC for
-  draft-ietf-hpke-pq) and a separate PR.
+- **Profile `0x02`** (HPKE KEM `0x0051` MLKEM1024-P384, HKDF-SHA384, AES-256-GCM; TSEAL-00115, owner
+  decision record [../../docs/decisions/2026-12-06-seal-v2-profile-0x02-all-ports.md](../../docs/decisions/2026-12-06-seal-v2-profile-0x02-all-ports.md)): built against
+  draft-ietf-hpke-pq-05 and draft like the rest of v2 (the D15 freeze rule is unchanged). The KEM is
+  composed in [`ostrakon_seal_v2_core.ts`](ostrakon_seal_v2_core.ts) from the already-pinned
+  `@noble/post-quantum` ML-KEM-1024, `@noble/curves` P-384 and `@noble/hashes` SHAKE-256 / SHA3-256,
+  exactly as Go's `crypto/hpke` and the Python reference: the private key is the 32-byte seed;
+  SHAKE-256 of the seed gives the 64-byte ML-KEM-1024 seed, then 48-byte P-384 scalar candidates until
+  one is in [1, n−1] (the draft takes one candidate and fails if it is rejected; Go, Python, Rust and
+  this port keep reading, which differs only for about 2^-190 of seeds); the public key is the ML-KEM-1024 key followed by the 97-byte uncompressed P-384
+  point; the shared secret is SHA3-256(ss_ML-KEM ‖ x-coordinate ‖ ephemeral point ‖ recipient point ‖
+  `"MLKEM1024-P384"`). It is checked against the draft-ietf-hpke-pq MLKEM1024-P384 vector
+  (`../python/testdata/hpke_pq_mlkem1024_p384.json`), every profile-`0x02` draft record and live Python
+  interop. `@noble/post-quantum` 0.7.1 ships its own `ml_kem1024_p384` (`hybrid.js`); the tests show it
+  gives the same bytes; it follows the draft literally (one 48-byte scalar candidate, throws if it is
+  rejected), so it would disagree with Go on those rare seeds, and it re-expands the seed on every
+  decapsulation, so the port does not use it. Recipient keys of the wrong length, with an ML-KEM
+  coefficient ≥ q, or with a compressed, off-curve or identity P-384 point are `BadKey`; the P-384
+  half of every stanza's `HPKE_ENC` is validated from public bytes before any KEM step, and an invalid
+  point is a failed candidate (`DecryptionError` if nothing else opens, never another class; issue I2).
+  Seal, open, rewrap, inspect, streaming, `openFile`, random access and epoch keys
+  (`issueEpochKey(key, PROFILE_MLKEM1024_P384, ...)`) work for it as for profile `0x01`. Not verified
+  constant-time either: the P-384 arithmetic is `@noble/curves` in pure JavaScript.
 - **Random-access opening** (TSEAL-00105, SPEC-v2 §11 "Random access"; as Python
   `open_random_access`, Go `OpenRandomAccess` and Rust `open_random_access`, TSEAL-00099):
   `await openRandomAccess(src, identities, expectedAd, { maxAnonymousStanzas })` returns a
@@ -132,17 +151,21 @@ loops), so long-term signer and epoch identity keys are the most exposed.
   `openFile` when either matters (open question Q19).
 - **Not implemented:** decapsulator (KMS/HSM) identities.
 - **Randomness:** file key, salt and stanza order from `node:crypto` (`randomBytes` / `randomInt`);
-  ML-KEM encapsulation randomness and the ML-DSA-87 hedge from `@noble`'s `randomBytes`
-  (`crypto.getRandomValues`). There is no derandomisation seam (TSEAL-00063), so this port proves
+  ML-KEM encapsulation randomness, the ephemeral P-384 scalar of profile `0x02` and the ML-DSA-87
+  hedge from `@noble`'s `randomBytes` (`crypto.getRandomValues`). There is no derandomisation seam (TSEAL-00063), so this port proves
   sealing by interop, not by byte-exact KATs.
 
 There is no TypeScript seal conformance runner. [`test_ostrakon_seal_v2.ts`](test_ostrakon_seal_v2.ts)
 is the conformance proof: every record of `../conformance/vectors-v2-draft/*.json` through the public
-API with the Python/Go/Rust runners' pass/fail rules (only the profile-`0x02` records, by name in
-`ALLOWED_SKIPS` (sealing and the TSEAL-00103 open records) may SKIP; `range.json` runs through
+API with the Python/Go/Rust runners' pass/fail rules (no record may SKIP since TSEAL-00115; before it
+the profile-`0x02` records did; `range.json` runs through
 `openRandomAccess` with the Python runner's rules, TSEAL-00105), random-access unit tests, `unit/seal_kat.json` opened verify-only, Wycheproof `hpke_mlkem1024_decrypt` and Cobblestone-256
 against the primitive layer, streaming / holdback / `openFile` tests, and a live interop test with the
-Python reference in both directions (through `../go/v2/testdata/py_interop.py`). The interop test needs
+Python reference in both directions and for both profiles (through `../go/v2/testdata/py_interop.py`),
+and the TSEAL-00115 profile-`0x02` tests (draft-ietf-hpke-pq vector, agreement with
+`@noble/post-quantum`'s `ml_kem1024_p384`, the scalar rejection loop, invalid points, wrong-length
+`enc`, profile/key mismatch, the I2 ordering — no ML-KEM decapsulation for an invalid P-384 half,
+counted through the internal observer `onMlkemDecapsulateForTesting` — and epoch keys). The interop test needs
 a Python 3.11+ with `cryptography` >= 51 (`OSTRAKON_PYTHON`, else `python3`) and is skipped without one
 unless `OSTRAKON_SEAL_V2_INTEROP=require`.
 
