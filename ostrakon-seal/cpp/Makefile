@@ -75,6 +75,24 @@ test: test_ostrakon_seal test_ostrakon_seal_v2
 	./test_ostrakon_seal
 	./test_ostrakon_seal_v2
 
+# ILP32 compile check (TSEAL-00112, follow-up of TSEAL-00107), the C++
+# counterpart of `make -C ../c build-ilp32` (TSEAL-00051, TSEAL-00101).
+# Compile-only, never linked: there is no 32-bit OpenSSL. Needs a multilib
+# C++ compiler (g++-multilib on Debian/Ubuntu). check_ilp32.cpp includes both
+# headers and is compiled with -Wconversion -Wsign-conversion, with and
+# without the test seams, so every size_t / uint64_t conversion in the
+# wrappers is checked where size_t is 32 bits; the unit tests are compiled
+# with their test seams (they call set_now_ms_for_testing and
+# v2::test_set_epoch_now, which exist only with OSTRAKON_SEAL_TEST_SEAMS).
+ILP32_CXXFLAGS := $(CXXFLAGS) -m32 -Werror
+ILP32_CONV     := -Wconversion -Wsign-conversion
+
+build-ilp32:
+	$(CXX) $(ILP32_CXXFLAGS) $(ILP32_CONV) -fsyntax-only check_ilp32.cpp
+	$(CXX) $(ILP32_CXXFLAGS) $(ILP32_CONV) -DOSTRAKON_SEAL_TEST_SEAMS -fsyntax-only check_ilp32.cpp
+	$(CXX) $(ILP32_CXXFLAGS) -DOSTRAKON_SEAL_TEST_SEAMS -fsyntax-only test_ostrakon_seal.cpp
+	$(CXX) $(ILP32_CXXFLAGS) -DOSTRAKON_SEAL_TEST_SEAMS -fsyntax-only test_ostrakon_seal_v2.cpp
+
 install:
 	install -d $(DESTDIR)$(INCLUDEDIR)
 	install -m 644 ostrakon_seal.hpp ostrakon_seal_v2.hpp $(DESTDIR)$(INCLUDEDIR)/
@@ -82,4 +100,4 @@ install:
 clean:
 	rm -f test_ostrakon_seal test_ostrakon_seal_v2
 
-.PHONY: all test clean install
+.PHONY: all test clean install build-ilp32

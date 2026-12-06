@@ -19,6 +19,7 @@ Authoritative spec: [../latex/](../latex/) and the built `../latex/OstrakonSeal_
 ```bash
 cd ostrakon-seal/cpp
 make test     # builds the C reference first, then the C++ v1 and v2 tests
+make build-ilp32   # compile-only -m32 check of both headers and tests (needs g++-multilib; TSEAL-00112)
 ```
 
 ## Keys (TSEAL-00056)
