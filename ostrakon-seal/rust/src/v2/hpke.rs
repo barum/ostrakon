@@ -109,7 +109,8 @@ fn labeled_expand(sid: &[u8; 10], prk: &Hkdf<Sha384>, label: &[u8], info: &[u8],
 
 /// RFC 9180 section 5.1 `KeySchedule` in base mode (no PSK). Returns
 /// `(key, base_nonce)`; the exporter secret is not used by OstrakonSeal v2.
-fn key_schedule(kem: u16, shared_secret: &[u8], info: &[u8]) -> Result<([u8; NK], [u8; NN]), Error> {
+/// `pub(super)` only for the draft-ietf-hpke-pq-05 vector test (TSEAL-00113).
+pub(super) fn key_schedule(kem: u16, shared_secret: &[u8], info: &[u8]) -> Result<([u8; NK], [u8; NN]), Error> {
     const MODE_BASE: u8 = 0x00;
     let sid = suite_id(kem);
     // psk_id_hash and info_hash are LabeledExtract outputs (PRK bytes).

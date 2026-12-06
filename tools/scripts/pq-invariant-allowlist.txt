@@ -116,5 +116,9 @@ pk  tools/invariants/run_canaries.py                    p384   # TSEAL-00103: th
 # MLKEM1024-P384 key, beside the ML-KEM-1024 custodian) that count custodian calls for the tagged cap and I2.
 pk  ostrakon-seal/go/v2/coverage_tseal00103_test.go     p-?384|ecdh   # TSEAL-00103: profile 0x02 test custodian beside ML-KEM-1024
 pk  ostrakon-seal/python/test_ostrakon_seal_v2_coverage.py  p-?384|secp384r1|ellipticcurvepublickey|asymmetric\s+import\s+ec|ecdh   # TSEAL-00103: profile 0x02 test custodian (P-384 key agreement beside ML-KEM-1024)
+# TSEAL-00113: the draft-ietf-hpke-pq-05 KEM 0x0051 MLKEM1024-P384 test vector (P-384 beside ML-KEM-1024).
+# extract.py only names the KEM; the Go test recomputes the vector's P-384 half.
+pk  tools/upstream-vectors/extract.py                   p-?384   # TSEAL-00113: rule and file names of the KEM 0x0051 MLKEM1024-P384 subset
+pk  ostrakon-seal/go/v2/hpke_pq_draft05_test.go         p-?384|ecdh   # TSEAL-00113: draft-05 vector's P-384 ephemeral and combiner beside ML-KEM-1024
 # --- Short symmetric keys: published known-answer tests only ---
 sym common/c/test_common.c                              key\[20\]   # HMAC-SHA3-256 KAT, key = 0x0b * 20 (RFC 4231 test-case-1 shape)

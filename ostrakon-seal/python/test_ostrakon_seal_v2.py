@@ -1432,3 +1432,129 @@ class TestProfile2Seed:
         assert len(e.seed()) == v.HYBRID_SEED_LEN
         e2 = v.Identity.from_epoch_seed(e.seed(), b.to_bytes(), S.public_key)
         assert e2.public_key == e.public_key and e2.epoch_identity_kid == e.epoch_identity_kid
+
+
+# ---------------------------------------------------------------------------
+# draft-ietf-hpke-pq-05 test vector for KEM 0x0051 (TSEAL-00113)
+# ---------------------------------------------------------------------------
+#
+# The KEM 0x0051 MLKEM1024-P384 / HKDF-SHA384 / AES-256-GCM record of the
+# IETF HPKE working group's test-vectors.json at tag draft-ietf-hpke-pq-05,
+# pinned by commit and SHA-256 in tools/upstream-vectors/manifest.json
+# (data/hpke-pq-mlkem1024-p384.txt). The vector set was regenerated for -05,
+# so this is a different key pair and encapsulation from the older copy of
+# Go's testdata used by TestProfile2Seed. Checked here: seed -> public key,
+# the two KEM halves and the combiner -> shared_secret, the deterministic
+# encapsulation (P-384 half from ikmE[32:]; ML-KEM half through kyber-py's
+# _encaps_internal when that generator dependency is installed), the RFC 9180
+# key schedule, the ten sequential AES-256-GCM records, and a single-shot
+# open through the decapsulator path. DeriveKeyPair(ikmR) -> skRm is not
+# checked here: the seed is the interchange form and this module has no
+# DeriveKeyPair (Go's unit test checks it through crypto/hpke).
+
+
+def _hpke_pq_rows():
+    rows = {"seal": [], "export": []}
+    for ln in (UPSTREAM_DATA / "hpke-pq-mlkem1024-p384.txt").read_text(encoding="ascii").splitlines():
+        if not ln or ln.startswith("#"):
+            continue
+        kind, *f = ln.split()
+        if kind == "seal":
+            rows["seal"].append([int(f[0])] + [b"" if x == "-" else bytes.fromhex(x) for x in f[1:]])
+        elif kind == "export":
+            rows["export"].append([bytes.fromhex(f[0]), int(f[1]), bytes.fromhex(f[2])])
+        else:
+            rows[kind] = [b"" if x == "-" else bytes.fromhex(x) for x in f]
+    return rows
+
+
+HPKE_PQ_05 = _hpke_pq_rows()
+
+
+class TestHpkePqDraft05:
+    def test_seed_to_public_key(self):
+        _ikm_r, sk_rm, pk_rm = HPKE_PQ_05["key"]
+        ident = v.Identity.from_seed(v.PROFILE_MLKEM1024_P384, sk_rm)
+        assert ident.public_key.to_bytes() == pk_rm
+        assert ident.seed() == sk_rm
+        assert v.RecipientPublicKey.from_bytes(v.PROFILE_MLKEM1024_P384, pk_rm) == ident.public_key
+
+    def test_decap_and_combiner(self):
+        from cryptography.hazmat.primitives.asymmetric import ec
+
+        _ikm_r, sk_rm, pk_rm = HPKE_PQ_05["key"]
+        _ikm_e, enc, ss = HPKE_PQ_05["encap"]
+        assert len(enc) == v.MLKEM1024_CT_LEN + 97
+        mk, ek = v._mlkem1024_p384_from_seed(sk_rm)
+        ct_pq, ct_t = enc[: v.MLKEM1024_CT_LEN], enc[v.MLKEM1024_CT_LEN:]
+        ss_pq = mk.decapsulate(ct_pq)
+        ss_t = ek.exchange(ec.ECDH(), ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP384R1(), ct_t))
+        got = hashlib.sha3_256(ss_pq + ss_t + ct_t + pk_rm[v.MLKEM1024_PK_LEN:] + b"MLKEM1024-P384").digest()
+        assert got == ss
+
+    def test_deterministic_encapsulation(self):
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric import ec
+
+        _ikm_r, _sk_rm, pk_rm = HPKE_PQ_05["key"]
+        ikm_e, enc, _ss = HPKE_PQ_05["encap"]
+        assert len(ikm_e) == 32 + 48
+        # P-384 half: the ephemeral scalar is ikmE[32:80] (a valid scalar here).
+        d = int.from_bytes(ikm_e[32:], "big")
+        assert 0 < d < v._P384_ORDER
+        eph = ec.derive_private_key(d, ec.SECP384R1())
+        pub = eph.public_key().public_bytes(serialization.Encoding.X962,
+                                            serialization.PublicFormat.UncompressedPoint)
+        assert pub == enc[v.MLKEM1024_CT_LEN:]
+        # ML-KEM-1024 half: Encaps with m = ikmE[:32]. cryptography has no
+        # derandomised Encaps; kyber-py is a generator-only dependency.
+        kyber = pytest.importorskip("kyber_py.ml_kem")
+        _k, ct = kyber.ML_KEM_1024._encaps_internal(pk_rm[: v.MLKEM1024_PK_LEN], ikm_e[:32])
+        assert ct == enc[: v.MLKEM1024_CT_LEN]
+
+    def test_key_schedule_and_sequence(self):
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+        _ikm_e, _enc, ss = HPKE_PQ_05["encap"]
+        info, key, base_nonce, exp_secret = HPKE_PQ_05["schedule"]
+        sid = v._hpke_suite_id(v.PROFILE_MLKEM1024_P384)
+        ctx = (b"\x00" + v._hpke_labeled_extract(sid, b"", b"psk_id_hash", b"")
+               + v._hpke_labeled_extract(sid, b"", b"info_hash", info))
+        secret = v._hpke_labeled_extract(sid, ss, b"secret", b"")
+        assert v._hpke_labeled_expand(sid, secret, b"key", ctx, 32) == key
+        assert v._hpke_labeled_expand(sid, secret, b"base_nonce", ctx, 12) == base_nonce
+        assert v._hpke_labeled_expand(sid, secret, b"exp", ctx, 48) == exp_secret
+        assert len(HPKE_PQ_05["seal"]) == 10
+        for seq, aad, nonce, pt, ct in HPKE_PQ_05["seal"]:
+            assert nonce == (int.from_bytes(base_nonce, "big") ^ seq).to_bytes(12, "big")
+            assert AESGCM(key).encrypt(nonce, pt, aad) == ct
+            assert AESGCM(key).decrypt(nonce, ct, aad) == pt
+        for ctx_e, n, val in HPKE_PQ_05["export"]:
+            assert v._hpke_labeled_expand(sid, exp_secret, b"sec", ctx_e, n) == val
+
+    def test_open_through_decapsulator_path(self):
+        # A v2 stanza is sequence 0 with aad "". The vector's first record has
+        # aad "Count-0", so sequence 0 is rebuilt with an empty aad under the
+        # vector's key and base_nonce and opened through the module's
+        # custodian path (the code that opens a profile-0x02 stanza): vector
+        # enc -> custodian halves -> combiner -> key schedule -> AES-256-GCM.
+        from cryptography.hazmat.primitives.asymmetric import ec
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+        _ikm_r, sk_rm, pk_rm = HPKE_PQ_05["key"]
+        _ikm_e, enc, _ss = HPKE_PQ_05["encap"]
+        info, key, base_nonce, _exp = HPKE_PQ_05["schedule"]
+        mk, ek = v._mlkem1024_p384_from_seed(sk_rm)
+
+        def exchange(point):
+            return ek.exchange(ec.ECDH(), ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP384R1(), point))
+
+        pub = v.RecipientPublicKey.from_bytes(v.PROFILE_MLKEM1024_P384, pk_rm)
+        ident = v.Identity.from_decapsulator(pub, mk.decapsulate, exchange)
+        pt = HPKE_PQ_05["seal"][0][3]
+        ct = AESGCM(key).encrypt(base_nonce, pt, b"")
+        p = v._PROFILES[v.PROFILE_MLKEM1024_P384]
+        assert v._open_stanza_with_custodian(p, ident, enc + ct, info) == pt
+        bad = bytearray(enc)
+        bad[10] ^= 1
+        assert v._open_stanza_with_custodian(p, ident, bytes(bad) + ct, info) is None

@@ -70,6 +70,13 @@
       "commit": "c0cfeee0654850a5f407628a00381e6e685227cd",
       "path": "testvectors_v1/hpke_mlkem1024_encap_test.json",
       "sha256": "d25b393ef1a1375cc141b5795d81a7639bf76eeaf25da7259c78c6ee24ec228d"
+    },
+    {
+      "id": "hpkewg-hpke-pq-test-vectors",
+      "repo": "hpkewg/hpke-pq",
+      "commit": "6433c8fce0b8b749dfc86c1095081a88698ccfab",
+      "path": "test-vectors.json",
+      "sha256": "35c59f4a0132e5631e50ac039d8ca3a72e99f5e92dfd94d45338d6ae243f613c"
     }
   ],
   "outputs": [
@@ -162,6 +169,15 @@
       "format": "<tcId> <valid|invalid> <flags,|-> <pkRm> <ikmE> <info> <aad> <pt> <enc> <ct>",
       "sha256": "cddcfa8463ed0b9173d938e25281efe5f089050ec36e3ea6714bda1b2bfd1e0d",
       "records": 22
+    },
+    {
+      "file": "hpke-pq-mlkem1024-p384.txt",
+      "source": "hpkewg-hpke-pq-test-vectors",
+      "rule": "hpke_pq_mlkem1024_p384",
+      "rule_text": "the one record with mode 0, KEM 0x0051 MLKEM1024-P384, KDF 0x0002 HKDF-SHA384, AEAD 0x0002 AES-256-GCM (OstrakonSeal v2 profile 0x02), every field; the commit is tag draft-ietf-hpke-pq-05",
+      "format": "key <ikmR> <skRm> <pkRm> | encap <ikmE> <enc> <shared_secret> | schedule <info> <key> <base_nonce> <exporter_secret> | seal <seq> <aad> <nonce> <pt> <ct> | export <exporter_context> <L> <exported_value>",
+      "sha256": "735785106cf45d20abc72607c607bfbe6be60d39c81cf69df4c50361ff0b1330",
+      "records": 18
     }
   ],
   "local": [
