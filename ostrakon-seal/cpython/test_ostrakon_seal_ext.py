@@ -231,82 +231,113 @@ def _t92_checks(sk, pk, env):
     # is an exact `bytes` object, so a Python thread keeps running during a
     # long operation, and keep it for every other buffer (TSEAL-00110).
     #
-    # A ticker thread stamps time.perf_counter() on every iteration, which
-    # needs the GIL, and records each gap between two consecutive stamps
-    # longer than 1 ms as an interval. While the extension holds the GIL the
-    # ticker cannot stamp, so some recorded gap covers the whole C section:
-    # its start is at or before the C entry, its end at or after the C exit.
-    # The C section's wall time is at least its CPU time, which is the main
-    # thread's CPU time for the call (time.thread_time()) minus the small
-    # argument and allocation work around it. Hence, for a call that keeps
-    # the GIL, "longest gap overlapping the call >= half the call's CPU time"
-    # holds whatever the machine load, scheduler or GIL switch interval.
+    # A ticker thread loops in Python, which needs the GIL. On every
+    # iteration it stamps time.perf_counter() and its own CPU time
+    # (time.thread_time()), and records each gap between two consecutive
+    # stamps longer than 1 ms as an interval. measure() runs one call and
+    # waits, yielding the GIL, until the ticker has stamped both before and
+    # after it, so the reading never depends on when the ticker happens to
+    # be scheduled. (The old test read the gap straight after the call; when
+    # the ticker had not yet re-taken the GIL it saw nothing: macOS run
+    # 47596544737, "stall 0.0 ms of 44.3 ms".)
     #
-    # Two rules make that deterministic, and their absence was the flake
-    # (macOS run 47596544737: "stall 0.0 ms of 44.3 ms"):
-    #  * the result is read only after the ticker has stamped again after the
-    #    call returned (the old test read it immediately, so whenever the
-    #    ticker had not yet re-taken the GIL it saw no gap at all), and
-    #  * the bound is the call's CPU time, not its wall time, which also
-    #    counts GIL hand-offs and preemption outside the C section.
+    # Keeps the GIL: while the extension holds the GIL the ticker cannot
+    # stamp, so one recorded gap covers the whole C section. That gap is at
+    # least the section's wall time, which is at least its CPU time, which is
+    # about the call's CPU time on the main thread. So "longest gap
+    # overlapping the call >= half the call's CPU time" holds whatever the
+    # load, the scheduler or the GIL switch interval. The ticker's own CPU
+    # time during the call must also stay below half the call's CPU time
+    # (see below: a blocked ticker gets only the hand-offs). On a contended
+    # core a GIL-releasing call can still show timeslice gaps near half the
+    # call's CPU time, and this second bound is what catches it there.
     #
-    # For a call that releases the GIL the ticker keeps stamping, so the
-    # longest gap stays far below the call's CPU time. That can be missed
-    # only when the OS deschedules the ticker for most of the call, so the
-    # check is retried; a retry cannot make a GIL-holding call pass, because
-    # for such a call the bound above holds on every attempt.
+    # Releases the GIL: the ticker must accrue CPU time of its own during the
+    # call, at least a quarter of the call's CPU time. Wall-clock gaps are no
+    # use here: under CPU contention they grow while the main thread's CPU
+    # time does not. CPU time works both ways. A ticker blocked on the GIL
+    # accrues CPU only in the GIL hand-offs before the C entry and after the
+    # C exit (a switch interval or two, 5 ms each by default). A ticker
+    # sharing a busy core with the main thread still gets its fair share.
+    # The check is retried, and a retry cannot make a GIL-holding call pass,
+    # because for such a call the ticker's CPU stays at those hand-offs on
+    # every attempt. The switch interval is pinned to CPython's 5 ms default
+    # for the block (and restored after), so those hand-offs stay short
+    # next to a call of about 100 ms CPU whatever the caller configured.
+    saved_switch = sys.getswitchinterval()
     try:
         if hasattr(sys, "_is_gil_enabled") and not sys._is_gil_enabled():
-            raise _NoGIL("free-threaded build: no GIL to check")
+            raise _NoGIL("the interpreter runs without a GIL (for example "
+                         "PYTHON_GIL=0), so holding it does not protect a "
+                         "mutable buffer; the extension's guarantee does not "
+                         "hold here")
+        sys.setswitchinterval(0.005)
         big = bytes(16 * 1024 * 1024)
         gaps = []                       # (start, end) of ticker gaps > 1 ms
-        state = {"last": 0.0}
+        # "stamp": the ticker's latest (perf_counter, thread_time); once
+        # "t1" is set, its first stamp after t1 goes to "after".
+        state = {"stamp": (0.0, 0.0), "t1": None, "after": None}
         stop = threading.Event()
 
         def ticker():
             last = time.perf_counter()
             while not stop.is_set():
                 now = time.perf_counter()
+                cpu = time.thread_time()
                 if now - last > 0.001:
                     gaps.append((last, now))
                 last = now
-                state["last"] = now
+                state["stamp"] = (now, cpu)
+                t1 = state["t1"]
+                if t1 is not None and now > t1 and state["after"] is None:
+                    state["after"] = (now, cpu)
+
+        def wait_for(cond, what):
+            deadline = time.perf_counter() + 30.0
+            while not cond():
+                if time.perf_counter() > deadline:
+                    raise RuntimeError(f"ticker made no progress for 30 s ({what})")
+                time.sleep(0.001)       # yields the GIL to the ticker
 
         def measure(fn):
             """Run fn(); return (result, longest ticker gap overlapping the
-            call, the call's CPU time on this thread)."""
-            # The ticker must have stamped before the call starts.
+            call, ticker CPU time across the call, the call's CPU time on
+            this thread)."""
             mark = time.perf_counter()
-            while state["last"] <= mark:
-                time.sleep(0.001)
+            wait_for(lambda: state["stamp"][0] > mark, "before the call")
+            state["t1"] = None
+            state["after"] = None
             gaps.clear()
+            s0 = state["stamp"]         # a ticker stamp taken before t0
             t0 = time.perf_counter()
             c0 = time.thread_time()
             out = fn()
             c1 = time.thread_time()
             t1 = time.perf_counter()
-            # Wait (yielding the GIL) until the ticker has stamped after the
-            # call: only then is a gap covering the call recorded.
-            deadline = t1 + 30.0
-            while state["last"] <= t1 and time.perf_counter() < deadline:
-                time.sleep(0.001)
-            if state["last"] <= t1:
-                raise RuntimeError("ticker made no progress for 30 s")
+            state["t1"] = t1
+            # The ticker's first stamp after the call closes the gap that
+            # covers it and gives its CPU time at the end of the call.
+            wait_for(lambda: state["after"] is not None, "after the call")
             longest = max((b - a for a, b in list(gaps) if b > t0 and a < t1),
                           default=0.0)
-            return out, longest, c1 - c0
+            ticker_cpu = state["after"][1] - s0[1]
+            return out, longest, ticker_cpu, c1 - c0
 
         def released(fn):
-            """True if some attempt shows the ticker running during the call."""
+            """True if, in some attempt, the ticker ran during the call."""
             for _ in range(5):
-                out, gap, cpu = measure(fn)
-                if gap < cpu / 2:
-                    return out, True, f"gap {gap*1e3:.1f} ms, call CPU {cpu*1e3:.1f} ms"
-            return out, False, f"gap {gap*1e3:.1f} ms, call CPU {cpu*1e3:.1f} ms (5 attempts)"
+                out, gap, tcpu, cpu = measure(fn)
+                msg = (f"ticker CPU {tcpu*1e3:.1f} ms during a call of "
+                       f"CPU {cpu*1e3:.1f} ms, gap {gap*1e3:.1f} ms")
+                if tcpu >= cpu / 4:
+                    return out, True, msg
+            return out, False, msg + " (5 attempts)"
 
         def kept(fn):
-            out, gap, cpu = measure(fn)
-            return out, gap >= cpu / 2, f"gap {gap*1e3:.1f} ms, call CPU {cpu*1e3:.1f} ms"
+            out, gap, tcpu, cpu = measure(fn)
+            ok = gap >= cpu / 2 and tcpu < cpu / 2
+            return out, ok, (f"gap {gap*1e3:.1f} ms, call CPU {cpu*1e3:.1f} ms, "
+                             f"ticker CPU {tcpu*1e3:.1f} ms")
 
         t = threading.Thread(target=ticker, daemon=True)
         t.start()
@@ -340,6 +371,8 @@ def _t92_checks(sk, pk, env):
         print(f"SKIP t92:gil: {e}")
     except Exception as e:
         print(f"FAIL t92:gil: {type(e).__name__}: {e}"); fails += 1
+    finally:
+        sys.setswitchinterval(saved_switch)
 
     return fails
 
