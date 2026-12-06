@@ -153,12 +153,8 @@ test("false_match.json: exact fraction, correctly rounded double, accusable", ()
     assert.equal(f.den, BigInt(v.expected.bound_den), v.name);
     assert.equal(falseMatchProbability(n, v.l_cov, v.agreements), Number(v.expected.bound), v.name);
     assert.equal(f.num * ALPHA_DEN < ALPHA_NUM * f.den, v.expected.accusable, v.name);
-    // j* scans down from L_cov to the threshold; skip it at the 2^20 limit record (about L_cov / 2
-    // steps on L_cov-bit integers), where the exact fraction above already decides.
-    if (v.l_cov <= 2000) {
-      const thr = accusationThreshold(n, v.l_cov);
-      assert.equal(thr !== null && v.agreements >= thr, v.expected.accusable, v.name);
-    }
+    const thr = accusationThreshold(n, v.l_cov);
+    assert.equal(thr !== null && v.agreements >= thr, v.expected.accusable, v.name);
   }
 });
 
@@ -278,24 +274,40 @@ test("score: source ranks first on a clean capture; argument checks", () => {
   assert.deepEqual(m.score([], [src], 1n), [{ code: src, agreements: 0, lCov: 0, bound: 1, accusable: false }]);
 });
 
-test("SPEC §5.3 implementation limit: L_cov <= 2^20, BAD_COUNT above before any work", () => {
-  assert.equal(MAX_L_COV, 2 ** 20);
-  assert.deepEqual(falseMatchFraction(1n, MAX_L_COV, 0), { num: 1n, den: 1n });
-  assert.equal(falseMatchProbability(5n, MAX_L_COV, MAX_L_COV), 0);
-  for (const l of [MAX_L_COV + 1, 2 ** 40, Number.MAX_SAFE_INTEGER]) {
-    for (const j of [0, l]) {
+test("SPEC §5.3 implementation limit: L_cov <= 2^14, BAD_COUNT above before any work", () => {
+  assert.equal(MAX_L_COV, 2 ** 14);
+  const L = MAX_L_COV;
+  assert.deepEqual(falseMatchFraction(1n, L, 0), { num: 1n, den: 1n });
+  const one = 1n << BigInt(L);
+  assert.deepEqual(falseMatchFraction(1n, L, 1), { num: one - 1n, den: one });
+  assert.equal(falseMatchProbability(2n, L, L / 2), 1);
+  assert.equal(falseMatchProbability(5n, L, L), 0);
+  const jStar = accusationThreshold(1_000_000n, L);
+  assert.ok(jStar !== null);
+  const acc = (j: number) => {
+    const f = falseMatchFraction(1_000_000n, L, j);
+    return f.num * ALPHA_DEN < ALPHA_NUM * f.den;
+  };
+  assert.ok(acc(jStar!) && !acc(jStar! - 1));
+  for (const l of [L + 1, 2 ** 20, Number.MAX_SAFE_INTEGER]) {
+    for (const j of [0, 1, l]) {
       throwsCode(() => falseMatchProbability(1n, l, j), "BAD_COUNT");
       throwsCode(() => falseMatchFraction(1n, l, j), "BAD_COUNT");
     }
     throwsCode(() => accusationThreshold(1n, l), "BAD_COUNT");
   }
   const m = Mark.create(key, MS40, MODE_KMAC, 1);
-  const c = m.allocate(1n);
-  const over = Array.from({ length: MAX_L_COV + 1 }, (_, i) => [BigInt(i), 0] as const);
-  throwsCode(() => m.score(over, [c], 1n), "BAD_COUNT");
-  // Repeated readings of one segment are one covered segment.
-  const same = Array.from({ length: MAX_L_COV + 1 }, () => [0n, 0] as const);
-  assert.equal(m.score(same, [c], 1n)[0].lCov, 1);
+  const src = m.allocate(1n);
+  const other = m.allocate(2n);
+  const all = m.pattern(src, 0n, L + 1).map((b, i) => [BigInt(i), b] as const);
+  const clean = all.slice(0, L);
+  throwsCode(() => m.score(all, [src], 1n), "BAD_COUNT");
+  const at = m.score(clean, [src, other], 1_000_000n);
+  assert.deepEqual([at[0].code, at[0].agreements, at[0].lCov, at[0].accusable], [src, L, L, true]);
+  // Duplicates straddling the limit: every segment twice plus one conflicting extra (dropped).
+  const dup = [...clean, ...clean, [BigInt(L), 0] as const, [BigInt(L), 1] as const];
+  assert.equal(m.score(dup, [src], 1n)[0].lCov, L);
+  throwsCode(() => m.score([...clean, ...clean, [BigInt(L), 0] as const], [src], 1n), "BAD_COUNT");
 });
 
 test("false-match bound: SPEC §9 boundary, threshold, argument checks", () => {

@@ -156,11 +156,37 @@
     }
   },
   {
-    "name": "false_match_n1_l1048576_j0",
+    "name": "false_match_n1_l16384_j0",
     "op": "false_match_probability",
     "n_total": "1",
-    "l_cov": 1048576,
+    "l_cov": 16384,
     "agreements": 0,
+    "expected": {
+      "bound": "1.0",
+      "bound_num": "1",
+      "bound_den": "1",
+      "accusable": false
+    }
+  },
+  {
+    "name": "false_match_n2_l16384_j1",
+    "op": "false_match_probability",
+    "n_total": "2",
+    "l_cov": 16384,
+    "agreements": 1,
+    "expected": {
+      "bound": "1.0",
+      "bound_num": "1",
+      "bound_den": "1",
+      "accusable": false
+    }
+  },
+  {
+    "name": "false_match_n2_l16384_j8192",
+    "op": "false_match_probability",
+    "n_total": "2",
+    "l_cov": 16384,
+    "agreements": 8192,
     "expected": {
       "bound": "1.0",
       "bound_num": "1",

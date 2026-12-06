@@ -828,7 +828,7 @@
     "name": "false_match_l_cov_above_limit",
     "op": "false_match_probability",
     "n_total": "1",
-    "l_cov": 1048577,
+    "l_cov": 16385,
     "agreements": 0,
     "error": "BAD_COUNT"
   },
@@ -836,8 +836,8 @@
     "name": "false_match_l_cov_above_limit_j_max",
     "op": "false_match_probability",
     "n_total": "1",
-    "l_cov": 1048577,
-    "agreements": 1048577,
+    "l_cov": 16385,
+    "agreements": 16385,
     "error": "BAD_COUNT"
   },
   {

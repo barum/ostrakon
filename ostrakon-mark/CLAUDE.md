@@ -100,13 +100,17 @@ outlier.
   `Mark.score(observations, candidates, n_total)` rejects an empty or duplicated candidate list and
   `N` below the candidates scored (`BAD_COUNT`); `accusable` is decided exactly (`Fraction`, bound
   `< 10⁻⁹`), never on a rounded float.
-- **Implementation limit `L_cov ≤ 2^20` (SPEC §5.3, normative since TMARK-00017).** Every port
-  (`MAX_L_COV` in Python, Rust and TypeScript, `MaxLCov` in Go) refuses `L_cov > 2^20` in
-  `false_match_probability` / `false_match_fraction` / `accusation_threshold`, and more than `2^20`
+- **Implementation limit `L_cov ≤ 2^14` (SPEC §5.3, normative since TMARK-00017).** Every port
+  (`MAX_L_COV` in Python, Rust and TypeScript, `MaxLCov` in Go) refuses `L_cov > 2^14` in
+  `false_match_probability` / `false_match_fraction` / `accusation_threshold`, and more than `2^14`
   distinct covered segments in `Mark.score`, as `BAD_COUNT` before any work or allocation that
-  depends on `L_cov` (cost grows as `L_cov²`; clean captures need ≈ 50). Vectors:
-  `false_match_n1_l1048576_j0` (at the limit; every port takes `T(0) = 2^L_cov` without a pass) and
-  `false_match_l_cov_above_limit*` in `invalid.json`.
+  depends on `L_cov`. Every port computes only the tails of the agreement counts it needs, in one
+  descending pass with a running binomial (`T(0) = 2^L_cov` without a pass; Python `_tails`, used by
+  `Mark.score` and `false_match_fraction`, and an incremental `accusation_threshold`); no table of
+  every tail. Worst case at the limit is under 0.15 s per call in every port (SPEC §5.3 gives
+  the figures). Vectors: `false_match_n1_l16384_j0`, `false_match_n2_l16384_j1`,
+  `false_match_n2_l16384_j8192` and, in `invalid.json`, `false_match_l_cov_above_limit*`
+  (`L_cov = 2^14 + 1`).
 - **Errors** are the 13 of SPEC §10 (`ERROR_CODES`); `MarkError` refuses any other code. Wrong
   Python types are `TypeError`; an epoch outside `[0, 2^16)` (no §10 code) is `ValueError`.
 - **FF1 limits** (SPEC §4.2) are enforced by `Ff1`: radix in `[2, 2^16]`, `radix^minlen ≥ 10⁶`,
@@ -169,7 +173,7 @@ outlier.
   `BAD_OBSERVATION`; only the two `2^64` segment records of `invalid.json` are unrepresentable
   (`vectors_test.go` and the Go runner list them by name). The §5.3 bound is exact (`math/big`
   `Rat`), rounded once by `Rat.Float64` (nearest, ties to even, subnormals included); `accusable` is
-  decided on the exact value. `MaxLCov = 2^20` is the SPEC §5.3 implementation limit (above it
+  decided on the exact value. `MaxLCov = 2^14` is the SPEC §5.3 implementation limit (above it
   `FalseMatchFraction` / `FalseMatchProbability` / `AccusationThreshold` / `Score` return
   `BAD_COUNT` before allocating, as every port).
   `Pattern` reserves at most 2^20 entries up front, and `Record.Bytes` returns the

@@ -26,7 +26,6 @@ import base64
 import hmac
 from dataclasses import dataclass
 from fractions import Fraction
-from math import comb
 
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
@@ -47,7 +46,7 @@ SEGMENT_MAX = (1 << 64) - 1              # segments are I2OSP(s, 8)
 PATTERN_BLOCK_BITS = 4096                # SPEC §4.3: one KMAC call covers 4096 segments
 PATTERN_BLOCK_BYTES = PATTERN_BLOCK_BITS // 8
 ALPHA = Fraction(1, 10**9)               # SPEC §5.5 accusation threshold (exact)
-MAX_L_COV = 1 << 20                      # SPEC §5.3 implementation limit on L_cov (BAD_COUNT above)
+MAX_L_COV = 1 << 14                      # SPEC §5.3 implementation limit on L_cov (BAD_COUNT above)
 RECORD_B64_LEN = 22                      # SPEC §6: Base64URL, no padding
 RECORD_B32_LEN = 26                      # SPEC §6: Crockford Base32, 128 bits + 2 zero pad bits
 TEXT_BODY_LEN = 13                       # SPEC §7: 64 bits + 1 zero pad bit
@@ -304,20 +303,39 @@ def _check_counts(n_total, l_cov, agreements):
     if n_total < 1 or l_cov < 0 or not 0 <= agreements <= l_cov:
         raise MarkError("BAD_COUNT", "need N >= 1, L_cov >= 0 and 0 <= j <= L_cov")
     if l_cov > MAX_L_COV:
-        raise MarkError("BAD_COUNT", "L_cov above the SPEC §5.3 implementation limit 2^20")
+        raise MarkError("BAD_COUNT", "L_cov above the SPEC §5.3 implementation limit 2^14")
+
+
+def _tails(l_cov: int, wanted) -> dict:
+    """``{j: sum_{k >= j} C(L_cov, k)}`` for every j in ``wanted`` (each in [0, L_cov]), exact.
+
+    ``T(0) = 2^L_cov`` needs no sum. The others come from one descending pass from ``k = L_cov`` to
+    the smallest wanted ``j >= 1``, keeping only the running binomial
+    ``C(L, k - 1) = C(L, k) * k / (L - k + 1)`` and the running sum (no table of every tail, no
+    ``comb`` per step), as the compiled ports do.
+    """
+    out = {0: 1 << l_cov} if 0 in wanted else {}
+    need = sorted({j for j in wanted if j > 0}, reverse=True)
+    if not need:
+        return out
+    c, acc, i = 1, 0, 0
+    for k in range(l_cov, need[-1] - 1, -1):
+        acc += c
+        if k == need[i]:
+            out[k] = acc
+            i += 1
+        c = c * k // (l_cov - k + 1)
+    return out
 
 
 def _tail(l_cov: int, j: int) -> int:
-    """sum_{k >= j} C(L_cov, k), exact. Sums the shorter side: the complement 2^L_cov minus the
-    lower tail when j <= L_cov / 2 (so j = 0 is 2^L_cov with no sum at all)."""
-    if 2 * j <= l_cov:
-        return (1 << l_cov) - sum(comb(l_cov, k) for k in range(j))
-    return sum(comb(l_cov, k) for k in range(j, l_cov + 1))
+    """sum_{k >= j} C(L_cov, k), exact (see ``_tails``)."""
+    return _tails(l_cov, (j,))[j]
 
 
 def false_match_fraction(n_total: int, l_cov: int, agreements: int) -> Fraction:
     """SPEC §5.3 exactly: ``min(1, N * P[Bin(L_cov, 1/2) >= j])`` as a Fraction (floor N/2^L_cov).
-    ``BAD_COUNT`` also for ``L_cov`` above ``MAX_L_COV`` (2^20, the §5.3 implementation limit)."""
+    ``BAD_COUNT`` also for ``L_cov`` above ``MAX_L_COV`` (2^14, the §5.3 implementation limit)."""
     _check_counts(n_total, l_cov, agreements)
     tail = _tail(l_cov, agreements)
     return min(Fraction(1), Fraction(n_total * tail, 1 << l_cov))
@@ -334,13 +352,15 @@ def accusation_threshold(n_total: int, l_cov: int):
     ``j = L_cov`` cannot reach it. Exact integer arithmetic. ``BAD_COUNT`` for N < 1, L_cov < 0
     or L_cov > MAX_L_COV."""
     _check_counts(n_total, l_cov, 0)
-    count, best = 0, None
+    limit = ALPHA.numerator << l_cov
+    c, count, best = 1, 0, None  # c = C(L_cov, j), updated incrementally
     for j in range(l_cov, -1, -1):
-        count += comb(l_cov, j)
-        if n_total * count * ALPHA.denominator < ALPHA.numerator << l_cov:
+        count += c
+        if n_total * count * ALPHA.denominator < limit:
             best = j
         else:
             break
+        c = c * j // (l_cov - j + 1)
     return best
 
 
@@ -446,8 +466,9 @@ class Mark:
 
         ``n_total`` is N of §5.2: every hypothesis tested for the incident, fixed before the
         scores are seen. ``BAD_COUNT`` for an empty or duplicated candidate list, ``N`` below the
-        number of candidates, or more than ``MAX_L_COV`` distinct covered segments (§5.3 limit); ``BAD_OBSERVATION`` per ``observation_set``; ``CODE_RANGE`` for a
-        candidate outside [0, 2^40). Returns ``Score`` records sorted by bound (ascending), then by
+        number of candidates, or more than ``MAX_L_COV`` distinct covered segments (§5.3 limit);
+        ``BAD_OBSERVATION`` per ``observation_set``; ``CODE_RANGE`` for a candidate outside
+        [0, 2^40). Returns ``Score`` records sorted by bound (ascending), then by
         agreements (descending), then by code. Nothing returned is an accusation (§5.5).
         """
         obs = observation_set(observations)
@@ -457,19 +478,20 @@ class Mark:
             raise MarkError("BAD_COUNT", "need distinct candidates and N >= candidates scored")
         l_cov = len(obs)
         if l_cov > MAX_L_COV:
-            raise MarkError("BAD_COUNT", "more distinct covered segments than the §5.3 limit 2^20")
+            raise MarkError("BAD_COUNT", "more distinct covered segments than the §5.3 limit 2^14")
         by_block = {}
         for s, v in obs:
             by_block.setdefault(s >> 12, []).append((s, v))
-        tails = [0] * (l_cov + 2)
-        for j in range(l_cov, -1, -1):
-            tails[j] = tails[j + 1] + comb(l_cov, j)
-        out = []
+        agreements = []
         for code in codes:
             j = 0
             for blk, items in by_block.items():
                 x = self.pattern_block(code, blk)
                 j += sum(1 for s, v in items if self._bit(x, s) == v)
+            agreements.append(j)
+        tails = _tails(l_cov, set(agreements))  # only the tails of the agreement counts seen
+        out = []
+        for code, j in zip(codes, agreements):
             bound = min(Fraction(1), Fraction(n_total * tails[j], 1 << l_cov))
             out.append(Score(code, j, l_cov, float(bound), bound < ALPHA))
         out.sort(key=lambda sc: (Fraction(n_total * tails[sc.agreements], 1 << l_cov),

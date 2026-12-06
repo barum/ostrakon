@@ -549,37 +549,77 @@ func TestErrorCodesMatchSpec(t *testing.T) {
 	}
 }
 
-// L_cov above MaxLCov is BAD_COUNT before anything L_cov-sized is allocated (an L_cov of 2^64 − 1
-// used to wrap the tails slice length and panic; 2^40 tried a terabyte allocation).
+// SPEC §5.3 implementation limit L_cov ≤ 2^14: above it BAD_COUNT before anything L_cov-sized is
+// allocated (an L_cov of 2^64 − 1 used to wrap the tails slice length and panic); at it every path
+// stays fast.
 func TestLCovCap(t *testing.T) {
-	for _, l := range []uint64{MaxLCov + 1, 1 << 40, math.MaxUint64 - 1, math.MaxUint64} {
-		if _, err := FalseMatchFraction(1, l, 0); err != ErrBadCount {
-			t.Errorf("FalseMatchFraction L=%d: %v", l, err)
-		}
-		if _, err := FalseMatchProbability(1, l, l); err != ErrBadCount {
-			t.Errorf("FalseMatchProbability L=%d: %v", l, err)
+	if MaxLCov != 1<<14 {
+		t.Fatalf("MaxLCov = %d", MaxLCov)
+	}
+	for _, l := range []uint64{MaxLCov + 1, 1 << 20, math.MaxUint64 - 1, math.MaxUint64} {
+		for _, j := range []uint64{0, 1, l} {
+			if _, err := FalseMatchFraction(1, l, j); err != ErrBadCount {
+				t.Errorf("FalseMatchFraction L=%d j=%d: %v", l, j, err)
+			}
+			if _, err := FalseMatchProbability(1, l, j); err != ErrBadCount {
+				t.Errorf("FalseMatchProbability L=%d j=%d: %v", l, j, err)
+			}
 		}
 		if _, _, err := AccusationThreshold(1, l); err != ErrBadCount {
 			t.Errorf("AccusationThreshold L=%d: %v", l, err)
 		}
 	}
-	// At the limit the bound is still computed (j = L_cov is one step; j = 0 is 2^L_cov, no pass).
-	f, err := FalseMatchFraction(1, MaxLCov, MaxLCov)
-	if err != nil || f.Num().Int64() != 1 || f.Denom().BitLen() != MaxLCov+1 {
-		t.Errorf("at the limit: %v", err)
+	const L = MaxLCov
+	if f, err := FalseMatchFraction(1, L, L); err != nil || f.Num().Int64() != 1 || f.Denom().BitLen() != L+1 {
+		t.Errorf("at the limit, j = L: %v", err)
 	}
-	if f, err := FalseMatchFraction(1, MaxLCov, 0); err != nil || f.Cmp(big.NewRat(1, 1)) != 0 {
+	if f, err := FalseMatchFraction(1, L, 0); err != nil || f.Cmp(big.NewRat(1, 1)) != 0 {
 		t.Errorf("at the limit, j = 0: %v %v", f, err)
 	}
-	// Score: more than MaxLCov distinct observed segments is BAD_COUNT.
-	m := ms40(t, ModeKMAC, 1)
-	c, _ := m.Allocate(1)
-	obs := make([]Observation, MaxLCov+1)
-	for i := range obs {
-		obs[i] = Observation{uint64(i), 0}
+	one := new(big.Int).Lsh(big.NewInt(1), L)
+	want := new(big.Rat).SetFrac(new(big.Int).Sub(one, big.NewInt(1)), one)
+	if f, err := FalseMatchFraction(1, L, 1); err != nil || f.Cmp(want) != 0 {
+		t.Errorf("at the limit, j = 1: %v", err)
 	}
-	if _, err := m.Score(obs, []uint64{c}, 1); err != ErrBadCount {
-		t.Errorf("Score above the cap: %v", err)
+	if p, err := FalseMatchProbability(2, L, L/2); err != nil || p != 1 {
+		t.Errorf("at the limit, j = L/2: %v %v", p, err)
+	}
+	jStar, ok, err := AccusationThreshold(1_000_000, L)
+	if err != nil || !ok {
+		t.Fatalf("threshold at the limit: %v", err)
+	}
+	a, _ := FalseMatchFraction(1_000_000, L, jStar)
+	b, _ := FalseMatchFraction(1_000_000, L, jStar-1)
+	if !IsAccusable(a) || IsAccusable(b) {
+		t.Errorf("threshold %d is not the smallest accusable j", jStar)
+	}
+	// Score at, above and straddling the limit with duplicates.
+	m := ms40(t, ModeKMAC, 1)
+	src, _ := m.Allocate(1)
+	other, _ := m.Allocate(2)
+	bits, err := m.Pattern(src, 0, L+1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := make([]Observation, L+1)
+	for i, v := range bits {
+		all[i] = Observation{uint64(i), v}
+	}
+	clean := all[:L]
+	if _, err := m.Score(all, []uint64{src}, 1); err != ErrBadCount {
+		t.Errorf("Score above the limit: %v", err)
+	}
+	at, err := m.Score(clean, []uint64{src, other}, 1_000_000)
+	if err != nil || at[0].Code != src || at[0].Agreements != L || at[0].LCov != L || !at[0].Accusable {
+		t.Errorf("Score at the limit: %+v %v", at, err)
+	}
+	dup := append(append(append([]Observation{}, clean...), clean...), Observation{L, 0}, Observation{L, 1})
+	if s, err := m.Score(dup, []uint64{src}, 1); err != nil || s[0].LCov != L {
+		t.Errorf("duplicates straddling the limit: %v", err)
+	}
+	over := append(append(append([]Observation{}, clean...), clean...), Observation{L, 0})
+	if _, err := m.Score(over, []uint64{src}, 1); err != ErrBadCount {
+		t.Errorf("one more distinct segment: %v", err)
 	}
 }
 

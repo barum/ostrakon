@@ -15,10 +15,10 @@ File & Content \\
 \code{allocate.json} & per mode and epoch: index $\rightarrow$ code, record, record strings, text form, binding tag \\
 \code{pattern.json} & pattern bits across block boundaries and at the top of the segment range \\
 \code{score.json} & observations, candidates, $N$ $\rightarrow$ agreements, $\Lcov$, bounds, accusable \\
-\code{false\_match.json} & the \cref{sec:bound} function; the bound as a float \code{repr} and as an exact numerator/denominator; one record at the limit $\Lcov = 2^{20}$ \\
+\code{false\_match.json} & the \cref{sec:bound} function; the bound as a float \code{repr} and as an exact numerator/denominator; records at the limit $\Lcov = 2^{14}$ ($j = 0$, $1$, $2^{13}$) \\
 \code{ff1.json} & NIST SP~800-38G samples 7--9 (AES-256) and the radix-2 call of MODE \code{0x02} \\
 \code{text.json} & text-form decoding (the example, every mod-37 check symbol above 31, case folding, the \code{O}/\code{I}/\code{L} aliases, whitespace trimming) and Crockford record strings in lower case and with aliases \\
-\code{invalid.json} & at least one record for every error code of \cref{sec:errors}, plus decoder-order, text-form, record-string and range negatives, and $\Lcov = 2^{20} + 1$ (\code{BAD\_COUNT}, the limit of \cref{sec:bound}) \\
+\code{invalid.json} & at least one record for every error code of \cref{sec:errors}, plus decoder-order, text-form, record-string and range negatives, and $\Lcov = 2^{14} + 1$ (\code{BAD\_COUNT}, the limit of \cref{sec:bound}) \\
 \bottomrule
 \end{tabularx}
 

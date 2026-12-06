@@ -235,32 +235,62 @@ fn score_bad_count_and_empty_capture() {
 }
 
 /// `mark-design-9`: impossible counts are `BAD_COUNT`, never a probability of 0.
-/// SPEC §5.3 implementation limit `L_cov ≤ 2^20`: above it `BAD_COUNT` before any work, so an
-/// `L_cov` near `u64::MAX` neither overflows nor allocates.
+/// SPEC §5.3 implementation limit `L_cov ≤ 2^14`: above it `BAD_COUNT` before any work, so an
+/// `L_cov` near `u64::MAX` neither overflows nor allocates; at it every path stays fast.
 #[test]
 fn l_cov_limit() {
-    assert_eq!(MAX_L_COV, 1 << 20);
-    assert_eq!(false_match_probability(1, MAX_L_COV, 0), Ok(1.0));
-    let f = false_match_fraction(1, MAX_L_COV, 0).unwrap();
+    assert_eq!(MAX_L_COV, 1 << 14);
+    let l = MAX_L_COV;
+    let f = false_match_fraction(1, l, 0).unwrap();
     assert_eq!((f.numerator(), f.denominator()), ("1".into(), "1".into()));
-    assert_eq!(false_match_probability(5, MAX_L_COV, MAX_L_COV), Ok(0.0));
-    for l in [MAX_L_COV + 1, 1 << 40, u64::MAX - 1, u64::MAX] {
-        for j in [0, l] {
-            assert_eq!(false_match_probability(1, l, j), Err(MarkError::BadCount));
+    assert_eq!(false_match_probability(1, l, 1), Ok(1.0)); // (2^L − 1) / 2^L rounds to 1
+    assert_eq!(false_match_probability(2, l, l / 2), Ok(1.0));
+    assert_eq!(false_match_probability(5, l, l), Ok(0.0));
+    let j_star = accusation_threshold(1_000_000, l).unwrap().unwrap();
+    assert!(
+        false_match_fraction(1_000_000, l, j_star)
+            .unwrap()
+            .is_accusable()
+    );
+    assert!(
+        !false_match_fraction(1_000_000, l, j_star - 1)
+            .unwrap()
+            .is_accusable()
+    );
+    for big in [l + 1, 1 << 20, u64::MAX - 1, u64::MAX] {
+        for j in [0, 1, big] {
+            assert_eq!(false_match_probability(1, big, j), Err(MarkError::BadCount));
             assert_eq!(
-                false_match_fraction(1, l, j).err(),
+                false_match_fraction(1, big, j).err(),
                 Some(MarkError::BadCount)
             );
         }
-        assert_eq!(accusation_threshold(1, l), Err(MarkError::BadCount));
+        assert_eq!(accusation_threshold(1, big), Err(MarkError::BadCount));
     }
     let m = ms40(PrpMode::Kmac, 1);
-    let c = m.allocate(1).unwrap();
-    let over: Vec<(u64, u8)> = (0..=MAX_L_COV).map(|s| (s, 0)).collect();
-    assert_eq!(m.score(&over, &[c], 1), Err(MarkError::BadCount));
-    // Repeated readings of one segment are one covered segment, not 2^20 + 1.
-    let same = vec![(0u64, 0u8); MAX_L_COV as usize + 1];
-    assert_eq!(m.score(&same, &[c], 1).unwrap()[0].l_cov, 1);
+    let src = m.allocate(1).unwrap();
+    let other = m.allocate(2).unwrap();
+    let bits = m.pattern(src, 0, l + 1).unwrap();
+    let all: Vec<(u64, u8)> = bits
+        .iter()
+        .enumerate()
+        .map(|(s, &b)| (s as u64, b))
+        .collect();
+    let clean = &all[..l as usize];
+    assert_eq!(m.score(&all, &[src], 1), Err(MarkError::BadCount));
+    let at = m.score(clean, &[src, other], 1_000_000).unwrap();
+    assert_eq!(
+        (at[0].code, at[0].agreements, at[0].l_cov, at[0].accusable),
+        (src, l, l, true)
+    );
+    // Duplicates straddling the limit: every segment read twice plus one conflicting extra
+    // segment (dropped) is still L_cov = 2^14; one more distinct segment crosses it.
+    let mut dup: Vec<(u64, u8)> = clean.iter().chain(clean.iter()).copied().collect();
+    dup.extend([(l, 0), (l, 1)]);
+    assert_eq!(m.score(&dup, &[src], 1).unwrap()[0].l_cov, l);
+    let mut over: Vec<(u64, u8)> = clean.iter().chain(clean.iter()).copied().collect();
+    over.push((l, 0));
+    assert_eq!(m.score(&over, &[src], 1), Err(MarkError::BadCount));
 }
 
 #[test]

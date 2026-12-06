@@ -53,8 +53,8 @@ const PATTERN_BLOCK_BYTES = PATTERN_BLOCK_BITS / 8;
 /** SPEC §5.5 accusation threshold `ALPHA = ALPHA_NUM / ALPHA_DEN` (exact). */
 export const ALPHA_NUM = 1n;
 export const ALPHA_DEN = 10n ** 9n;
-/** SPEC §5.3 implementation limit on L_cov (2^20): above it `BAD_COUNT`, before any work. */
-export const MAX_L_COV = 1 << 20;
+/** SPEC §5.3 implementation limit on L_cov (2^14): above it `BAD_COUNT`, before any work. */
+export const MAX_L_COV = 1 << 14;
 /** SPEC §6 record strings: Base64URL without padding, Crockford Base32 (2 zero pad bits). */
 export const RECORD_B64_LEN = 22 as const;
 export const RECORD_B32_LEN = 26 as const;

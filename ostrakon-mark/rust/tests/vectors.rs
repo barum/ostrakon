@@ -318,7 +318,7 @@ fn score_vectors() {
 #[test]
 fn false_match_vectors() {
     let recs = load("false_match");
-    assert_eq!(recs.len(), 13);
+    assert_eq!(recs.len(), 15);
     for r in &recs {
         let nm = name(r);
         let (nt, l, j) = (dec(&r["n_total"]), n(&r["l_cov"]), n(&r["agreements"]));

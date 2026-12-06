@@ -11,12 +11,12 @@ import (
 // a score "accusable", which is NOT an accusation: SPEC §5.5 is suspended until the Phase 4 exit.
 var alphaDen = big.NewInt(1_000_000_000)
 
-// MaxLCov is the SPEC §5.3 implementation limit L_cov ≤ 2^20 (distinct covered segments), the same
+// MaxLCov is the SPEC §5.3 implementation limit L_cov ≤ 2^14 (distinct covered segments), the same
 // in every port. Above it FalseMatchFraction, FalseMatchProbability, AccusationThreshold and
 // Mark.Score return ErrBadCount before any work or allocation that depends on L_cov: the exact bound
 // needs binomial sums of L_cov-bit integers, whose cost grows as L_cov². SPEC §9 needs L_cov ≈ 50 at
 // N = 10^6, so the limit is far above any capture the bound is meant for.
-const MaxLCov = 1 << 20
+const MaxLCov = 1 << 14
 
 // Alpha returns the exact SPEC §5.5 threshold 1/10^9 (a fresh value on every call).
 func Alpha() *big.Rat { return new(big.Rat).SetFrac(big.NewInt(1), alphaDen) }

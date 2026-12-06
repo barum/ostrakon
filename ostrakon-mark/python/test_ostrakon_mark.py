@@ -287,11 +287,20 @@ class Scoring(unittest.TestCase):
             self.m.score(o, [self.src], 1.0)
 
     def test_l_cov_limit(self):
-        # SPEC §5.3: more than 2^20 distinct covered segments is BAD_COUNT, before any pattern work.
-        over = [(s, 0) for s in range(tm.MAX_L_COV + 1)]
-        code_of(self, "BAD_COUNT", self.m.score, over, [self.src], 1)
-        # Repeated readings do not count: 2^20 + 1 readings of one segment are one covered segment.
-        self.assertEqual(self.m.score([(0, 0)] * (tm.MAX_L_COV + 1), [self.src], 1)[0].l_cov, 1)
+        # SPEC §5.3: more than 2^14 distinct covered segments is BAD_COUNT, before any pattern work.
+        L = tm.MAX_L_COV
+        bits = self.m.pattern(self.src, 0, L + 1)  # one KMAC call per 4096-segment block
+        clean = list(enumerate(bits[:L]))
+        code_of(self, "BAD_COUNT", self.m.score, list(enumerate(bits)), [self.src], 1)
+        # Exactly 2^14 distinct segments is scored: the source agrees everywhere.
+        at = self.m.score(clean, [self.src] + self.cands[:2], 10**6)
+        self.assertEqual((at[0].code, at[0].agreements, at[0].l_cov, at[0].accusable), (self.src, L, L, True))
+        # Duplicates straddling the limit: 2^14 distinct segments read twice (2^15 readings) and one
+        # conflicting extra segment (dropped) still give L_cov = 2^14.
+        dup = clean * 2 + [(L, 0), (L, 1)]
+        self.assertEqual(self.m.score(dup, [self.src], 1)[0].l_cov, L)
+        # One more distinct segment crosses it.
+        code_of(self, "BAD_COUNT", self.m.score, clean * 2 + [(L, 0)], [self.src], 1)
 
     def test_empty_observation_set_never_accusable(self):
         s = self.m.score([], [self.src], 1)[0]
@@ -313,21 +322,30 @@ class FalseMatch(unittest.TestCase):
                 tm.false_match_probability(*args)
 
     def test_l_cov_limit(self):
-        # SPEC §5.3 implementation limit: L_cov <= 2^20; above it BAD_COUNT before any work.
-        self.assertEqual(tm.MAX_L_COV, 1 << 20)
-        self.assertEqual(tm.false_match_fraction(1, tm.MAX_L_COV, 0), 1)
-        self.assertEqual(tm.false_match_fraction(5, tm.MAX_L_COV, tm.MAX_L_COV),
-                         Fraction(5, 1 << tm.MAX_L_COV))
-        for l_cov in (tm.MAX_L_COV + 1, 1 << 40, 1 << 64):
-            for j in (0, l_cov):
+        # SPEC §5.3 implementation limit: L_cov <= 2^14; above it BAD_COUNT before any work.
+        self.assertEqual(tm.MAX_L_COV, 1 << 14)
+        L = tm.MAX_L_COV
+        self.assertEqual(tm.false_match_fraction(1, L, 0), 1)
+        self.assertEqual(tm.false_match_fraction(1, L, 1), Fraction((1 << L) - 1, 1 << L))
+        self.assertEqual(tm.false_match_fraction(5, L, L), Fraction(5, 1 << L))
+        # Symmetry: sum_{k >= L/2} C(L, k) = (2^L + C(L, L/2)) / 2 for even L.
+        self.assertEqual(tm.false_match_fraction(1, L, L // 2),
+                         Fraction(((1 << L) + math.comb(L, L // 2)) // 2, 1 << L))
+        j_star = tm.accusation_threshold(10**6, L)
+        self.assertTrue(tm.false_match_fraction(10**6, L, j_star) < tm.ALPHA)
+        self.assertFalse(tm.false_match_fraction(10**6, L, j_star - 1) < tm.ALPHA)
+        for l_cov in (L + 1, 1 << 20, 1 << 64):
+            for j in (0, 1, l_cov):
                 code_of(self, "BAD_COUNT", tm.false_match_probability, 1, l_cov, j)
                 code_of(self, "BAD_COUNT", tm.false_match_fraction, 1, l_cov, j)
             code_of(self, "BAD_COUNT", tm.accusation_threshold, 1, l_cov)
 
-    def test_tail_sums_either_side(self):
+    def test_tails_one_pass(self):
         for l_cov in (0, 1, 2, 9, 10, 31):
+            want = {j: sum(math.comb(l_cov, k) for k in range(j, l_cov + 1)) for j in range(l_cov + 1)}
+            self.assertEqual(tm._tails(l_cov, set(range(l_cov + 1))), want)
             for j in range(l_cov + 1):
-                self.assertEqual(tm._tail(l_cov, j), sum(math.comb(l_cov, k) for k in range(j, l_cov + 1)))
+                self.assertEqual(tm._tail(l_cov, j), want[j])
 
     def test_matches_analysis_module(self):
         for n in (1, 20, 10**4, 10**6, 10**7):
@@ -336,6 +354,7 @@ class FalseMatch(unittest.TestCase):
                 for j in (0, l_cov // 2, l_cov):
                     self.assertEqual(tm.false_match_fraction(n, l_cov, j),
                                      analysis.false_match_bound(n, l_cov, j))
+
 
 
 class WireAndText(unittest.TestCase):

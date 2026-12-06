@@ -9,10 +9,10 @@ use crate::big::Big;
 /// SPEC §5.5 accusation threshold `α = 10⁻⁹`, as its denominator.
 const ALPHA_DEN: u64 = 1_000_000_000;
 
-/// SPEC §5.3 implementation limit: the bound is evaluated only for `L_cov ≤ 2^20`. Above it
+/// SPEC §5.3 implementation limit: the bound is evaluated only for `L_cov ≤ 2^14`. Above it
 /// [`false_match_fraction`], [`false_match_probability`], [`accusation_threshold`] and
 /// [`crate::Mark::score`] are `BAD_COUNT`, before any work or allocation that depends on `L_cov`.
-pub const MAX_L_COV: u64 = 1 << 20;
+pub const MAX_L_COV: u64 = 1 << 14;
 
 /// The exact value of the §5.3 bound, `numerator / 2^exponent` in lowest terms.
 #[derive(Clone, Debug, PartialEq, Eq)]
