@@ -24,7 +24,10 @@
 > identities, and passes those vectors in its own test suite (it has no seal runner). The C port
 > [c/ostrakon_seal_v2.h](c/ostrakon_seal_v2.h) (V2.13, TSEAL-00094) implements profile `0x01` (no
 > profile `0x02`), including epoch bundles and decapsulator identities; its seal runner consumes the
-> same vectors. Random-access opening (section 11, "Random access") is implemented in Python, Go and
+> same vectors. The TypeScript port (`typescript/ostrakon_seal_v2.ts`, TSEAL-00095) implements
+> profile `0x01` and, since TSEAL-00115, profile `0x02` (MLKEM1024-P384 composed per
+> draft-ietf-hpke-pq-05), and passes every draft record in its own test suite (no seal runner).
+> Random-access opening (section 11, "Random access") is implemented in Python, Go and
 > Rust since TSEAL-00099 (Python `open_random_access`, Go `OpenRandomAccess`, Rust
 > `open_random_access`), in TypeScript since TSEAL-00105 (`openRandomAccess`), in C since
 > TSEAL-00104 (`ostrakon_seal_v2_open_random_access`) and in Java since TSEAL-00106

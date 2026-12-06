@@ -8,8 +8,8 @@
 //      v2_* ops and pass/fail rules as the Python, Go and Rust runners
 //      (tools/conformance/{python/seal_v2_ops.py, go/.../v2.go,
 //      rust/src/seal_v2.rs}), through the public API of ostrakon_seal_v2.ts.
-//      The only SKIPs allowed are the profile 0x02 records (profile 0x02 is
-//      parsed but not sealed or opened in this port); range.json runs through
+//      No record may SKIP: profile 0x02 records run since TSEAL-00115 (they
+//      were the only allowed SKIPs before); range.json runs through
 //      openRandomAccess (TSEAL-00105) with the rules of
 //      tools/conformance/python/seal_v2_range_ops.py;
 //   2. unit/seal_kat.json opened verify-only (this port has no
@@ -19,7 +19,8 @@
 //   4. streaming, release-after-verify and the temp-file rename of openFile;
 //   5. live interop with the Python reference (python/ostrakon_seal_v2.py)
 //      through the Go test's helper go/v2/testdata/py_interop.py: Python
-//      opens TypeScript's envelopes and TypeScript opens Python's. Needs a
+//      opens TypeScript's envelopes and TypeScript opens Python's, for
+//      profiles 0x01 and 0x02 (TSEAL-00115). Needs a
 //      Python 3.11+ with cryptography >= 51 ($OSTRAKON_PYTHON, else python3);
 //      skipped without one unless OSTRAKON_SEAL_V2_INTEROP=require.
 //
@@ -52,6 +53,7 @@ import {
 import { ChunkOpener, ChunkWriter, cobblestoneKeys, hpkeOpenBase } from "./ostrakon_seal_v2_core.js";
 import * as core from "./ostrakon_seal_v2_core.js";
 import { ml_kem1024 } from "@noble/post-quantum/ml-kem.js";
+import { ml_kem1024_p384 } from "@noble/post-quantum/hybrid.js";
 import { gcm } from "@noble/ciphers/aes.js";
 
 const V2_DIR = "../conformance/vectors-v2-draft";
@@ -495,17 +497,10 @@ function resolveSegments(records: Rec[]): void {
     }
 }
 
-// The only records this port may SKIP: profile 0x02 sealing (Unsupported),
-// and the shared open records that need a profile 0x02 identity (TSEAL-00103).
-const ALLOWED_SKIPS = new Set([
-    "p2_seal_only", "p2_single_open", "p2_all_flags",
-    "p2_single_open_H", "p2_identity_list_A_H", "p2_invalid_point_first_then_valid",
-    "p2_anonymous_invalid_point_first_then_valid", "p1_identity_list_H_A", "p2_invalid_point_tagged",
-    "p2_invalid_point_anonymous", "p2_enc_mlkem_half_flip", "p2_enc_p384_half_flip",
-    "p2_enc_p384_half_other_point", "p2_identity_p1_envelope",
-    // draft-ietf-hpke-pq-05 seed import (TSEAL-00113); TSEAL-00115 runs it.
-    "hpke_pq_05_mlkem1024_p384_identity_from_seed",
-]);
+// No record may SKIP. Until TSEAL-00115 the profile 0x02 records (p2_seal_only,
+// p2_single_open, p2_all_flags and the TSEAL-00103 shared open records that
+// need identity H) were allowed to; now every one of them runs.
+const ALLOWED_SKIPS = new Set<string>();
 
 const draftFiles = readdirSync(V2_DIR).filter((f) => f.endsWith(".json")).sort();
 
@@ -537,7 +532,8 @@ for (const file of draftFiles) {
         assert.deepEqual(fails, [], fails.join("\n"));
         for (const s of skips) assert.ok(ALLOWED_SKIPS.has(s), `unexpected SKIP ${s}`);
         assert.ok(pass > 0);
-        assert.equal(pass + skips.length, records.length - 1);
+        assert.deepEqual(skips, []);
+        assert.equal(pass, records.length - 1);
     });
 }
 
@@ -675,7 +671,7 @@ test("error classes: wrong AD, wrong key, flip, profile 0x02", () => {
     tagged[16] ^= 1;
     assert.throws(() => openEnvelope(tagged, a, AD), NoMatchingRecipient);
     assert.throws(() => openEnvelope(env.subarray(0, 10), a, AD), InvalidFormat);
-    assert.throws(() => Identity.generate(PROFILE_MLKEM1024_P384), Unsupported);
+    assert.throws(() => Identity.generate(3), InvalidFormat);
     assert.throws(() => Identity.fromSeed(3, new Uint8Array(64)), InvalidFormat);
     assert.throws(() => seal(new Uint8Array(1), a.publicKey, AD, 3), InvalidFormat);
     assert.throws(() => seal(new Uint8Array(1), [a.publicKey, a.publicKey], AD), BadKey);
@@ -795,13 +791,221 @@ test("epoch keys: issue, seal through the verified bundle, open, rewrap to an ar
     assert.notEqual(hx(e2.identity.seed()), hx(identity.seed()));
 });
 
-test("profile 0x02 keys parse and inspect, but are not sealable here", () => {
+// ---------------------------------------------------------------------------
+// 4a. Profile 0x02, MLKEM1024-P384 (TSEAL-00115)
+// ---------------------------------------------------------------------------
+
+const P2 = PROFILE_MLKEM1024_P384;
+
+test("TSEAL-00115 MLKEM1024-P384: the draft-ietf-hpke-pq vector (seed, pk, Decap)", () => {
+    // draft-ietf-hpke-pq test vector for KEM 0x0051, copied from Go's
+    // src/crypto/hpke/testdata/hpke-pq.json (TSEAL-00098); skRm is the 32-byte seed.
+    const vec = JSON.parse(readFileSync("../python/testdata/hpke_pq_mlkem1024_p384.json", "utf8"));
+    assert.equal(vec.kem_id, 0x51);
+    const id = Identity.fromSeed(P2, unhex(vec.skRm));
+    assert.equal(hx(id.publicKey.toBytes()), vec.pkRm);
+    assert.equal(hx(id.seed()), vec.skRm);
+    const sk = core.mlkem1024P384FromSeed(unhex(vec.skRm));
+    assert.equal(hx(sk.publicKey), vec.pkRm);
+    assert.equal(sk.skT.length, 48);
+    assert.equal(hx(core.mlkem1024P384Decap(sk, unhex(vec.enc))), vec.shared_secret);
+    // @noble/post-quantum's own MLKEM1024-P384 gives the same bytes.
+    assert.equal(hx(ml_kem1024_p384.keygen(unhex(vec.skRm)).publicKey), vec.pkRm);
+    assert.equal(hx(ml_kem1024_p384.decapsulate(unhex(vec.enc), unhex(vec.skRm))), vec.shared_secret);
+    // The kid of the draft generator's fixed-seed identity H.
     const keys: Rec[] = JSON.parse(readFileSync(join(V2_DIR, "keys.json"), "utf8"));
     const rec = keys.find((r) => r.name === "key_id_profile2_H")!;
-    const k = RecipientPublicKey.fromBytes(PROFILE_MLKEM1024_P384, unhex(rec.public_key_hex));
-    assert.equal(hx(k.keyId()), rec.expected_hex);
-    assert.throws(() => seal(new Uint8Array(1), k, AD, PROFILE_MLKEM1024_P384), Unsupported);
+    assert.equal(hx(RecipientPublicKey.fromBytes(P2, unhex(rec.public_key_hex)).keyId()), rec.expected_hex);
     assert.ok(MAX_RECIPIENTS === 1024);
+});
+
+test("TSEAL-00115 P-384 scalar rejection loop: 0 and >= n are skipped, as in Go and Python", () => {
+    const n = unhex("ffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973");
+    const nMinus1 = n.slice();
+    nMinus1[47] = nMinus1[47]! - 1;
+    const one = new Uint8Array(48);
+    one[47] = 1;
+    const stream = (cands: Uint8Array[]) => {
+        const seen: Uint8Array[] = [];
+        return { seen, read: (len: number) => { assert.equal(len, 48); const c = cands[seen.length]!.slice(); seen.push(c); return c; } };
+    };
+    for (const [cands, want] of [
+        [[new Uint8Array(48), n, new Uint8Array(48).fill(0xff), one], one],
+        [[nMinus1], nMinus1],
+    ] as [Uint8Array[], Uint8Array][]) {
+        const s = stream(cands);
+        assert.equal(hx(core.p384ScalarFromStream(s.read)), hx(want));
+        assert.equal(s.seen.length, cands.length);
+        for (const r of s.seen.slice(0, -1)) assert.ok(r.every((x) => x === 0), "rejected candidate not wiped");
+    }
+});
+
+test("TSEAL-00115 MLKEM1024-P384 agrees with @noble/post-quantum's ml_kem1024_p384 both ways", () => {
+    for (let i = 0; i < 8; i++) {
+        const seed = new Uint8Array(randomBytes(32));
+        const sk = core.mlkem1024P384FromSeed(seed);
+        assert.equal(hx(sk.publicKey), hx(ml_kem1024_p384.keygen(seed).publicKey));
+        const mine = core.mlkem1024P384Encap(sk.publicKey);
+        assert.equal(mine.enc.length, 1665);
+        assert.equal(hx(ml_kem1024_p384.decapsulate(mine.enc, seed)), hx(mine.ss));
+        const theirs = ml_kem1024_p384.encapsulate(sk.publicKey);
+        assert.equal(hx(core.mlkem1024P384Decap(sk, theirs.cipherText)), hx(theirs.sharedSecret));
+    }
+});
+
+test("TSEAL-00115 profile 0x02: round trip, flags, multi-recipient, rewrap, random access", async () => {
+    const a = Identity.generate(P2), b = Identity.fromSeed(P2, Identity.generate(P2).seed());
+    assert.equal(a.profile, P2);
+    assert.equal(a.seed().length, 32);
+    assert.equal(a.publicKey.toBytes().length, 1665);
+    assert.equal(hx(Identity.fromSeed(P2, a.seed()).publicKey.toBytes()), hx(a.publicKey.toBytes()));
+    const s = SignerKey.generate();
+    for (const m of [new Uint8Array(0), randomBytes(5), randomBytes(2 * CHUNK_SIZE + 9)]) {
+        assert.equal(seal(m, [a.publicKey, b.publicKey], AD, P2).length, envelopeSize(P2, 2, AD.length, m.length));
+        for (const opts of [{}, { pad: true }, { anonymous: true }, { signer: s, pad: true, anonymous: true }] as SealOptions[]) {
+            const env = seal(m, [a.publicKey, b.publicKey], AD, P2, opts);
+            assert.equal(inspect(env).profile, P2);
+            for (const id of [a, b]) {
+                const { message, result } = openEnvelope(env, id, AD, { trustedSigners: [s.publicKey] });
+                assert.equal(hx(message), hx(m));
+                assert.equal(result.profile, P2);
+                assert.equal(result.signer, opts.signer ? "verified" : "unsigned");
+                assert.equal(hx(result.recipientKid), hx(id.keyId()));
+                const ra = await openRandomAccess(env, id, AD);
+                assert.equal(hx(await ra.readAt(0, m.length)), hx(m));
+                ra.close();
+            }
+            const r2 = rewrap(env, a, [b.publicKey]);
+            assert.equal(inspect(r2).profile, P2);
+            assert.equal(hx(openEnvelope(r2, b, AD, { trustedSigners: [s.publicKey] }).message), hx(m));
+            assert.throws(() => openEnvelope(r2, a, AD), opts.anonymous ? DecryptionError : NoMatchingRecipient);
+        }
+    }
+    // Sealer freshness: the HPKE_ENC differs between two seals to the same key.
+    const e1 = seal(randomBytes(9), a.publicKey, AD, P2), e2 = seal(randomBytes(9), a.publicKey, AD, P2);
+    assert.notEqual(hx(e1.subarray(20, 20 + 1665)), hx(e2.subarray(20, 20 + 1665)));
+});
+
+test("TSEAL-00115 profile 0x02 negatives: bad keys, profile/key mismatch, invalid points, wrong-length enc", () => {
+    const a = Identity.generate(P2), p1 = Identity.generate();
+    const pk = a.publicKey.toBytes();
+    // Recipient key checks at import: BadKey.
+    assert.throws(() => RecipientPublicKey.fromBytes(P2, pk.subarray(0, 1664)), BadKey);
+    const compressed = cat(pk.subarray(0, 1568), Uint8Array.of(0x02), pk.subarray(1569, 1617), new Uint8Array(48));
+    assert.throws(() => RecipientPublicKey.fromBytes(P2, compressed), BadKey);
+    const offCurve = pk.slice();
+    offCurve[1665 - 1] ^= 1;
+    assert.throws(() => RecipientPublicKey.fromBytes(P2, offCurve), BadKey);
+    const zero = cat(pk.subarray(0, 1568), Uint8Array.of(0x04), new Uint8Array(96));
+    assert.throws(() => RecipientPublicKey.fromBytes(P2, zero), BadKey);
+    const badCoeff = pk.slice();
+    badCoeff[0] = 0xff;
+    badCoeff[1] = badCoeff[1]! | 0x0f;
+    assert.throws(() => RecipientPublicKey.fromBytes(P2, badCoeff), BadKey);
+    // Seeds: 32 bytes for profile 0x02, 64 for profile 0x01; anything else BadKey.
+    assert.throws(() => Identity.fromSeed(P2, new Uint8Array(64)), BadKey);
+    assert.throws(() => Identity.fromSeed(PROFILE_MLKEM1024, new Uint8Array(32)), BadKey);
+    // Profile/key consistency (SPEC-v2.md 10 step 1, 11 step 2): BadKey.
+    assert.throws(() => seal(new Uint8Array(1), a.publicKey, AD, PROFILE_MLKEM1024), BadKey);
+    assert.throws(() => seal(new Uint8Array(1), p1.publicKey, AD, P2), BadKey);
+    assert.throws(() => seal(new Uint8Array(1), [a.publicKey, p1.publicKey], AD, P2), BadKey);
+    const env2 = seal(new Uint8Array(1), a.publicKey, AD, P2);
+    const env1 = seal(new Uint8Array(1), p1.publicKey, AD);
+    assert.throws(() => openEnvelope(env2, p1, AD), BadKey);
+    assert.throws(() => openEnvelope(env1, a, AD), BadKey);
+    assert.throws(() => rewrap(env2, a, p1.publicKey), BadKey);
+    // Invalid P-384 point in the stanza (anonymous, so no tag hides it): a
+    // failed candidate, DecryptionError, never another class (issue I2).
+    const anon = seal(new Uint8Array(3), a.publicKey, AD, P2, { anonymous: true });
+    const pointAt = 16 + 4 + 1568;
+    for (const mutate of [
+        (e: Uint8Array) => { e[pointAt] = 0x02; },                      // not uncompressed
+        (e: Uint8Array) => { e[pointAt + 96] = e[pointAt + 96]! ^ 1; },  // off the curve
+        (e: Uint8Array) => { e.fill(0, pointAt + 1, pointAt + 97); },    // (0, 0)
+    ]) {
+        const bad = anon.slice();
+        mutate(bad);
+        assert.throws(() => openEnvelope(bad, a, AD), DecryptionError);
+    }
+    // The core layer: wrong-length enc, invalid points and short ciphertexts are null.
+    const sk = core.mlkem1024P384FromSeed(a.seed());
+    const { enc } = core.mlkem1024P384Encap(pk);
+    assert.notEqual(core.mlkem1024P384Decap(sk, enc), null);
+    assert.equal(core.mlkem1024P384Decap(sk, enc.subarray(0, 1664)), null);
+    assert.equal(core.mlkem1024P384Decap(sk, cat(enc, Uint8Array.of(0))), null);
+    assert.equal(core.mlkem1024P384Decap(sk, enc.subarray(0, 1568)), null);
+    const off = enc.slice();
+    off[1664] = off[1664]! ^ 1;
+    assert.equal(core.mlkem1024P384Decap(sk, off), null);
+    assert.equal(core.validP384Point(enc.subarray(1568)), true);
+    assert.equal(core.validP384Point(off.subarray(1568)), false);
+    assert.equal(core.hpkeOpenBaseP384(sk, enc, new Uint8Array(0), new Uint8Array(0), new Uint8Array(15)), null);
+    // Encapsulating to an invalid point is refused, never a result.
+    assert.throws(() => core.mlkem1024P384Encap(offCurve));
+    // A flip in the ML-KEM half is ML-KEM implicit rejection: a different secret, never an error.
+    const flipPQ = enc.slice();
+    flipPQ[7] = flipPQ[7]! ^ 1;
+    const ssFlip = core.mlkem1024P384Decap(sk, flipPQ);
+    assert.ok(ssFlip !== null && ssFlip.length === 32);
+    assert.throws(() => core.mlkem1024P384FromSeed(new Uint8Array(31)), RangeError);
+});
+
+test("TSEAL-00115 I2: no ML-KEM decapsulation for an invalid P-384 half (point checked first)", async () => {
+    const a = Identity.generate(P2);
+    let calls = 0;
+    core.onMlkemDecapsulateForTesting(() => { calls++; });
+    try {
+        // Control: a valid envelope reaches the ML-KEM step exactly once.
+        const good = seal(new Uint8Array(3), a.publicKey, AD, P2, { anonymous: true });
+        openEnvelope(good, a, AD);
+        assert.equal(calls, 1);
+        const pointAt = 16 + 4 + 1568;
+        const mutations: [string, (e: Uint8Array) => void][] = [
+            ["compressed prefix", (e) => { e[pointAt] = 0x02; }],
+            ["off the curve", (e) => { e[pointAt + 96] = e[pointAt + 96]! ^ 1; }],
+            ["(0, 0)", (e) => { e.fill(0, pointAt + 1, pointAt + 97); }],
+            ["x = p (not a field element)", (e) => { e.fill(0xff, pointAt + 1, pointAt + 49); }],
+        ];
+        for (const [what, mutate] of mutations) {
+            const bad = good.slice();
+            mutate(bad);
+            calls = 0;
+            assert.throws(() => openEnvelope(bad, a, AD), DecryptionError, what);
+            await assert.rejects(openRandomAccess(bad, a, AD), DecryptionError, what);
+            assert.equal(calls, 0, `${what}: ML-KEM decapsulation ran before the P-384 check`);
+            // The core layer alone: same rule.
+            const enc = bad.subarray(16 + 4, 16 + 4 + 1665);
+            assert.equal(core.mlkem1024P384Decap(core.mlkem1024P384FromSeed(a.seed()), enc), null, what);
+            assert.equal(calls, 0, `${what}: core Decap ran ML-KEM before the P-384 check`);
+        }
+    } finally {
+        core.onMlkemDecapsulateForTesting(null);
+    }
+});
+
+test("TSEAL-00115 profile 0x02 epoch keys: issue, seal through the bundle, open, archive rewrap", () => {
+    const idKey = SignerKey.generate();
+    const now = Math.floor(Date.now() / 1000);
+    const { identity, bundle } = issueEpochKey(idKey, P2, { seq: 1, notBefore: now - 10 });
+    assert.equal(identity.profile, P2);
+    assert.equal(identity.seed().length, 32);
+    const wire = bundle.toBytes();
+    assert.equal(bundle.profile, P2);
+    const r = epochRecipient(wire, [idKey.publicKey], P2, { now });
+    assert.equal(r.profile, P2);
+    assert.throws(() => epochRecipient(wire, [idKey.publicKey], PROFILE_MLKEM1024, { now }), BadKey);
+    const sender = SignerKey.generate();
+    const env = seal(new TextEncoder().encode("fs"), r, AD, P2, { signer: sender });
+    const reloaded = Identity.fromEpochSeed(identity.seed(), wire, idKey.publicKey);
+    assert.equal(reloaded.profile, P2);
+    const o = openEnvelope(env, reloaded, AD, { trustedSigners: [sender.publicKey], requireSigner: true });
+    assert.equal(o.result.signer, "verified");
+    assert.equal(hx(o.result.recipientKid), hx(idKey.keyId()));
+    const archive = Identity.generate(P2);
+    const arch = rewrap(env, reloaded, archive.publicKey);
+    const ao = openEnvelope(arch, archive, AD, { trustedSigners: [sender.publicKey], recipientKid: reloaded.recipientKid });
+    assert.equal(ao.result.signer, "verified");
+    assert.throws(() => Identity.fromEpochSeed(Identity.generate(P2).seed(), wire, idKey.publicKey), BadKey);
 });
 
 // ---------------------------------------------------------------------------
@@ -1426,7 +1630,7 @@ function pythonOrSkip(t: { skip: (m: string) => void }): string | null {
 // chunk boundary, at and past the end.
 const RA_READS: [number, number][] = [[0, 5], [CHUNK_SIZE - 3, 10], [2 * CHUNK_SIZE + 700, 200], [3 * CHUNK_SIZE + 770, 50], [1 << 20, 4]];
 
-test("interop with the Python reference (both directions)", async (t) => {
+test("interop with the Python reference (both directions, both profiles)", async (t) => {
     const py = pythonOrSkip(t);
     if (py === null) return;
     const child = spawn(py, ["-I", "-B", HELPER], {
@@ -1450,82 +1654,86 @@ test("interop with the Python reference (both directions)", async (t) => {
         assert.equal(r.pk, hx(signer.publicKey.toBytes()), "ML-DSA-87 key from seed differs");
         assert.equal(r.kid, hx(signer.keyId()));
 
-        const tsId = Identity.generate();
-        const g = await must({ op: "gen", profile: PROFILE_MLKEM1024 });
-        const pyPK = RecipientPublicKey.fromBytes(PROFILE_MLKEM1024, unhex(g.pk));
-        r = await must({ op: "kid", profile: 1, pk: hx(tsId.publicKey.toBytes()) });
-        assert.equal(r.kid, hx(tsId.keyId()));
-        r = await must({ op: "import", profile: 1, seed: hx(tsId.seed()) });
-        assert.equal(r.pk, hx(tsId.publicKey.toBytes()), "profile 0x01 seed expands differently");
-        assert.equal(hx(Identity.fromSeed(1, unhex(g.seed)).publicKey.toBytes()), g.pk);
+        // Both profiles (profile 0x02 since TSEAL-00115): seeds, kids, seal and
+        // open both ways, random access and rewrap.
+        for (const profile of [PROFILE_MLKEM1024, PROFILE_MLKEM1024_P384]) {
+            const tsId = Identity.generate(profile);
+            const g = await must({ op: "gen", profile });
+            const pyPK = RecipientPublicKey.fromBytes(profile, unhex(g.pk));
+            r = await must({ op: "kid", profile, pk: hx(tsId.publicKey.toBytes()) });
+            assert.equal(r.kid, hx(tsId.keyId()));
+            r = await must({ op: "import", profile, seed: hx(tsId.seed()) });
+            assert.equal(r.pk, hx(tsId.publicKey.toBytes()), `profile 0x0${profile} seed expands differently`);
+            assert.equal(hx(Identity.fromSeed(profile, unhex(g.seed)).publicKey.toBytes()), g.pk);
 
-        const flagsets = [
-            { name: "plain" }, { name: "padded", pad: true }, { name: "anonymous", anonymous: true },
-            { name: "signed", signed: true }, { name: "all", pad: true, anonymous: true, signed: true },
-        ];
-        const msgs = [new Uint8Array(0), new TextEncoder().encode("hello"), randomBytes(CHUNK_SIZE), randomBytes(3 * CHUNK_SIZE + 777)];
-        for (const fs of flagsets) {
-            for (const [i, m] of msgs.entries()) {
-                const what = `${fs.name} msg ${i}`;
-                // Python seals to TypeScript (and itself); TypeScript opens.
-                r = await must({ op: "seal", profile: 1, recipients: [hx(tsId.publicKey.toBytes()), g.pk], ad: hx(AD),
-                    msg: hx(m), pad: fs.pad === true, anonymous: fs.anonymous === true, signer_seed: fs.signed ? hx(signer.seed()) : "" });
-                const env = unhex(r.env);
-                const o = openEnvelope(env, tsId, AD, { trustedSigners: [signer.publicKey] });
-                assert.equal(hx(o.message), hx(m), `py->ts ${what}`);
-                assert.equal(o.result.signer, fs.signed ? "verified" : "unsigned", `py->ts ${what}`);
-                assert.equal(o.result.nrecip, 2);
-                const ins = inspect(env, [tsId.publicKey]);
-                assert.equal(ins.padded, fs.pad === true);
-                assert.equal(ins.anonymous, fs.anonymous === true);
-                const flipped = env.slice();
-                flipped[flipped.length - 1] ^= 1;
-                assert.throws(() => openEnvelope(flipped, tsId, AD), DecryptionError, `py->ts ${what} tampered`);
-                // Random access over Python's envelope (TSEAL-00105).
-                const ra = await openRandomAccess(env, tsId, AD);
-                assert.equal(ra.messageLength, m.length, `py->ts ${what} random access`);
-                assert.equal(ra.signed, fs.signed === true);
-                for (const [off, len] of RA_READS) {
-                    assert.equal(hx(await ra.readAt(off, len)), hx(m.subarray(off, off + len)), `py->ts ${what} readAt ${off}+${len}`);
+            const flagsets = [
+                { name: "plain" }, { name: "padded", pad: true }, { name: "anonymous", anonymous: true },
+                { name: "signed", signed: true }, { name: "all", pad: true, anonymous: true, signed: true },
+            ];
+            const msgs = [new Uint8Array(0), new TextEncoder().encode("hello"), randomBytes(CHUNK_SIZE), randomBytes(3 * CHUNK_SIZE + 777)];
+            for (const fs of flagsets) {
+                for (const [i, m] of msgs.entries()) {
+                    const what = `profile 0x0${profile} ${fs.name} msg ${i}`;
+                    // Python seals to TypeScript (and itself); TypeScript opens.
+                    r = await must({ op: "seal", profile, recipients: [hx(tsId.publicKey.toBytes()), g.pk], ad: hx(AD),
+                        msg: hx(m), pad: fs.pad === true, anonymous: fs.anonymous === true, signer_seed: fs.signed ? hx(signer.seed()) : "" });
+                    const env = unhex(r.env);
+                    const o = openEnvelope(env, tsId, AD, { trustedSigners: [signer.publicKey] });
+                    assert.equal(hx(o.message), hx(m), `py->ts ${what}`);
+                    assert.equal(o.result.signer, fs.signed ? "verified" : "unsigned", `py->ts ${what}`);
+                    assert.equal(o.result.nrecip, 2);
+                    const ins = inspect(env, [tsId.publicKey]);
+                    assert.equal(ins.padded, fs.pad === true);
+                    assert.equal(ins.anonymous, fs.anonymous === true);
+                    const flipped = env.slice();
+                    flipped[flipped.length - 1] ^= 1;
+                    assert.throws(() => openEnvelope(flipped, tsId, AD), DecryptionError, `py->ts ${what} tampered`);
+                    // Random access over Python's envelope (TSEAL-00105).
+                    const ra = await openRandomAccess(env, tsId, AD);
+                    assert.equal(ra.messageLength, m.length, `py->ts ${what} random access`);
+                    assert.equal(ra.signed, fs.signed === true);
+                    for (const [off, len] of RA_READS) {
+                        assert.equal(hx(await ra.readAt(off, len)), hx(m.subarray(off, off + len)), `py->ts ${what} readAt ${off}+${len}`);
+                    }
+                    await assert.rejects(openRandomAccess(flipped, tsId, AD), DecryptionError, `py->ts ${what} tampered random access`);
+
+                    // TypeScript seals to Python (and itself); Python opens.
+                    const tenv = seal(m, [pyPK, tsId.publicKey], AD, profile,
+                        { pad: fs.pad, anonymous: fs.anonymous, signer: fs.signed ? signer : undefined });
+                    r = await must({ op: "open", env: hx(tenv), handles: [g.handle], ad: hx(AD), trusted: [hx(signer.publicKey.toBytes())] });
+                    assert.equal(r.ok, true, `ts->py ${what}`);
+                    assert.equal(r.msg, hx(m), `ts->py ${what}`);
+                    assert.equal(r.signer, fs.signed ? "verified" : "unsigned", `ts->py ${what}`);
+                    assert.equal(r.recipient_kid, hx(pyPK.keyId()));
+                    const tflip = tenv.slice();
+                    tflip[tflip.length - 1] ^= 1;
+                    r = await call({ op: "open", env: hx(tflip), handles: [g.handle], ad: hx(AD) });
+                    assert.equal(r.error, "DecryptionError", `ts->py ${what} tampered`);
+                    r = await call({ op: "open", env: hx(tenv), handles: [g.handle], ad: hx(new TextEncoder().encode("other")) });
+                    assert.equal(r.error, "DecryptionError", `ts->py ${what} wrong AD`);
+                    // Python random access over TypeScript's envelope (TSEAL-00105).
+                    r = await must({ op: "range", env: hx(tenv), handles: [g.handle], ad: hx(AD), reads: RA_READS });
+                    assert.equal(r.message_length, m.length, `ts->py ${what} random access`);
+                    assert.equal(r.signed, fs.signed === true);
+                    assert.deepEqual(r.reads, RA_READS.map(([off, len]) => hx(m.subarray(off, off + len))), `ts->py ${what} reads`);
                 }
-                await assert.rejects(openRandomAccess(flipped, tsId, AD), DecryptionError, `py->ts ${what} tampered random access`);
-
-                // TypeScript seals to Python (and itself); Python opens.
-                const tenv = seal(m, [pyPK, tsId.publicKey], AD, PROFILE_MLKEM1024,
-                    { pad: fs.pad, anonymous: fs.anonymous, signer: fs.signed ? signer : undefined });
-                r = await must({ op: "open", env: hx(tenv), handles: [g.handle], ad: hx(AD), trusted: [hx(signer.publicKey.toBytes())] });
-                assert.equal(r.ok, true, `ts->py ${what}`);
-                assert.equal(r.msg, hx(m), `ts->py ${what}`);
-                assert.equal(r.signer, fs.signed ? "verified" : "unsigned", `ts->py ${what}`);
-                assert.equal(r.recipient_kid, hx(pyPK.keyId()));
-                const tflip = tenv.slice();
-                tflip[tflip.length - 1] ^= 1;
-                r = await call({ op: "open", env: hx(tflip), handles: [g.handle], ad: hx(AD) });
-                assert.equal(r.error, "DecryptionError", `ts->py ${what} tampered`);
-                r = await call({ op: "open", env: hx(tenv), handles: [g.handle], ad: hx(new TextEncoder().encode("other")) });
-                assert.equal(r.error, "DecryptionError", `ts->py ${what} wrong AD`);
-                // Python random access over TypeScript's envelope (TSEAL-00105).
-                r = await must({ op: "range", env: hx(tenv), handles: [g.handle], ad: hx(AD), reads: RA_READS });
-                assert.equal(r.message_length, m.length, `ts->py ${what} random access`);
-                assert.equal(r.signed, fs.signed === true);
-                assert.deepEqual(r.reads, RA_READS.map(([off, len]) => hx(m.subarray(off, off + len))), `ts->py ${what} reads`);
             }
-        }
 
-        // Rewrap across implementations; payload bytes unchanged.
-        const m = randomBytes(2 * CHUNK_SIZE + 3);
-        r = await must({ op: "seal", profile: 1, recipients: [hx(tsId.publicKey.toBytes())], ad: hx(AD), msg: hx(m),
-            pad: false, anonymous: false, signer_seed: "" });
-        const penv = unhex(r.env);
-        const re = rewrap(penv, tsId, pyPK);
-        assert.equal(hx(penv.subarray(inspect(penv).headerLength)), hx(re.subarray(inspect(re).headerLength)));
-        r = await must({ op: "open", env: hx(re), handles: [g.handle], ad: hx(AD) });
-        assert.equal(r.msg, hx(m), "Python cannot open TypeScript's rewrap");
-        const tenv = seal(m, pyPK, AD);
-        r = await must({ op: "rewrap", env: hx(tenv), handles: [g.handle], recipients: [hx(tsId.publicKey.toBytes())] });
-        assert.equal(hx(openEnvelope(unhex(r.env), tsId, AD).message), hx(m), "TypeScript cannot open Python's rewrap");
-        r = await must({ op: "inspect", env: hx(tenv) });
-        assert.equal(r.header_length, inspect(tenv).headerLength);
+            // Rewrap across implementations; payload bytes unchanged.
+            const m = randomBytes(2 * CHUNK_SIZE + 3);
+            r = await must({ op: "seal", profile, recipients: [hx(tsId.publicKey.toBytes())], ad: hx(AD), msg: hx(m),
+                pad: false, anonymous: false, signer_seed: "" });
+            const penv = unhex(r.env);
+            const re = rewrap(penv, tsId, pyPK);
+            assert.equal(hx(penv.subarray(inspect(penv).headerLength)), hx(re.subarray(inspect(re).headerLength)));
+            r = await must({ op: "open", env: hx(re), handles: [g.handle], ad: hx(AD) });
+            assert.equal(r.msg, hx(m), "Python cannot open TypeScript's rewrap");
+            const tenv = seal(m, pyPK, AD, profile);
+            r = await must({ op: "rewrap", env: hx(tenv), handles: [g.handle], recipients: [hx(tsId.publicKey.toBytes())] });
+            assert.equal(hx(openEnvelope(unhex(r.env), tsId, AD).message), hx(m), "TypeScript cannot open Python's rewrap");
+            r = await must({ op: "inspect", env: hx(tenv) });
+            assert.equal(r.header_length, inspect(tenv).headerLength);
+        }
     } finally {
         child.stdin!.end();
         await new Promise((res) => child.once("exit", res));
