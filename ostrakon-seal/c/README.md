@@ -206,7 +206,9 @@ ostrakon_seal_v2_identity_free(alice);
   random-access negative cases); the C seal runner runs every draft vector (`v2_*` ops, including
   `v2_open_range` / `v2_open_range_should_fail` since TSEAL-00104);
   `tools/conformance/seal_v2_matrix.py` cross-opens with Python, Go and Rust; `tools/ct/memcheck.sh`
-  checks the full open path with Memcheck (not the random-access path).
+  checks the full open path (steps 1b/2b) and, since TSEAL-00109, the random-access open and read
+  (Memcheck step 1c, planted leaks 2c, per-position callgrind counts 3b with the early-exit
+  calibration 3c).
 
 ## Keys: the seed is the interchange form (TSEAL-00056)
 

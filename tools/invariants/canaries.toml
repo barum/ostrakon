@@ -15,7 +15,10 @@
 #                  OstrakonSeal v2 draft (TSEAL-00103, section at the end of this file):
 #                  v2-header-mac, v2-commitment, v2-final-chunk, v2-trailing-data, v2-expected-ad,
 #                  v2-padding-zero, v2-signer-binding, v2-epoch-pinned, v2-p384-point,
-#                  v2-mac-failure-stop, v2-tagged-bound, v2-seal-epoch-window
+#                  v2-mac-failure-stop, v2-tagged-bound, v2-seal-epoch-window;
+#                  random-access opening (TSEAL-00109, the last section): v2-ra-mac-first,
+#                  v2-ra-expected-ad, v2-ra-commitment, v2-ra-final-chunk, v2-ra-chunk-tag,
+#                  v2-ra-padding-zero, v2-ra-spent-reader
 #   path           (optional) which code path the anchor sits on, e.g. "shared pure + hybrid"
 #   file           the file the mutant edits
 #   anchor         exact text that must occur exactly once in `file` (the runner fails if the code
@@ -28,7 +31,8 @@
 #
 # Commands run under `bash -euo pipefail -c` from the root of a scratch copy of the tree.
 # Plan T7.6 kept the v1 cells at or below ~40 entries; the OstrakonSeal v2 draft canaries
-# (TSEAL-00103) raise the cap to 80 (MAX_ENTRIES in run_canaries.py, which says why).
+# (TSEAL-00103) and the random-access ones (TSEAL-00109) raise the cap to 110 (MAX_ENTRIES in
+# run_canaries.py, which says why).
 
 schema = 1
 
@@ -685,8 +689,9 @@ does_not_show = "key commitment against a crafted second key, or constant-time v
 # OstrakonSeal v2 DRAFT (TSEAL-00103, gap 3 of docs/reviews/2026-12-05-v2-internal-ai-review.md)
 # One canary per (v2 port, v2 invariant) for the four ports the canaries job runs: Python, Go,
 # Rust and C (profile 0x01; C has no profile 0x02, so no v2-p384-point canary). The anchors sit on
-# the full-open path (open / open_stream / openHeader / open_header); random-access opening and
-# rewrap repeat some checks in their own code and are not canaried here. The killers are the
+# the full-open path (open / open_stream / openHeader / open_header); random-access opening has its
+# own section at the end of this file (TSEAL-00109); rewrap repeats some checks in its own code and
+# is not canaried. The killers are the
 # ports' seal runners over the unfrozen vectors-v2-draft/ files (which change until V2.12; re-run
 # these canaries with --all-killers when the vectors are regenerated) and, where no vector can
 # express the property (custodian call counts, the sealing clock), narrowed unit tests.
@@ -1323,3 +1328,446 @@ build = "c-seal-v2"
 killed_by = ["c-v2-unit"]
 shows = "seal and rewrap re-check an epoch recipient's NOT_BEFORE <= now < NOT_AFTER against the real clock (SPEC-v2 10 step 1)"
 does_not_show = "the verification-time window check in epoch_recipient (separate code), or clock correctness"
+
+# ===========================================================================
+# OstrakonSeal v2 DRAFT: random-access opening (TSEAL-00109; SPEC-v2 11 "Random access")
+# The random-access path (Python open_random_access / RandomAccessReader, Go OpenRandomAccess,
+# Rust open_random_access, C ostrakon_seal_v2_open_random_access*) shares steps 1-5 (structure,
+# stanza, header MAC) with the full open, so v2-header-mac and v2-mac-failure-stop above already
+# cover its MAC check; it repeats steps 6-7, the final-chunk rule, the per-chunk tag and the
+# padding check in its own code and adds the spent-reader rule. One canary per (port, invariant):
+#   v2-ra-mac-first      no byte past the header is read before the header MAC verified (11 step 5)
+#   v2-ra-expected-ad    AD equals the caller's expected AD at random-access open (11 step 6)
+#   v2-ra-commitment     payload commitment checked at random-access open (11 step 7)
+#   v2-ra-final-chunk    the final chunk (position from the envelope length) verified at open
+#   v2-ra-chunk-tag      a read releases a chunk's plaintext only after its tag verified
+#   v2-ra-padding-zero   padding bytes in a chunk a read touches are zero (9.2)
+#   v2-ra-spent-reader   after a failed read every later read fails
+# None of these canaries tests constant-time behaviour: a mutant that keeps a check but makes it
+# variable-time is functionally invisible to every killer here. For C that property is checked by
+# tools/ct/memcheck.sh steps 1c/2c (Memcheck) and 3b/3c (callgrind) (manual ct-evidence
+# job); Python, Go and Rust are not measured. Killers: each port's seal runner over
+# vectors-v2-draft/range.json (unfrozen until V2.12; re-run with --all-killers after regenerating
+# it) and narrowed unit tests.
+# ===========================================================================
+
+[killers.py-v2-conf-range]
+cmd = "python3 -B tools/conformance/python/python_runner.py ostrakon-seal/conformance/vectors-v2-draft/range.json"
+[killers.go-v2-conf-range]
+cmd = "go -C tools/conformance/go/ostrakon_seal_runner run . \"$PWD/ostrakon-seal/conformance/vectors-v2-draft/range.json\""
+[killers.rust-v2-conf-range]
+cmd = "cargo run -q --locked -p conformance_runner --bin ostrakon_seal_runner -- ostrakon-seal/conformance/vectors-v2-draft/range.json"
+[killers.c-v2-conf-range]
+cmd = "make -s -C tools/conformance/c ostrakon_seal_runner && tools/conformance/c/ostrakon_seal_runner ostrakon-seal/conformance/vectors-v2-draft/range.json"
+[killers.py-v2-ra-spent]
+cmd = "cd ostrakon-seal/python && python3 -m pytest -q -p no:cacheprovider test_ostrakon_seal_v2_random_access.py -k chunk_tamper_spends_reader"
+[killers.go-v2-ra-spent]
+cmd = "cd ostrakon-seal/go && go test -count=1 -run '^TestRandomAccessChunkTamper$' ./v2"
+[killers.rust-v2-ra-spent]
+cmd = "cargo test -q --locked -p ostrakon-seal --lib -- v2::random_access_tests::chunk_tamper_spends_the_reader"
+[killers.py-v2-ra-mac-first]
+cmd = "cd ostrakon-seal/python && python3 -m pytest -q -p no:cacheprovider test_ostrakon_seal_v2_canary_killers.py -k random_access_reads_no_payload_byte_before_the_header_mac"
+[killers.go-v2-ra-mac-first]
+cmd = "cd ostrakon-seal/go && go test -count=1 -run '^TestCanaryKillerRandomAccessMACBeforePayload$' ./v2"
+[killers.rust-v2-ra-mac-first]
+cmd = "cargo test -q --locked -p ostrakon-seal --test v2_canary_killers random_access_reads_no_payload_byte_before_the_header_mac"
+
+# --- OstrakonSeal v2 draft, random access: python ---
+
+[[canary]]
+id = "seal-v2-python-ra-mac-first"
+project = "ostrakon-seal"
+port = "python"
+invariant = "v2-ra-mac-first"
+path = "random access"
+file = "ostrakon-seal/python/ostrakon_seal_v2.py"
+anchor = "    total = src.seek(0, io.SEEK_END)\n    src.seek(0)\n    h, file_key, ident = _open_header("
+mutant = "    total = src.seek(0, io.SEEK_END)\n    src.seek(max(total - 1, 0))\n    src.read(1)                                              # mutant: payload byte read before the MAC\n    src.seek(0)\n    h, file_key, ident = _open_header("
+build = "py-seal-v2"
+killed_by = ["py-v2-ra-mac-first"]
+shows = "random-access opening reads no byte past the header before the header MAC verified: with the MAC flipped, a source that records its furthest read offset is never read past the header (SPEC-v2 11 step 5)"
+does_not_show = "the MAC check itself (v2-header-mac, shared open_header) or anything about timing; the mutant pre-reads the last payload byte, so a kill shows the read-offset bound is tested, not that every ordering bug reads a payload byte"
+
+[[canary]]
+id = "seal-v2-python-ra-expected-ad"
+project = "ostrakon-seal"
+port = "python"
+invariant = "v2-ra-expected-ad"
+path = "random access"
+file = "ostrakon-seal/python/ostrakon_seal_v2.py"
+anchor = "    if len(expected_ad) != len(h.ad) or not hmac.compare_digest(h.ad, expected_ad):   # step 6\n"
+mutant = "    if False:   # step 6\n"
+build = "py-seal-v2"
+killed_by = ["py-v2-conf-range"]
+shows = "random-access opening refuses an envelope whose header AD differs from the caller's expected AD (range.json ad_mismatch)"
+does_not_show = "that the comparison is constant-time (a variable-time compare survives every functional killer; C is measured by tools/ct/memcheck.sh, the other ports are not), or the full-open AD check (v2-expected-ad)"
+
+[[canary]]
+id = "seal-v2-python-ra-commitment"
+project = "ostrakon-seal"
+port = "python"
+invariant = "v2-ra-commitment"
+path = "random access"
+file = "ostrakon-seal/python/ostrakon_seal_v2.py"
+anchor = "    del file_key\n    if not hmac.compare_digest(head[SALT_LEN:], commitment):\n"
+mutant = "    del file_key\n    if False:\n"
+build = "py-seal-v2"
+killed_by = ["py-v2-conf-range"]
+shows = "random-access opening refuses an envelope whose Cobblestone-256 payload commitment is wrong before any chunk (range.json commitment_flip)"
+does_not_show = "key commitment against a crafted second file key, or constant-time comparison (C only, via tools/ct/memcheck.sh)"
+
+[[canary]]
+id = "seal-v2-python-ra-final-chunk"
+project = "ostrakon-seal"
+port = "python"
+invariant = "v2-ra-final-chunk"
+path = "random access"
+file = "ostrakon-seal/python/ostrakon_seal_v2.py"
+anchor = "    final = r._chunk(full)                                   # the final chunk, first\n"
+mutant = "    final = bytes(final_len - AEAD_TAG_LEN)                  # mutant: final chunk not verified\n"
+build = "py-seal-v2"
+killed_by = ["py-v2-conf-range"]
+shows = "random-access opening verifies the final chunk at the position the envelope length gives, so a tampered final chunk, an extension or a truncation fails at open (range.json final_chunk_flip, extended_*, truncated_one_byte)"
+does_not_show = "the length arithmetic that rejects an envelope with no room for a final chunk (separate condition), or the stream path's final-chunk rule (v2-final-chunk)"
+
+[[canary]]
+id = "seal-v2-python-ra-chunk-tag"
+project = "ostrakon-seal"
+port = "python"
+invariant = "v2-ra-chunk-tag"
+path = "random access"
+file = "ostrakon-seal/python/ostrakon_seal_v2.py"
+anchor = "        except InvalidTag:\n            raise DecryptionError() from None\n        if self._pad_start is not None:\n"
+mutant = "        except InvalidTag:\n            pt = buf[:-AEAD_TAG_LEN]             # mutant: released on tag failure\n        if self._pad_start is not None:\n"
+build = "py-seal-v2"
+killed_by = ["py-v2-conf-range", "py-v2-ra-spent"]
+shows = "a random-access read releases nothing from a chunk whose GCM tag fails: the read is DecryptionError (range.json middle_chunk_flip, reorder_chunks_0_1)"
+does_not_show = "that the tag compare inside the AEAD library is constant-time, or that a failed read wipes the caller's buffer (the C unit test checks that separately)"
+
+[[canary]]
+id = "seal-v2-python-ra-padding-zero"
+project = "ostrakon-seal"
+port = "python"
+invariant = "v2-ra-padding-zero"
+path = "random access"
+file = "ostrakon-seal/python/ostrakon_seal_v2.py"
+anchor = "            if lo < len(pt) and pt[lo:].count(0) != len(pt) - lo:\n                raise DecryptionError()\n        return pt\n"
+mutant = "            if False:\n                raise DecryptionError()\n        return pt\n"
+build = "py-seal-v2"
+killed_by = ["py-v2-conf-range"]
+shows = "a random-access read that touches a chunk with a non-zero Padme padding byte is DecryptionError (range.json crafted_padding_nonzero_middle_chunk)"
+does_not_show = "the open-time padding check of chunk 0 and the final chunk (separate code, pinned by padded_nonzero_final_padding), or the LEN / padme(8 + LEN) framing checks"
+
+[[canary]]
+id = "seal-v2-python-ra-spent-reader"
+project = "ostrakon-seal"
+port = "python"
+invariant = "v2-ra-spent-reader"
+path = "random access"
+file = "ostrakon-seal/python/ostrakon_seal_v2.py"
+anchor = "            except DecryptionError:\n                self._failed = True\n                raise\n"
+mutant = "            except DecryptionError:\n                raise\n"
+build = "py-seal-v2"
+killed_by = ["py-v2-conf-range", "py-v2-ra-spent"]
+shows = "after a read fails authentication the reader is spent: a later read of an untouched, valid chunk is DecryptionError too (range.json fail_read records read offset 0 again; the unit tests read chunk 0 again)"
+does_not_show = "behaviour after an I/O error (that does not spend the reader, by design), or concurrent readers"
+
+# --- OstrakonSeal v2 draft, random access: go ---
+
+[[canary]]
+id = "seal-v2-go-ra-mac-first"
+project = "ostrakon-seal"
+port = "go"
+invariant = "v2-ra-mac-first"
+path = "random access"
+file = "ostrakon-seal/go/v2/random_access.go"
+anchor = "\tsr := io.NewSectionReader(src, 0, size)\n"
+mutant = "\tsr := io.NewSectionReader(src, 0, size)\n\t_, _ = src.ReadAt(make([]byte, 1), max(size-1, 0)) // mutant: payload byte read before the MAC\n"
+build = "go-seal-v2"
+killed_by = ["go-v2-ra-mac-first"]
+shows = "random-access opening reads no byte past the header before the header MAC verified: with the MAC flipped, a source that records its furthest read offset is never read past the header (SPEC-v2 11 step 5)"
+does_not_show = "the MAC check itself (v2-header-mac, shared open_header) or anything about timing; the mutant pre-reads the last payload byte, so a kill shows the read-offset bound is tested, not that every ordering bug reads a payload byte"
+
+[[canary]]
+id = "seal-v2-go-ra-expected-ad"
+project = "ostrakon-seal"
+port = "go"
+invariant = "v2-ra-expected-ad"
+path = "random access"
+file = "ostrakon-seal/go/v2/random_access.go"
+anchor = "\tif len(expectedAD) != len(h.ad) || subtle.ConstantTimeCompare(h.ad, expectedAD) != 1 {\n"
+mutant = "\tif false && (len(expectedAD) != len(h.ad) || subtle.ConstantTimeCompare(h.ad, expectedAD) != 1) {\n"
+build = "go-seal-v2"
+killed_by = ["go-v2-conf-range"]
+shows = "random-access opening refuses an envelope whose header AD differs from the caller's expected AD (range.json ad_mismatch)"
+does_not_show = "that the comparison is constant-time (a variable-time compare survives every functional killer; C is measured by tools/ct/memcheck.sh, the other ports are not), or the full-open AD check (v2-expected-ad)"
+
+[[canary]]
+id = "seal-v2-go-ra-commitment"
+project = "ostrakon-seal"
+port = "go"
+invariant = "v2-ra-commitment"
+path = "random access"
+file = "ostrakon-seal/go/v2/random_access.go"
+anchor = "\tif subtle.ConstantTimeCompare(head[SaltLen:], expected) != 1 {\n"
+mutant = "\tif false && subtle.ConstantTimeCompare(head[SaltLen:], expected) != 1 {\n"
+build = "go-seal-v2"
+killed_by = ["go-v2-conf-range"]
+shows = "random-access opening refuses an envelope whose Cobblestone-256 payload commitment is wrong before any chunk (range.json commitment_flip)"
+does_not_show = "key commitment against a crafted second file key, or constant-time comparison (C only, via tools/ct/memcheck.sh)"
+
+[[canary]]
+id = "seal-v2-go-ra-final-chunk"
+project = "ostrakon-seal"
+port = "go"
+invariant = "v2-ra-final-chunk"
+path = "random access"
+file = "ostrakon-seal/go/v2/random_access.go"
+anchor = "\tfinal, err := r.chunk(full) // the final chunk, first\n"
+mutant = "\tfinal, err := make([]byte, finalLen-aeadTagLen), error(nil) // mutant: final chunk not verified\n"
+build = "go-seal-v2"
+killed_by = ["go-v2-conf-range"]
+shows = "random-access opening verifies the final chunk at the position the envelope length gives, so a tampered final chunk, an extension or a truncation fails at open (range.json final_chunk_flip, extended_*, truncated_one_byte)"
+does_not_show = "the length arithmetic that rejects an envelope with no room for a final chunk (separate condition), or the stream path's final-chunk rule (v2-final-chunk)"
+
+[[canary]]
+id = "seal-v2-go-ra-chunk-tag"
+project = "ostrakon-seal"
+port = "go"
+invariant = "v2-ra-chunk-tag"
+path = "random access"
+file = "ostrakon-seal/go/v2/random_access.go"
+anchor = "\tpt, err := r.aead.Open(nil, chunkNonce(r.base, i), buf, nil)\n\tif err != nil {\n\t\treturn nil, ErrDecrypt\n\t}\n"
+mutant = "\tpt, err := r.aead.Open(nil, chunkNonce(r.base, i), buf, nil)\n\tif err != nil {\n\t\tpt = buf[:len(buf)-aeadTagLen] // mutant: released on tag failure\n\t}\n"
+build = "go-seal-v2"
+killed_by = ["go-v2-conf-range", "go-v2-ra-spent"]
+shows = "a random-access read releases nothing from a chunk whose GCM tag fails: the read is DecryptionError (range.json middle_chunk_flip, reorder_chunks_0_1)"
+does_not_show = "that the tag compare inside the AEAD library is constant-time, or that a failed read wipes the caller's buffer (the C unit test checks that separately)"
+
+[[canary]]
+id = "seal-v2-go-ra-padding-zero"
+project = "ostrakon-seal"
+port = "go"
+invariant = "v2-ra-padding-zero"
+path = "random access"
+file = "ostrakon-seal/go/v2/random_access.go"
+anchor = "\tif r.padded && !paddingZero(pt, i, r.padStart) {\n"
+mutant = "\tif false && r.padded && !paddingZero(pt, i, r.padStart) {\n"
+build = "go-seal-v2"
+killed_by = ["go-v2-conf-range"]
+shows = "a random-access read that touches a chunk with a non-zero Padme padding byte is DecryptionError (range.json crafted_padding_nonzero_middle_chunk)"
+does_not_show = "the open-time padding check of chunk 0 and the final chunk (separate code, pinned by padded_nonzero_final_padding), or the LEN / padme(8 + LEN) framing checks"
+
+[[canary]]
+id = "seal-v2-go-ra-spent-reader"
+project = "ostrakon-seal"
+port = "go"
+invariant = "v2-ra-spent-reader"
+path = "random access"
+file = "ostrakon-seal/go/v2/random_access.go"
+anchor = "\t\tif errors.Is(err, ErrDecrypt) {\n\t\t\tr.failed = true\n"
+mutant = "\t\tif false && errors.Is(err, ErrDecrypt) {\n\t\t\tr.failed = true\n"
+build = "go-seal-v2"
+killed_by = ["go-v2-conf-range", "go-v2-ra-spent"]
+shows = "after a read fails authentication the reader is spent: a later read of an untouched, valid chunk is DecryptionError too (range.json fail_read records read offset 0 again; the unit tests read chunk 0 again)"
+does_not_show = "behaviour after an I/O error (that does not spend the reader, by design), or concurrent readers"
+
+# --- OstrakonSeal v2 draft, random access: rust ---
+
+[[canary]]
+id = "seal-v2-rust-ra-mac-first"
+project = "ostrakon-seal"
+port = "rust"
+invariant = "v2-ra-mac-first"
+path = "random access"
+file = "ostrakon-seal/rust/src/v2/random_access.rs"
+anchor = "    let total = src.seek(SeekFrom::End(0)).map_err(Error::Io)?;\n    src.seek(SeekFrom::Start(0)).map_err(Error::Io)?;\n"
+mutant = "    let total = src.seek(SeekFrom::End(0)).map_err(Error::Io)?;\n    src.seek(SeekFrom::Start(total.saturating_sub(1))).map_err(Error::Io)?;\n    let _ = read_up_to(&mut src, 1)?; // mutant: payload byte read before the MAC\n    src.seek(SeekFrom::Start(0)).map_err(Error::Io)?;\n"
+build = "rust-seal"
+killed_by = ["rust-v2-ra-mac-first"]
+shows = "random-access opening reads no byte past the header before the header MAC verified: with the MAC flipped, a source that records its furthest read offset is never read past the header (SPEC-v2 11 step 5)"
+does_not_show = "the MAC check itself (v2-header-mac, shared open_header) or anything about timing; the mutant pre-reads the last payload byte, so a kill shows the read-offset bound is tested, not that every ordering bug reads a payload byte"
+
+[[canary]]
+id = "seal-v2-rust-ra-expected-ad"
+project = "ostrakon-seal"
+port = "rust"
+invariant = "v2-ra-expected-ad"
+path = "random access"
+file = "ostrakon-seal/rust/src/v2/random_access.rs"
+anchor = "    if !ct_eq(&h.ad, expected_ad) {\n"
+mutant = "    if false && !ct_eq(&h.ad, expected_ad) {\n"
+build = "rust-seal"
+killed_by = ["rust-v2-conf-range"]
+shows = "random-access opening refuses an envelope whose header AD differs from the caller's expected AD (range.json ad_mismatch)"
+does_not_show = "that the comparison is constant-time (a variable-time compare survives every functional killer; C is measured by tools/ct/memcheck.sh, the other ports are not), or the full-open AD check (v2-expected-ad)"
+
+[[canary]]
+id = "seal-v2-rust-ra-commitment"
+project = "ostrakon-seal"
+port = "rust"
+invariant = "v2-ra-commitment"
+path = "random access"
+file = "ostrakon-seal/rust/src/v2/random_access.rs"
+anchor = "    if !ct_eq(&head[SALT_LEN..], &keys.commitment) {\n"
+mutant = "    if false && !ct_eq(&head[SALT_LEN..], &keys.commitment) {\n"
+build = "rust-seal"
+killed_by = ["rust-v2-conf-range"]
+shows = "random-access opening refuses an envelope whose Cobblestone-256 payload commitment is wrong before any chunk (range.json commitment_flip)"
+does_not_show = "key commitment against a crafted second file key, or constant-time comparison (C only, via tools/ct/memcheck.sh)"
+
+[[canary]]
+id = "seal-v2-rust-ra-final-chunk"
+project = "ostrakon-seal"
+port = "rust"
+invariant = "v2-ra-final-chunk"
+path = "random access"
+file = "ostrakon-seal/rust/src/v2/random_access.rs"
+anchor = "    let mut final_pt = r.chunk(full)?; // the final chunk, first\n"
+mutant = "    let mut final_pt = vec![0u8; final_len - AEAD_TAG_LEN]; // mutant: final chunk not verified\n"
+build = "rust-seal"
+killed_by = ["rust-v2-conf-range"]
+shows = "random-access opening verifies the final chunk at the position the envelope length gives, so a tampered final chunk, an extension or a truncation fails at open (range.json final_chunk_flip, extended_*, truncated_one_byte)"
+does_not_show = "the length arithmetic that rejects an envelope with no room for a final chunk (separate condition), or the stream path's final-chunk rule (v2-final-chunk)"
+
+[[canary]]
+id = "seal-v2-rust-ra-chunk-tag"
+project = "ostrakon-seal"
+port = "rust"
+invariant = "v2-ra-chunk-tag"
+path = "random access"
+file = "ostrakon-seal/rust/src/v2/random_access.rs"
+anchor = "            .map_err(|_| Error::DecryptionError)?;\n        if let Some(ps) = self.pad_start\n"
+mutant = "            .unwrap_or_else(|_| buf[..buf.len() - AEAD_TAG_LEN].to_vec()); // mutant: released on tag failure\n        if let Some(ps) = self.pad_start\n"
+build = "rust-seal"
+killed_by = ["rust-v2-conf-range", "rust-v2-ra-spent"]
+shows = "a random-access read releases nothing from a chunk whose GCM tag fails: the read is DecryptionError (range.json middle_chunk_flip, reorder_chunks_0_1)"
+does_not_show = "that the tag compare inside the AEAD library is constant-time, or that a failed read wipes the caller's buffer (the C unit test checks that separately)"
+
+[[canary]]
+id = "seal-v2-rust-ra-padding-zero"
+project = "ostrakon-seal"
+port = "rust"
+invariant = "v2-ra-padding-zero"
+path = "random access"
+file = "ostrakon-seal/rust/src/v2/random_access.rs"
+anchor = "            && !padding_zero(&pt, i, ps)\n"
+mutant = "            && !padding_zero(&pt, i, ps)\n            && false\n"
+build = "rust-seal"
+killed_by = ["rust-v2-conf-range"]
+shows = "a random-access read that touches a chunk with a non-zero Padme padding byte is DecryptionError (range.json crafted_padding_nonzero_middle_chunk)"
+does_not_show = "the open-time padding check of chunk 0 and the final chunk (separate code, pinned by padded_nonzero_final_padding), or the LEN / padme(8 + LEN) framing checks"
+
+[[canary]]
+id = "seal-v2-rust-ra-spent-reader"
+project = "ostrakon-seal"
+port = "rust"
+invariant = "v2-ra-spent-reader"
+path = "random access"
+file = "ostrakon-seal/rust/src/v2/random_access.rs"
+anchor = "        if matches!(r, Err(Error::DecryptionError)) {\n"
+mutant = "        if false && matches!(r, Err(Error::DecryptionError)) {\n"
+build = "rust-seal"
+killed_by = ["rust-v2-conf-range", "rust-v2-ra-spent"]
+shows = "after a read fails authentication the reader is spent: a later read of an untouched, valid chunk is DecryptionError too (range.json fail_read records read offset 0 again; the unit tests read chunk 0 again)"
+does_not_show = "behaviour after an I/O error (that does not spend the reader, by design), or concurrent readers"
+
+# --- OstrakonSeal v2 draft, random access: c ---
+
+[[canary]]
+id = "seal-v2-c-ra-mac-first"
+project = "ostrakon-seal"
+port = "c"
+invariant = "v2-ra-mac-first"
+path = "random access"
+file = "ostrakon-seal/c/ostrakon_seal_v2.c"
+anchor = "    int rc = open_header(&s, ids, n_ids, max_anon, &h, fk, &opened);                  /* steps 1-5 */\n"
+mutant = "    { uint8_t pre[1]; size_t pg = 0; if (envelope_len) (void)ra_read_exact(ra->rd, ra->rd_ctx, envelope_len - 1, pre, 1, &pg); } /* mutant */\n    int rc = open_header(&s, ids, n_ids, max_anon, &h, fk, &opened);                  /* steps 1-5 */\n"
+build = "c-seal-v2"
+killed_by = ["c-v2-unit"]
+shows = "random-access opening reads no byte past the header before the header MAC verified: with the MAC flipped, a source that records its furthest read offset is never read past the header (SPEC-v2 11 step 5)"
+does_not_show = "the MAC check itself (v2-header-mac, shared open_header) or anything about timing; the mutant pre-reads the last payload byte, so a kill shows the read-offset bound is tested, not that every ordering bug reads a payload byte"
+
+[[canary]]
+id = "seal-v2-c-ra-expected-ad"
+project = "ostrakon-seal"
+port = "c"
+invariant = "v2-ra-expected-ad"
+path = "random access"
+file = "ostrakon-seal/c/ostrakon_seal_v2.c"
+anchor = "    unsigned ad_ok = expected_ad_len == h.ad_len && ct_eq(h.ad, expected_ad, h.ad_len);\n"
+mutant = "    unsigned ad_ok = (expected_ad_len == h.ad_len && ct_eq(h.ad, expected_ad, h.ad_len)) | 1;\n"
+build = "c-seal-v2"
+killed_by = ["c-v2-conf-range", "c-v2-unit"]
+shows = "random-access opening refuses an envelope whose header AD differs from the caller's expected AD (range.json ad_mismatch)"
+does_not_show = "that the comparison is constant-time (a variable-time compare survives every functional killer; C is measured by tools/ct/memcheck.sh, the other ports are not), or the full-open AD check (v2-expected-ad)"
+
+[[canary]]
+id = "seal-v2-c-ra-commitment"
+project = "ostrakon-seal"
+port = "c"
+invariant = "v2-ra-commitment"
+path = "random access"
+file = "ostrakon-seal/c/ostrakon_seal_v2.c"
+anchor = "    unsigned ra_commit_match = ct_eq(head + SALT_LEN, ra->k.commitment, COMMIT_LEN);\n"
+mutant = "    unsigned ra_commit_match = ct_eq(head + SALT_LEN, ra->k.commitment, COMMIT_LEN) | 1;\n"
+build = "c-seal-v2"
+killed_by = ["c-v2-conf-range", "c-v2-unit"]
+shows = "random-access opening refuses an envelope whose Cobblestone-256 payload commitment is wrong before any chunk (range.json commitment_flip)"
+does_not_show = "key commitment against a crafted second file key, or constant-time comparison (C only, via tools/ct/memcheck.sh)"
+
+[[canary]]
+id = "seal-v2-c-ra-final-chunk"
+project = "ostrakon-seal"
+port = "c"
+invariant = "v2-ra-final-chunk"
+path = "random access"
+file = "ostrakon-seal/c/ostrakon_seal_v2.c"
+anchor = "    if ((rc = ra_chunk(ra, full, ra->pt, &final_n)) != 0) goto done;                  /* the final chunk, first */\n"
+mutant = "    final_n = ra->final_len - GCM_TAG; memset(ra->pt, 0, CHUNK);                       /* mutant: final chunk not verified */\n"
+build = "c-seal-v2"
+killed_by = ["c-v2-conf-range", "c-v2-unit"]
+shows = "random-access opening verifies the final chunk at the position the envelope length gives, so a tampered final chunk, an extension or a truncation fails at open (range.json final_chunk_flip, extended_*, truncated_one_byte)"
+does_not_show = "the length arithmetic that rejects an envelope with no room for a final chunk (separate condition), or the stream path's final-chunk rule (v2-final-chunk)"
+
+[[canary]]
+id = "seal-v2-c-ra-chunk-tag"
+project = "ostrakon-seal"
+port = "c"
+invariant = "v2-ra-chunk-tag"
+path = "random access"
+file = "ostrakon-seal/c/ostrakon_seal_v2.c"
+anchor = "    if (!chunk_ok) { OPENSSL_cleanse(out, n - GCM_TAG); return OSTRAKON_SEAL_V2_E_DECRYPT_FAILED; }\n"
+mutant = "    if (0 && !chunk_ok) { OPENSSL_cleanse(out, n - GCM_TAG); return OSTRAKON_SEAL_V2_E_DECRYPT_FAILED; }\n"
+build = "c-seal-v2"
+killed_by = ["c-v2-conf-range", "c-v2-unit"]
+shows = "a random-access read releases nothing from a chunk whose GCM tag fails: the read is DecryptionError (range.json middle_chunk_flip, reorder_chunks_0_1)"
+does_not_show = "that the tag compare inside the AEAD library is constant-time, or that a failed read wipes the caller's buffer (the C unit test checks that separately)"
+
+[[canary]]
+id = "seal-v2-c-ra-padding-zero"
+project = "ostrakon-seal"
+port = "c"
+invariant = "v2-ra-padding-zero"
+path = "random access"
+file = "ostrakon-seal/c/ostrakon_seal_v2.c"
+anchor = "    if (ra->padded && !ra_padding_zero(out, n - GCM_TAG, i, ra->pad_start)) {\n"
+mutant = "    if (0 && ra->padded && !ra_padding_zero(out, n - GCM_TAG, i, ra->pad_start)) {\n"
+build = "c-seal-v2"
+killed_by = ["c-v2-conf-range", "c-v2-unit"]
+shows = "a random-access read that touches a chunk with a non-zero Padme padding byte is DecryptionError (range.json crafted_padding_nonzero_middle_chunk)"
+does_not_show = "the open-time padding check of chunk 0 and the final chunk (separate code, pinned by padded_nonzero_final_padding), or the LEN / padme(8 + LEN) framing checks"
+
+[[canary]]
+id = "seal-v2-c-ra-spent-reader"
+project = "ostrakon-seal"
+port = "c"
+invariant = "v2-ra-spent-reader"
+path = "random access"
+file = "ostrakon-seal/c/ostrakon_seal_v2.c"
+anchor = "        if (rc == OSTRAKON_SEAL_V2_E_DECRYPT_FAILED) ra->failed = 1;    /* the reader is spent */\n"
+mutant = "        if (0 && rc == OSTRAKON_SEAL_V2_E_DECRYPT_FAILED) ra->failed = 1;    /* the reader is spent */\n"
+build = "c-seal-v2"
+killed_by = ["c-v2-conf-range", "c-v2-unit"]
+shows = "after a read fails authentication the reader is spent: a later read of an untouched, valid chunk is DecryptionError too (range.json fail_read records read offset 0 again; the unit tests read chunk 0 again)"
+does_not_show = "behaviour after an I/O error (that does not spend the reader, by design), or concurrent readers"

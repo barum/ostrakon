@@ -29,9 +29,9 @@ manifest that drops a required cell.
 
 Gap 3 of the [v2 internal AI review](../../docs/reviews/2026-12-05-v2-internal-ai-review.md): one canary
 per v2 invariant in each port the canaries job runs — Python, Go, Rust and C (profile `0x01`; C has no
-profile `0x02`, so no `v2-p384-point` cell). 47 cells, which is why `MAX_ENTRIES` is 80 (the v1 plan
-capped the file at about 40). Anchors sit on the full-open path; random-access opening and rewrap
-repeat some checks in their own code and are not canaried. The vectors are unfrozen until V2.12:
+profile `0x02`, so no `v2-p384-point` cell). 47 cells (the v1 plan capped the file at about 40).
+Anchors sit on the full-open path; random-access opening has its own cells since TSEAL-00109 (below);
+rewrap repeats some checks in its own code and is not canaried. The vectors are unfrozen until V2.12:
 after regenerating `vectors-v2-draft/`, re-run these canaries with `--all-killers`.
 
 | Invariant | SPEC-v2 | Typical killer |
@@ -52,6 +52,25 @@ after regenerating `vectors-v2-draft/`, re-run these canaries with `--all-killer
 
 Killer test files written for these canaries: `ostrakon-seal/python/test_ostrakon_seal_v2_canary_killers.py`,
 `ostrakon-seal/go/v2/canary_killers_test.go`, `ostrakon-seal/rust/tests/v2_canary_killers.rs`.
+
+### OstrakonSeal v2 draft: random-access opening (TSEAL-00109)
+
+The random-access path (SPEC-v2 §11 "Random access") shares steps 1–5 with the full open, so
+`v2-header-mac` and `v2-mac-failure-stop` cover its MAC check; it repeats the rest in its own code. Seven
+invariants × Python, Go, Rust and C: 28 cells, 104 canaries in all, so `MAX_ENTRIES` is 110. No canary
+here tests constant time: a mutant that keeps a check but makes it variable-time is invisible to every
+functional killer. For C that is what `tools/ct/memcheck.sh` steps 1c/2c (Memcheck) and 3b/3c (callgrind) measure; Python, Go and Rust
+are not measured.
+
+| Invariant | SPEC-v2 | Typical killer |
+|-----------|---------|----------------|
+| `v2-ra-mac-first` | §11 step 5 | a source that records its furthest read offset: with the MAC flipped, nothing past the header is read (killer tests above; C `test_random_access`). The mutant pre-reads the last payload byte |
+| `v2-ra-expected-ad` | §11 step 6 | `range.json` `ad_mismatch` through the port's seal runner |
+| `v2-ra-commitment` | §11 step 7 | `range.json` `commitment_flip` |
+| `v2-ra-final-chunk` | §11 "Random access" step 2 | `range.json` `final_chunk_flip`, `extended_*`, `truncated_one_byte` (the mutant skips verifying the final chunk at open) |
+| `v2-ra-chunk-tag` | §11 step 8 | `range.json` `middle_chunk_flip`, `reorder_chunks_0_1` (the mutant returns the ciphertext as plaintext on a tag failure) |
+| `v2-ra-padding-zero` | §9.2 | `range.json` `crafted_padding_nonzero_middle_chunk` (a read touches a non-final chunk with a non-zero padding byte) |
+| `v2-ra-spent-reader` | §11 "Random access" | the runners' `fail_read` check (a later read of offset 0 must fail) and the ports' chunk-tamper unit tests |
 
 Appendix B of the plan also lists conformance-only ports (C++, TypeScript, Java) where some of these
 mutants survived. They are not canaried here: new tests land in Tier 1 ports first (D4).
