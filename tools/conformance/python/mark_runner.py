@@ -24,7 +24,12 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "ostrakon-mark" / "python"))
 
 import ostrakon_mark as tm  # noqa: E402
+from gen_vectors import allow_bound_digits  # noqa: E402
 from kmac import kmac256  # noqa: E402
+
+# Exact §5.3 bounds at L_cov = 2^14 have ~4 900 decimal digits, above CPython's default 4 300-digit
+# int -> str limit (TMARK-00018).
+allow_bound_digits()
 
 _B36 = "0123456789abcdefghijklmnopqrstuvwxyz"
 

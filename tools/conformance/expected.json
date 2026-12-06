@@ -901,7 +901,7 @@
       "skip_ids": []
     },
     "ostrakon-mark/conformance/vectors/false_match.json": {
-      "pass": 15,
+      "pass": 25,
       "skip": 0,
       "skip_ids": []
     },
@@ -1236,7 +1236,7 @@
       "skip_ids": []
     },
     "ostrakon-mark/conformance/vectors/false_match.json": {
-      "pass": 15,
+      "pass": 25,
       "skip": 0,
       "skip_ids": []
     },
@@ -1462,7 +1462,7 @@
       "skip_ids": []
     },
     "ostrakon-mark/conformance/vectors/false_match.json": {
-      "pass": 15,
+      "pass": 25,
       "skip": 0,
       "skip_ids": []
     },
@@ -1692,7 +1692,7 @@
       "skip_ids": []
     },
     "ostrakon-mark/conformance/vectors/false_match.json": {
-      "pass": 15,
+      "pass": 25,
       "skip": 0,
       "skip_ids": []
     },
