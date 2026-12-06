@@ -51,9 +51,13 @@
  *                 hundreds of instructions. Within a class only the position of
  *                 the fault in the secret-compared value changes (first byte,
  *                 last byte, every byte; ciphertext or tag), so the counts must
- *                 be equal: an early-exit byte compare, or any branch on where
- *                 the fault sits, shows up as a difference (memcheck.sh step 3c
- *                 plants one to prove it). A compare whose cost does not depend
+ *                 be equal for those positions: an early-exit byte compare, or a
+ *                 branch on where the fault sits, shows up as a difference
+ *                 (memcheck.sh step 3c plants one in the commitment class, the
+ *                 only class it calibrates). Fresh secrets per process give 2-3
+ *                 samples per group of work that depends on secret values.
+ *                 memcheck.sh passes the index zero-padded so argv has the same
+ *                 length for every case of a group. A compare whose cost does not depend
  *                 on where the first difference is (glibc's vectorised memcmp
  *                 over 32 bytes) is not visible here; ra-memcheck is the
  *                 evidence for compares. The classes are the header MAC, the

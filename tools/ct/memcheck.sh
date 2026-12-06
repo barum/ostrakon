@@ -67,15 +67,19 @@
 #                   gated, printed for reference: the AD class (it compares public
 #                   data) and a successful read (public work). Stanza failures are
 #                   covered by 1c only. Classes are not compared with each other (see
-#                   2b). What 3b cannot see: work that depends on a secret but not on
-#                   the fault position, and a compare whose instruction count does not
-#                   depend on where the first difference is (glibc's vectorised
-#                   memcmp over 32 bytes, for one); Memcheck (1c/2c) is the evidence
-#                   for compares.
+#                   2b). Scope: the equality is shown for the tested positions only
+#                   (first byte, last byte, every byte; ciphertext vs tag), and the
+#                   fresh secrets per process give only 2-3 samples per group of
+#                   work that depends on secret values. What 3b cannot see: work that
+#                   depends on a secret in a way those samples miss, and a compare
+#                   whose instruction count does not depend on where the first
+#                   difference is (glibc's vectorised memcmp over 32 bytes, for
+#                   one); Memcheck (1c/2c) is the evidence for compares.
 #   3c. v2 random-access callgrind calibration  A planted early-exit byte compare
 #                   on the random-access commitment (a volatile loop that stops at
 #                   the first differing byte) MUST push every commitment group of 3b
-#                   past CT_RA_TOLERANCE_IR; otherwise 3b proves nothing.
+#                   past CT_RA_TOLERANCE_IR. Only the commitment class is calibrated;
+#                   the other classes rely on the same mechanism.
 #   3. callgrind    Instruction counts of one decrypt per failure class (bad commit,
 #                   bad AEAD tag, bad AEAD ciphertext, bad nonce, bad AD, bad header,
 #                   bad ML-KEM ciphertext, bad X25519 ephemeral) at 1 KiB and 1 MiB
@@ -378,10 +382,16 @@ ra_callgrind() {  # ra_callgrind <harness> <tag> <label ERE>; writes $WORK/count
   if ! "$bin" ra-callgrind-list >"$dir/cases"; then
     echo "FAIL ra-callgrind-list ($tag)"; return 1
   fi
+  # The measured process's argv and environment must be byte-for-byte the same size for every
+  # case of a group: their length shifts the initial stack and can move the count, and the gate
+  # tolerates 0 Ir. So the case index is passed zero-padded to a fixed width (the harness parses
+  # it with strtol), and nothing else in the command line or environment varies per case.
+  # stdin is /dev/null so the child never inherits (and never reads) the case list.
   while read -r idx label; do
     [[ "$label" =~ $filter ]] || continue
     if ! "${VALGRIND_CMD[@]}" --tool=callgrind --collect-atstart=no \
-         --callgrind-out-file="$dir/out.$idx.%p" "$bin" ra-callgrind "$idx" >"$dir/log.$idx" 2>&1 \
+         --callgrind-out-file="$dir/out.$idx.%p" "$bin" ra-callgrind "$(printf '%03d' "$idx")" \
+         </dev/null >"$dir/log.$idx" 2>&1 \
        || ! grep -qxF "ct_harness_v2: ra-callgrind case $idx $label OK" "$dir/log.$idx"; then
       echo "FAIL ra-callgrind case $idx $label ($tag)"; sed 's/^/  | /' "$dir/log.$idx" | tail -n 30
       return 1

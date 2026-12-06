@@ -73,7 +73,11 @@ C random-access open and read:
   at least two positions per group.
 - **3c** calibrates 3b. A planted early-exit byte compare on the random-access commitment (a
   `volatile` loop that stops at the first differing byte) must push every commitment group past the
-  tolerance, or the run is red.
+  tolerance, or the run is red. Only the commitment class is calibrated; the other classes rely on
+  the same mechanism.
+- The case index is passed zero-padded (`%03d`), so argv has the same length for every case of a
+  group, and the child's stdin is `/dev/null`. Nothing else in a case's command line or environment
+  varies, so the history before the measured call stays identical.
 
 **Why one process per case (review of the first push).** The first version measured every case in
 one process with a relative 0.5 % gate. It passed in CI, but within-class spreads of 59 to 1 020 Ir
@@ -86,7 +90,10 @@ to every commitment group. A relative gate over a window of about 10^6 Ir could 
 compare that exits early over 32 bytes (tens to a few hundred Ir); the absolute gate does.
 
 **What 3b cannot see.**
-- Work that depends on a secret but not on the fault position.
+- Positions it does not test. The equality holds for the tested positions: first byte, last byte,
+  every byte, and ciphertext vs tag.
+- Work that depends on secret values in a way its few samples miss. Fresh secrets per process give
+  only 2 to 3 samples per group.
 - A compare whose cost does not depend on where the first difference is. glibc's vectorised `memcmp`
   over 32 bytes is one: swapping `ct_eq` for `memcmp` on the random-access commitment left the three
   positions at the same count (1 310 791 Ir each, local run).
