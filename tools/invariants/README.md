@@ -59,7 +59,7 @@ The random-access path (SPEC-v2 §11 "Random access") shares steps 1–5 with th
 `v2-header-mac` and `v2-mac-failure-stop` cover its MAC check; it repeats the rest in its own code. Seven
 invariants × Python, Go, Rust and C: 28 cells, 104 canaries in all, so `MAX_ENTRIES` is 110. No canary
 here tests constant time: a mutant that keeps a check but makes it variable-time is invisible to every
-functional killer. For C that is what `tools/ct/memcheck.sh` steps 1c/2c/3b measure; Python, Go and Rust
+functional killer. For C that is what `tools/ct/memcheck.sh` steps 1c/2c (Memcheck) and 3b/3c (callgrind) measure; Python, Go and Rust
 are not measured.
 
 | Invariant | SPEC-v2 | Typical killer |

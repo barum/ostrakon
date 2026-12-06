@@ -4,7 +4,7 @@
 # tools/ct/memcheck.sh — constant-time evidence for the OstrakonSeal C decrypt
 # path that can fail (TSEAL-00064, remediation task T7.7).
 #
-# Three steps, each of which turns the run red:
+# Each step below turns the run red when it fails:
 #
 #   1. memcheck     Build tools/ct/ct_harness.c against ostrakon-seal/c/ostrakon_seal.c
 #                   with the analysis hooks on (the decapsulated shared secrets are
@@ -44,18 +44,38 @@
 #   2c. v2 random-access calibration  Three planted leaks in a copy of
 #                   ostrakon_seal_v2.c MUST each be reported on the random-access
 #                   path: an early return on the commitment (ra_open_impl), memcmp on
-#                   the commitment (ra_open_impl), and a branch on a chunk's
-#                   plaintext before its tag verdict is declassified (ra_chunk,
-#                   reported under ostrakon_seal_v2_random_access_read).
-#   3b. v2 random-access callgrind (TSEAL-00109)  ct_harness_v2 ra-callgrind:
-#                   instruction counts per failure class (header MAC, AD, payload
-#                   commitment, final chunk at open; a middle chunk on read, only the
-#                   read measured) at 1 KiB and 40 KiB, plain and signed + padded.
-#                   Within a class only the position of the fault inside the
-#                   secret-compared value changes (first byte, last byte, every
-#                   byte), on one envelope and key, and the spread must stay within
-#                   CT_TOLERANCE_PCT. Classes are not compared with each other (see
-#                   2b); their counts are printed for reference.
+#                   the commitment (ra_open_impl), and a branch on a verified
+#                   chunk's plaintext placed after its tag verdict is declassified
+#                   but before the plaintext itself is (ra_chunk, reported under
+#                   ostrakon_seal_v2_random_access_read). The third is not a leak
+#                   SPEC-v2 forbids (the plaintext is authenticated by then); it
+#                   proves that the secret marking reaches the read path, so that a
+#                   real secret-dependent branch there would be reported.
+#   3b. v2 random-access callgrind (TSEAL-00109)  ct_harness_v2 ra-callgrind <case>,
+#                   one Valgrind process per case (48). Each process does the same
+#                   key setup and one seal per size and variant, then only the
+#                   measured call, so every case meets the same allocator and
+#                   OpenSSL error-queue state (in one long-running process that
+#                   history moves the count by tens to hundreds of Ir). Classes: header
+#                   MAC, payload commitment and final chunk at open, and a middle
+#                   chunk on read (only the read measured), at 1 KiB and 40 KiB,
+#                   plain and signed + padded. Within a class only the position of
+#                   the fault in the secret-compared value changes (first byte, last
+#                   byte, every byte; ciphertext or tag); the envelope's secrets (file
+#                   key, salt, KEM ciphertext) are fresh in every process. The counts
+#                   must agree to within CT_RA_TOLERANCE_IR (default 0: exactly). Not
+#                   gated, printed for reference: the AD class (it compares public
+#                   data) and a successful read (public work). Stanza failures are
+#                   covered by 1c only. Classes are not compared with each other (see
+#                   2b). What 3b cannot see: work that depends on a secret but not on
+#                   the fault position, and a compare whose instruction count does not
+#                   depend on where the first difference is (glibc's vectorised
+#                   memcmp over 32 bytes, for one); Memcheck (1c/2c) is the evidence
+#                   for compares.
+#   3c. v2 random-access callgrind calibration  A planted early-exit byte compare
+#                   on the random-access commitment (a volatile loop that stops at
+#                   the first differing byte) MUST push every commitment group of 3b
+#                   past CT_RA_TOLERANCE_IR; otherwise 3b proves nothing.
 #   3. callgrind    Instruction counts of one decrypt per failure class (bad commit,
 #                   bad AEAD tag, bad AEAD ciphertext, bad nonce, bad AD, bad header,
 #                   bad ML-KEM ciphertext, bad X25519 ephemeral) at 1 KiB and 1 MiB
@@ -67,7 +87,7 @@
 # Usage:
 #   bash tools/ct/memcheck.sh                # every step
 #   bash tools/ct/memcheck.sh memcheck       # steps 1, 2, 1b, 2b, 1c, 2c
-#   bash tools/ct/memcheck.sh callgrind      # steps 3 and 3b
+#   bash tools/ct/memcheck.sh callgrind      # steps 3, 3b and 3c
 #
 # Environment:
 #   VALGRIND          valgrind command (default: `valgrind` on PATH)
@@ -75,7 +95,8 @@
 #                     valgrind, else <valgrind prefix>/include)
 #   OPENSSL_PREFIX    OpenSSL 3.5+ install prefix (default: pkg-config openssl)
 #   CC                C compiler (default: cc)
-#   CT_TOLERANCE_PCT  callgrind tolerance in percent (default: 0.5)
+#   CT_TOLERANCE_PCT  step 3 callgrind tolerance in percent (default: 0.5)
+#   CT_RA_TOLERANCE_IR  step 3b tolerance in instructions (default: 0)
 #
 # Not part of tools/check/all.sh: it needs Valgrind, which is not a baseline
 # dependency of the repository. It runs as the manual `ct-evidence` job of
@@ -91,6 +112,8 @@ case "$MODE" in
   *) echo "memcheck.sh: unknown mode '$MODE' (all|memcheck|callgrind)" >&2; exit 2 ;;
 esac
 TOL="${CT_TOLERANCE_PCT:-0.5}"
+RA_TOL="${CT_RA_TOLERANCE_IR:-0}"
+case "$RA_TOL" in ''|*[!0-9]*) echo "memcheck.sh: CT_RA_TOLERANCE_IR must be a whole number of instructions" >&2; exit 2 ;; esac
 
 # --- Tools -------------------------------------------------------------------------
 read -r -a VALGRIND_CMD <<<"${VALGRIND:-valgrind}"
@@ -153,9 +176,19 @@ run_memcheck() {  # run_memcheck <binary> <log> [harness mode]; prints valgrind'
 # What ct_harness_v2 prints after its random-access runs (TSEAL-00109). The counts
 # are fixed by the harness's loops; a different line means it skipped work.
 V2_RA_MEMCHECK_DONE='ct_harness_v2: ra-memcheck OK opens=39 reads=18'
-V2_RA_CALLGRIND_DONE='ct_harness_v2: ra-callgrind OK opens=48 reads=8'
-V2_RA_CALLGRIND_DUMPS=48    # 2 sizes x 2 variants x 10 open faults + 40 KiB x 2 variants x 4 reads
-V2_RA_CALLGRIND_GROUPS=18   # 2 x 2 x 4 open classes + 2 read classes (40 KiB only)
+V2_RA_CALLGRIND_DUMPS=48      # 2 sizes x 2 variants x 10 open faults + 40 KiB x 2 variants x 4 reads
+V2_RA_CALLGRIND_GROUPS=18     # 2 x 2 x 4 open classes (ad is reference only) + 2 read classes (40 KiB)
+V2_RA_CALLGRIND_CAL_GROUPS=4  # the commitment class at 2 sizes x 2 variants
+# Planted-leak anchors in ostrakon_seal_v2.c for the random-access steps (2c, 3c).
+V2_RA_COMMIT_ANCHOR='    unsigned ra_commit_match = ct_eq(head + SALT_LEN, ra->k.commitment, COMMIT_LEN);'
+V2_RA_PT_ANCHOR='    OSTRAKON_CT_DECLASSIFY(out, n - GCM_TAG);'
+
+plant_v2() {  # plant_v2 <name> <anchor> <awk program>; writes $WORK/<name>.c
+  awk -v anchor="$2" "$3" "$SEAL_V2_C" >"$WORK/$1.c"
+  if cmp -s "$SEAL_V2_C" "$WORK/$1.c"; then
+    echo "FAIL planted leak '$1' did not change the source"; exit 1
+  fi
+}
 
 FAILED=0
 
@@ -225,12 +258,6 @@ if [ "$MODE" != "callgrind" ]; then
       echo "     $a"
       exit 1; }
   done
-  plant_v2() {  # plant_v2 <name> <anchor> <awk program>; writes $WORK/<name>.c
-    awk -v anchor="$2" "$3" "$SEAL_V2_C" >"$WORK/$1.c"
-    if cmp -s "$SEAL_V2_C" "$WORK/$1.c"; then
-      echo "FAIL planted leak '$1' did not change the source"; exit 1
-    fi
-  }
   # Leak 1: memcmp on the header MAC.
   plant_v2 v2-mac-memcmp "$V2_MAC_ANCHOR" '$0 == anchor { sub(/ct_eq\(mac, h->mac, MAC_LEN\)/, "(unsigned)(memcmp(mac, h->mac, MAC_LEN) == 0)") } { print }'
   # Leak 2: early return on the payload commitment, before its verdict is declassified.
@@ -265,8 +292,6 @@ if [ "$MODE" != "callgrind" ]; then
   fi
 
   echo "== 2c. v2 random-access calibration: planted leaks must be reported"
-  V2_RA_COMMIT_ANCHOR='    unsigned ra_commit_match = ct_eq(head + SALT_LEN, ra->k.commitment, COMMIT_LEN);'
-  V2_RA_PT_ANCHOR='    OSTRAKON_CT_DECLASSIFY(out, n - GCM_TAG);'
   for a in "$V2_RA_COMMIT_ANCHOR" "$V2_RA_PT_ANCHOR"; do
     [ "$(grep -cxF "$a" "$SEAL_V2_C")" = "1" ] || {
       echo "FAIL v2 random-access calibration anchor not found exactly once in $SEAL_V2_C:"
@@ -277,8 +302,9 @@ if [ "$MODE" != "callgrind" ]; then
   plant_v2 v2-ra-commit-early-return "$V2_RA_COMMIT_ANCHOR" '{ print } $0 == anchor { print "    if (!ra_commit_match) { rc = OSTRAKON_SEAL_V2_E_DECRYPT_FAILED; goto done; }" }'
   # Leak 2: memcmp on the random-access commitment.
   plant_v2 v2-ra-commit-memcmp "$V2_RA_COMMIT_ANCHOR" '$0 == anchor { sub(/ct_eq\(head \+ SALT_LEN, ra->k.commitment, COMMIT_LEN\)/, "(unsigned)(memcmp(head + SALT_LEN, ra->k.commitment, COMMIT_LEN) == 0)") } { print }'
-  # Leak 3: a branch on a chunk's plaintext before it is declassified (ra_chunk, which every
-  # read goes through); the report must name the read entry point.
+  # Leak 3: a branch on a verified chunk's plaintext, after the tag verdict is declassified but
+  # before the plaintext is (ra_chunk, which every read goes through). Not a leak SPEC-v2 forbids:
+  # it shows the secret marking reaches the read path. The report must name the read entry point.
   plant_v2 v2-ra-read-plaintext-branch "$V2_RA_PT_ANCHOR" '$0 == anchor { print "    if (n > GCM_TAG && out[0] == 0x5A) OPENSSL_cleanse(out, 1);" } { print }'
   # Sites: function names as Valgrind prints them in a stack frame ("by 0x..: name (file:line)").
   for leak in 'v2-ra-commit-early-return:(ra_open_impl|ra_open|ostrakon_seal_v2_open_random_access_buffer) \(' \
@@ -311,7 +337,7 @@ if [ "$MODE" != "memcheck" ]; then
   for f in "$WORK"/cg/out.*.*; do
     label="$(sed -n 's/^desc: Trigger: Client Request: //p' "$f" | head -n 1)"
     total="$(awk '/^(summary|totals):/ { print $2; exit }' "$f")"
-    [ -n "$label" ] && [ -n "$total" ] && printf '%s %s\n' "$label" "$total"
+    if [ -n "$label" ] && [ -n "$total" ]; then printf '%s %s\n' "$label" "$total"; fi
   done | sort >"$WORK/counts"
   [ -s "$WORK/counts" ] || { echo "FAIL no callgrind dumps parsed"; exit 1; }
   printf '     %-14s %8s %14s %14s %9s %9s\n' "suite/size" "classes" "min Ir" "max Ir" "spread%" "ok-vs-min%"
@@ -340,32 +366,44 @@ if [ "$MODE" != "memcheck" ]; then
     echo "FAIL expected 50 callgrind dumps, got $(wc -l <"$WORK/counts")"; FAILED=1; }
 fi
 
-# --- 3b. v2 random-access callgrind (TSEAL-00109) -------------------------------------------
-if [ "$MODE" != "memcheck" ]; then
-  echo "== 3b. v2 random-access callgrind: counts per fault position within each class (tolerance ${TOL} %)"
-  [ -x "$WORK/ct_v2_clean" ] || build_v2 "$SEAL_V2_C" "$WORK/ct_v2_clean"
-  mkdir -p "$WORK/cg_ra"
-  if ! "${VALGRIND_CMD[@]}" --tool=callgrind --collect-atstart=no \
-       --callgrind-out-file="$WORK/cg_ra/out.%p" "$WORK/ct_v2_clean" ra-callgrind >"$WORK/cg_ra.log" 2>&1 \
-     || ! grep -qxF "$V2_RA_CALLGRIND_DONE" "$WORK/cg_ra.log"; then
-    echo "FAIL v2 random-access callgrind run (want the line '$V2_RA_CALLGRIND_DONE')"
-    sed 's/^/  | /' "$WORK/cg_ra.log" | tail -n 40; exit 1
+# --- 3b / 3c. v2 random-access callgrind (TSEAL-00109) -------------------------------------
+# One Valgrind process per case: within one long-running process the allocator and OpenSSL
+# error-queue history differs from case to case and moves the count by tens to hundreds of Ir,
+# which would hide a short early-exit compare. In a fresh process that has done exactly the same
+# work before the measured call, the counts within a class are equal to the instruction.
+ra_callgrind() {  # ra_callgrind <harness> <tag> <label ERE>; writes $WORK/counts_<tag> ("label Ir")
+  local bin="$1" tag="$2" filter="$3" dir="$WORK/cg_$2" idx label f total
+  mkdir -p "$dir"
+  : >"$WORK/counts_$tag"
+  if ! "$bin" ra-callgrind-list >"$dir/cases"; then
+    echo "FAIL ra-callgrind-list ($tag)"; return 1
   fi
-  for f in "$WORK"/cg_ra/out.*.*; do
-    label="$(sed -n 's/^desc: Trigger: Client Request: //p' "$f" | head -n 1)"
-    total="$(awk '/^(summary|totals):/ { print $2; exit }' "$f")"
-    [ -n "$label" ] && [ -n "$total" ] && printf '%s %s\n' "$label" "$total"
-  done | sort >"$WORK/counts_ra"
-  n_dumps="$(wc -l <"$WORK/counts_ra")"
-  if [ "$n_dumps" -ne "$V2_RA_CALLGRIND_DUMPS" ]; then
-    echo "FAIL expected $V2_RA_CALLGRIND_DUMPS random-access callgrind dumps, got $n_dumps"
-    sed 's/^/  | /' "$WORK/counts_ra"
-    FAILED=1
-  fi
-  # Labels are ra/<size>/<variant>/<class>/<position>; a group is everything but the
-  # position. "ok" (a successful read) is printed for reference and not gated.
-  printf '     %-40s %9s %12s %12s %9s %12s\n' "size/variant/class" "positions" "min Ir" "max Ir" "spread%" "ok Ir"
-  if ! awk -v tol="$TOL" -v want_groups="$V2_RA_CALLGRIND_GROUPS" '
+  while read -r idx label; do
+    [[ "$label" =~ $filter ]] || continue
+    if ! "${VALGRIND_CMD[@]}" --tool=callgrind --collect-atstart=no \
+         --callgrind-out-file="$dir/out.$idx.%p" "$bin" ra-callgrind "$idx" >"$dir/log.$idx" 2>&1 \
+       || ! grep -qxF "ct_harness_v2: ra-callgrind case $idx $label OK" "$dir/log.$idx"; then
+      echo "FAIL ra-callgrind case $idx $label ($tag)"; sed 's/^/  | /' "$dir/log.$idx" | tail -n 30
+      return 1
+    fi
+    for f in "$dir"/out."$idx".*.*; do
+      total="$(awk '/^(summary|totals):/ { print $2; exit }' "$f")"
+      if [ "$(sed -n 's/^desc: Trigger: Client Request: //p' "$f" | head -n 1)" != "$label" ] || [ -z "$total" ]; then
+        echo "FAIL ra-callgrind case $idx: unexpected dump $f ($tag)"; return 1
+      fi
+      printf '%s %s\n' "$label" "$total" >>"$WORK/counts_$tag"
+    done
+  done <"$dir/cases"
+  sort -o "$WORK/counts_$tag" "$WORK/counts_$tag"
+}
+
+# ra_gate <counts file> <expected groups> <expect: green|red>: prints one line per group and
+# exits 0 when every gated group is within tolerance (green) or every gated group exceeds it (red).
+# Labels are ra/<size>/<variant>/<class>/<position>; a group is everything but the position.
+# Not gated, printed for reference: class "ad" (public data) and position "ok" (a successful
+# read copies plaintext, a failed one wipes the buffer: public work).
+ra_gate() {
+  awk -v tol="$RA_TOL" -v want_groups="$2" -v expect="$3" '
     { n = split($1, k, "/")
       if (n != 5 || k[1] != "ra") { printf "FAIL unexpected label %s\n", $1; bad = 1; next }
       g = k[2] "/" k[3] "/" k[4]; pos = k[5]; c = $2 + 0
@@ -379,16 +417,58 @@ if [ "$MODE" != "memcheck" ]; then
       for (g in groups) {
         ng++
         if (cnt[g] < 2) { printf "FAIL %-40s only %d fault position(s): nothing to compare\n", g, cnt[g]; bad = 1; continue }
-        spread = 100 * (mx[g] - mn[g]) / mn[g]
-        flag = (spread <= tol) ? "ok  " : "FAIL"
-        if (spread > tol) bad = 1
-        printf "%s %-40s %9d %12d %12d %9.4f %12s  (min %s, max %s)\n", flag, g, cnt[g], mn[g], mx[g], spread,
+        spread = mx[g] - mn[g]
+        ref = (g ~ /\/ad$/)
+        within = spread <= tol
+        if (ref) flag = "ref "
+        else if (expect == "green") flag = within ? "ok  " : "FAIL"
+        else flag = within ? "FAIL" : "ok  "
+        if (flag == "FAIL") bad = 1
+        printf "%s %-40s %9d %12d %12d %8d %12s  (min %s, max %s)\n", flag, g, cnt[g], mn[g], mx[g], spread,
                (g in okc) ? okc[g] : "-", mnp[g], mxp[g]
       }
       if (ng != want_groups) { printf "FAIL expected %d random-access groups, got %d\n", want_groups, ng; bad = 1 }
       exit bad
-    }' "$WORK/counts_ra" | sort -k2,2; then
+    }' "$1" | sort -k2,2
+}
+
+if [ "$MODE" != "memcheck" ]; then
+  echo "== 3b. v2 random-access callgrind: Ir per fault position within each class, one process per case (tolerance ${RA_TOL} Ir)"
+  [ -x "$WORK/ct_v2_clean" ] || build_v2 "$SEAL_V2_C" "$WORK/ct_v2_clean"
+  if ! ra_callgrind "$WORK/ct_v2_clean" ra '.'; then
     FAILED=1
+  else
+    n_dumps="$(wc -l <"$WORK/counts_ra")"
+    if [ "$n_dumps" -ne "$V2_RA_CALLGRIND_DUMPS" ]; then
+      echo "FAIL expected $V2_RA_CALLGRIND_DUMPS random-access callgrind dumps, got $n_dumps"
+      sed 's/^/  | /' "$WORK/counts_ra"
+      FAILED=1
+    fi
+    printf '     %-40s %9s %12s %12s %8s %12s\n' "size/variant/class" "positions" "min Ir" "max Ir" "spread" "ok Ir"
+    ra_gate "$WORK/counts_ra" "$V2_RA_CALLGRIND_GROUPS" green || FAILED=1
+  fi
+
+  echo "== 3c. v2 random-access callgrind calibration: a planted early-exit compare must turn 3b red"
+  [ "$(grep -cxF "$V2_RA_COMMIT_ANCHOR" "$SEAL_V2_C")" = "1" ] || {
+    echo "FAIL v2 random-access calibration anchor not found exactly once in $SEAL_V2_C:"
+    echo "     $V2_RA_COMMIT_ANCHOR"
+    exit 1; }
+  # The commitment compared byte by byte, stopping at the first difference (volatile, so the
+  # compiler cannot turn it into a fixed-length vector compare).
+  plant_v2 v2-ra-commit-early-exit-loop "$V2_RA_COMMIT_ANCHOR" '$0 == anchor {
+      print "    unsigned ra_commit_match = 1;"
+      print "    { const volatile uint8_t *cx = head + SALT_LEN, *cy = ra->k.commitment;"
+      print "      for (size_t cq = 0; cq < COMMIT_LEN; cq++) if (cx[cq] != cy[cq]) { ra_commit_match = 0; break; } }"
+      next } { print }'
+  build_v2 "$WORK/v2-ra-commit-early-exit-loop.c" "$WORK/ct_v2_early_exit"
+  if ! ra_callgrind "$WORK/ct_v2_early_exit" ra_cal '/commitment/'; then
+    FAILED=1
+  else
+    printf '     %-40s %9s %12s %12s %8s %12s\n' "size/variant/class (planted)" "positions" "min Ir" "max Ir" "spread" "ok Ir"
+    if ! ra_gate "$WORK/counts_ra_cal" "$V2_RA_CALLGRIND_CAL_GROUPS" red; then
+      echo "FAIL the planted early-exit compare did not exceed ${RA_TOL} Ir in every commitment group: 3b proves nothing"
+      FAILED=1
+    fi
   fi
 fi
 

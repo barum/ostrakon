@@ -1345,7 +1345,7 @@ does_not_show = "the verification-time window check in epoch_recipient (separate
 #   v2-ra-spent-reader   after a failed read every later read fails
 # None of these canaries tests constant-time behaviour: a mutant that keeps a check but makes it
 # variable-time is functionally invisible to every killer here. For C that property is checked by
-# tools/ct/memcheck.sh steps 1c/2c and its random-access callgrind classes (manual ct-evidence
+# tools/ct/memcheck.sh steps 1c/2c (Memcheck) and 3b/3c (callgrind) (manual ct-evidence
 # job); Python, Go and Rust are not measured. Killers: each port's seal runner over
 # vectors-v2-draft/range.json (unfrozen until V2.12; re-run with --all-killers after regenerating
 # it) and narrowed unit tests.

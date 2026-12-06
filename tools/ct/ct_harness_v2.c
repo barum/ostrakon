@@ -41,17 +41,26 @@
  *                 a chunk's plaintext once its tag verified. Prints the number
  *                 of opens and reads it made, which memcheck.sh checks, so a
  *                 harness that silently skipped them cannot pass.
- *   ra-callgrind  instruction counts, each in its own collection window,
- *                 dumped as "ra/<size>/<variant>/<class>/<position>". Within
- *                 one failure class only the position of the fault inside the
- *                 secret-compared value changes (first or last byte, every
- *                 byte), on the same envelope and key, so the counts must agree
- *                 within memcheck.sh's tolerance: a comparison that exits early
- *                 or a branch on where the fault sits shows up as a spread. The
- *                 classes are the header MAC, the AD, the payload commitment
- *                 and the final chunk at open, and a middle chunk on read (only
- *                 the read call is measured). Counts are not compared across
- *                 classes, for the reason above.
+ *   ra-callgrind-list     prints "<index> <label>" for every callgrind case,
+ *                 labels "ra/<size>/<variant>/<class>/<position>".
+ *   ra-callgrind <index>  measures that one case in its own collection window.
+ *                 memcheck.sh runs each case in a fresh Valgrind process, so
+ *                 every case of one size and variant reaches its measured call
+ *                 with the same allocator and OpenSSL error-queue history; in one
+ *                 long-running process that history moves the count by tens to
+ *                 hundreds of instructions. Within a class only the position of
+ *                 the fault in the secret-compared value changes (first byte,
+ *                 last byte, every byte; ciphertext or tag), so the counts must
+ *                 be equal: an early-exit byte compare, or any branch on where
+ *                 the fault sits, shows up as a difference (memcheck.sh step 3c
+ *                 plants one to prove it). A compare whose cost does not depend
+ *                 on where the first difference is (glibc's vectorised memcmp
+ *                 over 32 bytes) is not visible here; ra-memcheck is the
+ *                 evidence for compares. The classes are the header MAC, the
+ *                 payload commitment and the final chunk at open, and a middle
+ *                 chunk on read (only the read call is measured); the AD class
+ *                 compares public data and is reference only. Counts are not
+ *                 compared across classes, for the reason above.
  */
 #include <valgrind/memcheck.h>
 #include <valgrind/callgrind.h>
@@ -344,10 +353,19 @@ static void run_random_access_memcheck(void) {
         CALLGRIND_DUMP_STATS_AT(label);         \
     } while (0)
 
-static void run_random_access_callgrind(void) {
+/* ra-callgrind: the cases, in a fixed order. With list != 0, print "<index> <label>" for each
+ * and measure nothing. Otherwise measure only case `only`, in a process that has done nothing
+ * else: the same keys, one seal per (size, variant) up to the selected one, then the measured
+ * call. Every case of one (size, variant) thus reaches its measured call with the same
+ * allocator and OpenSSL error-queue history. Within one long-running process that history
+ * differs from case to case and moves the count by tens to hundreds of Ir (glibc _int_malloc /
+ * _int_free, OpenSSL ERR_new; TSEAL-00109 review), which would hide a short early-exit compare.
+ * Returns the number of cases seen. */
+static long run_random_access_callgrind(int list, long only) {
     static const char *const VARIANT[2] = { "plain", "signed_padded" };
+    long idx = 0;
     cth_ra_keys_t k;
-    if (!cth_ra_keys(&k)) { fail("ra keys"); cth_ra_keys_free(&k); return; }
+    if (!cth_ra_keys(&k)) { fail("ra keys"); cth_ra_keys_free(&k); return 0; }
     for (size_t zi = 0; zi < sizeof(RA_SIZES) / sizeof(RA_SIZES[0]); zi++) {
         size_t n = RA_SIZES[zi];
         for (int variant = 0; variant < 2; variant++) {
@@ -357,7 +375,9 @@ static void run_random_access_callgrind(void) {
             if (!base || !env) { fail("ra seal"); free(env); ostrakon_seal_v2_free_buffer(base, el); continue; }
             size_t hdr = cth_ra_hdr_len(), mac = hdr - sizeof(RA_AD) - MAC_LEN, commit = hdr + SALT_LEN;
             size_t fin = cth_ra_final_start(el);
-            /* Open-time classes: { class, position, first byte flipped, bytes flipped, AD byte flipped }. */
+            /* Open-time classes: { class, position, first byte flipped, bytes flipped, AD byte flipped }.
+             * "ad" compares public data (the header AD and the caller's expected AD); memcheck.sh
+             * prints it for reference and does not gate it. */
             struct { const char *cls, *pos; size_t at, len; int ad_at; } open_cases[] = {
                 { "header_mac", "first", mac, 1, -1 },
                 { "header_mac", "last", mac + MAC_LEN - 1, 1, -1 },
@@ -370,15 +390,17 @@ static void run_random_access_callgrind(void) {
                 { "final_chunk", "tag_first", el - GCM_TAG, 1, -1 },
                 { "final_chunk", "tag_last", el - 1, 1, -1 },
             };
-            for (size_t c = 0; c < sizeof(open_cases) / sizeof(open_cases[0]); c++) {
+            for (size_t c = 0; c < sizeof(open_cases) / sizeof(open_cases[0]); c++, idx++) {
+                char label[96];
+                snprintf(label, sizeof(label), "ra/%zu/%s/%s/%s", n, VARIANT[variant], open_cases[c].cls,
+                         open_cases[c].pos);
+                if (list) { printf("%ld %s\n", idx, label); continue; }
+                if (idx != only) continue;
                 memcpy(env, base, el);
                 for (size_t i = 0; i < open_cases[c].len; i++) env[open_cases[c].at + i] ^= 0x01;
                 uint8_t ad[sizeof(RA_AD)];
                 memcpy(ad, RA_AD, sizeof(ad));
                 if (open_cases[c].ad_at >= 0) ad[open_cases[c].ad_at] ^= 0x01;
-                char label[96];
-                snprintf(label, sizeof(label), "ra/%zu/%s/%s/%s", n, VARIANT[variant], open_cases[c].cls,
-                         open_cases[c].pos);
                 ostrakon_seal_v2_random_access *ra = NULL;
                 int rc = 0;
                 RA_MEASURE(label, rc = cth_ra_open(&k, env, el, ad, sizeof(ad), &ra));
@@ -386,6 +408,8 @@ static void run_random_access_callgrind(void) {
                     char msg[160];
                     snprintf(msg, sizeof(msg), "%s: open rc=%d want DECRYPT_FAILED", label, rc);
                     fail(msg);
+                } else {
+                    printf("ct_harness_v2: ra-callgrind case %ld %s OK\n", idx, label);
                 }
                 ostrakon_seal_v2_random_access_free(ra);
             }
@@ -398,7 +422,12 @@ static void run_random_access_callgrind(void) {
                     { "tag_first", mid + CHUNK },
                     { "tag_last", mid + SEALED_CHUNK - 1 },
                 };
-                for (size_t c = 0; c < sizeof(read_cases) / sizeof(read_cases[0]); c++) {
+                for (size_t c = 0; c < sizeof(read_cases) / sizeof(read_cases[0]); c++, idx++) {
+                    char label[96];
+                    snprintf(label, sizeof(label), "ra/%zu/%s/read_middle_chunk/%s", n, VARIANT[variant],
+                             read_cases[c].pos);
+                    if (list) { printf("%ld %s\n", idx, label); continue; }
+                    if (idx != only) continue;
                     memcpy(env, base, el);
                     if (c) env[read_cases[c].at] ^= 0x01;
                     ostrakon_seal_v2_random_access *ra = NULL;
@@ -409,37 +438,44 @@ static void run_random_access_callgrind(void) {
                     uint8_t buf[100];
                     size_t got = 0;
                     int rc = 0;
-                    char label[96];
-                    snprintf(label, sizeof(label), "ra/%zu/%s/read_middle_chunk/%s", n, VARIANT[variant],
-                             read_cases[c].pos);
                     RA_MEASURE(label, rc = cth_ra_read(ra, CHUNK + 10, buf, sizeof(buf), &got));
                     int want = c ? OSTRAKON_SEAL_V2_E_DECRYPT_FAILED : OSTRAKON_SEAL_V2_OK;
                     if (rc != want) {
                         char msg[160];
                         snprintf(msg, sizeof(msg), "%s: read rc=%d want %d", label, rc, want);
                         fail(msg);
+                    } else {
+                        printf("ct_harness_v2: ra-callgrind case %ld %s OK\n", idx, label);
                     }
                     ostrakon_seal_v2_random_access_free(ra);
                 }
             }
             free(env);
             ostrakon_seal_v2_free_buffer(base, el);
+            if (!list && idx > only) { cth_ra_keys_free(&k); return idx; }   /* nothing after the case */
         }
     }
     cth_ra_keys_free(&k);
+    return idx;
 }
 
 int main(int argc, char **argv) {
-    const char *mode = argc == 2 ? argv[1] : "";
+    const char *mode = argc >= 2 ? argv[1] : "";
+    if (argc != (strcmp(mode, "ra-callgrind") == 0 ? 3 : 2)) mode = "";
     if (strcmp(mode, "memcheck") == 0) {
         unit_checks();
         run_opens();
     } else if (strcmp(mode, "ra-memcheck") == 0) {
         run_random_access_memcheck();
+    } else if (strcmp(mode, "ra-callgrind-list") == 0) {
+        run_random_access_callgrind(1, -1);
     } else if (strcmp(mode, "ra-callgrind") == 0) {
-        run_random_access_callgrind();
+        char *end = NULL;
+        long only = strtol(argv[2], &end, 10);
+        if (!*argv[2] || *end || only < 0) { fprintf(stderr, "ra-callgrind: bad case index\n"); return 2; }
+        if (run_random_access_callgrind(0, only) <= only) { fprintf(stderr, "ra-callgrind: no case %ld\n", only); return 2; }
     } else {
-        fprintf(stderr, "usage: %s memcheck|ra-memcheck|ra-callgrind\n", argv[0]);
+        fprintf(stderr, "usage: %s memcheck|ra-memcheck|ra-callgrind-list|ra-callgrind <case>\n", argv[0]);
         return 2;
     }
     if (failures) {
@@ -448,7 +484,7 @@ int main(int argc, char **argv) {
     }
     if (strcmp(mode, "memcheck") == 0)
         printf("ct_harness_v2: memcheck OK\n");
-    else
+    else if (strcmp(mode, "ra-memcheck") == 0)
         printf("ct_harness_v2: %s OK opens=%lu reads=%lu\n", mode, cth_ra_opens, cth_ra_reads);
     return 0;
 }

@@ -34,8 +34,8 @@ false. For the C port that property is what `tools/ct/memcheck.sh` measures (bel
 random-access canary's `does_not_show` says so. `MAX_ENTRIES` in `run_canaries.py` rises from 80 to
 110.
 
-**Memcheck (`tools/ct/memcheck.sh`, `tools/ct/ct_harness_v2.c`).** Three steps for the C
-random-access open and read:
+**Memcheck and callgrind (`tools/ct/memcheck.sh`, `tools/ct/ct_harness_v2.c`).** Four steps for the
+C random-access open and read:
 
 - **1c** runs `ct_harness_v2 ra-memcheck` under Memcheck with the same secrets undefined as the full
   open (every candidate's KEM shared secret and the file key, hence every key derived from it).
@@ -51,17 +51,47 @@ random-access open and read:
   - an early return on the random-access commitment before its verdict is declassified
     (`ra_open_impl`);
   - `memcmp` on that commitment;
-  - a branch on a chunk's plaintext before the tag verdict, in `ra_chunk`, reported under
-    `ostrakon_seal_v2_random_access_read`.
+  - a branch on a verified chunk's plaintext in `ra_chunk`, reported under
+    `ostrakon_seal_v2_random_access_read`. It sits after the chunk-tag verdict is declassified
+    but before the plaintext itself is. This is not a leak SPEC-v2 forbids, because the plaintext
+    is authenticated by then. It proves that the secret marking reaches the read path, so a real
+    secret-dependent branch there would be reported.
 
   New anchors: `unsigned ra_commit_match = ct_eq(head + SALT_LEN, ra->k.commitment, COMMIT_LEN);`
   and `OSTRAKON_CT_DECLASSIFY(out, n - GCM_TAG);`.
-- **3b** runs `ct_harness_v2 ra-callgrind` and records instruction counts, each in its own collection
-  window. Four classes are measured at open: header MAC, AD, payload commitment and final chunk. One
-  class is measured on read: a middle chunk, timing only the read call. Within a class only the
-  position of the fault changes (first byte, last byte, every byte; ciphertext or tag), on one
-  envelope and one key. The spread must stay within `CT_TOLERANCE_PCT` (0.5 %). The script requires
-  exactly 48 dumps in 18 groups, with at least two positions per group.
+- **3b** records callgrind instruction counts per fault position (first byte, last byte, every
+  byte; ciphertext or tag). It runs one case per Valgrind process: `ct_harness_v2
+  ra-callgrind-list` lists the 48 cases, and `ct_harness_v2 ra-callgrind <index>` measures one.
+  Each process does the same key setup and one seal per size and variant, then only the measured
+  call. Every case of one size and variant therefore meets the same allocator and OpenSSL
+  error-queue state, while the envelope's secrets (file key, salt, KEM ciphertext) are fresh in each
+  process. Three classes are gated at open (header MAC, payload commitment, final chunk) and one on
+  read (a middle chunk, measuring only the read call). The counts within a class must be equal to
+  within `CT_RA_TOLERANCE_IR`, which defaults to 0, i.e. exact equality. Not gated, printed for
+  reference: the AD class, which compares public data, and a successful read, which is public work.
+  Stanza failures are covered by 1c only. The script requires exactly 48 dumps in 18 groups, with
+  at least two positions per group.
+- **3c** calibrates 3b. A planted early-exit byte compare on the random-access commitment (a
+  `volatile` loop that stops at the first differing byte) must push every commitment group past the
+  tolerance, or the run is red.
+
+**Why one process per case (review of the first push).** The first version measured every case in
+one process with a relative 0.5 % gate. It passed in CI, but within-class spreads of 59 to 1 020 Ir
+showed up in the header-MAC and final-chunk groups. A per-function diff of the callgrind dumps
+(Valgrind 3.22) put all of it in glibc's allocator (`_int_malloc`, `_int_free`, `unlink_chunk`)
+and about 10 Ir in OpenSSL's `ERR_new`, i.e. heap history from earlier cases, not the fault
+position. A warm-up call per case reduced the noise but did not remove it. Fresh processes do: in
+the local run every gated group was exact (spread 0), and the planted early-exit compare added 248 Ir
+to every commitment group. A relative gate over a window of about 10^6 Ir could never have seen a
+compare that exits early over 32 bytes (tens to a few hundred Ir); the absolute gate does.
+
+**What 3b cannot see.**
+- Work that depends on a secret but not on the fault position.
+- A compare whose cost does not depend on where the first difference is. glibc's vectorised `memcmp`
+  over 32 bytes is one: swapping `ct_eq` for `memcmp` on the random-access commitment left the three
+  positions at the same count (1 310 791 Ir each, local run).
+
+For compares, Memcheck is the evidence: step 2c's `memcmp` plant is reported there.
 
 **What 3b deliberately does not do.** The ticket asked for callgrind counts *across* failure classes
 (AD mismatch vs commitment mismatch vs bad final chunk vs bad middle chunk) within 0.5 %. That cannot
@@ -78,7 +108,8 @@ visible.
 
 - **Wire:** none.
 - **API:** none in any port. `ct_harness_v2` (a test tool, not shipped) gains the modes
-  `ra-memcheck` and `ra-callgrind`; `memcheck` is unchanged.
+  `ra-memcheck`, `ra-callgrind-list` and `ra-callgrind <index>`; `memcheck` is unchanged.
+  `memcheck.sh` gains `CT_RA_TOLERANCE_IR` (step 3b, default 0).
 - **Tests:** new killer tests
   `test_random_access_reads_no_payload_byte_before_the_header_mac` (Python),
   `TestCanaryKillerRandomAccessMACBeforePayload` (Go) and
@@ -88,7 +119,8 @@ visible.
 ## Migration guidance
 
 None. Keep the two new memcheck anchor lines in `ostrakon_seal_v2.c` verbatim, as with the existing
-ones; when random-access code moves, update the canary anchors in the same PR.
+ones (steps 2c and 3c plant on them); when random-access code moves, update the canary anchors in the
+same PR.
 
 ## Test plan
 
@@ -102,20 +134,16 @@ ones; when random-access code moves, update the canary anchors in the same PR.
   `bash tools/check/all.sh --langs "python go rust c" unit`.
 - `shellcheck -S warning tools/ct/memcheck.sh`: clean (`-S info` shows only the SC2016 notes that
   the existing planted-leak lines already carry).
-- **Not run locally (no Valgrind on the development host):** `bash tools/ct/memcheck.sh`. Checked
-  without Valgrind instead:
-  - `ct_harness_v2` built with no-op stand-ins for `memcheck.h` / `callgrind.h` runs all three modes
-    natively and reports the expected counts (`ra-memcheck` 39 opens / 18 reads, `ra-callgrind` 48 /
-    8);
-  - `memcheck.sh`'s own `plant_v2` lines, replayed by a scratch script, each change the source; every
-    planted copy builds with `-Werror` and still passes the harness functionally, so under Valgrind
-    the only possible difference is the reported error;
-  - the step 3b gate, fed the harness's real 48 labels with synthetic counts, passes uniform counts,
-    fails a 10 % spread in one group, and fails a truncated set (missing groups, a group with one
-    position).
-
-  The `ct-evidence` job of `ostrakon-seal.yml` (manual dispatch) is the real run and must be green
-  before merge.
+- `bash tools/ct/memcheck.sh`, first push (`3cd38cc`): green in the `ct-evidence` job (run
+  47594529806): 1c clean with 39 opens and 18 reads, all three 2c plants reported, 3b green under its
+  first, relative gate. The review then found that gate too coarse (above).
+- `bash tools/ct/memcheck.sh`, this revision: green locally on Valgrind 3.22 (Ubuntu package
+  extracted without root; OpenSSL 4.1.0). Every step passes: 1, 2, 1b, 2b, 1c (39 / 18), 2c (three
+  plants reported), 3, 3b (every gated group spread 0 Ir) and 3c (the early-exit plant adds 248 Ir
+  to all four commitment groups). The `ct-evidence` job must be re-run on this commit before merge.
+- `ct_harness_v2` built with no-op stand-ins for `memcheck.h` / `callgrind.h` under gcc and clang
+  `-Werror` runs every mode natively; `memcheck.sh`'s own `plant_v2` lines each change the source and
+  build.
 
 ## Rollback
 
@@ -130,16 +158,19 @@ Revert the PR. Only test tooling, killer tests, the manifest and docs change; no
   comparison or a branch on secret data on that path in C was not measured at all.
 - **After:** each of those regressions in Python, Go, Rust or C turns the `canaries` job (counted by
   `verdict`) red. A secret-dependent branch or memory index in the C random-access open or read is
-  reported by Memcheck, and the planted leaks prove the check can fail there. A fault-position
-  dependency large enough to show in callgrind counts fails step 3b.
+  reported by Memcheck, and the planted leaks prove the check can fail there. Any instruction-count
+  dependence on where a fault sits in the header MAC, commitment, final chunk or a read chunk fails
+  step 3b, and step 3c proves an early-exit byte compare is caught.
 - **Limits, stated plainly:**
-  - Step 3b's 0.5 % tolerance is coarse. A `memcmp` early exit over a 32-byte value is far below it
-    and is caught only by Memcheck (step 2c's `memcmp` leak shows that).
+  - Step 3b sees only position-dependent work. A compare whose cost does not depend on where the
+    first difference is (glibc's vectorised `memcmp` over 32 bytes) passes it; Memcheck catches
+    that (step 2c's `memcmp` plant). The AD class is public data and stanza failures are covered by
+    1c only.
   - Python, Go and Rust random-access code is still **not measured** for constant time; Go and Rust
     follow the rule unmeasured, and Python is not verified constant-time.
   - TypeScript and Java are not canaried (the canaries job runs the Tier 1 ports of the canary
     manifest only) and are not verified constant-time.
   - The C++ wrapper inherits the C evidence because it calls the same code.
-  - The memcheck steps have not been run on Valgrind as of this note; until the `ct-evidence` job is
-    green on this commit they are written, not demonstrated.
+  - The revised 3b/3c ran on Valgrind locally; CI's `ct-evidence` job has run only the first
+    version so far.
 - No wire, key, error-class or randomness behaviour changes.
