@@ -55,13 +55,16 @@ stays v1.
 in their release notes. The C column is TSEAL-00094.)
 
 C has the v2 draft for profile `0x01` since TSEAL-00094 (remediation V2.13; v2 Tier 1 for profile
-`0x01` under the owner decision of TSEAL-00093). C++ and the CPython ext have no v2 code yet (C++ will
-wrap the C v2 API, the CPython ext gets no v2 surface; [v2-tier2-plan.md](v2-tier2-plan.md)) and keep
-rejecting variant `0x06`; the v1 C entry points reject it too. **TypeScript** has a v2 draft port for
+`0x01` under the owner decision of TSEAL-00093) and for profile `0x02` since TSEAL-00114 (per the
+[owner decision of 2026-12-06](../../docs/decisions/2026-12-06-seal-v2-profile-0x02-all-ports.md):
+32-byte seeds, the P-384 half from OpenSSL, two-custodian identities). C++ wraps the C v2 API
+(TSEAL-00107, both profiles); the CPython ext gets no v2 surface ([v2-tier2-plan.md](v2-tier2-plan.md))
+and keeps rejecting variant `0x06`; the v1 C entry points reject it too. Profile `0x02` is now in every
+v2 port (Python, Go, Rust, C/C++, TypeScript, Java). **TypeScript** has a v2 draft port for
 profile `0x01` (TSEAL-00095, V2.13; v2 Tier 1 for profile `0x01` under TSEAL-00093, as draft as the
 other ports): seal, open, rewrap, inspect, streaming with release after verify and `openFile`
-(temporary name, rename on success), signer trailer and epoch bundles; profile `0x02` keys parse but
-sealing is `Unsupported` and opening is `BadKey`; random-access opening since TSEAL-00105
+(temporary name, rename on success), signer trailer and epoch bundles; profile `0x02` since
+TSEAL-00115 (seal, open, 32-byte seeds); random-access opening since TSEAL-00105
 (`openRandomAccess`); no decapsulator identities and no `reseal_v1_to_v2`. Its v1 decoder still rejects `0x06`; the v2 module is not exported from the
 npm package and is not verified constant-time ([typescript/README.md](../typescript/README.md)).
 Packages: none of the v2 code

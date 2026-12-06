@@ -79,7 +79,7 @@ drop out only if all its files are listed; only an entry that is new against the
 `seal.json` that name an identity (`<runner> --v2-seal <cases.json>` prints `SEALED <name> <hex>`), and
 the driver feeds each port's envelopes to every port's ordinary runner as `v2_open` records whose
 expected results (recipient kid, signer kid, header fields) it computes with the Python reference.
-Profile `0x02` cases run among Python, Go and Rust (TSEAL-00103; C has no profile `0x02`), and every
+Profile `0x02` cases run among Python, Go, Rust (TSEAL-00103) and C (TSEAL-00114), and every
 sealer seals each case twice: the file key (recovered by the Python reference), the payload salt and
 every HPKE_ENC must differ (sealer freshness, TSEAL-00103). Two pairwise checks also cover `0x02`: Go ↔ Rust in
 [`ostrakon-seal/rust/tests/v2_go_interop.sh`](../../ostrakon-seal/rust/tests/v2_go_interop.sh) (check

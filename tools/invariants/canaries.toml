@@ -688,7 +688,7 @@ does_not_show = "key commitment against a crafted second key, or constant-time v
 # ===========================================================================
 # OstrakonSeal v2 DRAFT (TSEAL-00103, gap 3 of docs/reviews/2026-12-05-v2-internal-ai-review.md)
 # One canary per (v2 port, v2 invariant) for the four ports the canaries job runs: Python, Go,
-# Rust and C (profile 0x01; C has no profile 0x02, so no v2-p384-point canary). The anchors sit on
+# Rust and C (C: profile 0x01, and profile 0x02 with its v2-p384-point canary since TSEAL-00114). The anchors sit on
 # the full-open path (open / open_stream / openHeader / open_header); random-access opening has its
 # own section at the end of this file (TSEAL-00109); rewrap repeats some checks in its own code and
 # is not canaried. The killers are the
@@ -1302,6 +1302,19 @@ build = "c-seal-v2"
 killed_by = ["c-v2-conf-open-fail"]
 shows = "after a header-MAC failure the opener stops with DecryptionError and tries no further stanza (SPEC-v2 11 step 5)"
 does_not_show = "behaviour when the first stanza does not open at all (that one is simply skipped), or constant-time candidate search"
+
+[[canary]]
+id = "seal-v2-c-p384-point"
+project = "ostrakon-seal"
+port = "c"
+invariant = "v2-p384-point"
+file = "ostrakon-seal/c/ostrakon_seal_v2.c"
+anchor = "                if (point_state < 0) continue;\n"
+mutant = "                if (point_state < 0 && 0) continue;\n"
+build = "c-seal-v2"
+killed_by = ["c-v2-conf-open-fail", "c-v2-unit"]
+shows = "an invalid P-384 point in a profile 0x02 stanza is a failed candidate decided before any KEM step or custodian call (issue I2; TSEAL-00114 brought profile 0x02 to C)"
+does_not_show = "the sealing-side recipient-key point check (separate code), or which invalid encodings OpenSSL's EC import rejects"
 
 [[canary]]
 id = "seal-v2-c-tagged-bound"

@@ -36,8 +36,10 @@ Wraps a plaintext into an envelope that **only the intended recipient's ML-KEM-1
 - **v2 is a draft.** [SPEC-v2.md](SPEC-v2.md) (multi-recipient HPKE-PQ stanzas, chunked
   payload, ML-DSA-87 signer trailer, epoch keys, KMS recipients) on draft variant byte `0x06`. Draft
   code: the Python reference [python/ostrakon_seal_v2.py](python/ostrakon_seal_v2.py) (TSEAL-00065),
-  the Go port [go/v2/](go/v2/) (TSEAL-00068) and the Rust port `ostrakon_seal::v2` (TSEAL-00069,
-  profile `0x01` only), none packaged, with draft, unfrozen vectors in
+  the Go port [go/v2/](go/v2/) (TSEAL-00068) and the Rust port `ostrakon_seal::v2` (TSEAL-00069),
+  plus the C (with a C++ wrapper), TypeScript and Java draft ports; both profiles, `0x01` and `0x02`,
+  are implemented in every v2 port (`0x02` in C/C++, TypeScript and Java since TSEAL-00114/00115/00116),
+  none packaged, with draft, unfrozen vectors in
   [conformance/vectors-v2-draft/](conformance/vectors-v2-draft/) consumed by the Python, Go and
   Rust runners (TSEAL-00070, TSEAL-00073). The format may still change, v1 decoders reject it, and nothing you need to keep
   should be sealed with it. Migrating from v1: [docs/migration-v1-to-v2.md](docs/migration-v1-to-v2.md)

@@ -49,8 +49,11 @@ than the 16-byte header — including an empty `std::vector`, whose `data()` may
 
 `ostrakon_seal_v2.hpp` (namespace `ostrakon_seal::v2`) is a thin, header-only wrapper over the C v2
 API, as owner decision TSEAL-00093 requires ("C++ wraps C for v2 as it does for v1"): every check,
-comparison and random draw happens in the C library (OpenSSL 3.5+). Profile `0x02` throws
-`Unsupported`, as in C.
+comparison and random draw happens in the C library (OpenSSL 3.5+). Both profiles: `0x01` and, since
+TSEAL-00114, `0x02` (MLKEM1024-P384; pass `v2::kProfileMLKEM1024P384` to `seal`). A profile `0x02`
+custodian identity is `Identity::from_decapsulator(public_key, decapsulate, exchange)` with an
+`ExchangeFn` for the P-384 half (48-byte x-coordinate), and `Identity::seed()` is 32 bytes for it.
+`Unsupported` is reserved (the C library no longer returns it).
 
 ```cpp
 #include "ostrakon_seal_v2.hpp"
@@ -88,7 +91,7 @@ auto part = ra.read(4096, 100);
   `InvalidFormat`, `BadKey`, `NoMatchingRecipient`, `CustodyError`, `DecryptionError` (one class and
   one message for every authentication failure), `SignerError`, `Unsupported`, `IoError`,
   `InvalidArgument`; RNG and internal failures are the base `Error`.
-- **Callbacks.** `ReadFn`, `WriteFn`, `ReadAtFn` and `DecapsulateFn` are `std::function`s. An
+- **Callbacks.** `ReadFn`, `WriteFn`, `ReadAtFn`, `DecapsulateFn` and `ExchangeFn` are `std::function`s. An
   exception thrown by one never crosses the C library: the trampoline catches it and the wrapper
   rethrows *your* exception after the C call returned. A failing custodian is `CustodyError` (its
   exception is not rethrown: custody failure is its own class). A read-at failure does not spend a

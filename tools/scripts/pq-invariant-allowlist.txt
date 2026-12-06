@@ -127,5 +127,18 @@ pk  ostrakon-seal/python/test_ostrakon_seal_v2_coverage.py  p-?384|secp384r1|ell
 # extract.py only names the KEM; the Go test recomputes the vector's P-384 half.
 pk  tools/upstream-vectors/extract.py                   p-?384   # TSEAL-00113: rule and file names of the KEM 0x0051 MLKEM1024-P384 subset
 pk  ostrakon-seal/go/v2/hpke_pq_draft05_test.go         p-?384|ecdh   # TSEAL-00113: draft-05 vector's P-384 ephemeral and combiner beside ML-KEM-1024
+# TSEAL-00114 (decision docs/decisions/2026-12-06-seal-v2-profile-0x02-all-ports.md): the C v2 port implements
+# profile 0x02, HPKE KEM 0x0051 MLKEM1024-P384 of draft-ietf-hpke-pq-05. The P-384 half (OpenSSL >= 3.5
+# EVP_PKEY EC: key import with the point check, EVP_PKEY_derive; EC_GROUP / EC_POINT_mul only for the public
+# point of the seed-derived scalar) always sits beside ML-KEM-1024 under the SHA3-256 combiner; the C++
+# wrapper exposes it (a P-384 custodian callable) and the CT harness opens profile 0x02 envelopes.
+# P-384 / ECDH / EC_GROUP / EC_POINT / NID_secp384r1 tokens only.
+pk  ostrakon-seal/c/ostrakon_seal_v2.c                 p-?384|ecdh|ec_group|ec_point|nid_secp384r1   # TSEAL-00114: KEM 0x0051 MLKEM1024-P384 (P-384 ECDH beside ML-KEM-1024, SHA3-256 combiner)
+pk  ostrakon-seal/c/ostrakon_seal_v2.h                 p-?384|ecdh|ec_point   # TSEAL-00114: v2 profile 0x02 MLKEM1024-P384 API (keys, P-384 custodian beside the ML-KEM-1024 one)
+pk  ostrakon-seal/c/test_ostrakon_seal_v2.c            p-?384   # TSEAL-00114: profile 0x02 tests (draft-ietf-hpke-pq vector, P-384 test custodian beside ML-KEM-1024)
+pk  ostrakon-seal/cpp/ostrakon_seal_v2.hpp             p-?384|ecdh   # TSEAL-00114: C++ wrapper for v2 profile 0x02 MLKEM1024-P384 (P-384 custodian beside ML-KEM-1024)
+pk  ostrakon-seal/cpp/test_ostrakon_seal_v2.cpp        p-?384   # TSEAL-00114: C++ profile 0x02 tests (P-384 test custodian beside ML-KEM-1024)
+pk  tools/conformance/c/seal_v2_ops.c                  p-?384   # TSEAL-00114: C runner names profile 0x02 MLKEM1024-P384 (KEM 0x0051)
+pk  tools/ct/ct_harness_v2.c                           p-?384   # TSEAL-00114: Memcheck over profile 0x02 MLKEM1024-P384 opens (P-384 secret beside the ML-KEM-1024 one)
 # --- Short symmetric keys: published known-answer tests only ---
 sym common/c/test_common.c                              key\[20\]   # HMAC-SHA3-256 KAT, key = 0x0b * 20 (RFC 4231 test-case-1 shape)

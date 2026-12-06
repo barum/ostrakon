@@ -207,9 +207,9 @@ is not recommended.
 
 | Port | First PR (after freeze of `0x01`) | Later |
 |------|-----------------------------------|-------|
-| C | open, inspect, `key_id`, seal, rewrap; header MAC and chunk verdicts under `memcheck.sh`; streaming API | signer, epoch, decapsulator callback; `0x02` after D15 |
-| C++ | wrapper over the C first PR | follows C |
-| TypeScript | open, inspect, `key_id`, signature verify | seal and rewrap; signing and epoch issuance only on demand; `0x02` after D15 |
+| C | open, inspect, `key_id`, seal, rewrap; header MAC and chunk verdicts under `memcheck.sh`; streaming API | signer, epoch, decapsulator callback; `0x02` implemented as draft per the 2026-12-06 decision (TSEAL-00114, composed over OpenSSL as in the `0x02` row above); its freeze stays gated by D15 |
+| C++ | wrapper over the C first PR | follows C (both profiles since TSEAL-00114) |
+| TypeScript | open, inspect, `key_id`, signature verify | seal and rewrap; signing and epoch issuance only on demand; `0x02` implemented as draft per the 2026-12-06 decision (TSEAL-00115); its freeze stays gated by D15 |
 | Java | open, inspect, `key_id`, signature verify | seal, rewrap, `KEM.Decapsulator` identities; `0x02` implemented as draft per the 2026-12-06 decision (TSEAL-00116; P-384 question settled through SunEC's own key-pair generator); its freeze stays gated by D15 |
 | CPython ext | — (not recommended) | only on a measured need |
 

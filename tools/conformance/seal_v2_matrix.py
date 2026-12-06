@@ -5,14 +5,15 @@
 
 Every v2 port seals, every v2 port opens: the Tier 1 ports Python, Go and Rust,
 and since TSEAL-00094 (V2.13) the C port (ostrakon-seal/c/ostrakon_seal_v2.h,
-profile 0x01, built by tools/conformance/c/Makefile against OpenSSL >= 3.5).
+profile 0x01, and profile 0x02 since TSEAL-00114, built by
+tools/conformance/c/Makefile against OpenSSL >= 3.5).
 
 1. The cases are the `v2_seal_open` records of
    ostrakon-seal/conformance/vectors-v2-draft/seal.json that name at least one
    opening identity. Profile 0x01 cases run in every port; profile 0x02
    (the hybrid ML-KEM-1024 profile) cases run in the ports that have it, Python, Go and Rust
    (TSEAL-00103; the Python reference imports a 0x02 seed since TSEAL-00098),
-   and C neither seals nor opens them.
+   and C since TSEAL-00114.
 2. Each port's seal runner seals every case it supports through its public
    API (`<runner> --v2-seal <cases.json>`, printing `SEALED <name> <hex>`),
    twice (TSEAL-00103, sealer freshness): for every case the two envelopes
@@ -49,8 +50,9 @@ HERE = Path(__file__).resolve().parent  # tools/conformance/
 ROOT = HERE.parent.parent
 SEAL_JSON = ROOT / "ostrakon-seal" / "conformance" / "vectors-v2-draft" / "seal.json"
 ALL_PORTS = ("python", "go", "rust", "c")
-# Profiles each port seals and opens (C: profile 0x01 only, TSEAL-00094).
-PORT_PROFILES = {"python": {1, 2}, "go": {1, 2}, "rust": {1, 2}, "c": {1}}
+# Profiles each port seals and opens (C: profile 0x01 since TSEAL-00094,
+# profile 0x02 since TSEAL-00114).
+PORT_PROFILES = {"python": {1, 2}, "go": {1, 2}, "rust": {1, 2}, "c": {1, 2}}
 
 sys.path.insert(0, str(ROOT / "ostrakon-seal" / "python"))
 

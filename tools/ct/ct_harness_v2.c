@@ -8,8 +8,11 @@
  * ostrakon-seal/c/ostrakon_seal_v2.c with the analysis hooks defined to
  * Valgrind client requests, as ct_harness.c does for v1:
  *
- *   OSTRAKON_CT_SECRET     the ML-KEM shared secret of every candidate stanza
- *                          and the recovered file key are marked "undefined";
+ *   OSTRAKON_CT_SECRET     the KEM shared secret of every candidate stanza
+ *                          (for profile 0x02 also its two components, the
+ *                          ML-KEM-1024 secret and the P-384 x-coordinate,
+ *                          before the draft-ietf-hpke-pq combiner) and the
+ *                          recovered file key are marked "undefined";
  *   OSTRAKON_CT_DECLASSIFY the verdicts the opener branches on by design:
  *                          which candidate stanza opens (SPEC-v2 11 step 4),
  *                          the header MAC (step 5), the payload commitment
@@ -20,7 +23,9 @@
  * data in this repository's code: the HPKE key schedule, the header-MAC key
  * and MAC, the Cobblestone-256 key derivation, the CT-EQ comparisons. Every
  * failure class is opened once at 1 KiB and at 40 KiB (three chunks),
- * unsigned and signed + padded, tagged and anonymous.
+ * unsigned and signed + padded, tagged and anonymous, for profile 0x01 and
+ * (TSEAL-00114) profile 0x02 MLKEM1024-P384. The memcheck mode prints the
+ * number of opens it made, which memcheck.sh checks.
  *
  * There is no cross-class callgrind comparison for v2: SPEC-v2 11 lets the
  * opener stop at the first failing step (the header MAC fails before any
@@ -35,7 +40,8 @@
  *   ra-memcheck   every failure class of the random-access open (header MAC,
  *                 stanza, AD, payload commitment, final chunk) and of a read
  *                 (a tampered middle chunk, then the spent reader) at 1 KiB and
- *                 40 KiB, plain, signed + padded and anonymous, under Memcheck
+ *                 40 KiB, plain, signed + padded and anonymous, for profiles 0x01
+ *                 and 0x02 (TSEAL-00114; the callgrind cases stay 0x01), under Memcheck
  *                 with the same secrets undefined. The verdicts declassified
  *                 on this path are the payload commitment, each chunk tag and
  *                 a chunk's plaintext once its tag verified. Prints the number
@@ -118,13 +124,17 @@ enum { C_OK, C_MAC, C_STANZA, C_COMMIT, C_CHUNK_FIRST, C_CHUNK_LAST, C_AD, C_COU
 static const char *const CLASS_NAME[C_COUNT] = { "ok", "header_mac", "stanza_ct", "commitment",
                                                  "chunk_first", "chunk_last", "ad" };
 
-static void run_opens(void) {
+static unsigned long cth_opens = 0;
+
+static void run_opens_profile(uint8_t profile) {
     ostrakon_seal_v2_identity *a = NULL, *b = NULL;
     ostrakon_seal_v2_signer_key *s = NULL;
     uint8_t seed_a[64], seed_b[64], seed_s[32];
     for (int i = 0; i < 64; i++) { seed_a[i] = (uint8_t)i; seed_b[i] = (uint8_t)(200 - i); }
     for (int i = 0; i < 32; i++) seed_s[i] = (uint8_t)(i * 3);
-    if (ostrakon_seal_v2_identity_from_seed(1, seed_a, 64, &a) || ostrakon_seal_v2_identity_from_seed(1, seed_b, 64, &b)
+    const size_t nsk = profile_nsk(profile), stanza = profile_stanza(profile), nenc = profile_nenc(profile);
+    if (ostrakon_seal_v2_identity_from_seed(profile, seed_a, nsk, &a)
+        || ostrakon_seal_v2_identity_from_seed(profile, seed_b, nsk, &b)
         || ostrakon_seal_v2_signer_key_from_seed(seed_s, 32, &s)) {
         fail("keys");
         return;
@@ -153,15 +163,15 @@ static void run_opens(void) {
             for (int cls = 0; cls < C_COUNT; cls++) {
                 uint8_t *env = NULL;
                 size_t el = 0;
-                if (seal_oneshot(m, n, rs, 2, ad, sizeof(ad), 1, &o, &seam, &env, &el) != OSTRAKON_SEAL_V2_OK) {
+                if (seal_oneshot(m, n, rs, 2, ad, sizeof(ad), profile, &o, &seam, &env, &el) != OSTRAKON_SEAL_V2_OK) {
                     fail("seal");
                     continue;
                 }
-                size_t hdr = FIXED_LEN + 2 * OSTRAKON_SEAL_V2_P1_STANZA_BYTES + MAC_LEN + sizeof(ad);
+                size_t hdr = FIXED_LEN + 2 * stanza + MAC_LEN + sizeof(ad);
                 size_t exp_len = sizeof(ad);
                 switch (cls) {
                     case C_MAC: env[hdr - sizeof(ad) - 1] ^= 1; break;
-                    case C_STANZA: env[FIXED_LEN + OSTRAKON_SEAL_V2_P1_STANZA_BYTES + TAG_LEN + P1_ENC + 3] ^= 1; break;
+                    case C_STANZA: env[FIXED_LEN + stanza + TAG_LEN + nenc + 3] ^= 1; break;
                     case C_COMMIT: env[hdr + SALT_LEN + 5] ^= 1; break;
                     case C_CHUNK_FIRST: env[hdr + SALT_LEN + COMMIT_LEN + 7] ^= 1; break;
                     case C_CHUNK_LAST: env[el - 1] ^= 1; break;
@@ -176,11 +186,12 @@ static void run_opens(void) {
                 uint8_t *pt = NULL;
                 size_t pl = 0;
                 int rc = ostrakon_seal_v2_open(env, el, one, 1, ad, exp_len, &oo, &pt, &pl, NULL);
+                cth_opens++;
                 int want = cls == C_OK ? OSTRAKON_SEAL_V2_OK : OSTRAKON_SEAL_V2_E_DECRYPT_FAILED;
                 if (rc != want) {
                     char msg[128];
-                    snprintf(msg, sizeof(msg), "size %zu variant %d class %s: rc=%d want %d", n, variant,
-                             CLASS_NAME[cls], rc, want);
+                    snprintf(msg, sizeof(msg), "profile %u size %zu variant %d class %s: rc=%d want %d", profile, n,
+                             variant, CLASS_NAME[cls], rc, want);
                     fail(msg);
                 } else if (cls == C_OK && (pl != n || memcmp(pt, m, n) != 0)) {
                     fail("plaintext mismatch");
@@ -196,6 +207,11 @@ static void run_opens(void) {
     ostrakon_seal_v2_signer_key_free(s);
 }
 
+static void run_opens(void) {
+    run_opens_profile(OSTRAKON_SEAL_V2_PROFILE_MLKEM1024);
+    run_opens_profile(OSTRAKON_SEAL_V2_PROFILE_MLKEM1024_P384);   /* TSEAL-00114 */
+}
+
 /* ---------------------------------------------------------------------------
  * Random-access opening (TSEAL-00109)
  * ------------------------------------------------------------------------- */
@@ -206,6 +222,9 @@ static const char *const R_NAME[R_COUNT] = { "ok", "header_mac", "stanza_ct", "a
 static const uint8_t RA_AD[] = "ct-harness-ra-ad";
 static const size_t RA_SIZES[] = { 1024, 40000 };   /* one chunk; three chunks (a middle one) */
 static unsigned long cth_ra_opens = 0, cth_ra_reads = 0;
+/* Profile of the random-access keys and envelopes: 0x01 for every callgrind
+ * case; ra-memcheck runs every case for 0x01 and then for 0x02 (TSEAL-00114). */
+static uint8_t cth_ra_profile = OSTRAKON_SEAL_V2_PROFILE_MLKEM1024;
 
 typedef struct {
     ostrakon_seal_v2_identity *a, *b;
@@ -217,8 +236,9 @@ static int cth_ra_keys(cth_ra_keys_t *k) {
     for (int i = 0; i < 64; i++) { seed_a[i] = (uint8_t)(i + 7); seed_b[i] = (uint8_t)(190 - i); }
     for (int i = 0; i < 32; i++) seed_s[i] = (uint8_t)(i * 5 + 1);
     memset(k, 0, sizeof(*k));
-    return ostrakon_seal_v2_identity_from_seed(1, seed_a, 64, &k->a) == OSTRAKON_SEAL_V2_OK
-        && ostrakon_seal_v2_identity_from_seed(1, seed_b, 64, &k->b) == OSTRAKON_SEAL_V2_OK
+    const size_t nsk = profile_nsk(cth_ra_profile);
+    return ostrakon_seal_v2_identity_from_seed(cth_ra_profile, seed_a, nsk, &k->a) == OSTRAKON_SEAL_V2_OK
+        && ostrakon_seal_v2_identity_from_seed(cth_ra_profile, seed_b, nsk, &k->b) == OSTRAKON_SEAL_V2_OK
         && ostrakon_seal_v2_signer_key_from_seed(seed_s, 32, &k->s) == OSTRAKON_SEAL_V2_OK;
 }
 
@@ -249,13 +269,13 @@ static uint8_t *cth_ra_seal(const cth_ra_keys_t *k, size_t n, int variant, size_
     fixed_t seam = { NULL, NULL, order, NULL, NULL };
     uint8_t *env = NULL;
     *el = 0;
-    int rc = seal_oneshot(m, n, rs, 2, RA_AD, sizeof(RA_AD), 1, &o, &seam, &env, el);
+    int rc = seal_oneshot(m, n, rs, 2, RA_AD, sizeof(RA_AD), cth_ra_profile, &o, &seam, &env, el);
     free(m);
     return rc == OSTRAKON_SEAL_V2_OK ? env : NULL;
 }
 
-/* Offsets inside a sealed envelope (both stanzas are profile 0x01). */
-static size_t cth_ra_hdr_len(void) { return FIXED_LEN + 2 * OSTRAKON_SEAL_V2_P1_STANZA_BYTES + MAC_LEN + sizeof(RA_AD); }
+/* Offsets inside a sealed envelope (both stanzas of profile cth_ra_profile). */
+static size_t cth_ra_hdr_len(void) { return FIXED_LEN + 2 * profile_stanza(cth_ra_profile) + MAC_LEN + sizeof(RA_AD); }
 static size_t cth_ra_chunks_start(void) { return cth_ra_hdr_len() + SALT_LEN + COMMIT_LEN; }
 static size_t cth_ra_final_start(size_t el) {
     size_t c = el - cth_ra_chunks_start();
@@ -274,8 +294,8 @@ static int cth_ra_read(ostrakon_seal_v2_random_access *ra, uint64_t off, uint8_t
     return ostrakon_seal_v2_random_access_read(ra, off, buf, len, got);
 }
 
-/* Every failure class once, under Memcheck. */
-static void run_random_access_memcheck(void) {
+/* Every failure class once, under Memcheck, for one profile. */
+static void run_random_access_memcheck_profile(void) {
     cth_ra_keys_t k;
     if (!cth_ra_keys(&k)) { fail("ra keys"); cth_ra_keys_free(&k); return; }
     for (size_t zi = 0; zi < sizeof(RA_SIZES) / sizeof(RA_SIZES[0]); zi++) {
@@ -291,7 +311,9 @@ static void run_random_access_memcheck(void) {
                 size_t hdr = cth_ra_hdr_len();
                 switch (cls) {
                     case R_MAC: env[hdr - sizeof(RA_AD) - 1] ^= 1; break;
-                    case R_STANZA: env[FIXED_LEN + OSTRAKON_SEAL_V2_P1_STANZA_BYTES + TAG_LEN + P1_ENC + 3] ^= 1; break;
+                    case R_STANZA:
+                        env[FIXED_LEN + profile_stanza(cth_ra_profile) + TAG_LEN + profile_nenc(cth_ra_profile) + 3] ^= 1;
+                        break;
                     case R_AD: ad[3] ^= 1; break;
                     case R_COMMIT: env[hdr + SALT_LEN + 5] ^= 1; break;
                     case R_FINAL: env[el - 1] ^= 1; break;
@@ -303,8 +325,8 @@ static void run_random_access_memcheck(void) {
                 int rc = cth_ra_open(&k, env, el, ad, sizeof(ad), &ra);
                 int want = (cls == R_OK || cls == R_READ_MID) ? OSTRAKON_SEAL_V2_OK : OSTRAKON_SEAL_V2_E_DECRYPT_FAILED;
                 if (rc != want) {
-                    snprintf(msg, sizeof(msg), "ra size %zu variant %d class %s: open rc=%d want %d", n, variant,
-                             R_NAME[cls], rc, want);
+                    snprintf(msg, sizeof(msg), "ra profile %u size %zu variant %d class %s: open rc=%d want %d",
+                             cth_ra_profile, n, variant, R_NAME[cls], rc, want);
                     fail(msg);
                 } else if (rc == OSTRAKON_SEAL_V2_OK) {
                     ostrakon_seal_v2_random_access_info info;
@@ -346,6 +368,14 @@ static void run_random_access_memcheck(void) {
         }
     }
     cth_ra_keys_free(&k);
+}
+
+static void run_random_access_memcheck(void) {
+    cth_ra_profile = OSTRAKON_SEAL_V2_PROFILE_MLKEM1024;
+    run_random_access_memcheck_profile();
+    cth_ra_profile = OSTRAKON_SEAL_V2_PROFILE_MLKEM1024_P384;   /* TSEAL-00114 */
+    run_random_access_memcheck_profile();
+    cth_ra_profile = OSTRAKON_SEAL_V2_PROFILE_MLKEM1024;
 }
 
 /* One callgrind collection window around stmt, dumped under label. */
@@ -487,7 +517,7 @@ int main(int argc, char **argv) {
         return 1;
     }
     if (strcmp(mode, "memcheck") == 0)
-        printf("ct_harness_v2: memcheck OK\n");
+        printf("ct_harness_v2: memcheck OK opens=%lu\n", cth_opens);
     else if (strcmp(mode, "ra-memcheck") == 0)
         printf("ct_harness_v2: %s OK opens=%lu reads=%lu\n", mode, cth_ra_opens, cth_ra_reads);
     return 0;

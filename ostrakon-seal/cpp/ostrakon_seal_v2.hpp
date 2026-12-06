@@ -37,8 +37,10 @@
 //   - SecretBytes, a std::vector whose allocator wipes (OPENSSL_cleanse) every
 //     buffer it releases, for the seeds this API hands out.
 //
-// Profile 0x02 is not in the C v2 port (decision D15 gate): every call that
-// needs a profile 0x02 key throws Unsupported; such envelopes still inspect.
+// Both profiles: 0x01 (ML-KEM-1024) and, since TSEAL-00114, 0x02
+// (MLKEM1024-P384, draft-ietf-hpke-pq-05, draft until the D15 freeze gate).
+// A profile 0x02 custodian identity takes two callables, the ML-KEM-1024
+// DecapsulateFn and the P-384 ExchangeFn (Identity::from_decapsulator).
 //
 // Random-access opening (TSEAL-00104 in C): RandomAccessReader. It never
 // verifies or reports a signer; a failed read spends the reader.
@@ -84,6 +86,7 @@ namespace ostrakon_seal::v2 {
 
 inline constexpr std::uint8_t   kVariant                = OSTRAKON_SEAL_V2_VARIANT;
 inline constexpr std::uint8_t   kProfileMLKEM1024       = OSTRAKON_SEAL_V2_PROFILE_MLKEM1024;
+inline constexpr std::uint8_t   kProfileMLKEM1024P384   = OSTRAKON_SEAL_V2_PROFILE_MLKEM1024_P384;
 inline constexpr std::uint16_t  kFlagSigned             = OSTRAKON_SEAL_V2_FLAG_SIGNED;
 inline constexpr std::uint16_t  kFlagAnonymous          = OSTRAKON_SEAL_V2_FLAG_ANONYMOUS;
 inline constexpr std::uint16_t  kFlagPadded             = OSTRAKON_SEAL_V2_FLAG_PADDED;
@@ -98,6 +101,11 @@ inline constexpr std::size_t    kMaxTaggedCandidates    = OSTRAKON_SEAL_V2_MAX_T
 inline constexpr std::size_t    kP1PublicBytes          = OSTRAKON_SEAL_V2_P1_PUBLIC_KEY_BYTES;
 inline constexpr std::size_t    kP1SeedBytes            = OSTRAKON_SEAL_V2_P1_SEED_BYTES;
 inline constexpr std::size_t    kKemSharedSecretBytes   = OSTRAKON_SEAL_V2_KEM_SS_BYTES;
+inline constexpr std::size_t    kP2PublicBytes          = OSTRAKON_SEAL_V2_P2_PUBLIC_KEY_BYTES;
+inline constexpr std::size_t    kP2SeedBytes            = OSTRAKON_SEAL_V2_P2_SEED_BYTES;
+inline constexpr std::size_t    kP384PointBytes         = OSTRAKON_SEAL_V2_P384_POINT_BYTES;
+inline constexpr std::size_t    kP384SharedSecretBytes  = OSTRAKON_SEAL_V2_P384_SS_BYTES;
+inline constexpr std::size_t    kMaxSeedBytes           = OSTRAKON_SEAL_V2_MAX_SEED_BYTES;
 inline constexpr std::size_t    kMLDSA87SeedBytes       = OSTRAKON_SEAL_V2_MLDSA87_SEED_BYTES;
 inline constexpr std::size_t    kMLDSA87PublicBytes     = OSTRAKON_SEAL_V2_MLDSA87_PK_BYTES;
 inline constexpr std::size_t    kMLDSA87SigBytes        = OSTRAKON_SEAL_V2_MLDSA87_SIG_BYTES;
@@ -107,6 +115,7 @@ inline constexpr std::uint64_t  kEpochPeriod            = OSTRAKON_SEAL_V2_EPOCH
 inline constexpr std::uint64_t  kEpochOverlap           = OSTRAKON_SEAL_V2_EPOCH_OVERLAP;
 inline constexpr std::uint64_t  kEpochMaxLifetime       = OSTRAKON_SEAL_V2_EPOCH_MAX_LIFETIME;
 inline constexpr std::size_t    kP1EpochBundleBytes     = OSTRAKON_SEAL_V2_P1_EPOCH_BUNDLE_BYTES;
+inline constexpr std::size_t    kP2EpochBundleBytes     = OSTRAKON_SEAL_V2_P2_EPOCH_BUNDLE_BYTES;
 // Sentinels: read the clock / message length not known up front.
 inline constexpr std::uint64_t  kNow                    = OSTRAKON_SEAL_V2_NOW;
 inline constexpr std::uint64_t  kLengthUnknown          = OSTRAKON_SEAL_V2_LENGTH_UNKNOWN;
@@ -139,8 +148,9 @@ public: using Error::Error;
 class NoMatchingRecipient : public Error {
 public: using Error::Error;
 };
-// A decapsulator failed or returned a reply that is not 32 bytes. Retryable;
-// never folded into DecryptionError.
+// A custodian failed or returned a reply of the wrong length (32 bytes for
+// ML-KEM-1024, 48 for the P-384 exchange). Retryable; never folded into
+// DecryptionError.
 class CustodyError : public Error {
 public: using Error::Error;
 };
@@ -156,7 +166,8 @@ public:
 class SignerError : public Error {
 public: using Error::Error;
 };
-// Profile 0x02: not in the C v2 port (D15).
+// OSTRAKON_SEAL_V2_E_UNSUPPORTED: reserved; the C library no longer returns
+// it (it was the profile 0x02 refusal before TSEAL-00114).
 class Unsupported : public Error {
 public: using Error::Error;
 };
@@ -285,6 +296,11 @@ using ReadAtFn = std::function<std::size_t(std::uint64_t offset, std::span<std::
 // 1 568-byte ciphertext in, the 32-byte shared secret out. Anything else, or
 // a throw, is CustodyError. The returned vector is wiped by the wrapper.
 using DecapsulateFn = std::function<SecretBytes(std::span<const std::uint8_t> enc)>;
+// The profile 0x02 P-384 key-agreement custodian (SPEC-v2 14, TSEAL-00114):
+// ECDH with the recipient's P-384 private key, the peer's 97-byte SEC 1
+// uncompressed point in (already validated by the opener, issue I2), the
+// 48-byte x-coordinate out. Anything else, or a throw, is CustodyError.
+using ExchangeFn = std::function<SecretBytes(std::span<const std::uint8_t> point)>;
 
 namespace detail {
 
@@ -301,6 +317,7 @@ struct ReadAtCtx {
 
 struct DecapCtx {
     DecapsulateFn fn;
+    ExchangeFn exch;   // profile 0x02 only
 };
 
 // The trampolines are ordinary inline functions in ostrakon_seal::v2::detail:
@@ -358,6 +375,22 @@ inline int osv2cpp_tramp_decapsulate(void* ctx, const std::uint8_t* enc, std::si
     *ss_len = 0;
     try {
         SecretBytes reply = d->fn(std::span<const std::uint8_t>(enc, enc_len));
+        if (reply.size() > ss_cap) return 1;
+        if (!reply.empty()) std::memcpy(ss, reply.data(), reply.size());
+        *ss_len = reply.size();
+        return 0;
+    } catch (...) {
+        return 1;
+    }
+}
+
+// The P-384 custodian; the same custody rule.
+inline int osv2cpp_tramp_exchange(void* ctx, const std::uint8_t* point, std::size_t point_len,
+                                  std::uint8_t* ss, std::size_t ss_cap, std::size_t* ss_len) noexcept {
+    auto* d = static_cast<DecapCtx*>(ctx);
+    *ss_len = 0;
+    try {
+        SecretBytes reply = d->exch(std::span<const std::uint8_t>(point, point_len));
         if (reply.size() > ss_cap) return 1;
         if (!reply.empty()) std::memcpy(ss, reply.data(), reply.size());
         *ss_len = reply.size();
@@ -578,8 +611,9 @@ public:
     }
     ~Identity() { reset(); }
 
-    // The 64-byte FIPS 203 seed, the only interchange form (an expanded key
-    // or any other length is BadKey; profile 0x02: Unsupported).
+    // The seed, the only interchange form: 64 bytes (FIPS 203) for profile
+    // 0x01, 32 bytes (draft-ietf-hpke-pq) for profile 0x02; an expanded key
+    // or any other length is BadKey.
     static Identity from_seed(std::uint8_t profile, std::span<const std::uint8_t> seed) {
         Identity id;
         detail::check(ostrakon_seal_v2_identity_from_seed(profile, detail::ptr_or_null(seed), seed.size(), &id.p_),
@@ -600,11 +634,28 @@ public:
     // exception is not propagated, because custody failure is its own class.
     static Identity from_decapsulator(RecipientRef public_key, DecapsulateFn decapsulate) {
         Identity id;
-        id.decap_ = std::make_unique<detail::DecapCtx>(detail::DecapCtx{std::move(decapsulate)});
+        id.decap_ = std::make_unique<detail::DecapCtx>(detail::DecapCtx{std::move(decapsulate), {}});
         if (!id.decap_->fn) id.decap_.reset();   // C: no callable is BadKey
         detail::check(ostrakon_seal_v2_identity_from_decapsulator(
                           public_key.c_ptr(), id.decap_ ? detail::osv2cpp_tramp_decapsulate : nullptr,
                           id.decap_.get(), &id.p_),
+                      "Identity::from_decapsulator");
+        return id;
+    }
+    // A profile 0x02 custodian identity (SPEC-v2 14, TSEAL-00114): the
+    // ML-KEM-1024 half behind `decapsulate`, the P-384 half behind
+    // `exchange`; the draft-ietf-hpke-pq combiner runs in the library. Per
+    // candidate stanza `decapsulate` is called first, then `exchange`, and
+    // neither for a stanza whose P-384 point is invalid (issue I2). A profile
+    // 0x01 key, or an empty callable, is BadKey; so is the two-argument
+    // overload above with a profile 0x02 key.
+    static Identity from_decapsulator(RecipientRef public_key, DecapsulateFn decapsulate, ExchangeFn exchange) {
+        Identity id;
+        id.decap_ = std::make_unique<detail::DecapCtx>(detail::DecapCtx{std::move(decapsulate), std::move(exchange)});
+        const bool d_ok = static_cast<bool>(id.decap_->fn), e_ok = static_cast<bool>(id.decap_->exch);
+        detail::check(ostrakon_seal_v2_identity_from_decapsulator_p384(
+                          public_key.c_ptr(), d_ok ? detail::osv2cpp_tramp_decapsulate : nullptr, id.decap_.get(),
+                          e_ok ? detail::osv2cpp_tramp_exchange : nullptr, id.decap_.get(), &id.p_),
                       "Identity::from_decapsulator");
         return id;
     }
@@ -630,12 +681,28 @@ public:
         std::vector<const ostrakon_seal_v2_signer_public*> pins;
         for (const auto& p : pinned) pins.push_back(p.c_ptr());
         Identity id;
-        id.decap_ = std::make_unique<detail::DecapCtx>(detail::DecapCtx{std::move(decapsulate)});
+        id.decap_ = std::make_unique<detail::DecapCtx>(detail::DecapCtx{std::move(decapsulate), {}});
         if (!id.decap_->fn) id.decap_.reset();
         detail::check(ostrakon_seal_v2_identity_from_epoch_decapsulator(
                           public_key.c_ptr(), id.decap_ ? detail::osv2cpp_tramp_decapsulate : nullptr,
                           id.decap_.get(), detail::ptr_or_null(bundle), bundle.size(),
                           pins.data(), pins.size(), &id.p_),
+                      "Identity::from_epoch_decapsulator");
+        return id;
+    }
+    // The same over a profile 0x02 epoch key held by two custodians.
+    static Identity from_epoch_decapsulator(RecipientRef public_key, DecapsulateFn decapsulate, ExchangeFn exchange,
+                                            std::span<const std::uint8_t> bundle,
+                                            const std::vector<SignerPublicRef>& pinned) {
+        std::vector<const ostrakon_seal_v2_signer_public*> pins;
+        for (const auto& p : pinned) pins.push_back(p.c_ptr());
+        Identity id;
+        id.decap_ = std::make_unique<detail::DecapCtx>(detail::DecapCtx{std::move(decapsulate), std::move(exchange)});
+        const bool d_ok = static_cast<bool>(id.decap_->fn), e_ok = static_cast<bool>(id.decap_->exch);
+        detail::check(ostrakon_seal_v2_identity_from_epoch_decapsulator_p384(
+                          public_key.c_ptr(), d_ok ? detail::osv2cpp_tramp_decapsulate : nullptr, id.decap_.get(),
+                          e_ok ? detail::osv2cpp_tramp_exchange : nullptr, id.decap_.get(),
+                          detail::ptr_or_null(bundle), bundle.size(), pins.data(), pins.size(), &id.p_),
                       "Identity::from_epoch_decapsulator");
         return id;
     }
@@ -660,10 +727,13 @@ public:
         return RecipientRef(ostrakon_seal_v2_identity_public_key(detail::need(p_, "Identity::public_key")));
     }
     RecipientRef public_key() const&& = delete;
-    // The 64-byte seed; BadKey for a decapsulator identity.
+    // The seed (64 bytes for profile 0x01, 32 for profile 0x02); BadKey for a
+    // decapsulator identity.
     [[nodiscard]] SecretBytes seed() const {
-        SecretBytes s(kP1SeedBytes);
-        detail::check(ostrakon_seal_v2_identity_seed(detail::need(p_, "Identity::seed"), s.data()), "Identity::seed");
+        const ostrakon_seal_v2_identity* p = detail::need(p_, "Identity::seed");
+        SecretBytes s(kMaxSeedBytes);
+        detail::check(ostrakon_seal_v2_identity_seed(p, s.data()), "Identity::seed");
+        s.resize(ostrakon_seal_v2_identity_seed_length(p));   // shrinking keeps the buffer; it is wiped on release
         return s;
     }
     // The kid this identity is checked under in a signer trailer (the
@@ -1195,7 +1265,7 @@ struct EpochBundleInfo {
     std::vector<std::uint8_t> epoch_public_key;               // raw bytes, NOT verified
 };
 
-// Structural parse only (BadKey; profile 0x02: Unsupported). NOTHING here is
+// Structural parse only (BadKey; both profiles since TSEAL-00114). NOTHING here is
 // verified: seal to an epoch key only through epoch_recipient().
 inline EpochBundleInfo parse_epoch_bundle(std::span<const std::uint8_t> bundle) {
     ostrakon_seal_v2_epoch_bundle_info i{};
@@ -1208,7 +1278,7 @@ inline EpochBundleInfo parse_epoch_bundle(std::span<const std::uint8_t> bundle) 
     o.not_before = i.not_before;
     o.not_after = i.not_after;
     o.seq = i.seq;
-    o.epoch_public_key.assign(i.epoch_public_key, i.epoch_public_key + sizeof(i.epoch_public_key));
+    o.epoch_public_key.assign(i.epoch_public_key, i.epoch_public_key + i.epoch_public_key_len);
     return o;
 }
 
