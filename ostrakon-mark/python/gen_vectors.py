@@ -19,8 +19,26 @@ record is replayed through ``apply_op`` (never written by hand).
 """
 import json
 import os
+import sys
 
 import ostrakon_mark as tm
+
+# Upper bound on the decimal digits of 2^MAX_L_COV (4 933 at 2^14; 0.30103 > log10 2), the longest
+# §5.3 bound denominator (a numerator of a bound below 1 is shorter). CPython refuses int <-> decimal
+# str conversions above 4 300 digits by default (the CVE-2020-10735 guard), so the TMARK-00018
+# records at L_cov = 2^14 need a higher limit in every process that writes or reads them: this
+# generator, test_ostrakon_mark and the Python mark runner.
+BOUND_MAX_DIGITS = tm.MAX_L_COV * 30103 // 100000 + 1
+
+
+def allow_bound_digits() -> None:
+    """Raise the int/str digit limit to BOUND_MAX_DIGITS: never lower it, never lift it entirely."""
+    cur = sys.get_int_max_str_digits()
+    if 0 < cur < BOUND_MAX_DIGITS:
+        sys.set_int_max_str_digits(BOUND_MAX_DIGITS)
+
+
+allow_bound_digits()
 
 MASTER = bytes(range(0x40, 0x60))
 TENANT = b"tenant-demo"
@@ -40,6 +58,15 @@ FALSE_MATCH_CASES = (
     # non-zero j at the limit (the descending pass: j = 1 is the longest, j = L/2 the middle). N = 2
     # keeps the exact bound at 1/1; a bound below 1 at this L_cov has a denominator of ~4 900 digits.
     (1, 1 << 14, 0), (2, 1 << 14, 1), (2, 1 << 14, 1 << 13),
+    # TMARK-00018: exact, non-trivial bounds at L_cov = 2^14 and 2^14 - 1 (none 0, 1 or clamped).
+    # A mid-range bound (j = L/2 + 64, ~0.16); each side of the alpha = 1e-9 accusation boundary
+    # j*(N, L_cov) for N = 10^6 (j* = 8701 at both L_cov) and N = 2^40 (j* = 8802 at 2^14); and a
+    # bound that rounds to a subnormal binary64 (N = 1, ~1e-311), which checks the single rounding of
+    # a ~4 900-digit fraction.
+    (1, 1 << 14, 8256), (10**6, 1 << 14, 8700), (10**6, 1 << 14, 8701),
+    (1 << 40, 1 << 14, 8801), (1 << 40, 1 << 14, 8802), (1, 1 << 14, 10607),
+    (1, (1 << 14) - 1, 8255), (10**6, (1 << 14) - 1, 8700), (10**6, (1 << 14) - 1, 8701),
+    (1, (1 << 14) - 1, 10606),
 )
 # NIST SP 800-38G FF1-AES256 samples 7-9 (key 2B7E...6A94).
 FF1_KEY = bytes.fromhex("2b7e151628aed2a6abf7158809cf4f3cef4359d8d580aa4f7f036d6f04fc6a94")

@@ -485,6 +485,7 @@ class Vectors(unittest.TestCase):
             self.assertEqual([(s.code, s.agreements, s.l_cov, repr(s.bound), s.accusable) for s in got],
                              [(e["code"], e["agreements"], e["l_cov"], e["bound"], e["accusable"])
                               for e in r["expected"]], r["name"])
+        gen_vectors.allow_bound_digits()  # bounds at L_cov = 2^14 have ~4 900 digits (TMARK-00018)
         for r in _load("false_match"):
             exact = tm.false_match_fraction(int(r["n_total"]), r["l_cov"], r["agreements"])
             self.assertEqual(exact, Fraction(int(r["expected"]["bound_num"]), int(r["expected"]["bound_den"])))

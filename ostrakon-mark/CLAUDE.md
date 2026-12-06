@@ -109,8 +109,12 @@ outlier.
   `Mark.score` and `false_match_fraction`, and an incremental `accusation_threshold`); no table of
   every tail. Worst case at the limit is under 0.15 s per call in every port (SPEC §5.3 gives
   the figures). Vectors: `false_match_n1_l16384_j0`, `false_match_n2_l16384_j1`,
-  `false_match_n2_l16384_j8192` and, in `invalid.json`, `false_match_l_cov_above_limit*`
-  (`L_cov = 2^14 + 1`).
+  `false_match_n2_l16384_j8192` (clamped to 1), ten exact non-trivial bounds at `L_cov = 2^14` and
+  `2^14 − 1` (TMARK-00018: mid-range, each side of the `α` boundary for `N = 10⁶` and `2^40`,
+  subnormal) and, in `invalid.json`, `false_match_l_cov_above_limit*` (`L_cov = 2^14 + 1`). Their
+  exact fractions have up to 4 933 decimal digits, above CPython's default 4 300-digit int/str limit:
+  the Python generator, `test_ostrakon_mark` and the Python mark runner call
+  `gen_vectors.allow_bound_digits()` (raises it to `BOUND_MAX_DIGITS`, never lifts it).
 - **Errors** are the 13 of SPEC §10 (`ERROR_CODES`); `MarkError` refuses any other code. Wrong
   Python types are `TypeError`; an epoch outside `[0, 2^16)` (no §10 code) is `ValueError`.
 - **FF1 limits** (SPEC §4.2) are enforced by `Ff1`: radix in `[2, 2^16]`, `radix^minlen ≥ 10⁶`,

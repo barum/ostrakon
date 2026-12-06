@@ -318,7 +318,8 @@ fn score_vectors() {
 #[test]
 fn false_match_vectors() {
     let recs = load("false_match");
-    assert_eq!(recs.len(), 15);
+    // 15 + 10 exact bounds at L_cov = 2^14 and 2^14 - 1 (TMARK-00018).
+    assert_eq!(recs.len(), 25);
     for r in &recs {
         let nm = name(r);
         let (nt, l, j) = (dec(&r["n_total"]), n(&r["l_cov"]), n(&r["agreements"]));
