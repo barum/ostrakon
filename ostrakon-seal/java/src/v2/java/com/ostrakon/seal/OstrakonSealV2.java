@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /*
- * OstrakonSeal v2 DRAFT — Java port, profile 0x01 (TSEAL-00096, remediation V2.13).
+ * OstrakonSeal v2 DRAFT — Java port, profiles 0x01 (TSEAL-00096, remediation
+ * V2.13) and 0x02 (TSEAL-00116).
  *
  * DRAFT. Do not seal data you need to keep with this class. It implements
  * ../../../../../../SPEC-v2.md (draft-00) for profile 0x01 (HPKE KEM 0x0042
- * ML-KEM-1024, HKDF-SHA384, AES-256-GCM). Variant byte 0x06 is *draft* in
+ * ML-KEM-1024, HKDF-SHA384, AES-256-GCM) and profile 0x02 (HPKE KEM 0x0051
+ * MLKEM1024-P384, same KDF and AEAD). Variant byte 0x06 is *draft* in
  * REGISTRY.md; the wire format may change until the V2.12 freeze. Until then
  * SPEC-v2.md outranks this file, and after it the Python reference
  * (python/ostrakon_seal_v2.py) does.
@@ -36,14 +38,18 @@
  * sealable key from a parsed bundle and the epoch window re-checked at
  * sealing [13].
  *
- * Profile 0x02 (KEM 0x0051 MLKEM1024-P384): public keys and epoch bundles
- * parse and validate (the P-384 point is checked on the curve), key ids and
- * inspect work, but sealing to profile 0x02 and every profile-0x02 identity
- * (generate, seed import, decapsulator) throw Unsupported, so opening a
- * profile-0x02 envelope is BadKey (no identity of its profile). The plan
- * (ostrakon-seal/docs/v2-tier2-plan.md section 6) defers it until D15's RFC
- * gate, and Java has no public "P-384 point from scalar" call for the seed
- * import.
+ * Profile 0x02 (KEM 0x0051 MLKEM1024-P384, TSEAL-00116; owner decision
+ * docs/decisions/2026-12-06-seal-v2-profile-0x02-all-ports.md): sealing,
+ * opening, rewrap, inspect, random access, 32-byte seed import and export,
+ * epoch keys and decapsulator identities (a KEM.Decapsulator for the
+ * ML-KEM-1024 half plus a P384KeyExchange for the P-384 half), the hybrid
+ * KEM composed here per draft-ietf-hpke-pq-05 as Go's crypto/hpke does it.
+ * The P-384 half comes from the JDK's SunEC provider only; the public key of
+ * a seed's P-384 scalar is computed by SunEC's own key-pair generator (see
+ * SealV2Primitives). The P-384 half of every stanza's HPKE_ENC is validated
+ * from public bytes before any KEM step or custodian call (issue I2): an
+ * invalid point is a failed candidate. Draft, like the rest of v2: D15's
+ * freeze rule is unchanged.
  *
  * Random-access opening (TSEAL-00106, SPEC-v2.md 11 "Random access"; the
  * Python, Go and Rust ports have it since TSEAL-00099): openRandomAccess over a
@@ -51,8 +57,9 @@
  * at MAX_RANDOM_ACCESS_READ = 16 MiB, InvalidFormat above it). It never
  * verifies or reports a signer and takes no signer options.
  *
- * Primitives: SunJCE / SUN only, every object from the named class-checked
- * JDK provider (TSEAL-00079); HMAC, HKDF and the RFC 9180 key schedule are
+ * Primitives: SunJCE / SUN, and SunEC for the P-384 half of profile 0x02,
+ * every object from the named class-checked JDK provider (TSEAL-00079,
+ * TSEAL-00116); HMAC, HKDF and the RFC 9180 key schedule are
  * written over SUN's SHA-384 / SHA-512 (SealV2Primitives explains why the JDK
  * KDF API is not used). Needs JDK 25+ (seed-only ML-DSA-87 PKCS#8 import;
  * decision TSEAL-00093); the v1 class keeps JDK 24.
@@ -80,7 +87,7 @@ public final class OstrakonSealV2 {
 
     public static final int VARIANT = 0x06;
     public static final int PROFILE_MLKEM1024 = 0x01;        // KEM 0x0042
-    public static final int PROFILE_MLKEM1024_P384 = 0x02;   // KEM 0x0051 (parse only in Java)
+    public static final int PROFILE_MLKEM1024_P384 = 0x02;   // KEM 0x0051 (TSEAL-00116)
 
     public static final int FLAG_SIGNED = 0x0001;
     public static final int FLAG_ANONYMOUS = 0x0002;
@@ -127,6 +134,10 @@ public final class OstrakonSealV2 {
     public static final int MLKEM1024_CT_LEN = 1_568;
     public static final int MLKEM1024_SS_LEN = 32;
     public static final int P384_POINT_LEN = 97;
+    /** Profile 0x02 private-key interchange form: the 32-byte draft-ietf-hpke-pq MLKEM1024-P384 seed. */
+    public static final int MLKEM1024_P384_SEED_LEN = SealV2Primitives.MLKEM1024_P384_SEED_LEN;
+    /** What a profile 0x02 {@link P384KeyExchange} returns: the 48-byte x-coordinate. */
+    public static final int P384_SHARED_LEN = SealV2Primitives.P384_SS_LEN;
 
     // Epoch bundles (section 13).
     public static final int EPOCH_BUNDLE_VERSION = 0x01;
@@ -225,17 +236,22 @@ public final class OstrakonSealV2 {
         public SignerError(String m) { super(m); }
     }
 
-    /** A feature this port does not implement (profile 0x02 sealing and identities). */
-    public static class Unsupported extends SealV2Error {
-        private static final long serialVersionUID = 1L;
-        public Unsupported(String m) { super("not implemented in the Java v2 port: " + m); }
-    }
-
-    private static Unsupported profile2Unsupported() {
-        return new Unsupported("profile 0x02 (MLKEM1024-P384) sealing and identities");
-    }
-
     // ---- Keys -------------------------------------------------------------
+
+    /**
+     * The P-384 half of a profile 0x02 custodian (SPEC-v2.md 14): key
+     * agreement with the recipient's P-384 private key, which stays with the
+     * custodian (KMS, HSM). Input: the peer's 97-byte SEC 1 uncompressed
+     * point, already validated on the curve (issue I2) before this is
+     * called. Output: the 48-byte x-coordinate of the shared point. Any
+     * exception, or a reply that is null or not 48 bytes, stops opening with
+     * CustodyError. With a JCA provider holding the key this is typically
+     * {@code KeyAgreement.getInstance("ECDH", hsm)} over the point.
+     */
+    @FunctionalInterface
+    public interface P384KeyExchange {
+        byte[] exchange(byte[] peerPoint) throws Exception;
+    }
 
     /**
      * A recipient public key of one profile (SPEC-v2.md 3.2): profile 0x01 is
@@ -324,33 +340,47 @@ public final class OstrakonSealV2 {
     }
 
     /**
-     * What an opener supplies: a profile-0x01 private key held as its 64-byte
-     * FIPS 203 seed {@code d || z}, an epoch key bound to its verified bundle,
-     * or a decapsulator (the key stays with a custodian).
+     * What an opener supplies: a private key held as its seed (profile 0x01:
+     * the 64-byte FIPS 203 seed {@code d || z}; profile 0x02: the 32-byte
+     * draft-ietf-hpke-pq MLKEM1024-P384 seed), an epoch key bound to its
+     * verified bundle, or a decapsulator (the key stays with a custodian).
      */
     public static final class Identity {
         private final int profile;
         private final RecipientPublicKey publicKey;
-        private final java.security.PrivateKey jdkKey;   // local identities
+        private final java.security.PrivateKey jdkKey;   // local identities: the ML-KEM-1024 key
+        private final java.security.PrivateKey ecKey;    // local profile-0x02 identities: the SunEC P-384 key
         private final byte[] seed;                        // local identities
         private final KEM.Decapsulator custodian;         // decapsulator identities
+        private final P384KeyExchange exchanger;          // profile-0x02 decapsulator identities
         private final byte[] epochKid;                    // epoch identities
 
-        private Identity(int profile, RecipientPublicKey pk, java.security.PrivateKey jdkKey, byte[] seed,
-                         KEM.Decapsulator custodian, byte[] epochKid) {
+        private Identity(int profile, RecipientPublicKey pk, java.security.PrivateKey jdkKey,
+                         java.security.PrivateKey ecKey, byte[] seed, KEM.Decapsulator custodian,
+                         P384KeyExchange exchanger, byte[] epochKid) {
             this.profile = profile;
             this.publicKey = pk;
             this.jdkKey = jdkKey;
+            this.ecKey = ecKey;
             this.seed = seed;
             this.custodian = custodian;
+            this.exchanger = exchanger;
             this.epochKid = epochKid;
         }
 
-        /** A fresh identity from a 64-byte seed drawn from the OS CSPRNG. Profile 0x02: Unsupported. */
+        /** The same key material bound to an epoch bundle's IDENTITY_KID. */
+        private Identity withEpochKid(byte[] kid) {
+            return new Identity(profile, publicKey, jdkKey, ecKey, seed, custodian, exchanger, kid);
+        }
+
+        /**
+         * A fresh identity from a seed drawn from the OS CSPRNG: 64 bytes for
+         * profile 0x01, 32 bytes for profile 0x02 (as Go's crypto/hpke
+         * GenerateKey). Unknown profile: InvalidFormat.
+         */
         public static Identity generate(int profile) {
-            if (profile == PROFILE_MLKEM1024_P384) throw profile2Unsupported();
             if (!knownProfile(profile)) throw new InvalidFormat(String.format("unknown profile 0x%02x", profile));
-            byte[] s = new byte[MLKEM1024_SEED_LEN];
+            byte[] s = new byte[profile == PROFILE_MLKEM1024 ? MLKEM1024_SEED_LEN : MLKEM1024_P384_SEED_LEN];
             OstrakonSeal.osRandom().nextBytes(s);
             try {
                 return fromSeed(profile, s);
@@ -360,29 +390,25 @@ public final class OstrakonSealV2 {
         }
 
         /**
-         * Import a profile-0x01 identity from its 64-byte seed (the only
-         * private-key interchange form, SPEC-v2.md 3.2). Any other length,
-         * a 3 168-byte expanded key included, is BadKey. Profile 0x02:
-         * Unsupported. Unknown profile: InvalidFormat.
+         * Import an identity from its seed, the only private-key interchange
+         * form (SPEC-v2.md 3.2): the 64-byte FIPS 203 seed for profile 0x01,
+         * the 32-byte MLKEM1024-P384 seed for profile 0x02 (expanded with
+         * SHAKE-256 exactly as Go's crypto/hpke does; see
+         * SealV2Primitives for where that differs from the draft).
+         * Any other length, an expanded key included, is BadKey. Unknown
+         * profile: InvalidFormat.
          */
         public static Identity fromSeed(int profile, byte[] seed) {
-            if (profile == PROFILE_MLKEM1024_P384) throw profile2Unsupported();
+            if (profile == PROFILE_MLKEM1024_P384) return fromSeedP384(seed);
             if (profile != PROFILE_MLKEM1024) throw new InvalidFormat(String.format("unknown profile 0x%02x", profile));
             if (seed == null || seed.length != MLKEM1024_SEED_LEN) {
                 throw new BadKey("profile 0x01 private key is the 64-byte seed, got "
                     + (seed == null ? 0 : seed.length) + " bytes");
             }
-            OstrakonSeal.KeyPair kp;
-            try {
-                kp = OstrakonSeal.generateKeypairFromSeed(seed, OstrakonSeal.SUITE_MLKEM1024_AESGCM);
-            } catch (OstrakonSeal.BadKey e) {
-                throw new BadKey(e.getMessage());
-            } catch (OstrakonSeal.OstrakonSealError e) {
-                throw new SealV2Error(e.getMessage());
-            }
+            OstrakonSeal.KeyPair kp = mlkemFromSeed(seed);
             try {
                 RecipientPublicKey pk = RecipientPublicKey.fromBytes(profile, kp.pub.bytes);
-                return new Identity(profile, pk, OstrakonSeal.jdkKeyOf(kp.priv), seed.clone(), null, null);
+                return new Identity(profile, pk, OstrakonSeal.jdkKeyOf(kp.priv), null, seed.clone(), null, null, null);
             } finally {
                 // The v1 key pair holds its own copies of the seed and expanded key.
                 Arrays.fill(kp.priv.seed, (byte) 0);
@@ -390,14 +416,53 @@ public final class OstrakonSealV2 {
             }
         }
 
-        /** Best-effort wipe of a local identity's secrets (the seed; the JDK key if it is Destroyable). */
+        private static OstrakonSeal.KeyPair mlkemFromSeed(byte[] seed64) {
+            try {
+                return OstrakonSeal.generateKeypairFromSeed(seed64, OstrakonSeal.SUITE_MLKEM1024_AESGCM);
+            } catch (OstrakonSeal.BadKey e) {
+                throw new BadKey(e.getMessage());
+            } catch (OstrakonSeal.OstrakonSealError e) {
+                throw new SealV2Error(e.getMessage());
+            }
+        }
+
+        private static Identity fromSeedP384(byte[] seed) {
+            if (seed == null || seed.length != MLKEM1024_P384_SEED_LEN) {
+                throw new BadKey("profile 0x02 private key is the " + MLKEM1024_P384_SEED_LEN + "-byte seed, got "
+                    + (seed == null ? 0 : seed.length) + " bytes");
+            }
+            byte[][] parts = mlkem1024P384Expand(seed);   // {ML-KEM-1024 seed, P-384 scalar}
+            OstrakonSeal.KeyPair kp = null;
+            try {
+                kp = mlkemFromSeed(parts[0]);
+                java.security.KeyPair ec = p384KeyPairFromScalar(parts[1]);
+                RecipientPublicKey pk = RecipientPublicKey.fromBytes(PROFILE_MLKEM1024_P384,
+                    concat(kp.pub.bytes, p384Encode(ec.getPublic())));   // parsed: same path as a sender's
+                return new Identity(PROFILE_MLKEM1024_P384, pk, OstrakonSeal.jdkKeyOf(kp.priv), ec.getPrivate(),
+                    seed.clone(), null, null, null);
+            } finally {
+                Arrays.fill(parts[0], (byte) 0);
+                Arrays.fill(parts[1], (byte) 0);
+                if (kp != null) {
+                    Arrays.fill(kp.priv.seed, (byte) 0);
+                    Arrays.fill(kp.priv.bytes, (byte) 0);
+                }
+            }
+        }
+
+        /**
+         * Best-effort wipe of a local identity's secrets: the seed, and the
+         * JDK keys if they are Destroyable (SunJCE's ML-KEM and SunEC's EC
+         * private keys are not; their copies stay until garbage collection).
+         */
         void wipe() {
             if (seed != null) Arrays.fill(seed, (byte) 0);
-            if (jdkKey != null) {
+            for (java.security.PrivateKey k : new java.security.PrivateKey[] { jdkKey, ecKey }) {
+                if (k == null) continue;
                 try {
-                    jdkKey.destroy();
+                    k.destroy();
                 } catch (javax.security.auth.DestroyFailedException | RuntimeException e) {
-                    // SunJCE's ML-KEM keys do not implement destroy(); the seed copy is wiped above.
+                    // Not destroyable; the seed copy is wiped above.
                 }
             }
         }
@@ -422,8 +487,8 @@ public final class OstrakonSealV2 {
                 id.wipe();   // TSEAL-00102 (B13): do not leave the refused seed behind
                 throw new BadKey("epoch seed does not derive the bundle's epoch public key");
             }
-            // The epoch identity takes over the throwaway identity's seed copy and JDK key.
-            return new Identity(id.profile, id.publicKey, id.jdkKey, id.seed, null, b.identityKid.clone());
+            // The epoch identity takes over the throwaway identity's seed copy and JDK keys.
+            return id.withEpochKid(b.identityKid.clone());
         }
 
         /**
@@ -440,7 +505,10 @@ public final class OstrakonSealV2 {
          * CustodyError. The custodian sees the shared secret: it is inside
          * the recipient's trust boundary. A Decapsulator object is not
          * assumed thread-safe: do not open with one identity concurrently
-         * unless the provider documents that it is. Profile 0x02: Unsupported.
+         * unless the provider documents that it is. Profile 0x01 only: a
+         * profile 0x02 key needs the P-384 half too, see
+         * {@link #fromDecapsulator(RecipientPublicKey, KEM.Decapsulator, P384KeyExchange)}
+         * (BadKey here).
          *
          * <p>The public key is TRUSTED INPUT (SPEC-v2.md 14): the library cannot
          * check that the custodian holds the matching private key. A wrong key
@@ -456,12 +524,31 @@ public final class OstrakonSealV2 {
          * (TSEAL-00102, review B10).
          */
         public static Identity fromDecapsulator(RecipientPublicKey publicKey, KEM.Decapsulator decapsulator) {
+            return fromDecapsulator(publicKey, decapsulator, null);
+        }
+
+        /**
+         * A custodian identity for either profile (SPEC-v2.md 14). Profile
+         * 0x01: {@code exchange} must be null. Profile 0x02 (MLKEM1024-P384):
+         * {@code decapsulator} is the ML-KEM-1024 half exactly as for profile
+         * 0x01, and {@code exchange} is the P-384 half (the recipient's P-384
+         * private key stays with the custodian; see {@link P384KeyExchange});
+         * a missing one is BadKey. The peer point is validated before either
+         * custodian is called (issue I2) and the draft-ietf-hpke-pq combiner,
+         * the HPKE key schedule and the AEAD run here. At most one
+         * decapsulator call and one exchange call per candidate stanza; any
+         * custodian failure, or a reply of the wrong length (32 bytes from the
+         * decapsulator, 48 from the exchange), is CustodyError. Everything
+         * else as {@link #fromDecapsulator(RecipientPublicKey, KEM.Decapsulator)},
+         * the public key included: TRUSTED INPUT.
+         */
+        public static Identity fromDecapsulator(RecipientPublicKey publicKey, KEM.Decapsulator decapsulator,
+                                                P384KeyExchange exchange) {
             if (publicKey == null || decapsulator == null) throw new BadKey("public key and decapsulator are required");
-            if (publicKey.profile == PROFILE_MLKEM1024_P384) throw profile2Unsupported();
-            checkDecapsulator(decapsulator);
+            checkCustodians(publicKey.profile, decapsulator, exchange);
             byte[] ek = publicKey.epochKid == null ? null : publicKey.epochKid.clone();
-            return new Identity(publicKey.profile, new RecipientPublicKey(publicKey.profile, publicKey.bytes, null), null, null,
-                decapsulator, ek);
+            return new Identity(publicKey.profile, new RecipientPublicKey(publicKey.profile, publicKey.bytes, null), null,
+                null, null, decapsulator, exchange, ek);
         }
 
         /**
@@ -475,19 +562,36 @@ public final class OstrakonSealV2 {
          * see {@link #fromDecapsulator}). No validity window is checked. The
          * identity carries the epoch flag: its recipient kid is the bundle's
          * IDENTITY_KID and a supplied recipient kid is refused
-         * (InvalidFormat). Profile 0x02: Unsupported.
+         * (InvalidFormat). Profile 0x01 only (a profile 0x02 bundle is
+         * BadKey here; use the overload with a {@link P384KeyExchange}).
          */
         public static Identity fromEpochDecapsulator(byte[] bundle, Collection<SignerPublicKey> pinned,
                                                      KEM.Decapsulator decapsulator) {
-            if (decapsulator == null) throw new BadKey("decapsulator is required");
-            EpochBundle b = verifyBundle(bundle, pinned, null, null, null, null);
-            if (b.profile == PROFILE_MLKEM1024_P384) throw profile2Unsupported();
-            checkDecapsulator(decapsulator);
-            return new Identity(b.profile, new RecipientPublicKey(b.profile, b.epochPublicKey.bytes.clone(), null), null, null,
-                decapsulator, b.identityKid.clone());
+            return fromEpochDecapsulator(bundle, pinned, decapsulator, null);
         }
 
-        private static void checkDecapsulator(KEM.Decapsulator decapsulator) {
+        /**
+         * {@link #fromEpochDecapsulator(byte[], Collection, KEM.Decapsulator)}
+         * for either profile: for a profile 0x02 bundle {@code exchange} is the
+         * P-384 half of the epoch key's custodian (required), for profile
+         * 0x01 it must be null.
+         */
+        public static Identity fromEpochDecapsulator(byte[] bundle, Collection<SignerPublicKey> pinned,
+                                                     KEM.Decapsulator decapsulator, P384KeyExchange exchange) {
+            if (decapsulator == null) throw new BadKey("decapsulator is required");
+            EpochBundle b = verifyBundle(bundle, pinned, null, null, null, null);
+            checkCustodians(b.profile, decapsulator, exchange);
+            return new Identity(b.profile, new RecipientPublicKey(b.profile, b.epochPublicKey.bytes.clone(), null), null,
+                null, null, decapsulator, exchange, b.identityKid.clone());
+        }
+
+        private static void checkCustodians(int profile, KEM.Decapsulator decapsulator, P384KeyExchange exchange) {
+            if (profile == PROFILE_MLKEM1024 && exchange != null) {
+                throw new BadKey("profile 0x01 decapsulator identities take no P-384 exchange");
+            }
+            if (profile == PROFILE_MLKEM1024_P384 && exchange == null) {
+                throw new BadKey("profile 0x02 decapsulator identities need a P-384 exchange");
+            }
             if (decapsulator.encapsulationSize() != MLKEM1024_CT_LEN || decapsulator.secretSize() != MLKEM1024_SS_LEN) {
                 throw new BadKey("decapsulator is not ML-KEM-1024 (encapsulation " + decapsulator.encapsulationSize()
                     + " bytes, secret " + decapsulator.secretSize() + " bytes)");
@@ -498,7 +602,7 @@ public final class OstrakonSealV2 {
         public RecipientPublicKey publicKey() { return publicKey; }
         public boolean isDecapsulator() { return custodian != null; }
 
-        /** The 64-byte seed. BadKey for a decapsulator identity (the custodian holds the key). */
+        /** The seed (64 bytes for profile 0x01, 32 for 0x02). BadKey for a decapsulator identity (the custodian holds the key). */
         public byte[] seed() {
             if (custodian != null) throw new BadKey("a decapsulator identity has no exportable seed (the custodian holds it)");
             return seed.clone();
@@ -519,14 +623,34 @@ public final class OstrakonSealV2 {
         }
 
         /**
-         * The KEM step for one candidate stanza: the 32-byte shared secret,
-         * or null if a local key could not decapsulate (a failed candidate).
-         * A custodian failure is CustodyError.
+         * The KEM step for one candidate stanza ({@code enc} = HPKE_ENC of
+         * the identity's profile): the 32-byte KEM shared secret, or null if
+         * a local key could not decapsulate (a failed candidate). A custodian
+         * failure is CustodyError. For profile 0x02 the caller has validated
+         * the P-384 half of {@code enc} (issue I2) before this call.
          */
         byte[] decapsulate(byte[] enc) {
+            if (profile == PROFILE_MLKEM1024) return mlkemDecaps(enc);
+            byte[] ctPq = Arrays.copyOf(enc, MLKEM1024_CT_LEN);
+            byte[] ctT = Arrays.copyOfRange(enc, MLKEM1024_CT_LEN, enc.length);
+            byte[] ssPq = mlkemDecaps(ctPq);
+            if (ssPq == null) return null;
+            byte[] ssT = null;
+            try {
+                ssT = p384Exchange(ctT);
+                if (ssT == null) return null;
+                return mlkem1024P384Combine(ssPq, ssT, ctT, Arrays.copyOfRange(publicKey.bytes, MLKEM1024_PK_LEN, publicKey.bytes.length));
+            } finally {
+                Arrays.fill(ssPq, (byte) 0);
+                if (ssT != null) Arrays.fill(ssT, (byte) 0);
+            }
+        }
+
+        /** ML-KEM-1024 Decaps of a 1 568-byte ciphertext, locally or through the custodian. */
+        private byte[] mlkemDecaps(byte[] ct) {
             if (custodian == null) {
                 try {
-                    SecretKey k = mlkemDecapsulator(jdkKey).decapsulate(enc);
+                    SecretKey k = mlkemDecapsulator(jdkKey).decapsulate(ct);
                     byte[] ss = k.getEncoded();
                     return ss != null && ss.length == MLKEM1024_SS_LEN ? ss : null;
                 } catch (DecapsulateException | RuntimeException e) {
@@ -535,7 +659,7 @@ public final class OstrakonSealV2 {
             }
             SecretKey k;
             try {
-                k = custodian.decapsulate(enc);
+                k = custodian.decapsulate(ct);
             } catch (DecapsulateException | RuntimeException e) {
                 throw new CustodyError("ML-KEM-1024 custodian failed: " + e.getClass().getSimpleName() + ": " + e.getMessage());
             }
@@ -544,6 +668,29 @@ public final class OstrakonSealV2 {
                 throw new CustodyError("ML-KEM-1024 custodian did not return a 32-byte shared secret");
             }
             return ss;
+        }
+
+        /** The P-384 half: the 48-byte x-coordinate, locally in SunEC or through the custodian. */
+        private byte[] p384Exchange(byte[] point) {
+            if (exchanger == null) {
+                java.security.PublicKey peer = p384PublicKey(point, 0);
+                if (peer == null) return null;
+                try {
+                    return p384Agree(ecKey, peer);
+                } catch (java.security.GeneralSecurityException | RuntimeException e) {
+                    return null;
+                }
+            }
+            byte[] z;
+            try {
+                z = exchanger.exchange(point.clone());
+            } catch (Exception e) {
+                throw new CustodyError("P-384 custodian failed: " + e.getClass().getSimpleName() + ": " + e.getMessage());
+            }
+            if (z == null || z.length != P384_SHARED_LEN) {
+                throw new CustodyError("P-384 custodian did not return a 48-byte shared secret");
+            }
+            return z.clone();
         }
 
         @Override public String toString() {
@@ -841,19 +988,19 @@ public final class OstrakonSealV2 {
      * seconds); {@code lifetime} in seconds (default
      * {@link #DEFAULT_EPOCH_MAX_LIFETIME}). Keep the epoch seed only until
      * NOT_AFTER plus a grace period, re-wrap what must stay readable to an
-     * archive key first, then destroy it. Profile 0x02: Unsupported.
+     * archive key first, then destroy it. Both profiles; the epoch seed is
+     * 64 bytes for profile 0x01 and 32 bytes for profile 0x02 (TSEAL-00116).
      */
     public static IssuedEpoch issueEpochKey(SignerKey identityKey, int profile, long seq, Long notBefore, long lifetime) {
         if (identityKey == null) throw new BadKey("identity key required");
         if (!knownProfile(profile)) throw new InvalidFormat(String.format("unknown profile 0x%02x", profile));
-        if (profile == PROFILE_MLKEM1024_P384) throw profile2Unsupported();
         if (lifetime <= 0) throw new InvalidFormat("lifetime must be positive");
         long nb = notBefore != null ? notBefore : System.currentTimeMillis() / 1000;
         long na = nb + lifetime;
         if (Long.compareUnsigned(na, nb) <= 0) throw new InvalidFormat("not_before + lifetime outside the 64-bit range");
         Identity epoch = Identity.generate(profile);   // fresh CSPRNG seed
         EpochBundle bundle = signEpochBundle(identityKey, epoch.publicKey, nb, na, seq);
-        Identity bound = new Identity(epoch.profile, epoch.publicKey, epoch.jdkKey, epoch.seed, null, bundle.identityKid.clone());
+        Identity bound = epoch.withEpochKid(bundle.identityKid.clone());
         return new IssuedEpoch(bound, bundle);
     }
 
@@ -902,10 +1049,13 @@ public final class OstrakonSealV2 {
 
     /** SPEC-v2.md 6.1: HPKE SealBase(pkR, info = label ‖ FIXED, aad = "", file_key); TAG ‖ HPKE_ENC ‖ HPKE_CT. */
     static byte[] makeStanza(byte[] fileKey, RecipientPublicKey r, byte[] fixed, boolean anonymous) {
-        if (r.profile != PROFILE_MLKEM1024) throw profile2Unsupported();
-        byte[] out = hpkeSealMlkem1024(r.bytes, concat(WRAP_INFO, fixed), fileKey);
-        if (out.length != MLKEM1024_CT_LEN + HPKE_CT_LEN) throw new SealV2Error("HPKE produced an unexpected length");
-        byte[] tag = anonymous ? new byte[TAG_LEN] : stanzaTag(r.bytes, out, 0, MLKEM1024_CT_LEN);
+        byte[] info = concat(WRAP_INFO, fixed);
+        byte[] out = r.profile == PROFILE_MLKEM1024_P384
+            ? hpkeSealMlkem1024P384(r.bytes, info, fileKey)
+            : hpkeSealMlkem1024(r.bytes, info, fileKey);
+        int nenc = npk(r.profile);   // Nenc == Npk for both profiles
+        if (out.length != nenc + HPKE_CT_LEN) throw new SealV2Error("HPKE produced an unexpected length");
+        byte[] tag = anonymous ? new byte[TAG_LEN] : stanzaTag(r.bytes, out, 0, nenc);
         return concat(tag, out);
     }
 
@@ -1133,13 +1283,17 @@ public final class OstrakonSealV2 {
         for (Object[] c : candidates) {                                                // step 4
             Identity ident = (Identity) c[0];
             byte[] s = (byte[]) c[1];
-            // Only profile 0x01 identities exist in this port, so a profile
-            // 0x02 envelope never reaches this loop (step 2 is BadKey).
             byte[] enc = Arrays.copyOfRange(s, TAG_LEN, TAG_LEN + nenc);
+            if (h.profile == PROFILE_MLKEM1024_P384 && !validP384Point(enc, MLKEM1024_CT_LEN)) {
+                // SPEC-v2.md 11 step 4 / 14 (issue I2): an invalid P-384 point is
+                // a failed candidate, decided from public bytes before the KEM
+                // step, so it can never surface as CustodyError.
+                continue;
+            }
             byte[] ss = ident.decapsulate(enc);       // CustodyError stops opening
             if (ss == null) continue;
-            byte[] fileKey = hpkeOpenWithSecret(KEM_ID_MLKEM1024, ss, info, new byte[0],
-                Arrays.copyOfRange(s, TAG_LEN + nenc, s.length));
+            byte[] fileKey = hpkeOpenWithSecret(h.profile == PROFILE_MLKEM1024_P384 ? KEM_ID_MLKEM1024_P384 : KEM_ID_MLKEM1024,
+                ss, info, new byte[0], Arrays.copyOfRange(s, TAG_LEN + nenc, s.length));
             Arrays.fill(ss, (byte) 0);
             if (fileKey == null) continue;
             if (fileKey.length != FILE_KEY_LEN) throw new DecryptionError();
@@ -1317,7 +1471,6 @@ public final class OstrakonSealV2 {
         if (o.pad && o.length == null) throw new InvalidFormat("pad needs a source of known length (SealOptions.length)");
         if (o.length != null && o.length < 0) throw new InvalidFormat("negative length");
         if (o.length != null) checkDeclaredLength(o.length, trailerLen, o.pad);
-        if (profile != PROFILE_MLKEM1024) throw profile2Unsupported();
 
         int flags = (kids != null ? FLAG_SIGNED : 0) | (o.anonymous ? FLAG_ANONYMOUS : 0) | (o.pad ? FLAG_PADDED : 0);
         byte[] fixed = fixedHeader(ts, profile, flags, adb.length, rs.size());               // step 3

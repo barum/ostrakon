@@ -155,7 +155,8 @@ Risks:
   square-root recovery of y and an ECDSA sign/verify to pick the sign, or a hand-written scalar
   multiplication. Either is new code no other port carries. Prototype it before committing to
   `0x02` seed import in Java, or ship `0x02` with in-memory keys only, as the Python reference
-  does.
+  does. *Resolved by TSEAL-00116:* SunEC's own key-pair generator, fed exactly the bytes its
+  scalar generation draws, computes the public key, checked fail-closed; no new arithmetic.
 - JDK floor: the KDF API needs JDK 25 (the v1 port supports 24–27). Either raise the floor to 25
   (an LTS) for v2, or write HKDF over `Mac`, which is a few lines.
 - Every JCA object must come from the named, class-checked provider, as in v1 (TSEAL-00079).
@@ -209,7 +210,7 @@ is not recommended.
 | C | open, inspect, `key_id`, seal, rewrap; header MAC and chunk verdicts under `memcheck.sh`; streaming API | signer, epoch, decapsulator callback; `0x02` after D15 |
 | C++ | wrapper over the C first PR | follows C |
 | TypeScript | open, inspect, `key_id`, signature verify | seal and rewrap; signing and epoch issuance only on demand; `0x02` after D15 |
-| Java | open, inspect, `key_id`, signature verify | seal, rewrap, `KEM.Decapsulator` identities; `0x02` after D15 with the P-384 question settled |
+| Java | open, inspect, `key_id`, signature verify | seal, rewrap, `KEM.Decapsulator` identities; `0x02` implemented as draft per the 2026-12-06 decision (TSEAL-00116; P-384 question settled through SunEC's own key-pair generator); its freeze stays gated by D15 |
 | CPython ext | — (not recommended) | only on a measured need |
 
 ## 7. Order after the freeze
@@ -223,8 +224,10 @@ is not recommended.
    cannot be used, the P-384 seed question is open, and the floor question (JDK 24 vs 25) must be
    settled first.
 5. **CPython extension**, only if needed (section 3.5).
-6. **Profile `0x02`** in C, TypeScript and Java (and C++ through C), each after D15's RFC gate,
-   against vectors that by then include an upstream `0x0051` KAT.
+6. **Profile `0x02`** in C, TypeScript and Java (and C++ through C). Superseded by the owner
+   decision of 2026-12-06 ([docs/decisions/2026-12-06-seal-v2-profile-0x02-all-ports.md](../../docs/decisions/2026-12-06-seal-v2-profile-0x02-all-ports.md)):
+   implemented now as draft, against draft-ietf-hpke-pq-05 (Java: TSEAL-00116); freezing it is
+   still gated by D15's RFC gate.
 
 Each step is its own PR with a `TSEAL` ticket. Each starts with the decision record of
 precondition 3, adds the port's row to the SECURITY.md support table, and updates the per-port

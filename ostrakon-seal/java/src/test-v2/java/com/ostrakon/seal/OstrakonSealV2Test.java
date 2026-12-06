@@ -8,9 +8,8 @@
  * 1. Every record of ../conformance/vectors-v2-draft/*.json, with the record
  *    semantics of the Python runner's v2 ops
  *    (tools/conformance/python/seal_v2_ops.py, seal_v2_epoch_ops.py), through
- *    the public API only. Records that need profile 0x02 sealing or a
- *    profile 0x02 identity hit Unsupported and are SKIPped; every SKIP must
- *    be listed in ALLOWED_SKIPS or the suite fails. The random-access ops of
+ *    the public API only, profile 0x02 included since TSEAL-00116; every SKIP
+ *    must be listed in ALLOWED_SKIPS or the suite fails. The random-access ops of
  *    range.json (v2_open_range, v2_open_range_should_fail) run through
  *    openRandomAccess since TSEAL-00106, with the semantics of
  *    tools/conformance/python/seal_v2_range_ops.py.
@@ -19,8 +18,12 @@
  * 3. Wycheproof: hpke_mlkem1024 decrypt and encap, c2sp chunked-encryption
  *    (Cobblestone-256), from tools/upstream-vectors/data/.
  * 4. Unit tests: flags, tamper, decapsulator identities and custody errors,
- *    named providers, hedged ML-DSA-87, openFile, epoch keys, profile 0x02,
- *    and the TSEAL-00102 fixes (internal AI adversarial review of the v2
+ *    named providers, hedged ML-DSA-87, openFile, epoch keys, profile 0x02
+ *    (TSEAL-00116: the draft-ietf-hpke-pq KEM 0x0051 vector, the SunEC
+ *    scalar-to-key path and its fail-closed checks, the scalar range check,
+ *    round trips, rewrap, random access, epoch keys, custodian identities and
+ *    custody errors, invalid points before any custodian call, BadKey for
+ *    profile/key mismatches and wrong seed lengths), and the TSEAL-00102 fixes (internal AI adversarial review of the v2
  *    draft): tagged-mode bound, anonymous bound, supplied recipient kid,
  *    unverified trailers, epoch window/previous bundle/decapsulator, declared
  *    lengths, end-of-input before the final chunk, the openFile temporary file;
@@ -52,10 +55,8 @@ public class OstrakonSealV2Test {
     static final Path UPSTREAM = Paths.get("../../tools/upstream-vectors/data");
 
     /** Records this port does not run, by "file:name". Any other SKIP is a failure. */
+    // Since TSEAL-00116 every profile 0x02 record runs; only the 4 GiB stream is opt-in.
     static final Map<String, String> ALLOWED_SKIPS = Map.of(
-        "seal.json:p2_seal_only", "profile 0x02 sealing is deferred in the Java v2 port",
-        "seal.json:p2_single_open", "profile 0x02 sealing is deferred in the Java v2 port",
-        "seal.json:p2_all_flags", "profile 0x02 sealing is deferred in the Java v2 port",
         "unit/seal_kat.json:synthetic_4gib_plus_17", "4 GiB stream; set OSTRAKON_SEAL_V2_LARGE=1 to run it");
 
     private static void expect(boolean ok, String name) {
@@ -63,25 +64,8 @@ public class OstrakonSealV2Test {
         else    { System.out.println("FAIL " + name); gFail++; }
     }
 
-    /**
-     * Shared open records that need a profile 0x02 identity (TSEAL-00103), by
-     * "file:name": SKIPped like the above.
-     */
-    static final Set<String> ALLOWED_P2_OPEN_SKIPS = Set.of(
-        "open.json:p2_single_open_H", "open.json:p2_identity_list_A_H",
-        "open.json:p2_invalid_point_first_then_valid", "open.json:p2_anonymous_invalid_point_first_then_valid",
-        "open.json:p1_identity_list_H_A", "open_should_fail.json:p2_invalid_point_tagged",
-        "open_should_fail.json:p2_invalid_point_anonymous", "open_should_fail.json:p2_enc_mlkem_half_flip",
-        "open_should_fail.json:p2_enc_p384_half_flip", "open_should_fail.json:p2_enc_p384_half_other_point",
-        "open_should_fail.json:p2_identity_p1_envelope",
-        // draft-ietf-hpke-pq-05 seed import (TSEAL-00113); TSEAL-00116 runs it.
-        "upstream_hpke.json:hpke_pq_05_mlkem1024_p384_identity_from_seed");
-
     private static void skip(String key, String why) {
         String allowed = ALLOWED_SKIPS.get(key);
-        if (allowed == null && ALLOWED_P2_OPEN_SKIPS.contains(key)) {
-            allowed = "needs a profile 0x02 identity, deferred in the Java v2 port";
-        }
         if (allowed == null) {
             System.out.println("FAIL " + key + " (unexpected skip: " + why + ")");
             gFail++;
@@ -106,7 +90,12 @@ public class OstrakonSealV2Test {
         testHedgedSigning();
         testOpenFile();
         testEpochFlow();
-        testProfile2Unsupported();
+        testProfile2HpkePqVector();
+        testProfile2ScalarPath();
+        testProfile2RoundTrips();
+        testProfile2Negatives();
+        testProfile2Custodian();
+        testProfile2Epoch();
         testSeamsNotPublic();
         testTaggedBound();
         testAnonymousBound();
@@ -158,7 +147,6 @@ public class OstrakonSealV2Test {
     }
 
     static String kind(Throwable e) {
-        if (e instanceof Unsupported) throw new Skip(e.getMessage());
         if (e instanceof InvalidFormat) return "INVALID_FORMAT";
         if (e instanceof BadKey) return "BAD_KEY";
         if (e instanceof NoMatchingRecipient) return "NO_MATCHING_RECIPIENT";
@@ -170,13 +158,7 @@ public class OstrakonSealV2Test {
 
     static List<Identity> ids(Object specs) {
         List<Identity> out = new ArrayList<>();
-        for (Object o : l(specs)) {
-            try {
-                out.add(Identity.fromSeed(i(m(o).get("profile")), hex(m(o).get("seed_hex"))));
-            } catch (Unsupported e) {
-                throw new Skip(e.getMessage());   // a profile 0x02 identity: allow-listed SKIP by name
-            }
-        }
+        for (Object o : l(specs)) out.add(Identity.fromSeed(i(m(o).get("profile")), hex(m(o).get("seed_hex"))));
         return out;
     }
 
@@ -552,7 +534,7 @@ public class OstrakonSealV2Test {
     }
 
     static String runIdentityFromSeed(Map<String, Object> rec) {
-        byte[] pk = ids(List.of(rec)).get(0).publicKey().toBytes();   // Unsupported (profile 0x02) is a SKIP
+        byte[] pk = Identity.fromSeed(i(rec.get("profile")), hex(rec.get("seed_hex"))).publicKey().toBytes();
         return hx(pk).equals(rec.get("expected_public_key_hex")) ? null : "public key differs";
     }
 
@@ -1296,18 +1278,26 @@ public class OstrakonSealV2Test {
                     { "MessageDigest", "SHAKE128" }, { "MessageDigest", "SHAKE256" },
                     { "MessageDigest", "SHAKE128-LEN" }, { "MessageDigest", "SHAKE256-LEN" },
                     { "SecureRandom", "NativePRNGNonBlocking" }, { "SecureRandom", "DRBG" }, { "SecureRandom", "FakeDefault" },
+                    // TSEAL-00116: the P-384 half of profile 0x02 comes from SunEC only.
+                    { "KeyPairGenerator", "EC" }, { "KeyFactory", "EC" }, { "KeyAgreement", "ECDH" },
+                    { "AlgorithmParameters", "EC" },
                 };
                 for (String[] s : svcs) {
                     putService(new Provider.Service(this, s[0], s[1], "no.such.Class", null, null) {
                         @Override public Object newInstance(Object p) throws NoSuchAlgorithmException {
                             // Known residual (v1, TSEAL-00079): SunJCE's ML-KEM code looks up
                             // SHA3-256 / SHA3-512 by name itself.
-                            boolean mlkemInternal = false;
+                            // TSEAL-00116: SunEC resolves curve names through
+                            // AlgorithmParameters.getInstance("EC") by name (ECUtil);
+                            // every key it returns is checked to be on P-384.
+                            boolean mlkemInternal = false, sunEcInternal = false;
                             for (StackTraceElement f : new Throwable().getStackTrace()) {
                                 if (f.getClassName().equals("com.sun.crypto.provider.ML_KEM")) mlkemInternal = true;
+                                if (f.getClassName().equals("sun.security.util.ECUtil")) sunEcInternal = true;
                             }
                             String what = getType() + " " + getAlgorithm();
                             if (mlkemInternal && getType().equals("MessageDigest")) residual.add(what);
+                            else if (sunEcInternal && what.equals("AlgorithmParameters EC")) residual.add(what + " (SunEC ECUtil)");
                             else {
                                 touched[0] = true;
                                 new Throwable("fake provider asked for " + what).printStackTrace(System.out);
@@ -1327,8 +1317,13 @@ public class OstrakonSealV2Test {
             Opened o = OstrakonSealV2.open(env, List.of(a), AD, new OpenOptions().trustedSigners(List.of(s.publicKey())));
             IssuedEpoch ie = OstrakonSealV2.issueEpochKey(s, 1, 1);
             OstrakonSealV2.epochRecipient(ie.bundle.toBytes(), List.of(s.publicKey()), 1);
-            ok = !touched[0] && o.result.signer == SignerStatus.VERIFIED;
-            System.out.println("  JDK-internal ML-KEM digest lookups (documented residual): " + residual);
+            // Profile 0x02: SunEC key derivation, ephemeral, key agreement.
+            Identity b = Identity.fromSeed(2, new byte[32]);
+            byte[] m2 = rnd(1_000);
+            byte[] env2 = OstrakonSealV2.seal(m2, List.of(b.publicKey()), AD, 2, new SealOptions().signer(s));
+            Opened o2 = OstrakonSealV2.open(env2, List.of(b), AD, new OpenOptions().trustedSigners(List.of(s.publicKey())));
+            ok = !touched[0] && o.result.signer == SignerStatus.VERIFIED && Arrays.equals(o2.message, m2);
+            System.out.println("  JDK-internal lookups by name (documented residuals): " + residual);
         } catch (Exception e) {
             System.out.println("  " + e);
             ok = false;
@@ -1415,12 +1410,285 @@ public class OstrakonSealV2Test {
         expect(ok, "epoch_issue_seal_open_rewrap_archive");
     }
 
-    static void testProfile2Unsupported() {
-        boolean ok = throwsKind(Unsupported.class, () -> Identity.generate(2));
-        ok &= throwsKind(Unsupported.class, () -> Identity.fromSeed(2, new byte[32]));
-        ok &= throwsKind(Unsupported.class, () -> OstrakonSealV2.issueEpochKey(SignerKey.generate(), 2, 1));
-        ok &= throwsKind(InvalidFormat.class, () -> Identity.fromSeed(3, new byte[64]));
-        expect(ok, "profile_0x02_identities_and_sealing_unsupported");
+    // ---- profile 0x02, MLKEM1024-P384 (TSEAL-00116) ------------------------------
+
+    /**
+     * A test custodian for a profile 0x02 seed: the ML-KEM-1024 half as a
+     * SunJCE KEM.Decapsulator and the P-384 half as a SunEC private key behind
+     * a P384KeyExchange, both counting their calls.
+     */
+    static final class P2Custody {
+        final KEM.Decapsulator mlkem;
+        final PrivateKey ec;
+        final int[] exchanges = { 0 };
+
+        P2Custody(byte[] seed) throws Exception {
+            byte[][] parts = SealV2Primitives.mlkem1024P384Expand(seed);
+            OstrakonSeal.KeyPair kp = OstrakonSeal.generateKeypairFromSeed(parts[0], OstrakonSeal.SUITE_MLKEM1024_AESGCM);
+            REAL = KEM.getInstance("ML-KEM-1024", OstrakonSeal.sunJce()).newDecapsulator(OstrakonSeal.jdkKeyOf(kp.priv));
+            mlkem = testDecapsulator("real");
+            ec = SealV2Primitives.p384KeyPairFromScalar(parts[1]).getPrivate();
+        }
+
+        P384KeyExchange exchange() {
+            return pt -> {
+                exchanges[0]++;
+                return SealV2Primitives.p384Agree(ec, SealV2Primitives.p384PublicKey(pt, 0));
+            };
+        }
+    }
+
+    static void testProfile2HpkePqVector() throws Exception {
+        Map<String, Object> v = m(Json.parse(Files.readString(
+            Paths.get("../python/testdata/hpke_pq_mlkem1024_p384.json"), StandardCharsets.UTF_8)));
+        byte[] sk = hex(v.get("skRm")), enc = hex(v.get("enc"));
+        Identity id = Identity.fromSeed(2, sk);
+        boolean ok = hx(id.publicKey().toBytes()).equals(v.get("pkRm")) && Arrays.equals(id.seed(), sk);
+        ok &= hx(id.decapsulate(enc)).equals(v.get("shared_secret"));
+        // The same secret through a custodian (ML-KEM-1024 decapsulator + P-384 exchange).
+        P2Custody c = new P2Custody(sk);
+        Identity cid = Identity.fromDecapsulator(id.publicKey(), c.mlkem, c.exchange());
+        ok &= hx(cid.decapsulate(enc)).equals(v.get("shared_secret")) && c.exchanges[0] == 1;
+        ok &= Arrays.equals(cid.recipientKid(), id.recipientKid());
+        expect(ok, "tseal00116_draft_ietf_hpke_pq_mlkem1024_p384_vector (seed -> pk, decap -> shared secret)");
+    }
+
+    static void testProfile2ScalarPath() {
+        SealV2Primitives.P384SelfCheck.require();
+        boolean ok = SealV2Primitives.sunEc().getClass().getName().equals("sun.security.ec.SunEC");
+        byte[] n = HexFormat.of().parseHex(
+            "ffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973");
+        byte[] nm1 = n.clone(), np1 = n.clone(), one = new byte[48], ff = new byte[48];
+        nm1[47]--;
+        np1[47]++;
+        one[47] = 1;
+        Arrays.fill(ff, (byte) 0xff);
+        ok &= !SealV2Primitives.p384ScalarInRange(new byte[48], 0) && SealV2Primitives.p384ScalarInRange(one, 0)
+            && SealV2Primitives.p384ScalarInRange(nm1, 0) && !SealV2Primitives.p384ScalarInRange(n, 0)
+            && !SealV2Primitives.p384ScalarInRange(np1, 0) && !SealV2Primitives.p384ScalarInRange(ff, 0);
+        byte[] top = new byte[48];
+        top[0] = (byte) 0x80;   // below n, high bit set
+        ok &= SealV2Primitives.p384ScalarInRange(top, 0);
+        // The scalar-to-key path refuses what it cannot honour.
+        ok &= throwsKind(IllegalArgumentException.class, () -> SealV2Primitives.p384KeyPairFromScalar(n));
+        ok &= throwsKind(IllegalArgumentException.class, () -> SealV2Primitives.p384KeyPairFromScalar(new byte[48]));
+        ok &= throwsKind(IllegalArgumentException.class, () -> SealV2Primitives.p384KeyPairFromScalar(new byte[47]));
+        // 2G computed by SunEC from the scalar equals G + G agreed through ECDH with scalar 1 (public check).
+        byte[] two = new byte[48];
+        two[47] = 2;
+        try {
+            java.security.KeyPair k1 = SealV2Primitives.p384KeyPairFromScalar(one), k2 = SealV2Primitives.p384KeyPairFromScalar(two);
+            byte[] x2 = SealV2Primitives.p384Agree(k2.getPrivate(), k1.getPublic());   // 2 * G
+            ok &= Arrays.equals(x2, Arrays.copyOfRange(SealV2Primitives.p384Encode(k2.getPublic()), 1, 49));
+            // Determinism: the same seed gives the same key, two seeds differ.
+            byte[] s = new byte[32];
+            ok &= Identity.fromSeed(2, s).publicKey().equals(Identity.fromSeed(2, s).publicKey());
+            s[0] = 1;
+            ok &= !Identity.fromSeed(2, s).publicKey().equals(Identity.fromSeed(2, new byte[32]).publicKey());
+        } catch (Exception e) {
+            System.out.println("  " + e);
+            ok = false;
+        }
+        expect(ok, "tseal00116_sunec_scalar_path_self_check_and_range");
+    }
+
+    static void testProfile2RoundTrips() throws Exception {
+        Identity a = Identity.generate(2), b = Identity.generate(2);
+        boolean ok = a.seed().length == 32 && a.publicKey().toBytes().length == 1_665
+            && Identity.fromSeed(2, a.seed()).publicKey().equals(a.publicKey());
+        SignerKey s = SignerKey.generate();
+        OpenOptions trusted = new OpenOptions().trustedSigners(List.of(s.publicKey()));
+        boolean[][] flagsets = { { false, false, false }, { true, false, false }, { false, true, false },
+            { false, false, true }, { true, true, true } };   // pad, anonymous, signed
+        for (boolean[] fs : flagsets) {
+            for (byte[] msg : new byte[][] { new byte[0], rnd(5), rnd(16384), rnd(2 * 16384 + 9) }) {
+                SealOptions so = new SealOptions().pad(fs[0]).anonymous(fs[1]);
+                if (fs[2]) so.signer(s);
+                byte[] env = OstrakonSealV2.seal(msg, List.of(a.publicKey(), b.publicKey()), AD, 2, so);
+                boolean good = env.length >= OstrakonSealV2.envelopeSize(2, 2, AD.length, msg.length);
+                for (Identity id : List.of(a, b)) {
+                    Opened o = OstrakonSealV2.open(env, List.of(id), AD, trusted);
+                    good &= Arrays.equals(o.message, msg) && o.result.profile == 2
+                        && o.result.signer == (fs[2] ? SignerStatus.VERIFIED : SignerStatus.UNSIGNED)
+                        && Arrays.equals(o.result.recipientKid(), id.recipientKid());
+                }
+                Inspection ins = OstrakonSealV2.inspect(env, List.of(a.publicKey()));
+                good &= ins.profile == 2 && ins.padded == fs[0] && ins.anonymous == fs[1] && ins.signed == fs[2];
+                // Random access.
+                RandomAccessReader ra = OstrakonSealV2.openRandomAccess(env, List.of(b), AD, null);
+                good &= ra.messageLength() == msg.length && Arrays.equals(ra.readAt(0, msg.length), msg);
+                byte[] bad = env.clone();
+                bad[bad.length - 1] ^= 1;
+                good &= throwsKind(DecryptionError.class, () -> OstrakonSealV2.open(bad, List.of(a), AD, null));
+                good &= throwsKind(DecryptionError.class, () -> OstrakonSealV2.open(env, List.of(a), "other".getBytes(), null));
+                if (!good) System.out.println("  profile 0x02 round trip failed: " + Arrays.toString(fs) + " len=" + msg.length);
+                ok &= good;
+            }
+        }
+        // Rewrap keeps the payload and moves to a new profile 0x02 recipient; a profile 0x01 one is BadKey.
+        byte[] msg = rnd(40_000);
+        byte[] env = OstrakonSealV2.seal(msg, List.of(a.publicKey()), AD, 2, null);
+        Identity c = Identity.generate(2);
+        byte[] re = OstrakonSealV2.rewrap(env, List.of(a), List.of(c.publicKey()));
+        ok &= Arrays.equals(OstrakonSealV2.open(re, List.of(c), AD, null).message, msg);
+        ok &= throwsKind(BadKey.class, () -> OstrakonSealV2.rewrap(env, List.of(a), List.of(Identity.generate(1).publicKey())));
+        // openFile over profile 0x02.
+        Path dir = Files.createTempDirectory("ostrakon-v2-java-p2");
+        try {
+            Path src = dir.resolve("env.bin"), dst = dir.resolve("out.bin");
+            Files.write(src, env);
+            OstrakonSealV2.openFile(src, dst, List.of(a), AD, null);
+            ok &= Arrays.equals(Files.readAllBytes(dst), msg);
+            Files.delete(dst);
+            Files.delete(src);
+        } finally {
+            Files.delete(dir);
+        }
+        // Mixed identity lists: the profile 0x02 identity is found among profile 0x01 ones.
+        ok &= Arrays.equals(OstrakonSealV2.open(env, List.of(Identity.generate(1), a), AD, null).message, msg);
+        expect(ok, "tseal00116_profile_0x02_seal_open_rewrap_inspect_random_access");
+    }
+
+    /** Offset of the P-384 half of stanza k's HPKE_ENC in a profile 0x02 envelope. */
+    static int p2PointOffset(int k) {
+        return OstrakonSealV2.FIXED_LEN + k * (OstrakonSealV2.TAG_LEN + 1_665 + OstrakonSealV2.HPKE_CT_LEN)
+            + OstrakonSealV2.TAG_LEN + OstrakonSealV2.MLKEM1024_CT_LEN;
+    }
+
+    static void testProfile2Negatives() {
+        Identity a2 = Identity.generate(2), a1 = Identity.generate(1);
+        boolean ok = throwsKind(BadKey.class, () -> Identity.fromSeed(2, new byte[31]));
+        ok &= throwsKind(BadKey.class, () -> Identity.fromSeed(2, new byte[64]));
+        ok &= throwsKind(BadKey.class, () -> Identity.fromSeed(2, null));
+        ok &= throwsKind(BadKey.class, () -> Identity.fromSeed(1, new byte[32]));
+        ok &= throwsKind(InvalidFormat.class, () -> Identity.fromSeed(3, new byte[32]));
+        ok &= throwsKind(InvalidFormat.class, () -> Identity.generate(3));
+        // Profile/key consistency at seal and open.
+        ok &= throwsKind(BadKey.class, () -> OstrakonSealV2.seal(rnd(3), List.of(a2.publicKey()), AD, 1, null));
+        ok &= throwsKind(BadKey.class, () -> OstrakonSealV2.seal(rnd(3), List.of(a1.publicKey()), AD, 2, null));
+        byte[] env2 = OstrakonSealV2.seal(rnd(3), List.of(a2.publicKey()), AD, 2, null);
+        byte[] env1 = OstrakonSealV2.seal(rnd(3), List.of(a1.publicKey()), AD, 1, null);
+        ok &= throwsKind(BadKey.class, () -> OstrakonSealV2.open(env2, List.of(a1), AD, null));
+        ok &= throwsKind(BadKey.class, () -> OstrakonSealV2.open(env1, List.of(a2), AD, null));
+        // Malformed recipient keys.
+        byte[] pk = a2.publicKey().toBytes();
+        ok &= throwsKind(BadKey.class, () -> RecipientPublicKey.fromBytes(2, Arrays.copyOf(pk, 1_664)));
+        byte[] compressed = pk.clone();
+        compressed[1_568] = 0x02;
+        ok &= throwsKind(BadKey.class, () -> RecipientPublicKey.fromBytes(2, compressed));
+        byte[] offCurve = pk.clone();
+        offCurve[1_664] ^= 1;
+        ok &= throwsKind(BadKey.class, () -> RecipientPublicKey.fromBytes(2, offCurve));
+        // Wrong-length HPKE_ENC: a profile 0x02 envelope cut inside its stanza's P-384 half.
+        ok &= throwsKind(InvalidFormat.class, () -> OstrakonSealV2.open(Arrays.copyOf(env2, p2PointOffset(0) + 50),
+            List.of(a2), AD, null));
+        ok &= throwsKind(InvalidFormat.class, () -> OstrakonSealV2.inspect(Arrays.copyOf(env2, p2PointOffset(0) + 96),
+            List.of()));
+        // An invalid P-384 point in an anonymous stanza is a failed candidate (I2): DecryptionError.
+        byte[] anon = OstrakonSealV2.seal(rnd(3), List.of(a2.publicKey()), AD, 2, new SealOptions().anonymous(true));
+        for (int[] edit : new int[][] { { 0, 0x02 }, { 96, -1 }, { 1, -1 } }) {
+            byte[] t = anon.clone();
+            int off = p2PointOffset(0) + edit[0];
+            t[off] = edit[1] >= 0 ? (byte) edit[1] : (byte) (t[off] ^ 1);
+            ok &= throwsKind(DecryptionError.class, () -> OstrakonSealV2.open(t, List.of(a2), AD, null));
+        }
+        expect(ok, "tseal00116_profile_0x02_bad_key_wrong_lengths_invalid_points");
+    }
+
+    static void testProfile2Custodian() throws Exception {
+        Identity local = Identity.generate(2);
+        P2Custody c = new P2Custody(local.seed());
+        Identity custody = Identity.fromDecapsulator(local.publicKey(), c.mlkem, c.exchange());
+        boolean ok = custody.isDecapsulator() && custody.profile() == 2
+            && Arrays.equals(custody.recipientKid(), local.recipientKid());
+        ok &= throwsKind(BadKey.class, custody::seed);
+        byte[] msg = rnd(20_000);
+        Identity other = Identity.generate(2);
+        for (boolean anon : new boolean[] { false, true }) {
+            byte[] env = OstrakonSealV2.seal(msg, List.of(other.publicKey(), local.publicKey()), AD, 2,
+                new SealOptions().anonymous(anon));
+            CALLS[0] = 0;
+            c.exchanges[0] = 0;
+            ok &= Arrays.equals(OstrakonSealV2.open(env, List.of(custody), AD, null).message, msg);
+            ok &= anon ? CALLS[0] >= 1 && CALLS[0] <= 2 && c.exchanges[0] == CALLS[0] : CALLS[0] == 1 && c.exchanges[0] == 1;
+            Identity n = Identity.generate(2);
+            byte[] re = OstrakonSealV2.rewrap(env, List.of(custody), List.of(n.publicKey()));
+            ok &= Arrays.equals(OstrakonSealV2.open(re, List.of(n), AD, null).message, msg);
+        }
+        // Custody failures of the P-384 half.
+        byte[] env = OstrakonSealV2.seal(rnd(10), List.of(local.publicKey()), AD, 2, null);
+        P384KeyExchange[] badOnes = {
+            pt -> { throw new java.io.IOException("hsm down"); },
+            pt -> { throw new IllegalStateException("bug"); },
+            pt -> null,
+            pt -> new byte[47],
+            pt -> new byte[49],
+        };
+        for (P384KeyExchange x : badOnes) {
+            Identity id = Identity.fromDecapsulator(local.publicKey(), c.mlkem, x);
+            ok &= throwsKind(CustodyError.class, () -> OstrakonSealV2.open(env, List.of(id), AD, null));
+        }
+        // A failing ML-KEM-1024 half is CustodyError too.
+        Identity mlkemDown = Identity.fromDecapsulator(local.publicKey(), testDecapsulator("throw"), c.exchange());
+        ok &= throwsKind(CustodyError.class, () -> OstrakonSealV2.open(env, List.of(mlkemDown), AD, null));
+        // A wrong 48-byte answer is an ordinary failed candidate.
+        Identity wrong = Identity.fromDecapsulator(local.publicKey(), c.mlkem, pt -> new byte[48]);
+        ok &= throwsKind(DecryptionError.class, () -> OstrakonSealV2.open(env, List.of(wrong), AD, null));
+        // Constructor rules.
+        ok &= throwsKind(BadKey.class, () -> Identity.fromDecapsulator(local.publicKey(), c.mlkem));
+        ok &= throwsKind(BadKey.class, () -> Identity.fromDecapsulator(local.publicKey(), c.mlkem, null));
+        ok &= throwsKind(BadKey.class, () -> Identity.fromDecapsulator(Identity.generate(1).publicKey(), c.mlkem, c.exchange()));
+        // I2: an invalid point reaches neither custodian.
+        byte[] anon = OstrakonSealV2.seal(rnd(10), List.of(local.publicKey()), AD, 2, new SealOptions().anonymous(true));
+        byte[] t = anon.clone();
+        t[p2PointOffset(0)] = 0x03;
+        CALLS[0] = 0;
+        c.exchanges[0] = 0;
+        ok &= throwsKind(DecryptionError.class, () -> OstrakonSealV2.open(t, List.of(custody), AD, null));
+        ok &= CALLS[0] == 0 && c.exchanges[0] == 0;
+        // An OFF-CURVE point (0x04 prefix kept, a Y byte flipped): only the curve equation rejects
+        // it, and it must still reach neither custodian.
+        byte[] offCurve = anon.clone();
+        offCurve[p2PointOffset(0) + 96] ^= 0x01;
+        CALLS[0] = 0;
+        c.exchanges[0] = 0;
+        ok &= throwsKind(DecryptionError.class, () -> OstrakonSealV2.open(offCurve, List.of(custody), AD, null));
+        ok &= CALLS[0] == 0 && c.exchanges[0] == 0;
+        expect(ok, "tseal00116_profile_0x02_custodian_identity_and_custody_errors");
+    }
+
+    static void testProfile2Epoch() throws Exception {
+        SignerKey idKey = SignerKey.generate(), sender = SignerKey.generate();
+        IssuedEpoch ie = OstrakonSealV2.issueEpochKey(idKey, 2, 3);
+        byte[] bundle = ie.bundle.toBytes();
+        boolean ok = ie.bundle.profile == 2 && ie.identity.seed().length == 32
+            && Arrays.equals(ie.identity.recipientKid(), idKey.publicKey().keyId());
+        RecipientPublicKey r = OstrakonSealV2.epochRecipient(bundle, List.of(idKey.publicKey()), 2);
+        ok &= throwsKind(BadKey.class, () -> OstrakonSealV2.epochRecipient(bundle, List.of(idKey.publicKey()), 1));
+        byte[] msg = rnd(25_000);
+        byte[] env = OstrakonSealV2.seal(msg, List.of(r), AD, 2, new SealOptions().signer(sender));
+        OpenOptions trusted = new OpenOptions().trustedSigners(List.of(sender.publicKey()));
+        Identity ep = Identity.fromEpochSeed(ie.identity.seed(), bundle, List.of(idKey.publicKey()));
+        Opened o = OstrakonSealV2.open(env, List.of(ep), AD, trusted);
+        ok &= Arrays.equals(o.message, msg) && o.result.signer == SignerStatus.VERIFIED
+            && Arrays.equals(o.result.recipientKid(), idKey.publicKey().keyId());
+        // The wrong seed for the bundle is BadKey.
+        ok &= throwsKind(BadKey.class, () -> Identity.fromEpochSeed(new byte[32], bundle, List.of(idKey.publicKey())));
+        // Epoch custodian.
+        P2Custody c = new P2Custody(ie.identity.seed());
+        Identity ec = Identity.fromEpochDecapsulator(bundle, List.of(idKey.publicKey()), c.mlkem, c.exchange());
+        Opened o2 = OstrakonSealV2.open(env, List.of(ec), AD, trusted);
+        ok &= Arrays.equals(o2.message, msg) && Arrays.equals(o2.result.recipientKid(), idKey.publicKey().keyId());
+        ok &= throwsKind(BadKey.class, () -> Identity.fromEpochDecapsulator(bundle, List.of(idKey.publicKey()), c.mlkem));
+        ok &= throwsKind(InvalidFormat.class, () -> OstrakonSealV2.open(env, List.of(ec), AD,
+            new OpenOptions().recipientKid(ec.recipientKid())));
+        // Archive rewrap to a profile 0x02 archive key.
+        Identity archive = Identity.generate(2);
+        byte[] arch = OstrakonSealV2.rewrap(env, List.of(ep), List.of(archive.publicKey()));
+        ok &= Arrays.equals(OstrakonSealV2.open(arch, List.of(archive), AD,
+            new OpenOptions().trustedSigners(List.of(sender.publicKey())).recipientKid(ep.recipientKid()).requireSigner(true)).message, msg);
+        ok &= !Arrays.equals(OstrakonSealV2.issueEpochKey(idKey, 2, 4).identity.seed(), ie.identity.seed());
+        expect(ok, "tseal00116_profile_0x02_epoch_issue_seal_open_custodian_archive");
     }
 
     static void testSeamsNotPublic() {
@@ -2340,15 +2608,18 @@ public class OstrakonSealV2Test {
             Map<String, Object> r = p.must(req("op", "signer", "seed", hx(signer.seed())));
             ok &= r.get("pk").equals(hx(signer.publicKey().toBytes())) && r.get("kid").equals(hx(signer.publicKey().keyId()));
 
-            Identity jid = Identity.generate(1);
-            Map<String, Object> g = p.must(req("op", "gen", "profile", 1L));
+          // Both profiles; profile 0x02 since TSEAL-00116 (seeds swapped both ways).
+          for (int prof : new int[] { 1, 2 }) {
+            final long lp = prof;
+            Identity jid = Identity.generate(prof);
+            Map<String, Object> g = p.must(req("op", "gen", "profile", lp));
             String pyHandle = (String) g.get("handle");
-            RecipientPublicKey pyPk = RecipientPublicKey.fromBytes(1, hex(g.get("pk")));
-            r = p.must(req("op", "kid", "profile", 1L, "pk", hx(jid.publicKey().toBytes())));
+            RecipientPublicKey pyPk = RecipientPublicKey.fromBytes(prof, hex(g.get("pk")));
+            r = p.must(req("op", "kid", "profile", lp, "pk", hx(jid.publicKey().toBytes())));
             ok &= r.get("kid").equals(hx(jid.publicKey().keyId()));
-            r = p.must(req("op", "import", "profile", 1L, "seed", hx(jid.seed())));
+            r = p.must(req("op", "import", "profile", lp, "seed", hx(jid.seed())));
             ok &= r.get("pk").equals(hx(jid.publicKey().toBytes()));
-            ok &= Identity.fromSeed(1, hex(g.get("seed"))).publicKey().equals(pyPk);
+            ok &= Identity.fromSeed(prof, hex(g.get("seed"))).publicKey().equals(pyPk);
 
             boolean[][] flagsets = { { false, false, false }, { true, false, false }, { false, true, false },
                 { false, false, true }, { true, true, true } };   // pad, anonymous, signed
@@ -2357,9 +2628,9 @@ public class OstrakonSealV2Test {
             for (boolean[] fs : flagsets) {
                 for (byte[] msg : msgs) {
                     cases++;
-                    String tag = "pad=" + fs[0] + " anon=" + fs[1] + " signed=" + fs[2] + " len=" + msg.length;
+                    String tag = "profile=" + prof + " pad=" + fs[0] + " anon=" + fs[1] + " signed=" + fs[2] + " len=" + msg.length;
                     // Python seals to Java (and itself); Java opens.
-                    r = p.must(req("op", "seal", "profile", 1L,
+                    r = p.must(req("op", "seal", "profile", lp,
                         "recipients", List.of(hx(jid.publicKey().toBytes()), hx(pyPk.toBytes())),
                         "ad", hx(AD), "msg", hx(msg), "pad", fs[0], "anonymous", fs[1],
                         "signer_seed", fs[2] ? hx(signer.seed()) : ""));
@@ -2375,7 +2646,7 @@ public class OstrakonSealV2Test {
                     // Java seals to Python (and itself); Python opens.
                     SealOptions so = new SealOptions().pad(fs[0]).anonymous(fs[1]);
                     if (fs[2]) so.signer(signer);
-                    byte[] jenv = OstrakonSealV2.seal(msg, List.of(pyPk, jid.publicKey()), AD, 1, so);
+                    byte[] jenv = OstrakonSealV2.seal(msg, List.of(pyPk, jid.publicKey()), AD, prof, so);
                     r = p.must(req("op", "open", "env", hx(jenv), "handles", List.of(pyHandle), "ad", hx(AD),
                         "trusted", List.of(hx(signer.publicKey().toBytes()))));
                     good &= Boolean.TRUE.equals(r.get("ok")) && r.get("msg").equals(hx(msg))
@@ -2392,7 +2663,7 @@ public class OstrakonSealV2Test {
             }
             // Rewrap across implementations; payload bytes unchanged.
             byte[] msg = rnd(2 * 16384 + 3);
-            r = p.must(req("op", "seal", "profile", 1L, "recipients", List.of(hx(jid.publicKey().toBytes())),
+            r = p.must(req("op", "seal", "profile", lp, "recipients", List.of(hx(jid.publicKey().toBytes())),
                 "ad", hx(AD), "msg", hx(msg), "pad", false, "anonymous", false, "signer_seed", ""));
             byte[] env = hex(r.get("env"));
             byte[] env2 = OstrakonSealV2.rewrap(env, List.of(jid), List.of(pyPk));
@@ -2400,15 +2671,16 @@ public class OstrakonSealV2Test {
             ok &= Arrays.equals(Arrays.copyOfRange(env, h1, env.length), Arrays.copyOfRange(env2, h2, env2.length));
             r = p.must(req("op", "open", "env", hx(env2), "handles", List.of(pyHandle), "ad", hx(AD)));
             ok &= r.get("msg").equals(hx(msg));
-            byte[] jenv = OstrakonSealV2.seal(msg, List.of(pyPk), AD, 1, null);
+            byte[] jenv = OstrakonSealV2.seal(msg, List.of(pyPk), AD, prof, null);
             r = p.must(req("op", "rewrap", "env", hx(jenv), "handles", List.of(pyHandle), "recipients", List.of(hx(jid.publicKey().toBytes()))));
             ok &= Arrays.equals(OstrakonSealV2.open(hex(r.get("env")), List.of(jid), AD, null).message, msg);
             r = p.must(req("op", "inspect", "env", hx(jenv)));
             ok &= (Long) r.get("header_length") == OstrakonSealV2.inspect(jenv, List.of()).headerLength;
+          }
         } catch (Exception e) {
             System.out.println("  " + e);
             ok = false;
         }
-        expect(ok, "interop_python_both_directions (" + cases + " flag/length cases, profile 0x01)");
+        expect(ok, "interop_python_both_directions (" + cases + " flag/length cases, profiles 0x01 and 0x02)");
     }
 }

@@ -6,7 +6,8 @@
 # No external dependencies (no BouncyCastle). Runs on JDK 24 through 27
 # without JVM flags (TSEAL-00052).
 #
-# v2 DRAFT (src/v2, TSEAL-00096): OstrakonSealV2, profile 0x01, needs JDK 25+
+# v2 DRAFT (src/v2, TSEAL-00096): OstrakonSealV2, profile 0x01 and (TSEAL-00116)
+# profile 0x02 with the P-384 half from SunEC, needs JDK 25+
 # (seed-only ML-DSA-87 PKCS#8 import; decision TSEAL-00093). Compiled with
 # --release 25 so no newer API slips in. `make test` runs v1 and v2;
 # `make test-v1` alone is the JDK 24 leg.

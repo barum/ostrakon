@@ -6,8 +6,9 @@ Java reference implementation of OstrakonSeal v1 (suites `0x01` ML-KEM-1024 + AE
 conformance-only port for OstrakonSeal ([../../docs/NOT-DOING.md](../../docs/NOT-DOING.md)). Tier, platforms and
 toolchain floor: the [support table](../../SECURITY.md#support-table).
 
-Since TSEAL-00096 this directory also holds a **draft port of OstrakonSeal v2, profile `0x01`**
-(`OstrakonSealV2`, JDK 25+); see [OstrakonSeal v2 draft](#ostrakonseal-v2-draft-tseal-00096) below.
+Since TSEAL-00096 this directory also holds a **draft port of OstrakonSeal v2, profile `0x01`**, and
+since TSEAL-00116 profile `0x02` (`OstrakonSealV2`, JDK 25+); see
+[OstrakonSeal v2 draft](#ostrakonseal-v2-draft-tseal-00096-tseal-00116) below.
 
 Authoritative spec: [../latex/](../latex/) and the built `../latex/OstrakonSeal_Whitepaper.pdf`.
 
@@ -104,11 +105,12 @@ JVM error such as `NegativeArraySizeException`; validate inputs before calling):
 - `DecryptionError` — the single class for every authentication-class failure
   (bad AEAD tag, bad commit tag, bad KEM ciphertext, AD mismatch). No distinguishing oracle.
 
-## OstrakonSeal v2 draft (TSEAL-00096)
+## OstrakonSeal v2 draft (TSEAL-00096, TSEAL-00116)
 
 **DRAFT. Do not seal data you need to keep with it.** `OstrakonSealV2` (in
 [src/v2/](src/v2/java/com/ostrakon/seal/)) implements [../SPEC-v2.md](../SPEC-v2.md) (draft-00) for
-profile `0x01` (HPKE KEM `0x0042` ML-KEM-1024, HKDF-SHA384, AES-256-GCM). Variant `0x06` is *draft*
+profile `0x01` (HPKE KEM `0x0042` ML-KEM-1024, HKDF-SHA384, AES-256-GCM) and, since TSEAL-00116,
+profile `0x02` (HPKE KEM `0x0051` MLKEM1024-P384, same KDF and AEAD). Variant `0x06` is *draft*
 in [REGISTRY.md](../../REGISTRY.md) and the wire may still change until the V2.12 freeze; until then
 SPEC-v2.md outranks this code. Remediation task V2.13; plan: `../docs/v2-tier2-plan.md` §3.4
 (TSEAL-00091). The v1 class `OstrakonSeal` is unchanged and keeps rejecting variant `0x06`.
@@ -208,16 +210,62 @@ TSEAL-00099, TypeScript since TSEAL-00105 and C since TSEAL-00104):
   that one channel and `force(true)`d before the rename.
 - Errors: `SealV2Error` and its subclasses `InvalidFormat`, `BadKey`, `NoMatchingRecipient`,
   `CustodyError`, `DecryptionError` (one class, one message for every authentication failure),
-  `SignerError`, plus `Unsupported` for what this port does not do.
+  `SignerError`. (`Unsupported` is gone since TSEAL-00116: nothing in the port refuses profile `0x02`.)
 
-Profile `0x02` (MLKEM1024-P384): public keys and epoch bundles parse and are checked (FIPS 203 check
-on the ML-KEM half; the P-384 point uncompressed and on the curve), `keyId` and `inspect` work;
-sealing to profile `0x02` and every profile-`0x02` identity throw `Unsupported`, so opening a
-profile-`0x02` envelope is `BadKey`. It waits for D15's RFC gate (plan §6).
+### Profile `0x02` (MLKEM1024-P384, TSEAL-00116)
 
-**Providers.** SunJCE and SUN only, each class-checked as in v1 (TSEAL-00079): ML-KEM-1024 from SunJCE
-`KEM`, AES-256-GCM from SunJCE `Cipher`, SHA-384/512 and ML-DSA-87 from SUN, randomness from
-`NativePRNGNonBlocking` / `Windows-PRNG`. HMAC-SHA-384/512, HKDF and the RFC 9180 key schedule are
+Owner decision [docs/decisions/2026-12-06-seal-v2-profile-0x02-all-ports.md](../../docs/decisions/2026-12-06-seal-v2-profile-0x02-all-ports.md) (TSEAL-00113):
+built now, as draft, against draft-ietf-hpke-pq-05; D15's freeze rule is unchanged. Everything the
+port does for profile `0x01` it does for `0x02`: seal, open, `openFile`, rewrap, inspect, random
+access, epoch keys (`issueEpochKey(identity, 2, seq)`, `epochRecipient(..., 2)`,
+`Identity.fromEpochSeed`), signer trailer, and:
+
+- **Keys.** `Identity.generate(2)` draws a 32-byte seed from the OS CSPRNG; `Identity.fromSeed(2, seed)`
+  takes exactly 32 bytes (anything else `BadKey`) and `seed()` returns it. The public key is
+  `ek_PQ (1 568) ‖ SEC 1 uncompressed P-384 point (97)` = 1 665 bytes.
+- **The KEM is composed here** (the JDK HPKE `Cipher` has only DHKEM ids), exactly as Go's
+  `crypto/hpke` (`pq.go`) does: `SHAKE-256(seed)` (the `common/java` Keccak) gives the 64-byte
+  ML-KEM-1024 seed, then 48-byte big-endian P-384 scalar candidates until one is in [1, n − 1]
+  (range check without data-dependent branches inside). Reading further candidates is Go's rule
+  (also Python's and Rust's), **not the draft's**: draft-ietf-hpke-pq fixes the SHAKE-256 output at
+  112 bytes and its RandomScalar fails when that one candidate is rejected. The two differ only
+  for seeds whose first candidate is rejected (about 2^-190); `enc = ct_PQ ‖ ephemeral point`;
+  `ss = SHA3-256(ss_PQ ‖ ss_T ‖ ct_T ‖ ek_T ‖ "MLKEM1024-P384")` (SUN's SHA3-256), then the same
+  RFC 9180 key schedule with KEM id `0x0051`. Checked against the draft-ietf-hpke-pq KEM `0x0051`
+  vector (`../python/testdata/hpke_pq_mlkem1024_p384.json`: seed → public key, enc → shared secret)
+  and both ways against the Python reference.
+- **P-384 from SunEC only, no secret arithmetic in Java.** The JCA has no "public key from private
+  scalar" call. The seed's scalar d becomes a key pair through **SunEC's own key-pair generator**,
+  initialised for `secp384r1` with a one-shot source that serves exactly the 56 bytes SunEC's
+  extra-random-bits scalar generation draws: d little-endian followed by 8 zero bytes, which SunEC
+  reduces mod n to d itself; SunEC then computes d·G. Fail-closed on every call: the source must be
+  consumed exactly, the key's `getS()` must equal d (`MessageDigest.isEqual`), and both keys must be
+  on P-384; a self-check (d = 1 gives G, d = n − 1 gives −G) runs once before first use. A JDK whose
+  generator draws differently is refused, never silently mis-keyed. The ephemeral key is a normal
+  SunEC key pair over the OS CSPRNG; key agreement is SunEC `KeyAgreement` "ECDH". `BigInteger` is
+  used only on public data (point validation and encoding).
+- **Invalid points (issue I2).** A recipient key whose point is compressed, off the curve or not
+  0x04-tagged is `BadKey`; in an envelope, the P-384 half of each candidate stanza's `HPKE_ENC` is
+  validated from public bytes **before** any KEM step or custodian call, and an invalid point is a
+  failed candidate (`DecryptionError` if nothing else opens), never `CustodyError`.
+- **Custodians.** `Identity.fromDecapsulator(pk, KEM.Decapsulator, P384KeyExchange)`: the ML-KEM-1024
+  half as for profile `0x01`, plus `P384KeyExchange.exchange(point)` → the 48-byte x-coordinate (an
+  HSM's `KeyAgreement`, say). A missing exchange for `0x02`, or one given for `0x01`, is `BadKey`; a
+  failing custodian or a reply of the wrong length is `CustodyError`. `fromEpochDecapsulator` has the
+  same overload.
+- **Wiping.** The seed, the SHAKE-256 output, d and every shared secret are wiped; SunEC's EC private
+  keys do not support `destroy()` and keep their own copies of d (internal arrays, PKCS#8 encoding, the
+  `BigInteger` cached by `getS()`, and the 56-byte `seedArr` — a little-endian copy of d — that
+  SunEC's `ECKeyPairGenerator.generatePrivateScalar` never zeroes) until garbage collection — this
+  port cannot wipe those.
+
+**Providers.** SunJCE, SUN and (profile `0x02` only) SunEC, each a named provider object checked to be
+the JDK's own class in `java.base` (TSEAL-00079): ML-KEM-1024 from SunJCE `KEM`, AES-256-GCM from
+SunJCE `Cipher`, SHA-384/512, SHA3-256 and ML-DSA-87 from SUN, P-384 from SunEC, randomness from
+`NativePRNGNonBlocking` / `Windows-PRNG`. Residual for SunEC: it resolves curve names through
+`AlgorithmParameters.getInstance("EC")` by name, so a provider registered first is asked for curve
+parameters; every key SunEC returns is therefore checked to be on P-384 exactly (the named-provider
+test records this lookup). HMAC-SHA-384/512, HKDF and the RFC 9180 key schedule are
 written in `SealV2Primitives` over SUN's digests, **not** taken from SunJCE's `Mac` or the JDK 25
 `KDF` API: on JDK 27 SunJCE's `HmacSHA384`/`HmacSHA512` look their digest up by name and its
 `HKDF-SHA384` looks its `Mac` up by name, so a provider registered first would supply them (a fake
@@ -234,9 +282,9 @@ the JDK 24 leg. Not packaged: the Maven jar holds v1 only.
 Tests (`make test-v2`, [src/test-v2/](src/test-v2/java/com/ostrakon/seal/)):
 
 - every record of [../conformance/vectors-v2-draft/](../conformance/vectors-v2-draft/) with the Python
-  runner's record semantics, through the public API; the one profile-`0x02` sealing record
-  (`seal.json` `p2_seal_only`) and the open records that need a profile-`0x02` identity are
-  allow-listed SKIPs by name, and any other SKIP fails the suite; every `range.json` record runs
+  runner's record semantics, through the public API; since TSEAL-00116 every profile-`0x02` record
+  runs too, the only allow-listed SKIP is the 4 GiB stream below, and any other SKIP fails the
+  suite; every `range.json` record runs
   through `openRandomAccess` since TSEAL-00106 (byte[] and channel sources);
 - the byte-exact sealing KATs of `vectors-v2-draft/unit/seal_kat.json`, replayed through the
   package-private `Seams` interface (never public; a test checks that no public method takes it);
@@ -248,7 +296,15 @@ Tests (`make test-v2`, [src/test-v2/](src/test-v2/java/com/ostrakon/seal/)):
   `cryptography` >= 51; interpreter `$OSTRAKON_PYTHON` or `python3`; skipped without it unless
   `OSTRAKON_SEAL_V2_INTEROP=require`);
 - custody errors and call counts, a fake first-registered provider that must never be asked, hedged
-  signing, `openFile` clean-up, the epoch flow, profile `0x02` `Unsupported`;
+  signing, `openFile` clean-up, the epoch flow;
+- profile `0x02` (TSEAL-00116): the draft-ietf-hpke-pq KEM `0x0051` vector (also through a
+  custodian), the SunEC scalar path (self-check, range check at 0, 1, n − 1, n, n + 1, refusal of
+  out-of-range scalars, 2G against key agreement), round trips for every flag combination with
+  rewrap, inspect, random access and `openFile`, `BadKey` for wrong seed lengths, malformed keys and
+  profile/key mismatches, truncated stanzas, invalid points as failed candidates, custodian
+  identities and custody errors (no custodian call for an invalid point), epoch keys with seed and
+  custodian; the named-provider test seals and opens profile `0x02` with a fake first-registered
+  `EC` / `ECDH` provider; the Python interop runs both profiles;
 - the TSEAL-00102 fixes: tagged bound (custodian call counts with decoy stanzas), anonymous bound 0,
   one identity with a supplied kid, unverified trailers, epoch decapsulator / previous bundle / window
   at sealing, declared lengths refused before writing, no release of the final chunk before end of
