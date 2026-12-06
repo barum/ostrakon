@@ -61,6 +61,10 @@ invariant 7 in the root `CLAUDE.md`. This record adds no dependency.
   V2.3 draft vectors pass in Python, Go and Rust.
 - **Profile `0x02`** additionally waits until draft-ietf-hpke-pq is an RFC with KEM `0x0051`
   unchanged.
+- **Implementation is not freezing.** D15 gates the freeze only. By owner decision of 2026-12-06
+  ([record](2026-12-06-seal-v2-profile-0x02-all-ports.md), TSEAL-00113), profile `0x02` is being
+  implemented as draft, against draft-ietf-hpke-pq-05, in the v2 ports that lacked it (C and C++
+  TSEAL-00114, TypeScript TSEAL-00115, Java TSEAL-00116); the gate above is unchanged.
 - At freeze: `0x06` becomes *assigned*, the v2 vectors move into the freeze glob, the LaTeX
   whitepaper chapter is generated from SPEC-v2.md, and packages leave 0.x only per T10.3.
 

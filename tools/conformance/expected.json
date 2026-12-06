@@ -96,9 +96,11 @@
       },
       "ostrakon-seal/conformance/vectors-v2-draft/upstream_hpke.json": {
         "pass": 22,
-        "skip": 1,
+        "skip": 3,
         "skip_ids": [
-          "doc"
+          "doc",
+          "hpke_pq_05_mlkem1024_p384_identity_from_seed",
+          "hpke_pq_05_mlkem1024_p384_recipient_key"
         ]
       }
     },
@@ -174,7 +176,7 @@
         ]
       },
       "ostrakon-seal/conformance/vectors-v2-draft/upstream_hpke.json": {
-        "pass": 22,
+        "pass": 24,
         "skip": 1,
         "skip_ids": [
           "doc"
@@ -253,7 +255,7 @@
         ]
       },
       "ostrakon-seal/conformance/vectors-v2-draft/upstream_hpke.json": {
-        "pass": 22,
+        "pass": 24,
         "skip": 1,
         "skip_ids": [
           "doc"
@@ -333,7 +335,7 @@
         ]
       },
       "ostrakon-seal/conformance/vectors-v2-draft/upstream_hpke.json": {
-        "pass": 22,
+        "pass": 24,
         "skip": 1,
         "skip_ids": [
           "doc"

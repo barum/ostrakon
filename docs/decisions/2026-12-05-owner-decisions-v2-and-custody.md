@@ -106,6 +106,12 @@ on v1 would mean a second migration later.
    (MLKEM1024-P384) until its freeze gate opens: draft-ietf-hpke-pq becomes an RFC with KEM `0x0051`
    unchanged, and the external review is done. Until then they parse it and refuse it, as the Rust
    port does: sealing is unsupported and opening is `BadKey`.
+
+   **Amended 2026-12-06** by owner decision
+   [2026-12-06-seal-v2-profile-0x02-all-ports.md](2026-12-06-seal-v2-profile-0x02-all-ports.md)
+   (TSEAL-00113): profile `0x02` is being implemented as draft, against draft-ietf-hpke-pq-05, in
+   every v2 port that lacked it (C and C++ TSEAL-00114, TypeScript TSEAL-00115, Java TSEAL-00116).
+   The D15 freeze gate is unchanged.
 6. **v1 tiers do not change.** For v1, C, C++, TypeScript, Java and the CPython extension stay
    conformance-only. Java still rejects v1 hybrid suite `0x06`, and its v1 hybrid port stays not
    planned. Every v1 decoder keeps rejecting variant byte `0x06`. The v2 API is separate.

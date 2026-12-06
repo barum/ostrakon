@@ -12,7 +12,10 @@ of the upstream file:
   - C2SP Wycheproof (github.com/C2SP/wycheproof): hmac_sha3_256,
     mlkem_1024_keygen_seed, mlkem_1024_encaps, mlkem_1024_semi_expanded_decaps,
     x25519, c2sp_chunked_encryption_aes_256_gcm, hpke_mlkem1024_decrypt and
-    hpke_mlkem1024_encap.
+    hpke_mlkem1024_encap;
+  - the IETF HPKE working group's draft-ietf-hpke-pq repository
+    (github.com/hpkewg/hpke-pq, tag draft-ietf-hpke-pq-05): test-vectors.json,
+    the KEM 0x0051 MLKEM1024-P384 record only (TSEAL-00113).
 
 manifest.json records every pin, the subset rule of every output file and the
 output's SHA-256. Consumers: common/c (make kat), common/java (make test),
@@ -20,8 +23,9 @@ the OstrakonSeal generator (upstream_import.json), the OstrakonSeal v2
 draft: the Python reference's payload and HPKE layers
 (ostrakon-seal/python/test_ostrakon_seal_v2.py) and the draft vector
 generator (ostrakon-seal/conformance/scripts/generate_v2_draft.py,
-upstream_hpke.json), and the OstrakonSeal v2 Rust port's HPKE and payload
-layers (ostrakon-seal/rust/src/v2/wycheproof_tests.rs).
+upstream_hpke.json), the OstrakonSeal v2 Rust port's HPKE and payload
+layers (ostrakon-seal/rust/src/v2/wycheproof_tests.rs), and the profile 0x02
+(KEM 0x0051) tests of the Python, Go and Rust v2 ports (TSEAL-00113).
 
 Modes:
   (default) / --verify  offline: every data file matches its manifest SHA-256,
@@ -271,6 +275,36 @@ def rule_hpke_mlkem1024_encap(doc: dict) -> list[str]:
     return lines
 
 
+# draft-ietf-hpke-pq test vectors (TSEAL-00113): the one record of KEM 0x0051
+# MLKEM1024-P384 with HKDF-SHA384 and AES-256-GCM in base mode, which is
+# OstrakonSeal v2 profile 0x02.
+HPKE_PQ_SUITE = (0, 0x0051, 0x0002, 0x0002)
+
+
+def rule_hpke_pq_mlkem1024_p384(doc: list) -> list[str]:
+    # Every field of the record, one line per kind: the recipient key pair
+    # (DeriveKeyPair(ikmR) -> skRm, pkRm), the deterministic encapsulation
+    # (ikmE -> enc, shared_secret), the key schedule (info -> key,
+    # base_nonce, exporter_secret), the ten sequential Seal records and the
+    # exports.
+    recs = [t for t in doc if (t["mode"], t["kem_id"], t["kdf_id"], t["aead_id"]) == HPKE_PQ_SUITE]
+    if len(recs) != 1:
+        raise SystemExit(f"expected one MLKEM1024-P384 / HKDF-SHA384 / AES-256-GCM record, found {len(recs)}")
+    t = recs[0]
+    if t["suite_id"] != "48504b45005100020002":
+        raise SystemExit("unexpected suite_id")
+    lines = [
+        f"key {hx(t['ikmR'])} {hx(t['skRm'])} {hx(t['pkRm'])}",
+        f"encap {hx(t['ikmE'])} {hx(t['enc'])} {hx(t['shared_secret'])}",
+        f"schedule {hx(t['info'])} {hx(t['key'])} {hx(t['base_nonce'])} {hx(t['exporter_secret'])}",
+    ]
+    for seq, e in enumerate(t["encryptions"]):
+        lines.append(f"seal {seq} {hx(e['aad'])} {hx(e['nonce'])} {hx(e['pt'])} {hx(e['ct'])}")
+    for e in t["exports"]:
+        lines.append(f"export {hx(e['exporter_context'])} {e['L']} {hx(e['exported_value'])}")
+    return lines
+
+
 # --------------------------------------------------------------------------
 # Local, non-upstream rate-boundary cases (seed_hash-2: ACVP SHAKE-256 has
 # no exact-rate message, so these are the exact-rate checks of keccak.c and
@@ -341,6 +375,7 @@ RULES = {
     "c2sp_chunked_aes_256_gcm": rule_c2sp_chunked_aes_256_gcm,
     "hpke_mlkem1024_decrypt": rule_hpke_mlkem1024_decrypt,
     "hpke_mlkem1024_encap": rule_hpke_mlkem1024_encap,
+    "hpke_pq_mlkem1024_p384": rule_hpke_pq_mlkem1024_p384,
 }
 
 
@@ -421,11 +456,57 @@ def check_hmac_sha3_256(path: Path) -> int:
     return n
 
 
+def check_hpke_pq_schedule(path: Path) -> int:
+    """RFC 9180 KeySchedule (mode_base, HKDF-SHA384) from the record's
+    shared_secret and info: key, base_nonce, exporter_secret, every Seal
+    nonce (base_nonce XOR seq) and every export. Stdlib only; the KEM steps
+    (seed expansion, ML-KEM-1024, P-384, the combiner) are checked by the
+    Python, Go and Rust v2 unit tests, which need their crypto libraries."""
+    suite_id = b"HPKE" + bytes.fromhex(f"{HPKE_PQ_SUITE[1]:04x}{HPKE_PQ_SUITE[2]:04x}{HPKE_PQ_SUITE[3]:04x}")
+
+    def extract(salt: bytes, label: bytes, ikm: bytes) -> bytes:
+        return hmac.new(salt or bytes(48), b"HPKE-v1" + suite_id + label + ikm, hashlib.sha384).digest()
+
+    def expand(prk: bytes, label: bytes, info: bytes, n: int) -> bytes:
+        msg = n.to_bytes(2, "big") + b"HPKE-v1" + suite_id + label + info
+        out, t, i = b"", b"", 1
+        while len(out) < n:
+            t = hmac.new(prk, t + msg + bytes([i]), hashlib.sha384).digest()
+            out, i = out + t, i + 1
+        return out[:n]
+
+    rows = records(path)
+    kinds = [r[0] for r in rows]
+    assert kinds[:3] == ["key", "encap", "schedule"], "line order"
+    ss = unhx(rows[1][3])
+    info, key, base_nonce, exp_secret = (unhx(x) for x in rows[2][1:])
+    ctx = b"\x00" + extract(b"", b"psk_id_hash", b"") + extract(b"", b"info_hash", info)
+    secret = extract(ss, b"secret", b"")
+    assert expand(secret, b"key", ctx, 32) == key, "key"
+    assert expand(secret, b"base_nonce", ctx, 12) == base_nonce, "base_nonce"
+    assert expand(secret, b"exp", ctx, 48) == exp_secret, "exporter_secret"
+    n_seal = n_export = 0
+    for r in rows[3:]:
+        if r[0] == "seal":
+            seq = int(r[1])
+            nonce = (int.from_bytes(base_nonce, "big") ^ seq).to_bytes(12, "big")
+            assert nonce == unhx(r[3]), f"seal {seq} nonce"
+            n_seal += 1
+        elif r[0] == "export":
+            assert expand(exp_secret, b"sec", unhx(r[1]), int(r[2])) == unhx(r[3]), f"export {r[1]}"
+            n_export += 1
+        else:
+            raise AssertionError(f"line kind {r[0]}")
+    assert n_seal > 0 and n_export > 0, "seal and export lines"
+    return len(rows)
+
+
 CHECKS = {
     "sha3_256": check_sha3_256,
     "shake_256": check_shake_256,
     "shake_256_rate_boundary": check_shake_256,
     "hmac_sha3_256": check_hmac_sha3_256,
+    "hpke_pq_mlkem1024_p384": check_hpke_pq_schedule,
 }
 
 
@@ -462,7 +543,8 @@ def cmd_verify(man: dict) -> int:
                 print(f"FAIL {out['file']}: differs from the regenerated local cases")
                 bad += 1
                 continue
-        note = "hashlib re-check ok" if check else "sha256 ok"
+        note = ("hashlib re-check ok" if check is not check_hpke_pq_schedule
+                else "HPKE key schedule re-check ok") if check else "sha256 ok"
         if out["rule"] in LOCAL_GENERATORS:
             note += "; local, non-upstream cases regenerate byte for byte"
         print(f"PASS {out['file']} ({n} records, {note})")

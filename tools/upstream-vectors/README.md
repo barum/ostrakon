@@ -1,18 +1,20 @@
 # tools/upstream-vectors
 
-Pinned subsets of two external test-vector corpora (TESS-00053, remediation task T7.5). They
+Pinned subsets of three external test-vector sources (TESS-00053, remediation task T7.5). They
 check the code Ostrakon carries itself (the vendored Keccak in `common/`) and the key-import
-behaviour of the OstrakonSeal ports against vectors written by someone else.
+behaviour of the OstrakonSeal ports against vectors written by someone else; since TSEAL-00113 also
+the OstrakonSeal v2 profile `0x02` KEM (`0x0051` MLKEM1024-P384) against the IETF draft's own vector.
 
 | Upstream | Pinned commit | Files used |
 |----------|---------------|------------|
 | [usnistgov/ACVP-Server](https://github.com/usnistgov/ACVP-Server) | `c719d09ba78c58c8a2083f0967c23fafb2e088bc` | `gen-val/json-files/SHA3-256-2.0/internalProjection.json`, `gen-val/json-files/SHAKE-256-1.0/internalProjection.json` |
 | [C2SP/wycheproof](https://github.com/C2SP/wycheproof) | `c0cfeee0654850a5f407628a00381e6e685227cd` | `testvectors_v1/hmac_sha3_256_test.json`, `mlkem_1024_keygen_seed_test.json`, `mlkem_1024_encaps_test.json`, `mlkem_1024_semi_expanded_decaps_test.json`, `x25519_test.json`, `c2sp_chunked_encryption_aes_256_gcm_test.json`, `hpke_mlkem1024_decrypt_test.json`, `hpke_mlkem1024_encap_test.json` |
+| [hpkewg/hpke-pq](https://github.com/hpkewg/hpke-pq) (IETF HPKE WG, draft-ietf-hpke-pq) | `6433c8fce0b8b749dfc86c1095081a88698ccfab` (tag `draft-ietf-hpke-pq-05`) | `test-vectors.json` |
 
 [manifest.json](manifest.json) holds, for every upstream file, the repository, commit, path and
 SHA-256 of the whole file, and for every derived file in [data/](data/) the subset rule, the
 line format, the record count and its SHA-256. The upstream files total about 6.5 MB and are not
-committed; the subsets total about 570 KB, plus the 43 KB local rate-boundary file.
+committed (plus 123 KB for the hpke-pq file); the subsets total about 580 KB, plus the 43 KB local rate-boundary file.
 
 ## Subset rules
 
@@ -29,6 +31,7 @@ committed; the subsets total about 570 KB, plus the 43 KB local rate-boundary fi
 | `wycheproof-c2sp-chunked-aes-256-gcm.txt` | every record (Cobblestone-256, c2sp.org/chunked-encryption@v1); `ct` kept in Wycheproof's zlib-compressed form | OstrakonSeal v2 draft payload layer (`ostrakon-seal/python/test_ostrakon_seal_v2.py`, TSEAL-00065; `ostrakon-seal/rust/src/v2/wycheproof_tests.rs`, TSEAL-00069) |
 | `wycheproof-hpke-mlkem1024-decrypt.txt` | every record (KEM `0x0042` ML-KEM-1024, HKDF-SHA384, AES-256-GCM: v2 profile `0x01`, base mode, single-shot Open); `pkRm` and `ikmE` dropped | OstrakonSeal v2 draft HPKE layer: Python `test_ostrakon_seal_v2.py::TestWycheproofHPKE` (TSEAL-00070) and Rust `OpenBase` (`ostrakon-seal/rust/src/v2/wycheproof_tests.rs`, TSEAL-00069) |
 | `wycheproof-hpke-mlkem1024-encap.txt` | every record (same suite): valid keys with `ikmE` and the expected `enc`/`ct`, modulus-overflow and wrong-length keys | OstrakonSeal v2 draft `upstream_hpke.json` (`v2_recipient_key` / `v2_recipient_key_should_fail`, `BAD_KEY`; reads `pkRm` only) and `TestWycheproofHPKE` (TSEAL-00070); Rust HPKE `SealBase` (byte-exact through a private derandomised seam) and recipient-key `BadKey` (TSEAL-00069) |
+| `hpke-pq-mlkem1024-p384.txt` | the one record with mode 0, KEM `0x0051` MLKEM1024-P384, HKDF-SHA384, AES-256-GCM (v2 profile `0x02`), every field: key pair, encapsulation (`ikmE`), key schedule, ten sequential Seal records, exports. `--verify` re-derives the RFC 9180 key schedule, every sequence nonce and every export with the stdlib | OstrakonSeal v2 draft profile `0x02` (TSEAL-00113): Python `TestHpkePqDraft05`, Go `TestHPKEPQDraft05`, Rust `hpke_pq_draft05_mlkem1024_p384`, and two `upstream_hpke.json` records (`v2_identity_from_seed`, `v2_recipient_key`) |
 
 `hpke_mlkem1024_sequence_test.json` is not pinned: v2 opens exactly one message per HPKE context.
 

@@ -73,7 +73,9 @@ public class OstrakonSealV2Test {
         "open.json:p1_identity_list_H_A", "open_should_fail.json:p2_invalid_point_tagged",
         "open_should_fail.json:p2_invalid_point_anonymous", "open_should_fail.json:p2_enc_mlkem_half_flip",
         "open_should_fail.json:p2_enc_p384_half_flip", "open_should_fail.json:p2_enc_p384_half_other_point",
-        "open_should_fail.json:p2_identity_p1_envelope");
+        "open_should_fail.json:p2_identity_p1_envelope",
+        // draft-ietf-hpke-pq-05 seed import (TSEAL-00113); TSEAL-00116 runs it.
+        "upstream_hpke.json:hpke_pq_05_mlkem1024_p384_identity_from_seed");
 
     private static void skip(String key, String why) {
         String allowed = ALLOWED_SKIPS.get(key);
@@ -550,7 +552,7 @@ public class OstrakonSealV2Test {
     }
 
     static String runIdentityFromSeed(Map<String, Object> rec) {
-        byte[] pk = Identity.fromSeed(i(rec.get("profile")), hex(rec.get("seed_hex"))).publicKey().toBytes();
+        byte[] pk = ids(List.of(rec)).get(0).publicKey().toBytes();   // Unsupported (profile 0x02) is a SKIP
         return hx(pk).equals(rec.get("expected_public_key_hex")) ? null : "public key differs";
     }
 

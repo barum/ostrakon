@@ -503,6 +503,8 @@ const ALLOWED_SKIPS = new Set([
     "p2_anonymous_invalid_point_first_then_valid", "p1_identity_list_H_A", "p2_invalid_point_tagged",
     "p2_invalid_point_anonymous", "p2_enc_mlkem_half_flip", "p2_enc_p384_half_flip",
     "p2_enc_p384_half_other_point", "p2_identity_p1_envelope",
+    // draft-ietf-hpke-pq-05 seed import (TSEAL-00113); TSEAL-00115 runs it.
+    "hpke_pq_05_mlkem1024_p384_identity_from_seed",
 ]);
 
 const draftFiles = readdirSync(V2_DIR).filter((f) => f.endsWith(".json")).sort();

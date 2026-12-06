@@ -57,7 +57,9 @@ prefix so they never collide with v1 ops in the same runner):
                          v2_signer_from_seed, v2_recipient_key_should_fail
   padme.json             v2_padme
   upstream_hpke.json     v2_recipient_key, v2_recipient_key_should_fail from the pinned
-                         Wycheproof hpke_mlkem1024_encap subset
+                         Wycheproof hpke_mlkem1024_encap subset; since TSEAL-00113 also
+                         v2_identity_from_seed and v2_recipient_key for profile 0x02
+                         from the pinned draft-ietf-hpke-pq-05 KEM 0x0051 vector
   epoch.json             v2_epoch_recipient, v2_epoch_recipient_should_fail (expired,
                          not yet valid, wrong-identity, tampered, rollback bundles;
                          since TSEAL-00102 also epoch.previous_bundle_hex, the
@@ -154,6 +156,7 @@ AD = b"ostrakon-seal v2 draft vector AD"
 TS = 1_764_892_800_000          # 2025-12-05T00:00:00Z, a fixed sealing time
 SYNTH_LEN = (1 << 32) + 17      # > 4 GiB, the v1 plaintext cap
 WYCHEPROOF = "C2SP/wycheproof@c0cfeee0654850a5f407628a00381e6e685227cd"
+HPKE_PQ = "hpkewg/hpke-pq@6433c8fce0b8b749dfc86c1095081a88698ccfab"  # tag draft-ietf-hpke-pq-05
 
 ERROR_KIND = {
     "InvalidFormat": "INVALID_FORMAT",
@@ -1254,6 +1257,26 @@ def gen_upstream_hpke() -> list:
             except v.BadKey:
                 pass
             recs.append({**base, "op": "v2_recipient_key_should_fail", "error_kind": "BAD_KEY"})
+    # draft-ietf-hpke-pq-05, KEM 0x0051 MLKEM1024-P384 (TSEAL-00113): the
+    # vector's 32-byte seed skRm must import to pkRm, and pkRm must import as
+    # a profile 0x02 recipient key. Expected values come from the Python
+    # reference and must equal the upstream ones. The encapsulation, combiner
+    # and key-schedule fields need fixed randomness or raw HPKE access, which
+    # no runner has (TSEAL-00063); the Python, Go and Rust unit tests check
+    # them from the same data file.
+    key = next(r for r in _upstream_rows("hpke-pq-mlkem1024-p384.txt") if r[0] == "key")
+    sk_rm, pk_rm = bytes.fromhex(key[2]), bytes.fromhex(key[3])
+    ident = v.Identity.from_seed(v.PROFILE_MLKEM1024_P384, sk_rm)
+    if ident.public_key.to_bytes() != pk_rm:
+        raise SystemExit("Python reference disagrees with draft-ietf-hpke-pq-05: skRm does not derive pkRm")
+    src = f"{HPKE_PQ}:test-vectors.json (mode 0, KEM 0x0051, KDF 0x0002, AEAD 0x0002)"
+    recs.append({"name": "hpke_pq_05_mlkem1024_p384_identity_from_seed", "source": src,
+                 "op": "v2_identity_from_seed", "profile": 2, "seed_hex": sk_rm.hex(),
+                 "expected_public_key_hex": ident.public_key.to_bytes().hex()})
+    p = v.RecipientPublicKey.from_bytes(v.PROFILE_MLKEM1024_P384, pk_rm)
+    recs.append({"name": "hpke_pq_05_mlkem1024_p384_recipient_key", "source": src,
+                 "op": "v2_recipient_key", "profile": 2, "public_key_hex": pk_rm.hex(),
+                 "expected_key_id_hex": v.key_id(p).hex()})
     return recs
 
 

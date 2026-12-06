@@ -12,7 +12,10 @@
 //!   draft-ietf-hpke-pq test vector that Go's `crypto/hpke` tests consume
 //!   (`../../tests/data/hpke_pq_mlkem1024_p384.json`): seed import, `SealBase`
 //!   with the vector's `ikmE` and `OpenBase`, byte for byte. No Wycheproof
-//!   file covers KEM 0x0051 at the pinned commit.
+//!   file covers KEM 0x0051 at the pinned commit;
+//! * HPKE KEM 0x0051 against the draft-ietf-hpke-pq-05 vector (TSEAL-00113),
+//!   the IETF working group's own `test-vectors.json` pinned by commit and
+//!   SHA-256 in `tools/upstream-vectors/` (`hpke-pq-mlkem1024-p384.txt`).
 //!
 //! The Wycheproof data files are pinned subsets under
 //! `tools/upstream-vectors/data/` (see that directory's README and
@@ -132,6 +135,75 @@ fn hpke_mlkem1024_p384_draft_vector() {
     bad[10] ^= 1;
     assert_eq!(hpke::open_base(&id, &bad, &info, &aad, &ct).unwrap(), None);
 }
+
+/// draft-ietf-hpke-pq-05 (TSEAL-00113): the KEM 0x0051 record of the IETF
+/// HPKE working group's `test-vectors.json` at tag `draft-ietf-hpke-pq-05`,
+/// pinned by commit and SHA-256 (`tools/upstream-vectors/data/
+/// hpke-pq-mlkem1024-p384.txt`). The -05 set was regenerated, so this is a
+/// different key pair and encapsulation from the Go 1.27.4 copy above.
+/// Seed import (`skRm` -> `pkRm`), `SealBase` with `ikmE` for sequence 0
+/// (`enc` and `ct` byte for byte), `OpenBase`, the combiner against
+/// `shared_secret`, the key schedule against `key` / `base_nonce`, and the
+/// ten sequential AES-256-GCM records. `DeriveKeyPair(ikmR)` is not checked:
+/// this port has no DeriveKeyPair (the seed is the interchange form).
+#[test]
+fn hpke_pq_draft05_mlkem1024_p384() {
+    use aes_gcm::{Aes256Gcm, Key as AesKey, aead::{Aead, KeyInit, Nonce as AeadNonce, Payload}};
+    use super::{PROFILE_MLKEM1024_P384, hpke::{KEM_ID_MLKEM1024_P384, NENC, hybrid_combine, key_schedule}};
+
+    let rows = data_file("hpke-pq-mlkem1024-p384.txt");
+    let line = |kind: &str| rows.iter().find(|r| r[0] == kind).unwrap_or_else(|| panic!("{kind} line")).clone();
+    let (key_l, encap_l, sched_l) = (line("key"), line("encap"), line("schedule"));
+    let seals: Vec<_> = rows.iter().filter(|r| r[0] == "seal").cloned().collect();
+    assert_eq!(seals.len(), 10);
+    let (sk_rm, pk_rm) = (unhx(&key_l[2]), unhx(&key_l[3]));
+    let (ikm_e, enc, ss) = (unhx(&encap_l[1]), unhx(&encap_l[2]), unhx(&encap_l[3]));
+    let (info, key, base_nonce) = (unhx(&sched_l[1]), unhx(&sched_l[2]), unhx(&sched_l[3]));
+
+    let id = Identity::from_seed(PROFILE_MLKEM1024_P384, &sk_rm).expect("32-byte seed");
+    assert_eq!(id.public_key().to_bytes(), &pk_rm[..], "seed import");
+    let pk = RecipientPublicKey::from_bytes(PROFILE_MLKEM1024_P384, &pk_rm).expect("pkRm");
+
+    // Sequence 0 through SealBase with the vector's ikmE, and OpenBase.
+    let (aad0, pt0, ct0) = (unhx(&seals[0][2]), unhx(&seals[0][4]), unhx(&seals[0][5]));
+    let out = hpke::seal_base_derand(&pk, &info, &aad0, &pt0, &ikm_e).unwrap();
+    assert_eq!(&out[..enc.len()], &enc[..], "enc");
+    assert_eq!(&out[enc.len()..], &ct0[..], "ct of sequence 0");
+    assert_eq!(hpke::open_base(&id, &enc, &info, &aad0, &ct0).unwrap().as_deref(), Some(&pt0[..]));
+
+    // The combiner from a local decapsulation, against shared_secret.
+    {
+        use ml_kem::kem::Decapsulate;
+        use super::IdentityKey;
+        let IdentityKey::Local { dk, t: Some(sk) } = &id.key else { panic!("local 0x02 identity") };
+        let ct_arr = ml_kem::array::Array::<u8, _>::try_from(&enc[..NENC]).unwrap();
+        let ss_pq = dk.decapsulate(&ct_arr);
+        let peer = hpke::parse_p384_point(&enc[NENC..]).unwrap();
+        let ss_t = sk.diffie_hellman(&peer);
+        let got = hybrid_combine(&ss_pq, ss_t.raw_secret_bytes(), &enc[NENC..], &pk_rm[NENC..]);
+        assert_eq!(&got[..], &ss[..], "shared secret");
+    }
+
+    // Key schedule, then every sequential record.
+    let (k, n) = key_schedule(KEM_ID_MLKEM1024_P384, &ss, &info).unwrap();
+    assert_eq!(&k[..], &key[..], "key");
+    assert_eq!(&n[..], &base_nonce[..], "base_nonce");
+    let cipher = Aes256Gcm::new(&AesKey::<Aes256Gcm>::from(k));
+    for (seq, r) in seals.iter().enumerate() {
+        assert_eq!(r[1], seq.to_string());
+        let (aad, nonce, pt, ct) = (unhx(&r[2]), unhx(&r[3]), unhx(&r[4]), unhx(&r[5]));
+        let mut want_nonce = n;
+        for (i, b) in (seq as u64).to_be_bytes().iter().enumerate() {
+            want_nonce[NN_LEN - 8 + i] ^= b;
+        }
+        assert_eq!(&want_nonce[..], &nonce[..], "nonce {seq}");
+        let nn = AeadNonce::<Aes256Gcm>::from(want_nonce);
+        assert_eq!(cipher.encrypt(&nn, Payload { msg: &pt, aad: &aad }).unwrap(), ct, "seal {seq}");
+        assert_eq!(cipher.decrypt(&nn, Payload { msg: &ct, aad: &aad }).unwrap(), pt, "open {seq}");
+    }
+}
+
+const NN_LEN: usize = 12;
 
 struct Chunked {
     tc: String,
