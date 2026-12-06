@@ -22,12 +22,39 @@
  * failure class is opened once at 1 KiB and at 40 KiB (three chunks),
  * unsigned and signed + padded, tagged and anonymous.
  *
- * There is no callgrind step for v2: SPEC-v2 11 lets the opener stop at the
- * first failing step (the header MAC fails before any payload byte is read),
- * so the work done differs by failure class by design; what must not leak is
- * the secret data inside each step, which this run checks.
+ * There is no cross-class callgrind comparison for v2: SPEC-v2 11 lets the
+ * opener stop at the first failing step (the header MAC fails before any
+ * payload byte is read), so the work done differs by failure class by design;
+ * what must not leak is the secret data inside each step, which this run
+ * checks.
+ *
+ * Random-access opening (TSEAL-00109; ostrakon_seal_v2_open_random_access* and
+ * ostrakon_seal_v2_random_access_read, SPEC-v2 11 "Random access") has two
+ * more modes:
+ *
+ *   ra-memcheck   every failure class of the random-access open (header MAC,
+ *                 stanza, AD, payload commitment, final chunk) and of a read
+ *                 (a tampered middle chunk, then the spent reader) at 1 KiB and
+ *                 40 KiB, plain, signed + padded and anonymous, under Memcheck
+ *                 with the same secrets undefined. The verdicts declassified
+ *                 on this path are the payload commitment, each chunk tag and
+ *                 a chunk's plaintext once its tag verified. Prints the number
+ *                 of opens and reads it made, which memcheck.sh checks, so a
+ *                 harness that silently skipped them cannot pass.
+ *   ra-callgrind  instruction counts, each in its own collection window,
+ *                 dumped as "ra/<size>/<variant>/<class>/<position>". Within
+ *                 one failure class only the position of the fault inside the
+ *                 secret-compared value changes (first or last byte, every
+ *                 byte), on the same envelope and key, so the counts must agree
+ *                 within memcheck.sh's tolerance: a comparison that exits early
+ *                 or a branch on where the fault sits shows up as a spread. The
+ *                 classes are the header MAC, the AD, the payload commitment
+ *                 and the final chunk at open, and a middle chunk on read (only
+ *                 the read call is measured). Counts are not compared across
+ *                 classes, for the reason above.
  */
 #include <valgrind/memcheck.h>
+#include <valgrind/callgrind.h>
 
 #define OSTRAKON_CT_SECRET(p, n)     ((void)VALGRIND_MAKE_MEM_UNDEFINED((p), (n)))
 #define OSTRAKON_CT_DECLASSIFY(p, n) ((void)VALGRIND_MAKE_MEM_DEFINED((p), (n)))
@@ -156,17 +183,272 @@ static void run_opens(void) {
     ostrakon_seal_v2_signer_key_free(s);
 }
 
+/* ---------------------------------------------------------------------------
+ * Random-access opening (TSEAL-00109)
+ * ------------------------------------------------------------------------- */
+
+enum { R_OK, R_MAC, R_STANZA, R_AD, R_COMMIT, R_FINAL, R_READ_MID, R_COUNT };
+static const char *const R_NAME[R_COUNT] = { "ok", "header_mac", "stanza_ct", "ad", "commitment",
+                                             "final_chunk", "read_middle_chunk" };
+static const uint8_t RA_AD[] = "ct-harness-ra-ad";
+static const size_t RA_SIZES[] = { 1024, 40000 };   /* one chunk; three chunks (a middle one) */
+static unsigned long cth_ra_opens = 0, cth_ra_reads = 0;
+
+typedef struct {
+    ostrakon_seal_v2_identity *a, *b;
+    ostrakon_seal_v2_signer_key *s;
+} cth_ra_keys_t;
+
+static int cth_ra_keys(cth_ra_keys_t *k) {
+    uint8_t seed_a[64], seed_b[64], seed_s[32];
+    for (int i = 0; i < 64; i++) { seed_a[i] = (uint8_t)(i + 7); seed_b[i] = (uint8_t)(190 - i); }
+    for (int i = 0; i < 32; i++) seed_s[i] = (uint8_t)(i * 5 + 1);
+    memset(k, 0, sizeof(*k));
+    return ostrakon_seal_v2_identity_from_seed(1, seed_a, 64, &k->a) == OSTRAKON_SEAL_V2_OK
+        && ostrakon_seal_v2_identity_from_seed(1, seed_b, 64, &k->b) == OSTRAKON_SEAL_V2_OK
+        && ostrakon_seal_v2_signer_key_from_seed(seed_s, 32, &k->s) == OSTRAKON_SEAL_V2_OK;
+}
+
+static void cth_ra_keys_free(cth_ra_keys_t *k) {
+    ostrakon_seal_v2_identity_free(k->a);
+    ostrakon_seal_v2_identity_free(k->b);
+    ostrakon_seal_v2_signer_key_free(k->s);
+}
+
+static uint8_t cth_ra_msg_byte(size_t i) { return (uint8_t)(i * 31 + 5); }
+
+/* Seal an n-byte message to [B, A] (A's stanza second, so an anonymous open
+ * by A tries B's stanza first). variant: 0 plain, 1 signed + padded,
+ * 2 anonymous. Returns the envelope, or NULL. */
+static uint8_t *cth_ra_seal(const cth_ra_keys_t *k, size_t n, int variant, size_t *el) {
+    uint8_t *m = malloc(n);
+    if (!m) return NULL;
+    for (size_t i = 0; i < n; i++) m[i] = cth_ra_msg_byte(i);
+    const ostrakon_seal_v2_recipient *rs[2] = { ostrakon_seal_v2_identity_public_key(k->b),
+                                                ostrakon_seal_v2_identity_public_key(k->a) };
+    static const size_t order[2] = { 0, 1 };
+    ostrakon_seal_v2_seal_options o;
+    ostrakon_seal_v2_seal_options_init(&o);
+    o.ts_ms = 1;
+    o.signer = variant == 1 ? k->s : NULL;
+    o.pad = variant == 1;
+    o.anonymous = variant == 2;
+    fixed_t seam = { NULL, NULL, order, NULL, NULL };
+    uint8_t *env = NULL;
+    *el = 0;
+    int rc = seal_oneshot(m, n, rs, 2, RA_AD, sizeof(RA_AD), 1, &o, &seam, &env, el);
+    free(m);
+    return rc == OSTRAKON_SEAL_V2_OK ? env : NULL;
+}
+
+/* Offsets inside a sealed envelope (both stanzas are profile 0x01). */
+static size_t cth_ra_hdr_len(void) { return FIXED_LEN + 2 * OSTRAKON_SEAL_V2_P1_STANZA_BYTES + MAC_LEN + sizeof(RA_AD); }
+static size_t cth_ra_chunks_start(void) { return cth_ra_hdr_len() + SALT_LEN + COMMIT_LEN; }
+static size_t cth_ra_final_start(size_t el) {
+    size_t c = el - cth_ra_chunks_start();
+    return cth_ra_chunks_start() + (c / SEALED_CHUNK) * SEALED_CHUNK;
+}
+
+static int cth_ra_open(const cth_ra_keys_t *k, const uint8_t *env, size_t el, const uint8_t *ad, size_t ad_len,
+                       ostrakon_seal_v2_random_access **ra) {
+    const ostrakon_seal_v2_identity *one[1] = { k->a };
+    cth_ra_opens++;
+    return ostrakon_seal_v2_open_random_access_buffer(env, el, one, 1, ad, ad_len, NULL, ra);
+}
+
+static int cth_ra_read(ostrakon_seal_v2_random_access *ra, uint64_t off, uint8_t *buf, size_t len, size_t *got) {
+    cth_ra_reads++;
+    return ostrakon_seal_v2_random_access_read(ra, off, buf, len, got);
+}
+
+/* Every failure class once, under Memcheck. */
+static void run_random_access_memcheck(void) {
+    cth_ra_keys_t k;
+    if (!cth_ra_keys(&k)) { fail("ra keys"); cth_ra_keys_free(&k); return; }
+    for (size_t zi = 0; zi < sizeof(RA_SIZES) / sizeof(RA_SIZES[0]); zi++) {
+        size_t n = RA_SIZES[zi];
+        for (int variant = 0; variant < 3; variant++) {
+            for (int cls = 0; cls < R_COUNT; cls++) {
+                if (cls == R_READ_MID && n <= 2 * CHUNK) continue;   /* no middle chunk */
+                size_t el = 0;
+                uint8_t *env = cth_ra_seal(&k, n, variant, &el);
+                if (!env) { fail("ra seal"); continue; }
+                uint8_t ad[sizeof(RA_AD)];
+                memcpy(ad, RA_AD, sizeof(ad));
+                size_t hdr = cth_ra_hdr_len();
+                switch (cls) {
+                    case R_MAC: env[hdr - sizeof(RA_AD) - 1] ^= 1; break;
+                    case R_STANZA: env[FIXED_LEN + OSTRAKON_SEAL_V2_P1_STANZA_BYTES + TAG_LEN + P1_ENC + 3] ^= 1; break;
+                    case R_AD: ad[3] ^= 1; break;
+                    case R_COMMIT: env[hdr + SALT_LEN + 5] ^= 1; break;
+                    case R_FINAL: env[el - 1] ^= 1; break;
+                    case R_READ_MID: env[cth_ra_chunks_start() + SEALED_CHUNK + 7] ^= 1; break;
+                    default: break;
+                }
+                char msg[160];
+                ostrakon_seal_v2_random_access *ra = NULL;
+                int rc = cth_ra_open(&k, env, el, ad, sizeof(ad), &ra);
+                int want = (cls == R_OK || cls == R_READ_MID) ? OSTRAKON_SEAL_V2_OK : OSTRAKON_SEAL_V2_E_DECRYPT_FAILED;
+                if (rc != want) {
+                    snprintf(msg, sizeof(msg), "ra size %zu variant %d class %s: open rc=%d want %d", n, variant,
+                             R_NAME[cls], rc, want);
+                    fail(msg);
+                } else if (rc == OSTRAKON_SEAL_V2_OK) {
+                    ostrakon_seal_v2_random_access_info info;
+                    ostrakon_seal_v2_random_access_get_info(ra, &info);
+                    uint8_t *buf = malloc(n);
+                    size_t got = 0;
+                    if (!buf || info.message_length != n) {
+                        fail("ra message length / malloc");
+                    } else if (cls == R_OK) {
+                        /* The whole message, then a range that starts inside it. */
+                        rc = cth_ra_read(ra, 0, buf, n, &got);
+                        int good = rc == OSTRAKON_SEAL_V2_OK && got == n;
+                        for (size_t i = 0; good && i < n; i++) good = buf[i] == cth_ra_msg_byte(i);
+                        size_t off = n / 2;
+                        rc = cth_ra_read(ra, off, buf, 100, &got);
+                        good = good && rc == OSTRAKON_SEAL_V2_OK && got == 100;
+                        for (size_t i = 0; good && i < 100; i++) good = buf[i] == cth_ra_msg_byte(off + i);
+                        if (!good) {
+                            snprintf(msg, sizeof(msg), "ra size %zu variant %d: reads", n, variant);
+                            fail(msg);
+                        }
+                    } else {   /* R_READ_MID: the read touching chunk 1 fails, then the reader is spent */
+                        memset(buf, 0xAA, n);
+                        rc = cth_ra_read(ra, CHUNK - 10, buf, 100, &got);
+                        int clean = got == 0;
+                        for (size_t i = 0; i < 100; i++) clean &= buf[i] == 0 || buf[i] == 0xAA;
+                        int spent = cth_ra_read(ra, 0, buf, 1, &got) == OSTRAKON_SEAL_V2_E_DECRYPT_FAILED;
+                        if (rc != OSTRAKON_SEAL_V2_E_DECRYPT_FAILED || !clean || !spent) {
+                            snprintf(msg, sizeof(msg), "ra size %zu variant %d: middle chunk rc=%d clean=%d spent=%d",
+                                     n, variant, rc, clean, spent);
+                            fail(msg);
+                        }
+                    }
+                    free(buf);
+                }
+                ostrakon_seal_v2_random_access_free(ra);
+                ostrakon_seal_v2_free_buffer(env, el);
+            }
+        }
+    }
+    cth_ra_keys_free(&k);
+}
+
+/* One callgrind collection window around stmt, dumped under label. */
+#define RA_MEASURE(label, stmt)                 \
+    do {                                        \
+        CALLGRIND_TOGGLE_COLLECT;               \
+        stmt;                                   \
+        CALLGRIND_TOGGLE_COLLECT;               \
+        CALLGRIND_DUMP_STATS_AT(label);         \
+    } while (0)
+
+static void run_random_access_callgrind(void) {
+    static const char *const VARIANT[2] = { "plain", "signed_padded" };
+    cth_ra_keys_t k;
+    if (!cth_ra_keys(&k)) { fail("ra keys"); cth_ra_keys_free(&k); return; }
+    for (size_t zi = 0; zi < sizeof(RA_SIZES) / sizeof(RA_SIZES[0]); zi++) {
+        size_t n = RA_SIZES[zi];
+        for (int variant = 0; variant < 2; variant++) {
+            size_t el = 0;
+            uint8_t *base = cth_ra_seal(&k, n, variant, &el);
+            uint8_t *env = malloc(el ? el : 1);
+            if (!base || !env) { fail("ra seal"); free(env); ostrakon_seal_v2_free_buffer(base, el); continue; }
+            size_t hdr = cth_ra_hdr_len(), mac = hdr - sizeof(RA_AD) - MAC_LEN, commit = hdr + SALT_LEN;
+            size_t fin = cth_ra_final_start(el);
+            /* Open-time classes: { class, position, first byte flipped, bytes flipped, AD byte flipped }. */
+            struct { const char *cls, *pos; size_t at, len; int ad_at; } open_cases[] = {
+                { "header_mac", "first", mac, 1, -1 },
+                { "header_mac", "last", mac + MAC_LEN - 1, 1, -1 },
+                { "ad", "first", 0, 0, 0 },
+                { "ad", "last", 0, 0, (int)sizeof(RA_AD) - 1 },
+                { "commitment", "first", commit, 1, -1 },
+                { "commitment", "last", commit + COMMIT_LEN - 1, 1, -1 },
+                { "commitment", "all", commit, COMMIT_LEN, -1 },
+                { "final_chunk", "ct_first", fin, 1, -1 },
+                { "final_chunk", "tag_first", el - GCM_TAG, 1, -1 },
+                { "final_chunk", "tag_last", el - 1, 1, -1 },
+            };
+            for (size_t c = 0; c < sizeof(open_cases) / sizeof(open_cases[0]); c++) {
+                memcpy(env, base, el);
+                for (size_t i = 0; i < open_cases[c].len; i++) env[open_cases[c].at + i] ^= 0x01;
+                uint8_t ad[sizeof(RA_AD)];
+                memcpy(ad, RA_AD, sizeof(ad));
+                if (open_cases[c].ad_at >= 0) ad[open_cases[c].ad_at] ^= 0x01;
+                char label[96];
+                snprintf(label, sizeof(label), "ra/%zu/%s/%s/%s", n, VARIANT[variant], open_cases[c].cls,
+                         open_cases[c].pos);
+                ostrakon_seal_v2_random_access *ra = NULL;
+                int rc = 0;
+                RA_MEASURE(label, rc = cth_ra_open(&k, env, el, ad, sizeof(ad), &ra));
+                if (rc != OSTRAKON_SEAL_V2_E_DECRYPT_FAILED) {
+                    char msg[160];
+                    snprintf(msg, sizeof(msg), "%s: open rc=%d want DECRYPT_FAILED", label, rc);
+                    fail(msg);
+                }
+                ostrakon_seal_v2_random_access_free(ra);
+            }
+            /* Read-time class (only the read is measured): a middle chunk. */
+            if (n > 2 * CHUNK) {
+                size_t mid = cth_ra_chunks_start() + SEALED_CHUNK;
+                struct { const char *pos; size_t at; } read_cases[] = {
+                    { "ok", 0 },   /* reference only: success copies plaintext, failure wipes the buffer */
+                    { "ct_first", mid },
+                    { "tag_first", mid + CHUNK },
+                    { "tag_last", mid + SEALED_CHUNK - 1 },
+                };
+                for (size_t c = 0; c < sizeof(read_cases) / sizeof(read_cases[0]); c++) {
+                    memcpy(env, base, el);
+                    if (c) env[read_cases[c].at] ^= 0x01;
+                    ostrakon_seal_v2_random_access *ra = NULL;
+                    if (cth_ra_open(&k, env, el, RA_AD, sizeof(RA_AD), &ra) != OSTRAKON_SEAL_V2_OK) {
+                        fail("ra read case: open");
+                        continue;
+                    }
+                    uint8_t buf[100];
+                    size_t got = 0;
+                    int rc = 0;
+                    char label[96];
+                    snprintf(label, sizeof(label), "ra/%zu/%s/read_middle_chunk/%s", n, VARIANT[variant],
+                             read_cases[c].pos);
+                    RA_MEASURE(label, rc = cth_ra_read(ra, CHUNK + 10, buf, sizeof(buf), &got));
+                    int want = c ? OSTRAKON_SEAL_V2_E_DECRYPT_FAILED : OSTRAKON_SEAL_V2_OK;
+                    if (rc != want) {
+                        char msg[160];
+                        snprintf(msg, sizeof(msg), "%s: read rc=%d want %d", label, rc, want);
+                        fail(msg);
+                    }
+                    ostrakon_seal_v2_random_access_free(ra);
+                }
+            }
+            free(env);
+            ostrakon_seal_v2_free_buffer(base, el);
+        }
+    }
+    cth_ra_keys_free(&k);
+}
+
 int main(int argc, char **argv) {
-    if (argc != 2 || strcmp(argv[1], "memcheck") != 0) {
-        fprintf(stderr, "usage: %s memcheck\n", argv[0]);
+    const char *mode = argc == 2 ? argv[1] : "";
+    if (strcmp(mode, "memcheck") == 0) {
+        unit_checks();
+        run_opens();
+    } else if (strcmp(mode, "ra-memcheck") == 0) {
+        run_random_access_memcheck();
+    } else if (strcmp(mode, "ra-callgrind") == 0) {
+        run_random_access_callgrind();
+    } else {
+        fprintf(stderr, "usage: %s memcheck|ra-memcheck|ra-callgrind\n", argv[0]);
         return 2;
     }
-    unit_checks();
-    run_opens();
     if (failures) {
         fprintf(stderr, "ct_harness_v2: %d failure(s)\n", failures);
         return 1;
     }
-    printf("ct_harness_v2: memcheck OK\n");
+    if (strcmp(mode, "memcheck") == 0)
+        printf("ct_harness_v2: memcheck OK\n");
+    else
+        printf("ct_harness_v2: %s OK opens=%lu reads=%lu\n", mode, cth_ra_opens, cth_ra_reads);
     return 0;
 }

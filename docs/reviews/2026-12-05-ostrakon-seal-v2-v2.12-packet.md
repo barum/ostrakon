@@ -143,8 +143,10 @@ reviewer's opinion is wanted but no claim breaks either way.
   c2sp.org/chunked-encryption. In scope is only **whether v2 uses each inside the model of its
   published analysis** (the [CITED] steps).
 - **Implementations**: the Python, Go and Rust code, their constant-time behaviour, the conformance
-  vectors and runners. The argument assumes A13 (implementations follow the constant-time rule); no
-  v2 constant-time evidence exists yet, and that is tracked separately.
+  vectors and runners. The argument assumes A13 (implementations follow the constant-time rule).
+  v2 constant-time evidence exists for the C port only: `tools/ct/memcheck.sh` covers its full open
+  (TSEAL-00094) and its random-access open and read (TSEAL-00109); Python, Go and Rust are not
+  measured.
 - **v1** (variant `0x04`, suites `0x01`, `0x02`, `0x06`): frozen, decode-forever legacy, reviewed
   separately ([security-audit-v1.2.md](../../ostrakon-seal/docs/security-audit-v1.2.md)). Only the
   v1/v2 separation (C8, Q5) is in scope.

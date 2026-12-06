@@ -53,9 +53,12 @@ MANIFEST = HERE / "canaries.toml"
 
 # Plan T7.6 capped the file at about 40 entries for the v1 cells (29 today). TSEAL-00103 (gap 3 of
 # the v2 internal AI review) adds 47 OstrakonSeal v2 draft canaries (12 invariants x Python, Go,
-# Rust, C, less v2-p384-point for C, which has no profile 0x02), so the cap is 80: still a cap,
-# so a manifest that keeps growing has to be argued for again, not merely appended to.
-MAX_ENTRIES = 80
+# Rust, C, less v2-p384-point for C, which has no profile 0x02), so the cap was 80. TSEAL-00109
+# adds 28 for random-access opening (7 invariants x the same four ports: that path repeats the
+# AD, commitment, final-chunk, chunk-tag and padding checks in its own code and adds the spent
+# reader rule), so the cap is 110: still a cap, so a manifest that keeps growing has to be argued
+# for again, not merely appended to.
+MAX_ENTRIES = 110
 PORTS = ("python", "go", "rust", "c")
 V1_INVARIANTS = (
     "variant-rejection",
@@ -65,7 +68,7 @@ V1_INVARIANTS = (
     "encrypt-suite-key",
     "single-error-class",
 )
-# OstrakonSeal v2 draft (SPEC-v2.md; TSEAL-00103). Meanings in tools/invariants/README.md.
+# OstrakonSeal v2 draft (SPEC-v2.md; TSEAL-00103, random access TSEAL-00109). Meanings in tools/invariants/README.md.
 V2_INVARIANTS = (
     "v2-header-mac",
     "v2-commitment",
@@ -79,6 +82,14 @@ V2_INVARIANTS = (
     "v2-mac-failure-stop",
     "v2-tagged-bound",
     "v2-seal-epoch-window",
+    # Random-access opening (SPEC-v2.md 11 "Random access"; TSEAL-00109).
+    "v2-ra-mac-first",
+    "v2-ra-expected-ad",
+    "v2-ra-commitment",
+    "v2-ra-final-chunk",
+    "v2-ra-chunk-tag",
+    "v2-ra-padding-zero",
+    "v2-ra-spent-reader",
 )
 INVARIANTS = V1_INVARIANTS + V2_INVARIANTS
 
