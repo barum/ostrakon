@@ -36,8 +36,10 @@ and is brought under the process by Phase 4 of the
 - **Unpublishable.** [rust/Cargo.toml](rust/Cargo.toml) has `publish = false` and
   [typescript/package.json](typescript/package.json) has `"private": true`. There is no Python
   package (no `pyproject.toml`), and none is added before the exit. The Go module
-  [go/go.mod](go/go.mod) (`github.com/barum/ostrakon/ostrakon-mark/go`) is published by a tag alone,
-  so no `ostrakon-mark/go/vX.Y.Z` tag may be cut; `tools/release` lists only id, hash and seal.
+  [go/go.mod](go/go.mod) (`github.com/barum/ostrakon/ostrakon-mark/go`) gets no
+  `ostrakon-mark/go/vX.Y.Z` tag and no release listing (`tools/release` lists only id, hash and
+  seal); it is still fetchable by commit pseudo-version from the public repository, like a git
+  dependency on the Rust crate.
   No git tag, crates.io/npm/PyPI release, mirror or "1.0" label. Owner items D1 (IP record), D2 (name clearance: the trademark
   search for "Ostrakon" is outstanding) and D3 (publisher), plus counsel's export determination, are
   further preconditions for any publication.
@@ -160,7 +162,11 @@ outlier.
   `BAD_OBSERVATION`; only the two `2^64` segment records of `invalid.json` are unrepresentable
   (`vectors_test.go` and the Go runner list them by name). The §5.3 bound is exact (`math/big`
   `Rat`), rounded once by `Rat.Float64` (nearest, ties to even, subnormals included); `accusable` is
-  decided on the exact value. `MarkError` has exactly the 13 SPEC §10 codes (the `Err*` sentinels,
+  decided on the exact value. The bound is evaluated only up to `MaxLCov = 2^20` distinct
+  segments: above it `FalseMatchFraction` / `FalseMatchProbability` / `AccusationThreshold` /
+  `Score` return `BAD_COUNT` before allocating (Python has no cap; no vector comes near it).
+  `Pattern` reserves at most 2^20 entries up front, and `Record.Bytes` returns the
+  `EncodeRecord` errors instead of truncating a code ≥ `2^40`. `MarkError` has exactly the 13 SPEC §10 codes (the `Err*` sentinels,
   `AllErrors`, `CodeOf`); an FF1 key that is not 32 bytes is `ErrFF1KeyLen`, which has no §10 code.
   `VerifyBinding` compares with `crypto/subtle.ConstantTimeCompare`. FF1 enforces the §4.2 limits
   with `math/big` numerals (maxlen `2^32 − 1`, as Python). KMAC256 is built on stdlib

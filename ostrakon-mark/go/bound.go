@@ -4,37 +4,58 @@ package ostrakonmark
 
 import (
 	"math/big"
+	"sort"
 )
 
 // alphaDen is the denominator of the SPEC §5.5 accusation threshold 1/10^9. A bound below it makes
 // a score "accusable", which is NOT an accusation: SPEC §5.5 is suspended until the Phase 4 exit.
 var alphaDen = big.NewInt(1_000_000_000)
 
+// MaxLCov is the largest L_cov (distinct covered segments) this port evaluates the §5.3 bound for:
+// 2^20. The exact bound needs binomial sums of L_cov-bit integers, so the cost grows as L_cov²;
+// above the cap FalseMatchFraction, FalseMatchProbability, AccusationThreshold and Mark.Score
+// return ErrBadCount before allocating anything that depends on L_cov. SPEC §9 needs L_cov ≥ 50
+// at N = 10^6, so the cap is far above any capture the bound is meant for. (The Python reference has
+// no cap; a capture this large is outside every conformance vector.)
+const MaxLCov = 1 << 20
+
 // Alpha returns the exact SPEC §5.5 threshold 1/10^9 (a fresh value on every call).
 func Alpha() *big.Rat { return new(big.Rat).SetFrac(big.NewInt(1), alphaDen) }
 
 func checkCounts(nTotal, lCov, agreements uint64) error {
-	if nTotal < 1 || agreements > lCov {
+	if nTotal < 1 || agreements > lCov || lCov > MaxLCov {
 		return ErrBadCount
 	}
 	return nil
 }
 
-// tails returns t[j] = Σ_{k=j}^{L} C(L, k) for j = 0..L+1 (t[L+1] = 0).
-func tails(lCov uint64) []*big.Int {
-	t := make([]*big.Int, lCov+2)
-	t[lCov+1] = new(big.Int)
+// tailsAt returns t[j] = Σ_{k=j}^{L} C(L, k) for every j in need (each j ≤ lCov ≤ MaxLCov), in one
+// descending pass that keeps only the running binomial and sum: memory O(len(need) · L) bits.
+func tailsAt(lCov uint64, need []uint64) map[uint64]*big.Int {
+	js := append([]uint64{}, need...)
+	sort.Slice(js, func(a, b int) bool { return js[a] > js[b] })
+	out := make(map[uint64]*big.Int, len(js))
+	if len(js) == 0 {
+		return out
+	}
+	low := js[len(js)-1]
+	sum := new(big.Int)
 	c := big.NewInt(1) // C(L, L)
+	next := 0
 	for j := lCov; ; j-- {
-		t[j] = new(big.Int).Add(t[j+1], c)
-		if j == 0 {
+		sum.Add(sum, c)
+		for next < len(js) && js[next] == j {
+			out[j] = new(big.Int).Set(sum)
+			next++
+		}
+		if j == low {
 			break
 		}
 		// C(L, j-1) = C(L, j) · j / (L − j + 1)
-		c = new(big.Int).Mul(c, new(big.Int).SetUint64(j))
+		c.Mul(c, new(big.Int).SetUint64(j))
 		c.Quo(c, new(big.Int).SetUint64(lCov-j+1))
 	}
-	return t
+	return out
 }
 
 // boundFromTail returns min(1, N·tail / 2^L) exactly.
@@ -48,12 +69,12 @@ func boundFromTail(nTotal uint64, tail *big.Int, lCov uint64) *big.Rat {
 }
 
 // FalseMatchFraction returns the SPEC §5.3 bound min(1, N · P[Bin(L_cov, 1/2) ≥ j]) exactly
-// (floor N/2^L_cov). ErrBadCount for N < 1 or j > L_cov.
+// (floor N/2^L_cov). ErrBadCount for N < 1, j > L_cov or L_cov > MaxLCov.
 func FalseMatchFraction(nTotal, lCov, agreements uint64) (*big.Rat, error) {
 	if err := checkCounts(nTotal, lCov, agreements); err != nil {
 		return nil, err
 	}
-	return boundFromTail(nTotal, tails(lCov)[agreements], lCov), nil
+	return boundFromTail(nTotal, tailsAt(lCov, []uint64{agreements})[agreements], lCov), nil
 }
 
 // FalseMatchProbability is FalseMatchFraction rounded once to the nearest float64 (ties to even,
@@ -71,16 +92,20 @@ func FalseMatchProbability(nTotal, lCov, agreements uint64) (float64, error) {
 func IsAccusable(bound *big.Rat) bool { return bound.Cmp(Alpha()) < 0 }
 
 // AccusationThreshold returns j*(N, L_cov), the smallest j whose §5.3 bound is below Alpha, and
-// ok = false when even j = L_cov cannot reach it. ErrBadCount for N < 1. Exact integer arithmetic.
+// ok = false when even j = L_cov cannot reach it. ErrBadCount for N < 1 or L_cov > MaxLCov. Exact
+// integer arithmetic, one descending pass that stops at the first j that fails.
 func AccusationThreshold(nTotal, lCov uint64) (j uint64, ok bool, err error) {
 	if err := checkCounts(nTotal, lCov, 0); err != nil {
 		return 0, false, err
 	}
-	t := tails(lCov)
 	limit := new(big.Int).Lsh(big.NewInt(1), uint(lCov)) // ALPHA.numerator << L
 	n := new(big.Int).SetUint64(nTotal)
+	sum := new(big.Int)
+	c := big.NewInt(1) // C(L, L)
+	v := new(big.Int)
 	for k := lCov; ; k-- {
-		v := new(big.Int).Mul(n, t[k])
+		sum.Add(sum, c)
+		v.Mul(n, sum)
 		v.Mul(v, alphaDen)
 		if v.Cmp(limit) >= 0 {
 			break
@@ -89,6 +114,8 @@ func AccusationThreshold(nTotal, lCov uint64) (j uint64, ok bool, err error) {
 		if k == 0 {
 			break
 		}
+		c.Mul(c, new(big.Int).SetUint64(k))
+		c.Quo(c, new(big.Int).SetUint64(lCov-k+1))
 	}
 	return j, ok, nil
 }

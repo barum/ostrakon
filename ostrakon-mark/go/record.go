@@ -28,8 +28,19 @@ type Record struct {
 	Code    uint64
 }
 
-// Bytes returns the 16-byte wire form.
-func (r Record) Bytes() [RecordLen]byte {
+// Bytes returns the 16-byte wire form of a valid record: ErrUnknownProfile, ErrUnknownMode or
+// ErrCodeRange (a code of 2^40 or more is never truncated) otherwise, as EncodeRecord.
+func (r Record) Bytes() ([RecordLen]byte, error) {
+	if _, err := Context(r.Profile, r.Mode, r.Epoch); err != nil {
+		return [RecordLen]byte{}, err
+	}
+	if err := checkCode(r.Code); err != nil {
+		return [RecordLen]byte{}, err
+	}
+	return r.bytes(), nil
+}
+
+func (r Record) bytes() [RecordLen]byte {
 	var out [RecordLen]byte
 	copy(out[:6], r.ATag[:])
 	out[6] = Variant
@@ -49,7 +60,7 @@ func EncodeRecord(assetID []byte, profile, mode byte, epoch uint16, code uint64)
 	if err := checkCode(code); err != nil {
 		return [RecordLen]byte{}, err
 	}
-	return Record{AssetTag(assetID), profile, mode, epoch, code}.Bytes(), nil
+	return Record{AssetTag(assetID), profile, mode, epoch, code}.bytes(), nil
 }
 
 // DecodeRecord parses a record. Structural checks only (no key), in this order: ErrInvalidLen,

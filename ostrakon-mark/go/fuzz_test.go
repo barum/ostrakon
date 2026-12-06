@@ -60,7 +60,7 @@ func FuzzDecodeRecord(f *testing.F) {
 		if err != nil {
 			return
 		}
-		if b := r.Bytes(); !bytes.Equal(b[:], raw) {
+		if b, err := r.Bytes(); err != nil || !bytes.Equal(b[:], raw) {
 			t.Fatalf("re-encode %x != %x", b, raw)
 		}
 		s, err := RecordToBase64URL(raw)

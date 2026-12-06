@@ -516,7 +516,7 @@ func TestShortKeysAndUnknownBytes(t *testing.T) {
 		t.Error("a 64-byte key is accepted")
 	}
 	if _, err := NewFF1(make([]byte, 16), 2); !errors.Is(err, ErrFF1KeyLen) || CodeOf(err) != "" {
-		t.Error("FF1 AES-128 key must be refused without a §10 code")
+		t.Error("FF1 16-byte key must be refused without a §10 code")
 	}
 	for _, r := range []uint32{0, 1, 1<<16 + 1} {
 		if _, err := NewFF1(make([]byte, 32), r); err != ErrIndexRange {
@@ -544,6 +544,93 @@ func TestErrorCodesMatchSpec(t *testing.T) {
 	for i, e := range all {
 		if e.Code() != want[i] || e.Error() != want[i] || CodeOf(e) != want[i] {
 			t.Errorf("error %d: %s", i, e.Code())
+		}
+	}
+}
+
+// L_cov above MaxLCov is BAD_COUNT before anything L_cov-sized is allocated (an L_cov of 2^64 − 1
+// used to wrap the tails slice length and panic; 2^40 tried a terabyte allocation).
+func TestLCovCap(t *testing.T) {
+	for _, l := range []uint64{MaxLCov + 1, 1 << 40, math.MaxUint64 - 1, math.MaxUint64} {
+		if _, err := FalseMatchFraction(1, l, 0); err != ErrBadCount {
+			t.Errorf("FalseMatchFraction L=%d: %v", l, err)
+		}
+		if _, err := FalseMatchProbability(1, l, l); err != ErrBadCount {
+			t.Errorf("FalseMatchProbability L=%d: %v", l, err)
+		}
+		if _, _, err := AccusationThreshold(1, l); err != ErrBadCount {
+			t.Errorf("AccusationThreshold L=%d: %v", l, err)
+		}
+	}
+	// At the cap the bound is still computed (j = L_cov keeps the pass to one step).
+	f, err := FalseMatchFraction(1, MaxLCov, MaxLCov)
+	if err != nil || f.Num().Int64() != 1 || f.Denom().BitLen() != MaxLCov+1 {
+		t.Errorf("at the cap: %v", err)
+	}
+	// Score: more than MaxLCov distinct observed segments is BAD_COUNT.
+	m := ms40(t, ModeKMAC, 1)
+	c, _ := m.Allocate(1)
+	obs := make([]Observation, MaxLCov+1)
+	for i := range obs {
+		obs[i] = Observation{uint64(i), 0}
+	}
+	if _, err := m.Score(obs, []uint64{c}, 1); err != ErrBadCount {
+		t.Errorf("Score above the cap: %v", err)
+	}
+}
+
+// The tails computed in one descending pass agree with the closed forms.
+func TestTailsAt(t *testing.T) {
+	got := tailsAt(10, []uint64{10, 0, 5, 5})
+	if got[10].Int64() != 1 || got[0].Int64() != 1024 || got[5].Int64() != 638 {
+		t.Errorf("%v", got)
+	}
+}
+
+// Pattern never reserves more than 2^20 entries up front: a huge in-range count used to panic in
+// make before producing a bit.
+func TestPatternPreallocationIsCapped(t *testing.T) {
+	for _, c := range []struct {
+		count uint64
+		want  int
+	}{
+		{0, 0}, {17, 17}, {1 << 20, 1 << 20}, {1<<20 + 1, 1 << 20}, {1 << 62, 1 << 20}, {math.MaxUint64, 1 << 20},
+	} {
+		if got := patternPrealloc(c.count); got != c.want {
+			t.Errorf("count %d: %d", c.count, got)
+		}
+	}
+	m := ms40(t, ModeKMAC, 1)
+	if _, err := m.Pattern(CodeLimit, 0, 1<<62); err != ErrCodeRange {
+		t.Errorf("bad code with a huge count: %v", err)
+	}
+	if _, err := m.Pattern(0, 1<<63, 1<<63+1); err != ErrIndexRange {
+		t.Errorf("range past 2^64 with a huge count: %v", err)
+	}
+	// An in-range huge count no longer panics in make: the first bits are produced (stopped early
+	// through a short count here; the full 2^62 run is just slow, not a crash).
+	if p, err := m.Pattern(0, 0, 1<<10); err != nil || len(p) != 1<<10 {
+		t.Errorf("pattern: %v", err)
+	}
+}
+
+// Record.Bytes validates instead of truncating the code or emitting unknown bytes.
+func TestRecordBytesValidates(t *testing.T) {
+	good := Record{Profile: ProfileMS40, Mode: ModeKMAC, Epoch: 1, Code: MaxCode}
+	if _, err := good.Bytes(); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		r    Record
+		want error
+	}{
+		{Record{Profile: ProfileMS40, Mode: ModeKMAC, Code: CodeLimit}, ErrCodeRange},
+		{Record{Profile: ProfileMS40, Mode: ModeFF1, Code: math.MaxUint64}, ErrCodeRange},
+		{Record{Profile: 0x02, Mode: ModeKMAC}, ErrUnknownProfile},
+		{Record{Profile: ProfileMS40, Mode: 0x03}, ErrUnknownMode},
+	} {
+		if _, err := c.r.Bytes(); err != c.want {
+			t.Errorf("%+v: %v want %v", c.r, err, c.want)
 		}
 	}
 }

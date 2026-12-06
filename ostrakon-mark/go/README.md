@@ -5,8 +5,10 @@
 > accusation, as evidence, or to trigger any action against a person or account.** This package
 > implements the OstrakonMark spec v0.2 draft ([../SPEC.md](../SPEC.md)), which is not yet externally
 > reviewed; SPEC §5.5 (accusation policy) is suspended, and a `Score` with `Accusable == true` is not
-> an accusation. The wire, vectors and API may still change. A Go module is published by its tag
-> alone, so no `ostrakon-mark/go/vX.Y.Z` tag is cut until the Phase 4 exit criteria in
+> an accusation. The wire, vectors and API may still change. Unpublished means: no
+> `ostrakon-mark/go/vX.Y.Z` tag and no release listing; the module is still fetchable by commit
+> pseudo-version from the public repository, like a git dependency on the Rust crate. That holds
+> until the Phase 4 exit criteria in
 > [docs/decisions/2026-12-04-tesseramark-admission.md](../../docs/decisions/2026-12-04-tesseramark-admission.md)
 > are met.
 

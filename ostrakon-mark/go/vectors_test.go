@@ -403,8 +403,9 @@ func TestVectorsAllocate(t *testing.T) {
 			t.Errorf("%v: record %x %v", name, raw, err)
 		}
 		dr, err := DecodeRecord(raw[:])
-		if err != nil || dr.Code != code || dr.Epoch != m.Epoch() || dr.Mode != m.Mode() || dr.Profile != m.Profile() ||
-			dr.ATag != AssetTag(c.assetID) || dr.Bytes() != raw {
+		rb, rbErr := dr.Bytes()
+		if err != nil || rbErr != nil || dr.Code != code || dr.Epoch != m.Epoch() || dr.Mode != m.Mode() || dr.Profile != m.Profile() ||
+			dr.ATag != AssetTag(c.assetID) || rb != raw {
 			t.Errorf("%v: decode %+v %v", name, dr, err)
 		}
 		b64, _ := RecordToBase64URL(raw[:])

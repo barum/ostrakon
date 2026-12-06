@@ -344,7 +344,7 @@ func (m *Mark) Pattern(code, start, count uint64) ([]int, error) {
 	if count > 0 && start > ^uint64(0)-(count-1) {
 		return nil, ErrIndexRange
 	}
-	out := make([]int, 0, count)
+	out := make([]int, 0, patternPrealloc(count))
 	var cur []byte
 	blk := uint64(0)
 	for i := uint64(0); i < count; i++ {
@@ -360,6 +360,16 @@ func (m *Mark) Pattern(code, start, count uint64) ([]int, error) {
 		out = append(out, blockBit(cur, s))
 	}
 	return out, nil
+}
+
+// patternPrealloc caps the capacity Pattern reserves up front, so a huge but in-range count cannot
+// make the allocation itself panic; the slice still grows to count as bits are produced.
+func patternPrealloc(count uint64) int {
+	const limit = 1 << 20
+	if count > limit {
+		return limit
+	}
+	return int(count)
 }
 
 func putCode(dst []byte, code uint64) {
@@ -397,7 +407,8 @@ func (m *Mark) VerifyBinding(code uint64, sessionID, tag []byte) (bool, error) {
 // nTotal is N of §5.2: every hypothesis tested for the incident, fixed before the scores are
 // seen. Checks, in the order of the Python reference: ErrBadObservation per ObservationSet, then
 // ErrCodeRange for a candidate outside [0, 2^40), then ErrBadCount for an empty or duplicated
-// candidate list or N below the number of candidates. Returns scores sorted by bound (ascending),
+// candidate list, N below the number of candidates, or more than MaxLCov distinct observed segments
+// (L_cov above the cap of the exact bound). Returns scores sorted by bound (ascending),
 // then agreements (descending), then code. Nothing returned is an accusation (§5.5).
 func (m *Mark) Score(observations []Observation, candidates []uint64, nTotal uint64) ([]Score, error) {
 	obs, err := ObservationSet(observations)
@@ -413,10 +424,11 @@ func (m *Mark) Score(observations []Observation, candidates []uint64, nTotal uin
 	for _, c := range candidates {
 		distinct[c] = struct{}{}
 	}
-	if len(candidates) == 0 || len(distinct) != len(candidates) || nTotal < uint64(len(candidates)) {
+	lCov := uint64(len(obs))
+	if len(candidates) == 0 || len(distinct) != len(candidates) || nTotal < uint64(len(candidates)) ||
+		lCov > MaxLCov {
 		return nil, ErrBadCount
 	}
-	lCov := uint64(len(obs))
 	type group struct {
 		block uint64
 		items []Observation
@@ -433,9 +445,8 @@ func (m *Mark) Score(observations []Observation, candidates []uint64, nTotal uin
 		}
 		groups[i].items = append(groups[i].items, o)
 	}
-	t := tails(lCov)
-	out := make([]Score, 0, len(candidates))
-	for _, code := range candidates {
+	agreements := make([]uint64, len(candidates))
+	for i, code := range candidates {
 		var j uint64
 		for _, g := range groups {
 			x, err := m.PatternBlock(code, g.block)
@@ -448,6 +459,12 @@ func (m *Mark) Score(observations []Observation, candidates []uint64, nTotal uin
 				}
 			}
 		}
+		agreements[i] = j
+	}
+	t := tailsAt(lCov, agreements)
+	out := make([]Score, 0, len(candidates))
+	for i, code := range candidates {
+		j := agreements[i]
 		exact := boundFromTail(nTotal, t[j], lCov)
 		f, _ := exact.Float64()
 		out = append(out, Score{Code: code, Agreements: j, LCov: lCov, Bound: f,

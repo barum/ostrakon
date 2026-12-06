@@ -12,8 +12,10 @@
 > pre-1.0 and may still change. Nothing is published to crates.io, npm or PyPI, and nothing is
 > tagged, until the Phase 4 exit criteria in
 > [docs/decisions/2026-12-04-tesseramark-admission.md](../docs/decisions/2026-12-04-tesseramark-admission.md)
-> are met. The Rust crate is `publish = false`, the npm package is `"private": true`, the Go module
-> is never tagged (a Go module is published by its tag alone), and there is no Python package.
+> are met. The Rust crate is `publish = false`, the npm package is `"private": true`, and there is
+> no Python package. The Go module gets no `ostrakon-mark/go/vX.Y.Z` tag and no release listing; it
+> is still fetchable by commit pseudo-version from the public repository, like a git dependency on
+> the Rust crate.
 
 Keyed forensic mark. Spec v0.2: a 40-bit keyed permutation of a per-asset allocation index (the
 code, stored in a 16-byte record with profile, PRP mode and key epoch), a per-session KMAC256
