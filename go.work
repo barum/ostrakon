@@ -5,9 +5,11 @@ use (
 	./ostrakon-hash/go
 	./ostrakon-id/examples/go
 	./ostrakon-id/go
+	./ostrakon-mark/go
 	./ostrakon-seal/examples/go
 	./ostrakon-seal/go
 	./tools/conformance/go
+	./tools/conformance/go/ostrakon_mark_runner
 	./tools/conformance/go/ostrakon_seal_runner
 	./tools/release/pqsign
 )

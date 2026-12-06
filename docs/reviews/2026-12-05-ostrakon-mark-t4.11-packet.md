@@ -135,7 +135,8 @@ to say why it cannot be answered from the material.
 - **Code.** The Python, Rust and TypeScript implementations, their constant-time behaviour, the
   conformance harness and the vectors. They are reference material for checking that a formula means
   what the text says. Implementation correctness is covered by the cross-language vectors and the
-  project's own reviews. The Go port (T4.10) has not been written.
+  project's own reviews. The Go port (T4.10) was written after this packet's baseline
+  (TMARK-00017, 2026-12-06) and passes the same vectors; it is out of scope too.
 - **Primitives.** KMAC256, cSHAKE256 (SP 800-185) and FF1 (SP 800-38G) are assumed secure as
   published; the KMAC Feistel PRP (SPEC §4.1) and the FF1 parameter limits (§4.2) are in scope only
   if a weakness there would break M1–M5.
@@ -185,7 +186,8 @@ The project fills in the disposition columns when it processes the report:
 For the owner's planning; not asked of the reviewer. T4.11 also requires spec v0.2 to be accepted,
 both design highs closed with the reproduction tests passing (they pass at the baseline), the mark in
 the harness and CI (TMARK-00015), the whitepaper built (TMARK-00013), and, per the project's
-`CLAUDE.md`, every Tier 1 port on v0.2, which includes the Go port (T4.10, not written). At the exit,
+`CLAUDE.md`, every Tier 1 port on v0.2, which includes the Go port (T4.10; done after this packet's
+baseline by TMARK-00017, so every Tier 1 port is now on v0.2). At the exit,
 the vectors become append-only (the `[[unfrozen]]` entry in
 `tools/conformance/freeze-exceptions.toml` is deleted). Publication additionally waits for counsel's
 export determination and the trademark search.

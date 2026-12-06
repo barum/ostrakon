@@ -29,7 +29,9 @@ mod mark;
 mod profile;
 mod record;
 
-pub use bound::{Bound, accusation_threshold, false_match_fraction, false_match_probability};
+pub use bound::{
+    Bound, MAX_L_COV, accusation_threshold, false_match_fraction, false_match_probability,
+};
 pub use error::MarkError;
 pub use ff1::Ff1;
 pub use mark::{

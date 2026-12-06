@@ -890,6 +890,54 @@
         "doc"
       ]
     },
+    "ostrakon-mark/conformance/vectors/allocate.json": {
+      "pass": 15,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "ostrakon-mark/conformance/vectors/context.json": {
+      "pass": 4,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "ostrakon-mark/conformance/vectors/false_match.json": {
+      "pass": 15,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "ostrakon-mark/conformance/vectors/ff1.json": {
+      "pass": 6,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "ostrakon-mark/conformance/vectors/invalid.json": {
+      "pass": 107,
+      "skip": 2,
+      "skip_ids": [
+        "pattern_segment_2_64",
+        "score_segment_2_64"
+      ]
+    },
+    "ostrakon-mark/conformance/vectors/kmac.json": {
+      "pass": 4,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "ostrakon-mark/conformance/vectors/pattern.json": {
+      "pass": 12,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "ostrakon-mark/conformance/vectors/score.json": {
+      "pass": 5,
+      "skip": 0,
+      "skip_ids": []
+    },
+    "ostrakon-mark/conformance/vectors/text.json": {
+      "pass": 19,
+      "skip": 0,
+      "skip_ids": []
+    },
     "ostrakon-seal/conformance/vectors/ad_binding.json": {
       "pass": 6,
       "skip": 0,
@@ -1188,7 +1236,7 @@
       "skip_ids": []
     },
     "ostrakon-mark/conformance/vectors/false_match.json": {
-      "pass": 12,
+      "pass": 15,
       "skip": 0,
       "skip_ids": []
     },
@@ -1198,7 +1246,7 @@
       "skip_ids": []
     },
     "ostrakon-mark/conformance/vectors/invalid.json": {
-      "pass": 107,
+      "pass": 109,
       "skip": 0,
       "skip_ids": []
     },
@@ -1414,7 +1462,7 @@
       "skip_ids": []
     },
     "ostrakon-mark/conformance/vectors/false_match.json": {
-      "pass": 12,
+      "pass": 15,
       "skip": 0,
       "skip_ids": []
     },
@@ -1424,7 +1472,7 @@
       "skip_ids": []
     },
     "ostrakon-mark/conformance/vectors/invalid.json": {
-      "pass": 104,
+      "pass": 106,
       "skip": 3,
       "skip_ids": [
         "pattern_segment_2_64",
@@ -1644,7 +1692,7 @@
       "skip_ids": []
     },
     "ostrakon-mark/conformance/vectors/false_match.json": {
-      "pass": 12,
+      "pass": 15,
       "skip": 0,
       "skip_ids": []
     },
@@ -1654,7 +1702,7 @@
       "skip_ids": []
     },
     "ostrakon-mark/conformance/vectors/invalid.json": {
-      "pass": 107,
+      "pass": 109,
       "skip": 0,
       "skip_ids": []
     },

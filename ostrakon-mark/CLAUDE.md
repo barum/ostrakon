@@ -15,7 +15,8 @@ and is brought under the process by Phase 4 of the
 - **Not evidence.** [SPEC.md](SPEC.md) is **spec v0.2** (TMARK-00004, draft for review). The
   **Python reference implements v0.2** (TMARK-00009), and the three properties of
   [python/test_v0_flaws.py](python/test_v0_flaws.py) pass against it. The **Rust port
-  (TMARK-00010) and the TypeScript port (TMARK-00011) implement v0.2** too. No port implements v0
+  (TMARK-00010), the Go port (TMARK-00017) and the TypeScript port (TMARK-00011) implement v0.2**
+  too, so every Tier 1 port does. No port implements v0
   any more
   ([docs/spec-v0.md](docs/spec-v0.md)), whose accusation probability
   (§5.2) is invalid (`mark-design-0`) and whose session-independent whitening (§4.4) lets anyone who
@@ -34,8 +35,12 @@ and is brought under the process by Phase 4 of the
   were deleted in TMARK-00010: nothing read them once Rust and TypeScript both moved to v0.2.
 - **Unpublishable.** [rust/Cargo.toml](rust/Cargo.toml) has `publish = false` and
   [typescript/package.json](typescript/package.json) has `"private": true`. There is no Python
-  package (no `pyproject.toml`), and none is added before the exit. No git tag, crates.io/npm/PyPI
-  release, mirror or "1.0" label. Owner items D1 (IP record), D2 (name clearance: the trademark
+  package (no `pyproject.toml`), and none is added before the exit. The Go module
+  [go/go.mod](go/go.mod) (`github.com/barum/ostrakon/ostrakon-mark/go`) gets no
+  `ostrakon-mark/go/vX.Y.Z` tag and no release listing (`tools/release` lists only id, hash and
+  seal); it is still fetchable by commit pseudo-version from the public repository, like a git
+  dependency on the Rust crate.
+  No git tag, crates.io/npm/PyPI release, mirror or "1.0" label. Owner items D1 (IP record), D2 (name clearance: the trademark
   search for "Ostrakon" is outstanding) and D3 (publisher), plus counsel's export determination, are
   further preconditions for any publication.
 - **Decode model is decided (D7 = option A) and specified (SPEC v0.2).** Profile MS40 (`0x06`):
@@ -52,9 +57,9 @@ and is brought under the process by Phase 4 of the
   real v0.2 reference through `V02Scheme`; the v0 adapter, its `expectedFailure` marks and the
   test-only v0.2 model are gone with the Python v0 codec. Any new scheme or profile gets an adapter
   there and must pass the same contract.
-- **Port set is decided (D12).** Python is the complete reference. Rust and Go are Tier 1 (Go is
-  T4.10, not written yet). TypeScript is conformance-only: it must pass the vectors but does not
-  receive new features first.
+- **Port set is decided (D12).** Python is the complete reference. Rust and Go are Tier 1 (Go
+  landed in T4.10, TMARK-00017). TypeScript is conformance-only: it must pass the vectors but does
+  not receive new features first.
 
 ## Authority order
 
@@ -72,15 +77,15 @@ and is brought under the process by Phase 4 of the
    text form. Every v0.2 vector file is generated from it by
    [python/gen_vectors.py](python/gen_vectors.py); no other port generates vectors. It no longer
    contains the v0 codec.
-3. [rust/](rust/) (Tier 1, v0.2 since TMARK-00010), then [typescript/](typescript/)
-   (conformance-only, v0.2 since TMARK-00011).
+3. [rust/](rust/) (Tier 1, v0.2 since TMARK-00010) and [go/](go/) (Tier 1, v0.2 since
+   TMARK-00017), then [typescript/](typescript/) (conformance-only, v0.2 since TMARK-00011).
 
 There is no C header. Never resolve a cross-language disagreement by changing the spec to match an
 outlier.
 
 ## Hard invariants
 
-### Spec v0.2 (Python reference TMARK-00009, Rust TMARK-00010, TypeScript TMARK-00011)
+### Spec v0.2 (Python reference TMARK-00009, Rust TMARK-00010, TypeScript TMARK-00011, Go TMARK-00017)
 
 - **Record** `ATAG(6) ‖ VARIANT(0x05) ‖ PROFILE ‖ MODE ‖ EPOCH(2, BE) ‖ CODE(5, BE)`; decode order
   `INVALID_LEN`, `UNKNOWN_VARIANT`, `UNKNOWN_PROFILE` (including the retired v0 bytes
@@ -95,6 +100,17 @@ outlier.
   `Mark.score(observations, candidates, n_total)` rejects an empty or duplicated candidate list and
   `N` below the candidates scored (`BAD_COUNT`); `accusable` is decided exactly (`Fraction`, bound
   `< 10⁻⁹`), never on a rounded float.
+- **Implementation limit `L_cov ≤ 2^14` (SPEC §5.3, normative since TMARK-00017).** Every port
+  (`MAX_L_COV` in Python, Rust and TypeScript, `MaxLCov` in Go) refuses `L_cov > 2^14` in
+  `false_match_probability` / `false_match_fraction` / `accusation_threshold`, and more than `2^14`
+  distinct covered segments in `Mark.score`, as `BAD_COUNT` before any work or allocation that
+  depends on `L_cov`. Every port computes only the tails of the agreement counts it needs, in one
+  descending pass with a running binomial (`T(0) = 2^L_cov` without a pass; Python `_tails`, used by
+  `Mark.score` and `false_match_fraction`, and an incremental `accusation_threshold`); no table of
+  every tail. Worst case at the limit is under 0.15 s per call in every port (SPEC §5.3 gives
+  the figures). Vectors: `false_match_n1_l16384_j0`, `false_match_n2_l16384_j1`,
+  `false_match_n2_l16384_j8192` and, in `invalid.json`, `false_match_l_cov_above_limit*`
+  (`L_cov = 2^14 + 1`).
 - **Errors** are the 13 of SPEC §10 (`ERROR_CODES`); `MarkError` refuses any other code. Wrong
   Python types are `TypeError`; an epoch outside `[0, 2^16)` (no §10 code) is `ValueError`.
 - **FF1 limits** (SPEC §4.2) are enforced by `Ff1`: radix in `[2, 2^16]`, `radix^minlen ≥ 10⁶`,
@@ -143,6 +159,33 @@ outlier.
   SPEC §10; a wrong JS type is `TypeError`, an epoch outside `[0, 2^16)` or an FF1 key that is not
   32 bytes is `RangeError`. `Ff1` enforces the SPEC §4.2 limits like Python. The suite replays
   every v0.2 vector file, including every `invalid.json` record. No zeroisation claim.
+- **Go v0.2 port (TMARK-00017, T4.10, Tier 1).** Package `ostrakonmark` in [go/](go/), module
+  `github.com/barum/ostrakon/ostrakon-mark/go`, standard library only (no `require`, no `go.sum`).
+  Names mirror Python and Rust in Go idiom: `New(assetKey, profile, mode, epoch)` (checks
+  `SHORT_KEY` → `UNKNOWN_PROFILE` → `UNKNOWN_MODE`), `DeriveAssetKey`, `Subkey`, `Context`,
+  `AssetTag`, `(*Mark).Allocate` / `IndexOf` / `PatternBlock` / `PatternBit` / `Pattern` /
+  `Binding` / `VerifyBinding` / `Score`, `ObservationSet`, `FalseMatchFraction` /
+  `FalseMatchProbability` / `AccusationThreshold` / `IsAccusable`, `EncodeRecord`, `DecodeRecord`,
+  `MarkForRecord(raw, map[uint16][]byte)`, `RecordTo/FromBase64URL`, `RecordTo/FromCrockford`,
+  `ToText`, `FromText`, `NewFF1`, `KMAC256`. Codes, indices, segments and `N` are `uint64`
+  (codes and indices checked against `2^40`); PROFILE and MODE are `byte`, epochs `uint16`;
+  `Observation.Variant` is an `int`, so a variant of `-1` reaches `ObservationSet` and is
+  `BAD_OBSERVATION`; only the two `2^64` segment records of `invalid.json` are unrepresentable
+  (`vectors_test.go` and the Go runner list them by name). The §5.3 bound is exact (`math/big`
+  `Rat`), rounded once by `Rat.Float64` (nearest, ties to even, subnormals included); `accusable` is
+  decided on the exact value. `MaxLCov = 2^14` is the SPEC §5.3 implementation limit (above it
+  `FalseMatchFraction` / `FalseMatchProbability` / `AccusationThreshold` / `Score` return
+  `BAD_COUNT` before allocating, as every port).
+  `Pattern` reserves at most 2^20 entries up front, and `Record.Bytes` returns the
+  `EncodeRecord` errors instead of truncating a code ≥ `2^40`. `MarkError` has exactly the 13 SPEC §10 codes (the `Err*` sentinels,
+  `AllErrors`, `CodeOf`); an FF1 key that is not 32 bytes is `ErrFF1KeyLen`, which has no §10 code.
+  `VerifyBinding` compares with `crypto/subtle.ConstantTimeCompare`. FF1 enforces the §4.2 limits
+  with `math/big` numerals (maxlen `2^32 − 1`, as Python). KMAC256 is built on stdlib
+  `crypto/sha3.NewCSHAKE256` (checked against NIST SP 800-185 Samples #4–#6 in
+  `hardening_test.go`), AES-256 from `crypto/aes`. No cgo, no `unsafe`, no test hooks. The suite
+  replays every v0.2 vector file (`vectors_test.go`), runs the three `test_v0_flaws.py` properties
+  (`flaws_test.go`), the Rust hardening cases (`hardening_test.go`) and three fuzz targets
+  (`fuzz_test.go`). No zeroisation claim.
 - **Frozen wire labels and KMAC256/FF1 sources** are unchanged from v0 (see below).
 
 ### v0 (history: no port implements it)
@@ -194,7 +237,7 @@ to v0.2.
 | Python | SHAKE256 from stdlib `hashlib`; cSHAKE256/KMAC256 from the minimal sponge in [python/kmac.py](python/kmac.py), because neither `hashlib` nor `cryptography` exposes cSHAKE (deviation recorded in TMARK-00005; the permutation is checked against `hashlib.shake_256` at import) | `cryptography` >= 51 AES-256 (already pinned by OstrakonSeal) | none |
 | Rust | RustCrypto `sha3` 0.10 (cSHAKE256; later releases removed cSHAKE), feature `zeroize` | RustCrypto `aes` 0.9, feature `zeroize` | `zeroize` 1 |
 | TypeScript | own Keccak in [typescript/keccak.ts](typescript/keccak.ts) (no third-party dependency) | `node:crypto` `aes-256-ecb` | none at runtime |
-| Go (T4.10) | stdlib cSHAKE256 | stdlib `crypto/aes` | no new dependency |
+| Go (TMARK-00017) | stdlib `crypto/sha3` (`NewCSHAKE256`, `SumSHAKE256`) | stdlib `crypto/aes` | stdlib `crypto/subtle`, `math/big`; no module dependency |
 
 No new third-party crypto dependency without a `sec(...)` PR that updates umbrella invariant 7.
 
@@ -205,6 +248,7 @@ From the repo root (Python via the project venv; see the umbrella CLAUDE.md for 
 | Port | Test |
 |------|------|
 | Rust | `cargo test -p ostrakon-mark` |
+| Go | `cd ostrakon-mark/go && go vet ./... && go test -race -count=1 ./...` (fuzz: `go test -run '^$' -fuzz=FuzzDecodeRecord -fuzztime=30s`, also `FuzzRecordStrings`, `FuzzFromText`) |
 | TypeScript | `cd ostrakon-mark/typescript && npm ci && npm test` |
 | Python | `cd ostrakon-mark/python && python3 -B -m unittest test_ostrakon_mark test_v0_flaws` (about 1 CPU-minute for `test_ostrakon_mark`; `test_v0_flaws` adds about 15 s, 4 tests, all must pass) |
 
@@ -226,26 +270,28 @@ Vector generation (pre-1.0, so regeneration may rewrite until spec v0.2 is accep
   reference (re-stamp 0/40; v0 was 40/40).
 
 **Conformance harness and CI (TMARK-00015, T4.8).** `tools/conformance/run.sh` feeds every file
-in `conformance/vectors/` to the Python, Rust and TypeScript mark runners
+in `conformance/vectors/` to the Python, Rust, Go and TypeScript mark runners
 (`tools/conformance/python/mark_runner.py`, `tools/conformance/rust/src/bin/ostrakon_mark_runner.rs`,
-`tools/conformance/typescript/mark_runner.ts`; Go joins with T4.10). The runners only report
+`tools/conformance/go/ostrakon_mark_runner/main.go` (TMARK-00017),
+`tools/conformance/typescript/mark_runner.ts`). The runners only report
 (judge protocol, TESS-00061); `judge.py mark-records` decides with the rules in
 `tools/conformance/mark_judge.py` (closed enum = the 13 SPEC §10 codes; §5.3 bounds compared as exact
 fractions and binary64 bit patterns). Totals are pinned in `tools/conformance/expected.json`; the
 Rust runner's three unrepresentable `invalid.json` records (`pattern_segment_2_64`,
-`score_segment_2_64`, `score_negative_variant`) are its allow-listed SKIPs. While the project is
+`score_segment_2_64`, `score_negative_variant`) are its allow-listed SKIPs; the Go runner's are the
+two `2^64` segment records only. While the project is
 `[[unfrozen]]`, `expected.py grow` ignores the mark pins, so a vector rewrite needs only a re-pin
-(`OSTRAKON_CONFORMANCE_UPDATE_EXPECTED=1 bash tools/conformance/run.sh python rust typescript`).
-A new op needs a rule in `mark_judge.py` and a handler in all three runners.
+(`OSTRAKON_CONFORMANCE_UPDATE_EXPECTED=1 bash tools/conformance/run.sh python rust go typescript`).
+A new op needs a rule in `mark_judge.py` and a handler in all four runners.
 
 The unit suites run in the `verdict` gate (`unit:python:ostrakon-mark`, `unit:typescript:ostrakon-mark`,
-and the Rust crate through `unit:rust:workspace`). The statistical Python tests (about 80 of the
+`unit:go:ostrakon-mark` (TMARK-00017) and the Rust crate through `unit:rust:workspace`). The statistical Python tests (about 80 of the
 suite's ~100 CPU-seconds) are marked `slow` in [python/conftest.py](python/conftest.py):
 `unit:python:ostrakon-mark` runs `-m "not slow"`, and `slow:python:ostrakon-mark`
 (`bash tools/check/all.sh --langs python slow`, CI job `mark-slow`, in `verdict`) runs `-m slow` on
 every dispatch of the gate (all workflows are manual-only, TESS-00081).
 A renamed slow test fails collection until `conftest.SLOW` is updated. Run all three suites, slow
-tests included, for any change here.
+tests included, and the Go suite, for any change here.
 
 ## Files to keep aligned
 
@@ -254,9 +300,10 @@ tests included, for any change here.
   TMARK-00016), [docs/spec-v0.md](docs/spec-v0.md), [RATIONALE.md](RATIONALE.md), [README.md](README.md)
 - [python/ostrakon_mark.py](python/ostrakon_mark.py), [python/kmac.py](python/kmac.py), [python/gen_vectors.py](python/gen_vectors.py), [python/analysis.py](python/analysis.py), [python/test_v0_flaws.py](python/test_v0_flaws.py)
 - [rust/src/](rust/src/) (`lib.rs`, `mark.rs`, `kmac.rs`, `ff1.rs`, `record.rs`, `profile.rs`, `error.rs`, `bound.rs`, `big.rs`), [rust/tests/vectors.rs](rust/tests/vectors.rs), [rust/tests/hardening.rs](rust/tests/hardening.rs)
+- [go/](go/) (`mark.go`, `kmac.go`, `ff1.go`, `bound.go`, `record.go`, `errors.go`, and the tests `vectors_test.go`, `hardening_test.go`, `flaws_test.go`, `fuzz_test.go`)
 - [typescript/ostrakon_mark.ts](typescript/ostrakon_mark.ts), [typescript/errors.ts](typescript/errors.ts), [typescript/ff1.ts](typescript/ff1.ts), [typescript/keccak.ts](typescript/keccak.ts), [typescript/test_ostrakon_mark.ts](typescript/test_ostrakon_mark.ts)
 - [conformance/vectors/](conformance/vectors/)
-- Harness: [../tools/conformance/mark_judge.py](../tools/conformance/mark_judge.py), the mark runners [../tools/conformance/python/mark_runner.py](../tools/conformance/python/mark_runner.py), [../tools/conformance/rust/src/bin/ostrakon_mark_runner.rs](../tools/conformance/rust/src/bin/ostrakon_mark_runner.rs), [../tools/conformance/typescript/mark_runner.ts](../tools/conformance/typescript/mark_runner.ts), and [python/conftest.py](python/conftest.py) (`SLOW`)
+- Harness: [../tools/conformance/mark_judge.py](../tools/conformance/mark_judge.py), the mark runners [../tools/conformance/python/mark_runner.py](../tools/conformance/python/mark_runner.py), [../tools/conformance/rust/src/bin/ostrakon_mark_runner.rs](../tools/conformance/rust/src/bin/ostrakon_mark_runner.rs), [../tools/conformance/go/ostrakon_mark_runner/main.go](../tools/conformance/go/ostrakon_mark_runner/main.go), [../tools/conformance/typescript/mark_runner.ts](../tools/conformance/typescript/mark_runner.ts), and [python/conftest.py](python/conftest.py) (`SLOW`)
 - Skill: [../.claude/skills/ostrakon-mark-impl/SKILL.md](../.claude/skills/ostrakon-mark-impl/SKILL.md)
 
 ## Documentation

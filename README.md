@@ -98,11 +98,11 @@ OstrakonHash makes no post-quantum claim.
 ### [ostrakon-mark/](ostrakon-mark/) — Keyed Compact Forensic Mark
 
 > **Experimental, pre-1.0.** A decoded or scored mark **MUST NOT** be used as the basis of an
-> accusation. The Python reference, the Rust port and the TypeScript port implement the spec v0.2
+> accusation. The Python reference, the Rust and Go ports and the TypeScript port implement the spec v0.2
 > draft (no port implements v0, whose accusation probability, §5.2, is invalid); v0.2 is not yet
 > externally reviewed. The wire may still change,
-> the packages are unpublishable. Its vectors run through the conformance harness for Python, Rust
-> and TypeScript (TMARK-00015), and its unit suites run in CI. It is being redesigned under remediation Phase 4
+> the packages are unpublishable. Its vectors run through the conformance harness for Python, Rust,
+> Go and TypeScript (TMARK-00015, TMARK-00017), and its unit suites run in CI. It is being redesigned under remediation Phase 4
 > ([admission record](docs/decisions/2026-12-04-tesseramark-admission.md)).
 
 A short **keyed code** for low-bandwidth forensic channels (A/B segment watermarks, audio, image,
@@ -116,7 +116,7 @@ channel.
 
 - Spec: [ostrakon-mark/SPEC.md](ostrakon-mark/SPEC.md) · Rationale: [ostrakon-mark/RATIONALE.md](ostrakon-mark/RATIONALE.md)
 - Whitepaper sources: [ostrakon-mark/latex/](ostrakon-mark/latex/) (TMARK-00013, spec v0.2)
-- Implementations: Python reference (`ostrakon-mark/python`), Rust (`ostrakon-mark/rust`), TypeScript (`ostrakon-mark/typescript`), all on spec v0.2
+- Implementations: Python reference (`ostrakon-mark/python`), Rust (`ostrakon-mark/rust`), Go (`ostrakon-mark/go`), TypeScript (`ostrakon-mark/typescript`), all on spec v0.2
 - Vectors: [ostrakon-mark/conformance/vectors/](ostrakon-mark/conformance/vectors/) (pre-1.0; set completed by TMARK-00012, frozen when spec v0.2 is accepted)
 - Project CLAUDE.md: [ostrakon-mark/CLAUDE.md](ostrakon-mark/CLAUDE.md)
 - Release notes index: [ostrakon-mark/docs/release-notes/CHANGELOG.md](ostrakon-mark/docs/release-notes/CHANGELOG.md)
@@ -164,7 +164,7 @@ harnesses, not library code; not part of either project's normative surface.
 
 Ports are tiered (owner decision D4, 2026-12-04). **Tier 1** ports receive new behaviour:
 Python, Go, Rust and C for OstrakonID and OstrakonHash; Python, Go and Rust for OstrakonSeal
-(and OstrakonMark, whose Go port is pending). Every other port is **conformance-only**: it gets no
+(and OstrakonMark, whose Go port landed in TMARK-00017). Every other port is **conformance-only**: it gets no
 new features and must keep passing the frozen conformance vectors it consumes today, or be removed
 by a decision record. The single source for tier, platforms, minimum toolchain, seal-runner and
 hybrid status, and review status of every port is the

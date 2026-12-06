@@ -372,7 +372,8 @@ impl Mark {
     /// `n_total` is `N` of §5.2: every hypothesis tested for the incident, fixed before the scores
     /// are seen. Errors, in order: `BAD_OBSERVATION` (per [`observation_set`]), `CODE_RANGE` for a
     /// candidate outside `[0, 2^40)`, `BAD_COUNT` for an empty or duplicated candidate list or `N`
-    /// below the number of candidates. Returns scores sorted by exact bound (ascending), then by
+    /// below the number of candidates, or more than [`crate::MAX_L_COV`] distinct covered segments
+    /// (SPEC §5.3 implementation limit). Returns scores sorted by exact bound (ascending), then by
     /// agreements (descending), then by code. Nothing returned is an accusation (§5.5).
     pub fn score(
         &self,
@@ -394,6 +395,9 @@ impl Mark {
             return Err(MarkError::BadCount);
         }
         let l_cov = obs.len() as u64;
+        if l_cov > crate::bound::MAX_L_COV {
+            return Err(MarkError::BadCount);
+        }
         let mut by_block: BTreeMap<u64, Vec<(u64, u8)>> = BTreeMap::new();
         for &(s, v) in &obs {
             by_block.entry(s >> 12).or_default().push((s, v));

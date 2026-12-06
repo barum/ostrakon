@@ -15,7 +15,7 @@ v0.2 replaces the v0 design (kept as history in \code{ostrakon-mark/docs/spec-v0
 \item \textbf{\code{mark-design-1}.} The v0 whitening was shared by every session of an asset, so anyone who observed one cycle of a victim's stream could stamp the victim's mark onto other content (40 of 40 trials).
 \end{itemize}
 
-The Python reference (TMARK-00009), the Rust port (TMARK-00010, Tier~1) and the TypeScript port (TMARK-00011, conformance-only) implement v0.2 and pass every v0.2 vector file; the reproduction tests pass against the Python reference. The Go port (Tier~1, task T4.10) is not written yet. Since TMARK-00015 (task T4.8) the cross-language conformance harness runs every vector file through the Python, Rust and TypeScript mark runners (\cref{sec:vectors}). The format is pre-1.0: the wire, the vectors and the APIs may still change, and the vector set, completed at task T4.7 (TMARK-00012), becomes append-only when spec v0.2 is accepted (task T4.11).
+The Python reference (TMARK-00009), the Rust port (TMARK-00010, Tier~1), the Go port (TMARK-00017, Tier~1, task T4.10) and the TypeScript port (TMARK-00011, conformance-only) implement v0.2 and pass every v0.2 vector file; the reproduction tests pass against the Python reference and the Go port. Since TMARK-00015 (task T4.8) the cross-language conformance harness runs every vector file through the Python, Rust and TypeScript mark runners, and since TMARK-00017 through the Go mark runner too (\cref{sec:vectors}). The format is pre-1.0: the wire, the vectors and the APIs may still change, and the vector set, completed at task T4.7 (TMARK-00012), becomes append-only when spec v0.2 is accepted (task T4.11).
 
 \subsection{What it is}
 \label{sec:status:what}

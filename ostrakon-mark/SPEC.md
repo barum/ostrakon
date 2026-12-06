@@ -11,8 +11,8 @@
 > one cycle of a victim's stream stamp the victim's mark (`mark-design-1`). v0.2 is a **draft for
 > review**. The Python reference implements v0.2 (TMARK-00009), its vectors are
 > `conformance/vectors/*.json`, and the reproduction tests pass against it. The Rust port
-> (TMARK-00010) and the TypeScript port (TMARK-00011) implement v0.2 too and pass every v0.2
-> vector file. No port implements v0 any more; its text is kept in [docs/spec-v0.md](docs/spec-v0.md)
+> (TMARK-00010), the Go port (TMARK-00017) and the TypeScript port (TMARK-00011) implement v0.2 too
+> and pass every v0.2 vector file, so every Tier 1 port implements v0.2. No port implements v0 any more; its text is kept in [docs/spec-v0.md](docs/spec-v0.md)
 > as history, and the last v0 vectors (`*_v0.json`) were deleted in TMARK-00010. This banner stays until
 > every Tier 1 port implements v0.2 and one external reviewer has read §5 (the Phase 4 exit, T4.11,
 > in
@@ -268,6 +268,24 @@ The bound is floored at `N / 2^L_cov` (every covered segment agrees), so no amou
 the same segments can push it lower. Arguments with `j > L_cov`, `L_cov < 0` or `N < 1` are
 `BAD_COUNT`.
 
+**Implementation limit: `L_cov ≤ 2^14` (16 384).** Every implementation evaluates the bound only
+for `L_cov ≤ L_max = 2^14`. `false_match_probability` (and `false_match_fraction`) and
+`accusation_threshold` with `L_cov > L_max`, and `Mark.score` when the §5.1 observation set has more
+than `L_max` distinct covered segments, are `BAD_COUNT`, raised before any work or allocation that
+depends on `L_cov`. Rationale: the exact bound needs integers of about `L_cov` bits and binomial
+sums whose cost grows with `L_cov²`, so an unbounded `L_cov` is a denial-of-service lever on the
+scoring service; and the bound's numeric range is exhausted long before the limit (the float form
+reaches the smallest subnormal, `2^-1074`, at `L_cov` ≈ 1 100 for a clean capture, so a larger
+capture adds nothing a report can show). A clean capture needs `L_cov` ≈ 50 at `N = 10⁶`, and the
+largest figure in §9 is 348; `2^14` segments at 2 s per segment is about 9 hours of content.
+Implementations compute only the tails `Σ_{k ≥ j} C(L_cov, k)` for the agreement counts actually
+needed, in one descending pass with a running binomial (`T(0) = 2^L_cov` needs none), never a table
+of every tail. Measured worst case at the limit (TMARK-00017, one shared x86-64 machine, CPU time of
+a single call): `false_match_probability` at `j = 1` (the longest pass) 0.025 s in Go and Rust,
+0.05 s in Python and TypeScript; at `j = L_cov/2` 0.01–0.05 s; `accusation_threshold` 0.01–0.03 s;
+`Mark.score` over `2^14` distinct segments with 3 candidates 0.01–0.02 s compiled, 0.08 s
+TypeScript, 0.13 s Python (dominated by the pattern KMAC calls, which grow with the candidates).
+
 Why it holds: if `u` is innocent (not a source of the copy), the copy is a function of other
 sessions' patterns, noise and the adversary's choices, all independent of `u`'s pattern. By §4.3
 `u`'s variants on the `L_cov` distinct segments are independent fair coins given all of that, so
@@ -438,14 +456,18 @@ allocation capacity `2^40 ≈ 1.1 × 10¹²` sessions.
 `SHORT_KEY`, `INDEX_RANGE`, `CODE_RANGE`, `INVALID_LEN`, `UNKNOWN_VARIANT`, `UNKNOWN_PROFILE`,
 `UNKNOWN_MODE`, `UNKNOWN_EPOCH`, `NONCANONICAL`, `BAD_TEXT`, `BAD_CHECK`, `BAD_OBSERVATION`,
 `BAD_COUNT` (13). v0's `BAD_PROFILE`, `TOO_MANY_ERASURES`, `CHECK_FAILED` and `AMBIGUOUS` are
-removed with the direct decode. Errors MUST NOT reveal which check failed beyond these codes.
+removed with the direct decode. `BAD_COUNT` also covers the §5.3 implementation limit
+`L_cov ≤ 2^14` (argument or distinct covered segments). Errors MUST NOT reveal which check failed
+beyond these codes.
 
 ## 11. API (Python reference names; ports mirror them)
 
 The Python reference also exposes `context`, `subkey`, `asset_tag`, `Mark.pattern_block`,
 `Mark.pattern(code, start, count)`, `observation_set` (§5.1), `false_match_fraction` (the exact
 §5.3 value), `accusation_threshold` (`j*`), `mark_for_record(raw, asset_keys)` (`UNKNOWN_EPOCH`)
-and the §6 record strings. `Mark.score` also rejects a duplicated candidate as `BAD_COUNT`.
+and the §6 record strings. `Mark.score` also rejects a duplicated candidate as `BAD_COUNT`, and
+`Mark.score`, `false_match_*` and `accusation_threshold` reject `L_cov > 2^14` as `BAD_COUNT`
+(§5.3).
 
 ```python
 derive_asset_key(master, tenant, asset_id, asset_hash=b"") -> bytes          # SHORT_KEY
@@ -477,13 +499,13 @@ checked against an independent KMAC256), `allocate.json` (per mode and epoch: in
 record, record strings, text, binding), `pattern.json` (pattern bits across block boundaries and at
 the top of the segment range), `score.json` (observations, candidates, `N` → agreements, `L_cov`,
 bounds, accusable), `false_match.json` (the §5.3 function; the bound as a float `repr` and as an
-exact numerator/denominator), `ff1.json` (NIST SP 800-38G samples 7–9 and the radix-2 call of
+exact numerator/denominator; records at the limit `L_cov = 2^14`, with `j = 0`, `1` and `2^13`), `ff1.json` (NIST SP 800-38G samples 7–9 and the radix-2 call of
 MODE `0x02`), `text.json` (§7 text-form decoding: the §7 example, every mod-37 check symbol above
 31, case folding, the `O`/`I`/`L` aliases including the profile name, SP/HT/CR/LF trimming; and §6
 Crockford record strings in lower case and with aliases), and `invalid.json` with at least one record
 for every §10 error code plus decoder-order (`INVALID_LEN` before `UNKNOWN_VARIANT` before
 `UNKNOWN_PROFILE` before `UNKNOWN_MODE`, on bytes and through both record strings), text-form,
-record-string and range negatives. Values that can exceed 2^53 (segment indices, `N`, exact bounds,
+record-string and range negatives, and `L_cov = 2^14 + 1` (`BAD_COUNT`, the §5.3 limit). Values that can exceed 2^53 (segment indices, `N`, exact bounds,
 out-of-range codes and indices) are decimal strings; in-range codes, indices and epochs are JSON
 numbers (below 2^40); no file carries a bare JSON number of 2^53 or more; bytes are hex. The last v0
 vectors (`*_v0.json`) were removed in TMARK-00010, once no port implemented v0. T4.7 (TMARK-00012)

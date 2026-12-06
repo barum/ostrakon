@@ -48,6 +48,9 @@ from pathlib import Path
 
 HERE_ROOT = Path(__file__).resolve().parents[2]
 PROJECTS = ("ostrakon-id", "ostrakon-hash", "ostrakon-seal")
+# Go modules that are never published (no tag, no proxy entry) but must still resolve their own tests
+# without go.work: OstrakonMark is unpublishable until the Phase 4 exit (TMARK-00017, T4.10/T4.11).
+UNPUBLISHED = ("ostrakon-mark",)
 MODULE_PREFIX = "github.com/barum/ostrakon"
 
 # One consumer per module, importing only that module (so a dependency's stray requirement cannot be
@@ -185,7 +188,7 @@ def main() -> int:
     problems: list[str] = []
 
     # Every module of the checkout resolves its own tests without go.work.
-    for project in PROJECTS:
+    for project in PROJECTS + UNPUBLISHED:
         mod_dir = root / project / "go"
         try:
             run(["go", "mod", "download"], mod_dir, base_env)

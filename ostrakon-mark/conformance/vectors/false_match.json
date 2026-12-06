@@ -154,5 +154,44 @@
       "bound_den": "669692879491417075592765655662501131600878007315958504652343992731469406953085076558248986759809911329746670573470716765741965803557696277249036098418660925245910485926514436588817162816398196367372136384565404686473871329212422972447846496629816432160699779855408885478776864478289024177325354254336",
       "accusable": true
     }
+  },
+  {
+    "name": "false_match_n1_l16384_j0",
+    "op": "false_match_probability",
+    "n_total": "1",
+    "l_cov": 16384,
+    "agreements": 0,
+    "expected": {
+      "bound": "1.0",
+      "bound_num": "1",
+      "bound_den": "1",
+      "accusable": false
+    }
+  },
+  {
+    "name": "false_match_n2_l16384_j1",
+    "op": "false_match_probability",
+    "n_total": "2",
+    "l_cov": 16384,
+    "agreements": 1,
+    "expected": {
+      "bound": "1.0",
+      "bound_num": "1",
+      "bound_den": "1",
+      "accusable": false
+    }
+  },
+  {
+    "name": "false_match_n2_l16384_j8192",
+    "op": "false_match_probability",
+    "n_total": "2",
+    "l_cov": 16384,
+    "agreements": 8192,
+    "expected": {
+      "bound": "1.0",
+      "bound_num": "1",
+      "bound_den": "1",
+      "accusable": false
+    }
   }
 ]
