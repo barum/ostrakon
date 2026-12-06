@@ -91,8 +91,13 @@ pk  ostrakon-seal/go/v2/rust_p384_interop_test.go       p-?384   # TSEAL-00097: 
 pk  ostrakon-seal/rust/src/v2/epoch.rs                  p-?384   # TSEAL-00082/00097: v2 epoch keys of profile 0x02 MLKEM1024-P384
 pk  ostrakon-seal/rust/tests/v2_epoch.rs                p-?384   # TSEAL-00082/00097: profile 0x02 MLKEM1024-P384 epoch key tests
 pk  tools/conformance/rust/src/seal_v2.rs               p-?384   # TSEAL-00097: Rust runner names profile 0x02 MLKEM1024-P384 (KEM 0x0051)
-pk  ostrakon-seal/java/src/v2/java/com/ostrakon/seal/OstrakonSealV2.java   p-?384   # TSEAL-00096: Java v2 names profile 0x02 MLKEM1024-P384 beside ML-KEM-1024 (keys parse; sealing and identities Unsupported)
-pk  ostrakon-seal/java/src/v2/java/com/ostrakon/seal/SealV2Primitives.java p-?384   # TSEAL-00096: public on-curve check of the P-384 half of a profile 0x02 MLKEM1024-P384 key (no P-384 key agreement in Java)
+# TSEAL-00116: the Java v2 port implements profile 0x02 (HPKE KEM 0x0051 MLKEM1024-P384, owner decision
+# docs/decisions/2026-12-06-seal-v2-profile-0x02-all-ports.md). The P-384 half comes from the JDK's SunEC provider
+# only (named provider object, class- and module-checked; CLAUDE.md invariant 7) and is always combined with
+# ML-KEM-1024 through the draft-ietf-hpke-pq SHA3-256 combiner; the profile 0x02 custodian is a P384KeyExchange
+# beside the ML-KEM-1024 KEM.Decapsulator. P-384 / secp384r1 / ECDH and the JCA "EC" lookups only.
+pk  ostrakon-seal/java/src/v2/java/com/ostrakon/seal/OstrakonSealV2.java   p-?384|ecdh|getInstance\("ec(dh)?"   # TSEAL-00096/00116: v2 profile 0x02 MLKEM1024-P384 beside ML-KEM-1024 (keys, seal/open, P-384 custodian)
+pk  ostrakon-seal/java/src/v2/java/com/ostrakon/seal/SealV2Primitives.java p-?384|ecdh|secp384r1|getInstance\("ec(dh)?"   # TSEAL-00116: KEM 0x0051 MLKEM1024-P384 (SunEC P-384 key derivation and ECDH beside ML-KEM-1024, SHA3-256 combiner)
 # TSEAL-00081 (V2.9): decapsulator identities. The P-384 half of profile 0x02 MLKEM1024-P384 held by a custodian
 # beside the ML-KEM-1024 custodian; the KMS example test also names classical-only TLS groups (x25519, secp384r1)
 # only to prove the post-quantum channel check refuses them. P-384 / those group names only.
@@ -112,7 +117,7 @@ pk  ostrakon-seal/typescript/test_ostrakon_seal_v2.ts   p-?384   # TSEAL-00115: 
 # TSEAL-00103: name tokens only, no P-384 operation. The Java v2 test lists the profile 0x02 (MLKEM1024-P384,
 # beside ML-KEM-1024) draft records it SKIPs; run_canaries.py names the v2-p384-point canary invariant (the I2
 # point check of the profile 0x02 P-384 half).
-pk  ostrakon-seal/java/src/test-v2/java/com/ostrakon/seal/OstrakonSealV2Test.java   p384   # TSEAL-00103: skipped profile 0x02 record names
+pk  ostrakon-seal/java/src/test-v2/java/com/ostrakon/seal/OstrakonSealV2Test.java   p-?384|ecdh|getInstance\("ec(dh)?"   # TSEAL-00116: profile 0x02 MLKEM1024-P384 tests (SunEC P-384 test custodian and named-provider fakes beside ML-KEM-1024)
 pk  tools/invariants/run_canaries.py                    p384   # TSEAL-00103: the v2-p384-point canary invariant id
 # TSEAL-00103: real P-384 operations in tests only — profile 0x02 test custodians (the P-384 half of an
 # MLKEM1024-P384 key, beside the ML-KEM-1024 custodian) that count custodian calls for the tagged cap and I2.

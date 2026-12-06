@@ -20,7 +20,7 @@ authoritative table in [ostrakon-seal/CLAUDE.md](../CLAUDE.md):
 | Rust | RustCrypto [`ml-kem` 0.3](https://github.com/RustCrypto/KEMs/tree/master/ml-kem) | `#![forbid(unsafe_code)]`. |
 | C++ | wraps the C library | Inherits OpenSSL. |
 | TypeScript | `@noble/post-quantum` | Constant-time documented; pure JS. |
-| Java | SunJCE JEP 452 (JDK 24+) | *Not* BouncyCastle. |
+| Java | SunJCE JEP 452 (JDK 24+) | *Not* BouncyCastle. The v2 draft's profile `0x02` (TSEAL-00116) takes its P-384 half from the JDK's SunEC (key generation, the public key of the seed's scalar, key agreement); the port writes no P-384 arithmetic on secrets and makes no timing claim for SunEC. |
 | CPython ext | wraps the C reference | Inherits OpenSSL. |
 
 X25519 sources for the hybrid suite `0x06` (hybrid-capable ports only): `cryptography` (Python; OpenSSL-backed in

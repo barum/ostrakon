@@ -70,8 +70,9 @@ is packaged or published; `ostrakon_seal_v2.py` and `ostrakon_seal_migrate.py` a
 
 Java also has v2 code (TSEAL-00096, V2.13, JDK 25+): `OstrakonSealV2` in
 [../java/](../java/README.md) seals, opens, re-wraps and inspects profile `0x01`, with the signer
-trailer, epoch keys and `KEM.Decapsulator` identities; profile `0x02` keys parse, but sealing to
-them and profile `0x02` identities are `Unsupported`. It is a draft like the others, not packaged,
+trailer, epoch keys and `KEM.Decapsulator` identities, and since TSEAL-00116 profile `0x02` too
+(32-byte seeds, the P-384 half from the JDK's SunEC, `KEM.Decapsulator` + `P384KeyExchange`
+identities). It is a draft like the others, not packaged,
 and has no `reseal_v1_to_v2`. Its v1 class `OstrakonSeal` still rejects variant `0x06`.
 
 ## 4. Safe to do today
