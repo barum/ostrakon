@@ -146,6 +146,7 @@ validators - validator:vector-freeze bash tools/scripts/check-vector-freeze.sh "
 validators - validator:expected-growth bash tools/scripts/check-expected-growth.sh "$BASE"
 validators - validator:seal-generator python3 ostrakon-seal/conformance/scripts/generate.py --check
 validators - validator:seal-v2-draft-vectors python3 -B ostrakon-seal/conformance/scripts/generate_v2_draft.py --check
+validators - validator:seal-v2-draft-append python3 -B ostrakon-seal/conformance/scripts/test_generate_v2_draft.py
 validators - validator:variant-registry python3 -B tools/registry/test_variant_registry.py
 validators - validator:pq-invariant bash tools/scripts/check-pq-invariant.sh
 validators - validator:upstream-vectors python3 -I -B tools/upstream-vectors/extract.py --verify

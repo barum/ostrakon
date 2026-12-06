@@ -106,7 +106,13 @@ Modes:
              keep every shipped record byte for byte and append only the
              generator's records the shipped file lacks (TSEAL-00108); they
              must come last in the generator's order and carry no
-             envelope_segments
+             envelope_segments. Fails closed, writing no file, unless the
+             shipped record names are unique and a prefix of the generator's,
+             every kept record equals the generator's outside the RANDOMIZED
+             fields (envelopes, bundles, tags, stanza order, stanzas and
+             signatures, drawn fresh on every run), and the resulting file
+             passes the Python runner (unit/seal_kat.json: the seam replay)
+             (TSEAL-00111). Without --write the same checks run as a dry run.
   --check    the shipped files hold exactly the generator's record names, every
              harness file passes the Python runner, and the unit KATs replay
              (the 4 GiB one only with --slow)
@@ -1974,7 +1980,137 @@ def check(slow: bool) -> int:
     return 1 if bad else 0
 
 
-def main() -> int:
+# Record fields whose value comes from fresh randomness (HPKE encapsulation,
+# file key, payload salt, stanza shuffle, hedged ML-DSA-87): a new generation
+# cannot reproduce them, so --append does not compare them with the
+# generator's and has the Python runner (or, for unit/seal_kat.json, the seam
+# replay) check the shipped values instead. A path names dict keys from the
+# record's top level; list elements share their list's path. Every other field
+# must equal the generator's byte for byte. A new randomized field the
+# generator starts emitting makes --append refuse until it is listed here.
+RANDOMIZED = frozenset({
+    ("envelope_hex",), ("envelope_segments",),
+    ("expected", "tags_hex"), ("expected", "matching_stanzas"),
+    ("epoch", "bundle_hex"), ("epoch", "previous_bundle_hex"),
+    ("stanzas_hex",), ("signature_hex",), ("expected_envelope_hex",), ("expected_envelope_sha512",),
+})
+
+
+def _drift(shipped, want, path: tuple = ()) -> list:
+    """Paths at which a shipped record differs from the generator's, outside
+    the RANDOMIZED fields (where only the JSON type must agree)."""
+    if path in RANDOMIZED:
+        return [] if type(shipped) is type(want) else [path]
+    if isinstance(want, dict) and isinstance(shipped, dict):
+        if set(shipped) != set(want):
+            return [path + (f"<keys {sorted(set(shipped) ^ set(want))}>",)]
+        return [p for k in want for p in _drift(shipped[k], want[k], path + (k,))]
+    if isinstance(want, list) and isinstance(shipped, list):
+        if len(shipped) != len(want):
+            return [path + ("<length>",)]
+        return [p for s, w in zip(shipped, want) for p in _drift(s, w, path)]
+    return [] if type(shipped) is type(want) and shipped == want else [path]
+
+
+def _runner_failures(fname: str, text: str) -> list:
+    """Run the Python runner over `text` as draft file `fname` (in a private
+    temporary directory) and return its non-PASS lines; [] means all PASS."""
+    import tempfile
+    n = len(json.loads(text))
+    with tempfile.TemporaryDirectory() as d:
+        p = Path(d) / Path(fname).name
+        p.write_text(text)
+        r = subprocess.run([sys.executable, "-B", str(RUNNER), str(p)], capture_output=True, text=True)
+    lines = r.stdout.splitlines()
+    fails = [ln for ln in lines if not (ln.startswith("PASS ") or ln == "SKIP doc (doc pseudo-record)")]
+    if r.returncode or fails or len(lines) != n:
+        return fails[:5] or [f"runner rc={r.returncode}, {len(lines)} lines for {n} records: {r.stderr[-300:]}"]
+    return []
+
+
+def _seal_kat_failures(recs: list) -> list:
+    """Replay the byte-exact sealing KATs through the private seams (as
+    python/test_ostrakon_seal_v2.py TestSealKAT does); the synthetic stream is
+    replayed only by the unit suite with OSTRAKON_SEAL_V2_SLOW=1."""
+    bad = []
+    for rec in recs:
+        if rec.get("op") != "v2_seal_kat" or "message_hex" not in rec:
+            continue
+        try:
+            ids_ = [v.Identity.from_seed(i["profile"], bytes.fromhex(i["seed_hex"])) for i in rec["recipients"]]
+            signer = v.SignerKey.from_seed(bytes.fromhex(rec["signer_seed_hex"])) \
+                if "signer_seed_hex" in rec else None
+            sig = bytes.fromhex(rec["signature_hex"]) if "signature_hex" in rec else None
+            m, ad = bytes.fromhex(rec["message_hex"]), bytes.fromhex(rec["ad_hex"])
+            with _Seams(bytes.fromhex(rec["file_key_hex"]), bytes.fromhex(rec["salt_hex"]), rec["order"],
+                        stanzas=[bytes.fromhex(s) for s in rec["stanzas_hex"]], signature=sig):
+                env = v.seal(m, [i.public_key for i in ids_], ad, rec["profile"], ts_ms=rec["ts_ms"],
+                             pad=rec["pad"], anonymous=rec["anonymous"], signer=signer)
+            ok = env.hex() == rec["expected_envelope_hex"]
+            for i in ids_:
+                pt, r = v.open_envelope(env, i, ad, trusted_signers=[signer.public_key] if signer else None)
+                ok = ok and pt == m and r.signer == ("verified" if signer else "unsigned")
+        except Exception as e:  # noqa: BLE001 - any failure is a failed replay
+            ok = False
+            rec = {**rec, "name": f"{rec.get('name')} ({type(e).__name__})"}
+        if not ok:
+            bad.append(f"FAIL {rec['name']} (seam replay)")
+    return bad
+
+
+def append_texts(files: dict, only=None) -> dict:
+    """--append: return {file: (text, records)} keeping every shipped record
+    byte for byte and appending the generator's records the shipped file
+    lacks. Fails closed (SystemExit, nothing written) unless, for every
+    selected shipped file: its record names are unique and a prefix of the
+    generator's (so the appended records come last in generator order); each
+    kept record equals the generator's outside the RANDOMIZED fields; the new
+    records carry no envelope_segments; and the whole resulting file passes
+    the Python runner (unit/seal_kat.json: the seam replay). TSEAL-00111."""
+    out, errors = {}, []
+    for f, recs in files.items():
+        if only and f not in only:
+            continue
+        p = OUT / f
+        if not p.exists():
+            text = dump(recs)
+            out[f] = (text, recs)
+            continue
+        shipped = json.loads(p.read_text())
+        sn = [r.get("name") for r in shipped]
+        dup = sorted({n for n in sn if sn.count(n) > 1})
+        if dup:
+            errors.append(f"{f}: duplicate shipped record names {dup}")
+            continue
+        if [r["name"] for r in recs[:len(sn)]] != sn:
+            errors.append(f"{f}: shipped records are not a prefix of the generator's")
+            continue
+        for s, w in zip(shipped, recs):
+            drift = _drift(s, w)
+            if drift:
+                errors.append(f"{f}: shipped record {s['name']!r} no longer matches the generator at "
+                              + ", ".join(".".join(map(str, d)) or "<record>" for d in drift[:5]))
+        new = recs[len(sn):]
+        if any("envelope_segments" in r for r in new):
+            errors.append(f"{f}: a new record uses envelope_segments")
+        combined = shipped + new
+        text = p.read_text().rstrip("\n")
+        assert text.endswith("]")
+        if new:
+            text = text[:-1].rstrip("\n") + ",\n" + dump(new)[2:]
+        else:
+            text += "\n"
+        assert json.loads(text) == combined
+        fails = _seal_kat_failures(combined) if f.startswith("unit/") else _runner_failures(f, text)
+        if fails:
+            errors.append(f"{f}: the resulting file does not pass: {fails}")
+        out[f] = (text, combined)
+    if errors:
+        raise SystemExit("--append refused, nothing written:\n  " + "\n  ".join(errors))
+    return out
+
+
+def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument("--write", action="store_true", help="rewrite the draft vector files")
@@ -1986,33 +2122,19 @@ def main() -> int:
     ap.add_argument("--append", action="store_true",
                     help="with --write: keep every shipped record byte for byte and append only the "
                          "generator's records whose names the shipped file lacks (they must come last in "
-                         "the generator's order and be self-contained: no envelope_segments)")
-    args = ap.parse_args()
+                         "the generator's order and be self-contained: no envelope_segments); refuses, "
+                         "writing nothing, when a kept record no longer matches the generator or the "
+                         "result fails the Python runner")
+    args = ap.parse_args(argv)
     if args.check:
         return check(args.slow)
     files = generate(args.slow)
-    for f, recs in files.items():
-        if args.only and f not in args.only:
-            continue
+    if args.append:
+        texts = append_texts(files, args.only)
+    else:
+        texts = {f: (dump(recs), recs) for f, recs in files.items() if not args.only or f in args.only}
+    for f, (text, recs) in texts.items():
         p = OUT / f
-        if args.append and p.exists():
-            shipped = json.loads(p.read_text())
-            sn = [r["name"] for r in shipped]
-            if [r["name"] for r in recs[:len(sn)]] != sn:
-                raise SystemExit(f"--append: {f}: shipped records are not a prefix of the generator's")
-            new = recs[len(sn):]
-            if any("envelope_segments" in r for r in new):
-                raise SystemExit(f"--append: {f}: a new record uses envelope_segments")
-            recs = shipped + new
-            text = p.read_text().rstrip("\n")
-            assert text.endswith("]")
-            if new:
-                text = text[:-1].rstrip("\n") + ",\n" + dump(new)[2:]
-            else:
-                text += "\n"
-            assert json.loads(text) == recs
-        else:
-            text = dump(recs)
         if args.write:
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(text)
