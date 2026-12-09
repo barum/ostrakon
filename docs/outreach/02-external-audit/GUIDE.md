@@ -42,7 +42,7 @@ What the V2.12 review must cover, taken from the [packet](../../reviews/2026-12-
 - **Claims:** a verdict on Lemma 1, C1–C12, Lemma 2 and argument §12–§14 (the non-claims).
   **[SKETCH]** steps come first: C1 confidentiality, C2 error classes and timing, C8 downgrade,
   C11 trailer, C12 forward secrecy. Each **[CITED]** result is checked against its own model.
-- **Open questions** Q1–Q18 of SPEC-v2 §22. **Q18** (a multi-user, multi-challenge bound for C1 over
+- **Open questions** Q1–Q19 of SPEC-v2 §22. Q19 (random access and the signer trailer) postdates the 2026-12-05 V2.12 packet, which lists only Q1–Q18 and gives the argument as 773 lines (828 now); send Q19 with the packet. **Q18** (a multi-user, multi-challenge bound for C1 over
   `n + q_r` challenge-derived stanzas, `u` honest keys and the number of challenges, for KEM `0x0042`
   and `0x0051`) is load-bearing, and so are Q1, Q2, Q7, Q8, Q16 and Q17. The packet suggests asking
   Q8, Q16 and Q17 (and possibly Q1, Q2, Q4) in public first, on C2SP Discourse or the CFRG list. Q7,
@@ -102,11 +102,11 @@ Specification text (line counts of the files as they stand):
 
 | Phase | Content | Size | Unlocks | Reviewer profile |
 |-------|---------|------|---------|------------------|
-| **A1 (required)** | OstrakonSeal v2 **specification and composition argument**: SPEC-v2.md and v2-security-argument.md, the claims and Q1–Q18 of the [V2.12 packet](../../reviews/2026-12-05-ostrakon-seal-v2-v2.12-packet.md). Profiles `0x01` and `0x02`. For `0x02`, comments only (it is not cleared) | about 2 100 lines of spec and argument | V2.12 for `0x01` (once findings close); publication condition 3 | Cryptographer with provable-security experience (KEM/HPKE composition, multi-user bounds, key commitment) |
+| **A1 (required)** | OstrakonSeal v2 **specification and composition argument**: SPEC-v2.md and v2-security-argument.md, the claims of the [V2.12 packet](../../reviews/2026-12-05-ostrakon-seal-v2-v2.12-packet.md) and Q1–Q19 of SPEC-v2 §22 (the packet lists Q1–Q18; Q19 came later). Profiles `0x01` and `0x02`. For `0x02`, comments only (it is not cleared) | about 2 100 lines of spec and argument | V2.12 for `0x01` (once findings close); publication condition 3 | Cryptographer with provable-security experience (KEM/HPKE composition, multi-user bounds, key commitment) |
 | **A2 (strongly recommended)** | **Implementation audit of OstrakonSeal**: v1 (frozen suites `0x01`, `0x02`, hybrid `0x06`) in Python, Go and Rust, plus the C library; v2 profiles `0x01`/`0x02` in Python, Go, Rust and C. Focus: the constant-time decrypt rule, the single `DecryptionError` class, CSPRNG use, suite/profile/key consistency, the decapsulator (custody) contract, parsing of hostile input and FFI-free memory safety in C | about 12 500 code lines (v1 4 149, v2 8 361) | A first `0.9.0` release with an external code review; the SECURITY.md "last line-by-line review" column | Applied-crypto code auditors for C, Go and Rust |
 | **B** | OstrakonMark **accusation analysis** per the [T4.11 packet](../../reviews/2026-12-05-ostrakon-mark-t4.11-packet.md) (claims M1–M12, SPEC §15 open items). Mathematics and model, not code | about 1 450 lines of spec, LaTeX and rationale, plus `analysis.py` | T4.11 (with the other exit items) | Statistician or coding theorist who knows fingerprinting codes (Tardos family). An audit firm may not have one; ask, and consider an academic |
 | **C** | OstrakonID and OstrakonHash Tier 1 ports (Python, Go, Rust, C) and `common/c` | about 3 650 code lines | Broader release confidence; little cryptographic novelty (SHAKE-256 from standard sources, CSPRNG, canonical encoding) | General code auditor |
-| **D** | Conformance-only ports and the v2 TypeScript and Java ports (TS/Java are Tier 1 for v2 profile `0x01`); OstrakonMark code ports | about 12 000 code lines | Nothing gated | Only if budget remains |
+| **D** | Conformance-only ports and the v2 TypeScript and Java ports (TS/Java are Tier 1 for v2 profile `0x01`); OstrakonMark code ports | about 12–14k code lines | Nothing gated | Only if budget remains |
 
 **Recommendation:** contract **A1 + A2** as one engagement with two separately priced work
 packages, so A1 can go ahead alone if the A2 price is too high. Run **B** as a separate, smaller
@@ -141,7 +141,7 @@ range for audits in general, not a quote for this scope.
 | Funding source | `<own funds / OSTIF-raised sponsor / programme grant>` |
 | Latest acceptable start | `<YYYY-MM-DD>` |
 | Latest acceptable final report | `<YYYY-MM-DD>` |
-| Owner time during the audit | Plan `<N>` hours a week for questions and triage (§5 step 12) |
+| Owner time during the audit | Plan `<N>` hours a week for questions and triage (§5 step 18) |
 
 ## 4. Choosing a route
 
@@ -155,7 +155,7 @@ range for audits in general, not a quote for this scope.
 | **NLnet** (Restack call open; next deadline 2027-01-03) | A grant for development work, with support services that can include security audits | VERIFY whether Restack offers audits, and whether the project's scope and the applicant qualify |
 | **Alpha-Omega (OpenSSF)** | — | No public application route was found. Its site offers only a membership-inquiry form, and its README describes funding organisations such as the Rust and Eclipse Foundations. **Not a practical route** |
 
-Recommended: run **OSTIF intake and the direct RFP in parallel** (steps 6 and 8). Tell OSTIF you
+Recommended: run **OSTIF intake and the direct RFP in parallel** (steps 9 to 11 and step 13). Tell OSTIF you
 are also collecting quotes, so the same firm is not approached twice for the same work. Sources and
 draft answers are in [ostif-application.md](ostif-application.md).
 
@@ -179,45 +179,62 @@ review can start before condition 1 is met, but the reviewer should know which h
 ### Step 3: Fix the review commit [OWNER]
 
 Choose a `main` commit with a green `verdict`. Dispatch it first if needed:
-`gh workflow run conformance.yml --ref main`. Record its hash. Produce the in-scope blob list:
+`gh workflow run conformance.yml --ref main`. Record its hash.
+**Done when:** the commit hash is recorded, its `verdict` status is green, and the RFP's §8 names it.
+
+### Step 4: Produce the in-scope blob list
 
 ```bash
 git ls-tree -r <review-commit> -- ostrakon-seal/SPEC-v2.md ostrakon-seal/docs/v2-security-argument.md \
   ostrakon-seal/python ostrakon-seal/go ostrakon-seal/rust/src ostrakon-seal/c > review-blobs.txt
 ```
 
+**Done when:** `review-blobs.txt` exists for the review commit.
+
+### Step 5: Bring the packets' baseline up to the review commit
+
 If either packet's baseline (`5215abb`) differs from the review commit for in-scope files, prepare
 `git diff 5215abb <review-commit> -- <files>` as the packets' "How a review is filed" step 1 asks.
 Several in-scope files changed after the baseline (for example profile `0x02` in C, TypeScript and
 Java, TSEAL-00114/00115/00116). **Update each packet's "Baseline commit" row**, or send the diff.
-**Done when:** the review commit, blob list and diff exist, and the RFP's §8 names the commit.
+**Done when:** each packet's "Baseline commit" row names the review commit, or the diff file exists.
 
-### Step 4: Refresh the briefing pack
+### Step 6: Refresh the briefing pack
 
 Check [reviewer-briefing-pack.md](reviewer-briefing-pack.md) against the review commit: links
 resolve, the open-questions list matches SPEC-v2 §22, and the known gaps match
 [SECURITY.md](../../../SECURITY.md). Run `bash tools/scripts/check-md-links.sh`.
 **Done when:** the link check passes and the pack names the review commit.
 
-### Step 5: Export-control check with counsel [OWNER]
+### Step 7: Export-control check with counsel [OWNER]
 
 See §6. **Done when:** counsel has answered, in writing, whether sending the material or unpublished
 fixes to the firms you shortlisted needs any action. Until then, send only what is already public.
 
-### Step 6: Apply to OSTIF [OWNER]
+### Step 8: Optional: run OSTIF's self-check [OWNER]
 
-1. Optionally run OSTIF's self-check first. Their page recommends "preliminary checks" using their
-   [best-practices guide](https://github.com/ostif-org/best-practices-guide).
-2. Submit the intake form linked from [ostif.org/get-an-audit](https://ostif.org/get-an-audit/),
-   using the answers in [ostif-application.md](ostif-application.md) §1.
-3. Attend the introductory meeting, complete OSTIF's questionnaire, then review and approve the RfP
-   draft OSTIF builds. Their process continues with sourcing a team from their network, kickoff, and
-   fixes during the audit.
+OSTIF's page recommends "preliminary checks" using their
+[best-practices guide](https://github.com/ostif-org/best-practices-guide).
+**Done when:** you have read the guide against the repository and noted any gap, or decided to skip it.
 
-**Done when:** the form is submitted (record the date here), and later when an intro meeting date
-exists. Approving OSTIF's RfP is **[MONEY]** if it commits funds.
+### Step 9: Submit the OSTIF intake form [OWNER]
 
-### Step 7: Optional public questions (cheap, before the paid review) [OWNER]
+Submit the intake form linked from [ostif.org/get-an-audit](https://ostif.org/get-an-audit/), using
+the answers in [ostif-application.md](ostif-application.md) §1.
+**Done when:** the form is submitted; record the date here.
+
+### Step 10: Attend OSTIF's introductory meeting and complete its questionnaire [OWNER]
+
+**Done when:** the meeting has taken place (record its date) and the questionnaire is returned.
+
+### Step 11: Review OSTIF's RfP draft [OWNER]
+
+OSTIF builds an RfP draft; review and approve it. Their process continues with sourcing a team from
+their network, kickoff, and fixes during the audit.
+**Done when:** you have approved OSTIF's RfP draft in writing. Approving it is **[MONEY]** if it
+commits funds.
+
+### Step 12: Optional public questions (cheap, before the paid review) [OWNER]
 
 The V2.12 route in the plan is "C2SP Discourse / CFRG list questions first". Post Q8, Q16 and Q17
 (and if you want, Q1, Q2 and Q4) as plain questions about upstream documents. A question is not a
@@ -225,7 +242,7 @@ spec submission. Per the v2 decision record, a C2SP **submission** waits for the
 Posting is public and **[IRREVERSIBLE]**.
 **Done when:** each question has a link, recorded in the V2.12 packet header ("Reviewer" row).
 
-### Step 8: Send the RFP to firms in parallel [OWNER]
+### Step 13: Send the RFP to firms in parallel [OWNER]
 
 Fill the placeholders in [rfp.md](rfp.md) (`<your name>`, dates, phases, review commit). Send the
 same text at the same time to three to five firms from §7, through each firm's contact route. Give
@@ -237,25 +254,25 @@ the same reply deadline to all. Keep a log:
 
 **Done when:** every firm on the list has the RFP, and the log has a "sent" date for each.
 
-### Step 9: Answer bidder questions
+### Step 14: Answer bidder questions
 
 Answer every question in writing and send each answer to **all** bidders, so they all bid on the
 same information. Do not change the scope after sending without telling every bidder.
 **Done when:** the question window has closed and every answer has been shared.
 
-### Step 10: Score proposals
+### Step 15: Score proposals
 
 Score each proposal with [evaluation-rubric.md](evaluation-rubric.md). Disqualify any bid that fails
 a must-have. Ask the top one or two for a short call and a sample public report.
 **Done when:** a filled score sheet exists for every proposal, with a ranked choice and a reason.
 
-### Step 11: Contract [OWNER] [MONEY] [IRREVERSIBLE]
+### Step 16: Contract [OWNER] [MONEY] [IRREVERSIBLE]
 
 Before signing, confirm the contract states:
 
-- **Scope** by phase, the review commit, and the files (blob list from step 3).
+- **Scope** by phase, the review commit, and the files (blob list from step 4).
 - **Named reviewers** and their time. A sub-contracting rule.
-- **Deliverables** from [rfp.md](rfp.md) §6: report, findings table, claim verdicts, Q1–Q18
+- **Deliverables** from [rfp.md](rfp.md) §6: report, findings table, claim verdicts, Q1–Q19
   answers (A1), public summary, and **one fix retest included**.
 - **Publication right.** The project may publish the full report (or an approved summary) under
   `docs/reviews/`, which the [reviews README](../../reviews/README.md) requires.
@@ -266,13 +283,13 @@ Before signing, confirm the contract states:
 
 **Done when:** both parties have signed. Record the date and firm in this file.
 
-### Step 12: Kickoff
+### Step 17: Kickoff
 
 Send the briefing pack, the review commit, the blob list and any diff. Agree a findings channel and a
 weekly call. Confirm that the reviewer can build and run `bash tools/check/all.sh` (or a subset).
 **Done when:** the reviewer confirms access and a successful local build of the in-scope ports.
 
-### Step 13: During the audit [OWNER]
+### Step 18: During the audit [OWNER]
 
 - Answer questions within `<N>` working days.
 - Do not merge changes to in-scope files without telling the reviewer. If you must merge, send the
@@ -284,7 +301,7 @@ weekly call. Confirm that the reviewer can build and run `bash tools/check/all.s
 
 **Done when:** the reviewer delivers the draft report.
 
-### Step 14: Fix and retest
+### Step 19: Fix and retest
 
 Fix, accept with a written rationale, or dispute each finding. Record the disposition in the packet's
 table. Where a fix restores an invariant, add a canary or vector that would catch the regression. Ask
@@ -292,7 +309,7 @@ for the retest.
 **Done when:** the reviewer's retest letter or final report marks every finding closed, accepted or
 disputed (with their reply).
 
-### Step 15: Publish the report [OWNER] [IRREVERSIBLE]
+### Step 20: Publish the report [OWNER] [IRREVERSIBLE]
 
 With the reviewer's permission, commit the report verbatim as
 `docs/reviews/<date>-<project>-<gate>-report.md`. Otherwise commit an approved summary and keep the
@@ -300,21 +317,32 @@ original. Add a release-notes entry for the owning project. Use a `docs(...)` ti
 `sec(...)` if fixes landed.
 **Done when:** the report PR is merged on `main`.
 
-### Step 16: Update the gate records
+### Step 21: Record publication condition 3
 
-In one PR per gate (one project per PR):
+In a PR (one project per PR), append a row to the "Outside reviewers / adopters" table in
+[distribution-posture.md](../../decisions/2026-06-10-distribution-posture.md) with who, date, scope
+and a link to the report. Set condition 3 to "Met <date>".
+**Done when:** the PR is merged and the record shows condition 3 met with a link.
 
-1. **Publication condition 3:** append a row to the "Outside reviewers / adopters" table in
-   [distribution-posture.md](../../decisions/2026-06-10-distribution-posture.md) with who, date,
-   scope and a link to the report. Set condition 3 to "Met <date>".
-2. **SECURITY.md:** fill "Last line-by-line review" for each port that was audited.
-3. **Reviews README:** update the packet table status.
-4. **V2.12:** only when every finding is closed, open the freeze PR as the plan describes (`0x06`
-   becomes *assigned*, vectors move under the freeze, and so on). Profile `0x02` still waits for the
-   RFC.
-5. **T4.11:** cite the Mark report in the Phase 4 exit PR, if phase B ran.
+### Step 22: Fill SECURITY.md's review column
 
-**Done when:** each PR is merged, and the posture record shows condition 3 met with a link.
+Fill "Last line-by-line review" in [SECURITY.md](../../../SECURITY.md) for each port that was audited.
+**Done when:** the PR is merged and every audited port's row has the date and report link.
+
+### Step 23: Update the reviews README
+
+Update the packet table status in the [reviews README](../../reviews/README.md).
+**Done when:** the PR is merged and the table shows the review's status.
+
+### Step 24: Open the V2.12 freeze PR (only when every finding is closed)
+
+Open the freeze PR as the plan describes (`0x06` becomes *assigned*, vectors move under the freeze,
+and so on). Profile `0x02` still waits for the RFC.
+**Done when:** the freeze PR is merged, or every open finding blocking it has a ticket.
+
+### Step 25: Cite the Mark report in the T4.11 exit PR (if phase B ran)
+
+**Done when:** the Phase 4 exit PR cites the report, or phase B did not run.
 
 ## 6. Export control and sharing with foreign firms
 
@@ -324,7 +352,7 @@ draft text sent to a firm abroad. Whether these need any action under the EAR (o
 rules for a non-US firm), and whether the open 742.15(b) determination affects the engagement, is
 **counsel's question**. See [docs/export-control.md](../../export-control.md) and the
 [research memo](../../decisions/2026-12-05-export-control-memo.md). This guide gives no legal
-advice. **Ask counsel before step 8 if any shortlisted firm is outside your jurisdiction**, and
+advice. **Ask counsel before step 13 if any shortlisted firm is outside your jurisdiction**, and
 before sending any non-public material.
 
 ## 7. Firm shortlist (verified 2026-12-09)

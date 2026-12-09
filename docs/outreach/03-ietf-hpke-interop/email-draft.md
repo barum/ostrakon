@@ -7,7 +7,7 @@ been sent.
 - **Format:** plain text. No HTML and no attachments.
 - **Before sending:**
   - Replace `<your name>`.
-  - Decide whether to add an affiliation line (GUIDE.md step 11).
+  - Decide whether to add an affiliation line (GUIDE.md step 13).
   - Check that the report link opens. It works only after this folder is merged to `main`.
 - Do not add an email address, phone number or postal address to the body.
 
@@ -25,9 +25,13 @@ Hello HPKE WG,
 We implemented KEM 0x0051 (MLKEM1024-P384, with HKDF-SHA384 and
 AES-256-GCM) from draft-ietf-hpke-pq-05 in seven ports of an open-source
 (Apache-2.0) file-encryption format: Python, Go, Rust, C, C++ (over C),
-TypeScript and Java. Only Go takes the KEM from a library (crypto/hpke).
-The others compose it from ML-KEM-1024, P-384, SHA3-256 and SHAKE-256
-primitives, because OpenSSL 4.1 and JDK 27 HPKE have no ML-KEM KEM ids.
+TypeScript and Java. Go and Python take the KEM from a library (Go's
+crypto/hpke; pyca/cryptography's HPKE, with our own seed expansion). C,
+Rust, TypeScript and Java compose it from ML-KEM-1024, P-384, SHA3-256
+and SHAKE-256 primitives: OpenSSL 4.1 and JDK 27 HPKE have no ML-KEM KEM
+ids; Rust is a project choice (no third-party HPKE crate); TypeScript
+avoids @noble/post-quantum's literal single-candidate rule (point 1
+below). C++ wraps C.
 
 Python, Go and Rust reproduce the whole draft-05 KEM 0x0051 vector (key
 pair, derandomised encapsulation, combiner, key schedule, ten
@@ -60,7 +64,7 @@ vectors for 0x0050/0x0051 (we can contribute cases), and a note on
 validating ct_T before any private-key operation when the keys are held
 in a KMS or HSM:
 
-https://github.com/barum/ostrakon/blob/main/docs/outreach/01-ietf-hpke-interop/interop-report.md
+https://github.com/barum/ostrakon/blob/main/docs/outreach/03-ietf-hpke-interop/interop-report.md
 
 What we do not claim: our format's v2 (which uses this KEM) is a draft
 and has had no external review; no code is a FIPS-validated module; and

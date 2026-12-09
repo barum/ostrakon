@@ -1,4 +1,4 @@
-# Outreach stage 1, part 5 — OpenSSF Best Practices badge (Passing)
+# Outreach stage 1, part 1 — OpenSSF Best Practices badge (Passing)
 
 TESS-00086. A step-by-step guide for the owner to obtain the OpenSSF Best Practices badge at the
 **Passing** level on <https://www.bestpractices.dev>. Nothing here has been submitted and no account
@@ -16,7 +16,7 @@ Facts were checked against the repository at `main` `0e66b05` and the live site 
 
 ## Where things stand (2026-12-09)
 
-- 67 Passing criteria: **55 Met, 8 Unmet, 4 N/A** ([passing-answers.md](passing-answers.md#tally)).
+- 67 Passing criteria: **54 Met, 9 Unmet, 4 N/A** ([passing-answers.md](passing-answers.md#tally)).
 - **One MUST is Unmet: `warnings_fixed`**, a small fix ([gaps.md G1](gaps.md#g1-warnings_fixed-must--blocks-the-badge)).
   Everything else that is Unmet is a SHOULD with a rationale (`crypto_pfs`) or SUGGESTED, which do
   not block Passing.

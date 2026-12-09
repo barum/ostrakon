@@ -124,9 +124,10 @@ Do not quote conformance totals; if asked, link
 ```text
 Apache-2.0 throughout: LICENSE and NOTICE at the root and in every built
 artefact, and an SPDX-License-Identifier: Apache-2.0 header in every tracked
-source file (checked in CI). One file is Apache-2.0 AND MIT because its
-Keccak permutation is treated as derived from tiny_sha3; NOTICE lists the
-provenance of every Keccak-f[1600] permutation in the tree.
+source file (checked in CI). No MIT-licensed code remains in the source
+tree: the one permutation once treated as derived from tiny_sha3 (MIT) was
+removed on 2026-12-05, so common/c/hkdf_sha3.c is Apache-2.0 too. NOTICE
+lists the provenance of every Keccak-f[1600] permutation in the tree.
 ```
 
 Grounded in: [LICENSE](../../../LICENSE), [NOTICE](../../../NOTICE),
@@ -226,8 +227,9 @@ Nothing is released or published yet: there is no tag and no registry
 package, only source at the public repository. The release workflow signs
 each release's SHA256SUMS with pure ML-DSA-87 (context string
 "ostrakon release SHA256SUMS v1") and re-verifies with OpenSSL; the public
-key and key id are in the repository. No release has been cut, so no
-release carries the signature yet. Verification steps:
+key and key id are in the repository. An unpublished draft 0.9.0 release
+carries the signature; nothing is published, tagged or on a registry.
+Verification steps:
 
 <prefix>docs/release-signing.md
 ```
@@ -248,6 +250,8 @@ can go into GitHub issues, or through private vulnerability reporting if
 they are security-relevant. For the v2 draft, the review packet lists the
 documents and the open questions in order:
 <prefix>docs/reviews/2026-12-05-ostrakon-seal-v2-v2.12-packet.md
+(It lists Q1-Q18; SPEC-v2 section 22 has since added Q19, on random access
+and the signer trailer.)
 
 <your name>
 ```

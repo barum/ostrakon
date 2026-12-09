@@ -1,6 +1,6 @@
 # OpenSSF Best Practices — gaps, fixes and Silver/Gold readiness
 
-TESS-00086, outreach stage 1, part 5. Every criterion rated Unmet in
+TESS-00086, outreach stage 1, part 1. Every criterion rated Unmet in
 [passing-answers.md](passing-answers.md), with the repository change that fixes it, then a
 readiness assessment for Silver and Gold. Criteria checked on **2026-12-09** at
 <https://www.bestpractices.dev/en/criteria/0>, <https://www.bestpractices.dev/en/criteria/1> and
@@ -22,6 +22,7 @@ needs the owner's account or a decision, not code. Every fix below is a normal P
 | G6 | `static_analysis_common_vulnerabilities` | SUGGESTED | no | S–M |
 | G7 | `dynamic_analysis_enable_assertions` | SUGGESTED | no | S |
 | G8 | `warnings_strict` | SUGGESTED | no | S–M |
+| G9 | `dynamic_analysis_unsafe` | SUGGESTED | no | S |
 
 ### G1. warnings_fixed (MUST — blocks the badge)
 
@@ -123,6 +124,21 @@ Fix (S–M): after G1, extend `go vet` to every Go module in `all.sh` (today onl
 (`ruff check`) and `tsc --noEmit --strict` for the TypeScript ports. Same tools as Silver
 `coding_standards_enforced`.
 
+### G9. dynamic_analysis_unsafe (SUGGESTED)
+
+`make test` in `ostrakon-seal/c` and `ostrakon-seal/cpp` (the `unit:c:ostrakon-seal` and
+`unit:cpp:ostrakon-seal` checks) builds without any `-fsanitize` flag, unlike `common/c` and the
+OstrakonID and OstrakonHash C/C++ ports. The seal C library's Valgrind Memcheck run is in the manual
+`ct-evidence` job of `ostrakon-seal.yml`, and its ASan+UBSan libFuzzer target (`make fuzz`) is not
+run by any workflow.
+
+Fix (S): add an `asan-test` target to `ostrakon-seal/c/Makefile` and `ostrakon-seal/cpp/Makefile`
+(v1 and v2 test programs built with `-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all
+-fno-omit-frame-pointer`, as `ostrakon-hash/c` does) and make `test` depend on it, so the `verdict`
+gate runs them; optionally run `make fuzz` with a short time budget in `ostrakon-seal.yml`. Build
+the sanitizer binaries against the same pinned OpenSSL; leak reports from inside OpenSSL may need a
+suppression file. Required for Silver (`dynamic_analysis_unsafe` is a MUST there).
+
 ### Hygiene found while checking (not criteria, but reviewers will see them)
 
 | Item | Where | Fix | Size |
@@ -213,12 +229,12 @@ needs a deliberate write-up or check.
 | `hardening` | SHOULD | Partial | `-fno-plt` only; add `-D_FORTIFY_SOURCE=3 -fstack-protector-strong -fPIE` options to C builds; S |
 | `assurance_case` | MUST | **Unmet** | Pieces exist (SECURITY.md, `v2-security-argument.md`, side-channel disclaimer, invariants); write one `docs/assurance-case.md` with threat model, trust boundaries, secure-design argument, common-weakness countermeasures; M |
 | `static_analysis_common_vulnerabilities` | MUST | Unmet | G6 |
-| `dynamic_analysis_unsafe` | MUST | Met | ASan/UBSan/TSan in the gate, Valgrind |
+| `dynamic_analysis_unsafe` | MUST | Unmet | ASan/UBSan/TSan in the gate for `common/c` and the OstrakonID/OstrakonHash C/C++ ports only; OstrakonSeal C/C++ tests run without sanitizers (G9) |
 
-**Verdict: Silver is not reachable yet.** Of the 55 Silver criteria, 16 are Met today, about 8 are
+**Verdict: Silver is not reachable yet.** Of the 55 Silver criteria, 15 are Met today, about 8 are
 N/A, about 15 are likely Met after a deliberate write-up or check, and the hard blockers are owner-level: `access_continuity` (a second
 person with admin access), `coding_standards_enforced` (formatters in the gate),
-`assurance_case`, coverage measurement (`test_statement_coverage80`), `signed_releases` (needs a
+`assurance_case`, sanitizers for the OstrakonSeal C/C++ tests (G9), coverage measurement (`test_statement_coverage80`), `signed_releases` (needs a
 published release), and SAST (G6). Realistic effort: 2–3 weeks of repository work plus the
 owner's decisions on a second maintainer and on publishing a release.
 

@@ -57,7 +57,7 @@ argument for v2 and needs an outside cryptographer to check it before the v2 for
 
 **What we want audited (scope).**
 Phase A1, required: the OstrakonSeal v2 specification and composition argument, about 2 100 lines
-(claims, 18 open questions). Phase A2, preferred: the OstrakonSeal v1 and v2 implementations in
+(claims, 19 open questions). Phase A2, preferred: the OstrakonSeal v1 and v2 implementations in
 Python, Go, Rust and C, about 12 500 production lines. Optional, separate: the OstrakonMark
 accusation mathematics, about 1 450 lines. The detailed scope, line counts and deliverables are in
 [rfp.md](rfp.md).
@@ -74,9 +74,9 @@ requested so that the first release is reviewed before anyone depends on it.
 under the maintainer's direction, and every change goes through the project's merge gate.
 VERIFY: decide how you want to describe this. Reviewers will want to know.
 
-**Non-open-source components.** None. All code is Apache-2.0. One file
-(`common/c/hkdf_sha3.c`) is tagged `Apache-2.0 AND MIT` because of its Keccak permutation
-provenance, recorded in NOTICE. Dependencies are open source, except that the Java port uses the
+**Non-open-source components.** None. All code is Apache-2.0, including `common/c/hkdf_sha3.c`:
+since THASH-00017 (2026-12-05) it no longer carries the permutation once treated as derived from
+tiny_sha3 (MIT), and NOTICE states that no MIT-licensed code remains in the source tree. Dependencies are open source, except that the Java port uses the
 JDK's own providers (SunJCE, SUN, SunEC), which are part of the OpenJDK.
 
 **Encryption libraries used.**

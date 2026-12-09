@@ -77,7 +77,7 @@ release conditions. Items only the owner can close:
 |------|------------------|--------|
 | Counsel's export-control determination (15 CFR 742.15(b)) | **Pending counsel**; no notification sent | [docs/export-control.md](../export-control.md) |
 | Trademark search for "Ostrakon" (software and security classes) | **Outstanding** (D2 decided the name, not its clearance). A preliminary knockout search (TESS-00085, 2026-12-05) found no identical class 9/42 US mark but several obstacles (OSTRACON US Reg. 6891914, Ostrakon Software GmbH, an `ostrakon` encryption CLI); counsel's full clearance search remains | [knockout](2026-12-05-ostrakon-trademark-knockout.md), [rename record](2026-12-04-rename-to-ostrakon.md), [name-clearance](2026-06-10-name-clearance.md) |
-| Release-signing key | **None exists.** Releases carry GitHub build-provenance attestations (classical, Sigstore); no maintainer key signs tags or the digest manifest. TPQ.4 plans an ML-DSA-87 manifest-signing key, published in `SECURITY.md`; generating and holding it is the owner's act | [SECURITY.md](../../SECURITY.md) (release provenance row), remediation plan TPQ.4 |
+| Release-signing key | **Exists since 2026-12-05** (TESS-00083, key id `634b413a1b2de49d…`; corrected 2026-12-09, TESS-00086). `release.yml` signs each draft release's `SHA256SUMS` with ML-DSA-87 (TESS-00072, TPQ.4), next to the classical GitHub build-provenance attestations; the unpublished draft release `release/v0.9.0` (created 2026-12-09) carries `SHA256SUMS.mldsa87.sig`. Nothing is published, tagged or on a registry; git tag signatures stay classical | [SECURITY.md](../../SECURITY.md) (release provenance row), [docs/release-signing.md](../release-signing.md) |
 | Outside reviewer or adopter (gate condition 3) | Not met | table under "Gating decision" |
 
 ### Licensing
@@ -87,9 +87,12 @@ Apache-2.0 everywhere: `LICENSE` and `NOTICE` at the root and inside every built
 Apache-2.0` header in every tracked source file, enforced by
 [tools/scripts/check_spdx_headers.py](../../tools/scripts/check_spdx_headers.py)
 (`validator:spdx-headers`). NOTICE states the provenance of every Keccak-f[1600] permutation in
-the tree. One exception to "Apache-2.0 only": the permutation in `common/c/hkdf_sha3.c` is treated
-as derived from tiny_sha3 (MIT, Markku-Juhani O. Saarinen), so that file is tagged
-`Apache-2.0 AND MIT` and NOTICE carries the MIT notice until T8.13 removes the copy.
+the tree. *(Corrected 2026-12-09, TESS-00086.)* There is no exception any more: until THASH-00017
+(2026-12-05) the permutation in `common/c/hkdf_sha3.c` was treated as derived from tiny_sha3 (MIT,
+Markku-Juhani O. Saarinen) and that file was tagged `Apache-2.0 AND MIT`; THASH-00017 removed that
+copy (one C permutation remains, `common/c/keccak_f1600.h`), the file is now `Apache-2.0`, and NOTICE
+states that no MIT-licensed code remains in the source tree (releases made before THASH-00017 carry
+the MIT notice in their own NOTICE file).
 
 ## Amendment 2026-12-05 — one version story and correct artefacts (TESS-00069)
 

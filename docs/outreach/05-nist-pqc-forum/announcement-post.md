@@ -2,8 +2,8 @@
 
 TESS-00086. Draft for the owner to send by following [GUIDE.md](GUIDE.md). Send as plain text to
 `pqc-forum@list.nist.gov`. Before sending: replace every `<COMMIT>` with the pinned 40-character
-hash (step 4), replace `<your name>` (step 6), and delete the bracketed IETF line if the IETF
-report has not gone out (step 2). Remove nothing else without re-checking the claim table below.
+hash (step 5), replace `<your name>` (step 7), delete the bracketed IETF line if the IETF
+report has not gone out (step 2), and fill in or delete the bracketed ePrint line (step 3). Remove nothing else without re-checking the claim table below.
 
 ## Subject
 
@@ -48,9 +48,11 @@ The part most relevant to this list is OstrakonSeal:
   matrix, and the implementations test against the pinned draft-05 KEM
   0x0051 vector.
   [IETF HPKE interop report: <archive URL>]
+  [ePrint: <URL>]
 - The release workflow signs SHA256SUMS with pure ML-DSA-87 (Go
-  crypto/mldsa, verified again with OpenSSL); no release has been cut yet,
-  so no release carries that signature so far.
+  crypto/mldsa, verified again with OpenSSL); an unpublished draft 0.9.0
+  release carries that signature; nothing is published, tagged or on a
+  registry.
 
 What it does not claim: v1 has no sender authentication and no forward
 secrecy; nothing is FIPS 140-3 validated; no v1 suite is CNSA 2.0-compliant;
@@ -63,10 +65,11 @@ Where review would help most:
 1. ML-KEM / ML-DSA use in each port: implicit rejection and the single
    decryption-error class on the decrypt path, and how each port calls its
    pinned library.
-2. The v2 KEM 0x0051 composition in the C, TypeScript and Java ports, which
-   is written by hand over OpenSSL, @noble and SunEC (Go uses crypto/hpke).
+2. The v2 KEM 0x0051 composition in the C, Rust, TypeScript and Java ports,
+   which is written by hand over OpenSSL, RustCrypto, @noble and SunEC (Go
+   uses crypto/hpke; Python uses pyca/cryptography's HPKE).
 3. The decapsulator contract (whitepaper section 11, SPEC-v2 section 14).
-4. The v2 composition argument and the 18 open questions in SPEC-v2
+4. The v2 composition argument and the 19 open questions in SPEC-v2
    section 22, especially Q18 (the multi-user, multi-challenge bound).
 
 Repository (pinned):  https://github.com/barum/ostrakon/tree/<COMMIT>
@@ -83,7 +86,7 @@ Thank you,
 <your name>
 ```
 
-## Claim table (re-check at the pinned commit, GUIDE.md step 5)
+## Claim table (re-check at the pinned commit, GUIDE.md step 6)
 
 | Claim in the post | Source in the repository |
 |-------------------|--------------------------|
@@ -93,10 +96,10 @@ Thank you,
 | Frozen vectors checked by the harness for Python, Go, Rust, C; other ports in-suite | [SECURITY.md](../../../SECURITY.md) support table ("Seal runner"), [ostrakon-seal/README.md](../../../ostrakon-seal/README.md) |
 | Decapsulator contract; example back ends refuse a non-ML-KEM TLS group | [kms-decapsulator.md](../../../ostrakon-seal/docs/kms-decapsulator.md), [SECURITY.md](../../../SECURITY.md) "Key custody channel" row |
 | v2 construction; both profiles in every v2 port; Python/Go/Rust/C matrix; draft-05 `0x0051` vector | [SPEC-v2.md](../../../ostrakon-seal/SPEC-v2.md), [SECURITY.md](../../../SECURITY.md) v2 code-status table, [profile `0x02` decision](../../decisions/2026-12-06-seal-v2-profile-0x02-all-ports.md), [tools/conformance/seal_v2_matrix.py](../../../tools/conformance/seal_v2_matrix.py) |
-| ML-DSA-87 release signature; no release carries it yet | [docs/release-signing.md](../../release-signing.md), [SECURITY.md](../../../SECURITY.md) "Release provenance" row |
+| ML-DSA-87 release signature; only an unpublished draft 0.9.0 release carries it | [docs/release-signing.md](../../release-signing.md), [SECURITY.md](../../../SECURITY.md) "Release provenance" row |
 | Non-claims: no sender auth, no FS, not FIPS-validated, not CNSA 2.0 | [ostrakon-seal/README.md](../../../ostrakon-seal/README.md) "What it does not do", [policy-profiles.md](../../../ostrakon-seal/docs/policy-profiles.md), [fips-deployment.md](../../../ostrakon-seal/docs/fips-deployment.md) |
 | Constant-time status per port | [side-channel disclaimer](../../../ostrakon-seal/docs/side-channel-disclaimer.md) |
-| 18 open questions in SPEC-v2 §22; Q18 | [V2.12 review packet](../../reviews/2026-12-05-ostrakon-seal-v2-v2.12-packet.md), [v2-security-argument.md](../../../ostrakon-seal/docs/v2-security-argument.md) §15 |
+| 19 open questions in SPEC-v2 §22; Q18 | [SPEC-v2.md](../../../ostrakon-seal/SPEC-v2.md) §22 (Q1–Q19; Q19 (random access and the signer trailer) postdates the 2026-12-05 V2.12 packet, which lists only Q1–Q18 and gives the argument as 773 lines (828 now)), [V2.12 review packet](../../reviews/2026-12-05-ostrakon-seal-v2-v2.12-packet.md), [v2-security-argument.md](../../../ostrakon-seal/docs/v2-security-argument.md) §15 |
 
 Notes on what the post leaves out on purpose: OstrakonID, OstrakonHash and OstrakonMark make no
 post-quantum claim worth this list's time (OstrakonMark is experimental, and a decoded mark must not

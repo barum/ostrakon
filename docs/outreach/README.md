@@ -15,11 +15,11 @@ Do them in this order. Each step builds on the one before.
 
 | # | Venue | Why this position | Lead time |
 |---|-------|-------------------|-----------|
-| 1 | [OpenSSF Best Practices badge](05-openssf-best-practices/GUIDE.md) | No outside audience; a self-assessment that surfaces gaps reviewers would otherwise find first | Hours |
-| 2 | [External audit (sponsored or paid)](04-external-audit/GUIDE.md) | Longest lead time, so start the applications early; it is the only route that certainly meets gate condition 3 | Months |
-| 3 | [IETF HPKE working group interop report](01-ietf-hpke-interop/GUIDE.md) | Concrete, useful findings for a live draft; reaches the people best placed to review OstrakonSeal v2 | Days |
-| 4 | [IACR ePrint](02-iacr-eprint/GUIDE.md) | A citable, permanent preprint; needs the paper fixes in its readiness checklist first | Weeks |
-| 5 | [NIST pqc-forum announcement](03-nist-pqc-forum/GUIDE.md) | Broadest audience; links to the interop report and the preprint, so it goes last | Days |
+| 1 | [OpenSSF Best Practices badge](01-openssf-best-practices/GUIDE.md) | No outside audience; a self-assessment that surfaces gaps reviewers would otherwise find first | Hours |
+| 2 | [External audit (sponsored or paid)](02-external-audit/GUIDE.md) | Longest lead time, so start the applications early; it is the only route that certainly meets gate condition 3 | Months |
+| 3 | [IETF HPKE working group interop report](03-ietf-hpke-interop/GUIDE.md) | Concrete, useful findings for a live draft; reaches the people best placed to review OstrakonSeal v2 | Days |
+| 4 | [IACR ePrint](04-iacr-eprint/GUIDE.md) | A citable, permanent preprint; needs the paper fixes in its readiness checklist first | Weeks |
+| 5 | [NIST pqc-forum announcement](05-nist-pqc-forum/GUIDE.md) | Broadest audience; links to the interop report and the preprint, so it goes last | Days |
 
 ## Before anything is sent
 
@@ -31,6 +31,12 @@ These apply to every venue. Each guide repeats the ones it needs as steps.
 - **Name.** Counsel's trademark clearance for "Ostrakon" is outstanding
   ([knockout search](../decisions/2026-12-05-ostrakon-trademark-knockout.md)). Posts to permanent
   archives (ePrint, IETF lists) fix the name in public.
+- **Publication gate.** The [distribution-posture record](../decisions/2026-06-10-distribution-posture.md)
+  ("Gating decision") counts "submitting a spec to an outside venue" as publication, which needs all
+  three gate conditions; condition 3 is not met yet. The ePrint preprint (a whitepaper, which is a
+  spec) and, arguably, the IETF interop report and the pqc-forum post fall near that clause. Each of
+  those guides has an owner-decision step: amend the record to say that a preprint or report posted
+  for review is not a spec submission, or record that reading with a date, before sending.
 - **Honest limits.** Every message states what is not claimed: packages are 0.9.x with no external
   review; OstrakonSeal v1 has no sender authentication and no forward secrecy; v2 is a draft; no
   code is a FIPS-validated module; Python, TypeScript and Java are not verified constant-time;

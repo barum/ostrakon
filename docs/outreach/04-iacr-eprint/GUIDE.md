@@ -1,4 +1,4 @@
-# Outreach stage 1, part 2 — posting to the IACR Cryptology ePrint Archive
+# Outreach stage 1, part 4 — posting to the IACR Cryptology ePrint Archive
 
 TESS-00086. A step-by-step guide for the owner. It posts **one** project whitepaper to the
 Cryptology ePrint Archive, so that cryptographers can read, cite and review it. Nothing here has been
@@ -53,7 +53,7 @@ confirmed is marked **VERIFY:**.
 
 ## 3. Prerequisites (owner only)
 
-Do these before step 7. None is done yet.
+Do these before step 8. None is done yet.
 
 ### Step 1 — Export control: confirm with counsel
 
@@ -81,13 +81,31 @@ This is the owner's call; ask the trademark attorney if in doubt.
 - **Done when:** the owner has chosen the title, and the choice (and whether counsel was asked) is
   noted in this folder.
 
-### Step 3 — Confirm the paper choice
+### Step 3 — Publication gate: decide whether a preprint is a "spec submission" (owner decision)
+
+The [distribution-posture record](../../decisions/2026-06-10-distribution-posture.md) ("Gating
+decision") lists "submitting a spec to an outside venue" among the acts of publication that need
+**all three** gate conditions, and condition 3 (one outside reviewer or adopter) is not met. An
+ePrint posting puts the OstrakonSeal whitepaper, a normative specification, into a permanent
+outside archive. This guide's reading is that a preprint posted for review is not a submission of
+the spec to a standards or certification venue (nothing is proposed for adoption, released or
+published to a registry), but the record's words could be read either way, so the owner decides
+and records it, as the NIST guide does for the forum post. Either amend the record (add a sentence
+under "Gating decision" that a research preprint or an interop report posted for review is not
+"submitting a spec to an outside venue"), or record in this folder that the owner reads it so, with
+the date.
+
+- **Done when:** the distribution-posture record is amended in a merged `docs(TESS-NNNNN)` PR, or a
+  dated owner note in this folder says the preprint is not a spec submission under the gate, **or**
+  the owner has decided to wait until the gate holds.
+
+### Step 4 — Confirm the paper choice
 
 Read section 2 above and decide. The rest of this guide assumes OstrakonSeal only.
 
 - **Done when:** the owner has confirmed "OstrakonSeal only, now".
 
-### Step 4 — Choose the contact email (it becomes public)
+### Step 5 — Choose the contact email (it becomes public)
 
 The form needs at least one author email, the form says the PDF "should include" it, and the
 operations page accepts "a contact address or affiliation" on page 1. The project's drafts never
@@ -99,13 +117,13 @@ insist on an email in the PDF).
 - **Done when:** the address exists, receives mail (send it a test message), and the owner has
   decided "in PDF" or "form only".
 
-### Step 5 — Choose the affiliation line
+### Step 6 — Choose the affiliation line
 
 Use a real affiliation, or "Independent researcher". Do not use "`ostrakon` monorepo maintainer".
 
 - **Done when:** the exact affiliation string is written down.
 
-### Step 6 — Optional: ORCID
+### Step 7 — Optional: ORCID
 
 ORCID is optional. If the owner has one, it links the paper to the profile.
 
@@ -113,7 +131,7 @@ ORCID is optional. If the owner has one, it links the paper to the profile.
 
 ## 4. Prepare the paper
 
-### Step 7 — Make the readiness edits in a PR
+### Step 8 — Make the readiness edits in a PR
 
 Create a branch from `main` (for example `docs/tseal-nnnnn-eprint-paper`), mint a TSEAL ticket, and
 apply every **Must fix** item (R1 to R9) and the **Should fix** items you accept (R10 to R15) from
@@ -123,7 +141,7 @@ apply every **Must fix** item (R1 to R9) and the **Should fix** items you accept
 
 - **Done when:** the PR is open and every chosen checklist item is ticked in its description.
 
-### Step 8 — Re-check the abstract against the edited text
+### Step 9 — Re-check the abstract against the edited text
 
 Open [submission-metadata-ostrakon-seal.md](submission-metadata-ostrakon-seal.md#abstract) and
 compare each sentence with the edited paper. The abstract in the PDF (R1) and the one in the form
@@ -131,7 +149,7 @@ must say the same thing.
 
 - **Done when:** the two abstracts match word for word (apart from LaTeX markup).
 
-### Step 9 — Build the PDF
+### Step 10 — Build the PDF
 
 `latexmk` and `pdflatex` are not installed on the maintainer machine (checked 2026-12-09). Either
 install TeX Live and run:
@@ -152,7 +170,7 @@ gh run download <run-id> --name ostrakon-seal-whitepaper --dir /tmp/eprint-pdf
 
 - **Done when:** the build is green and `OstrakonSeal_Whitepaper.pdf` is downloaded.
 
-### Step 10 — Check the built PDF
+### Step 11 — Check the built PDF
 
 Work through R16 and R17 of the checklist: page 1 has title, author, affiliation or contact and the
 abstract; no undefined references; fonts embedded; US Letter; no "Tessera" in the text; PDF
@@ -160,16 +178,16 @@ abstract; no undefined references; fonts embedded; US Letter; no "Tessera" in th
 
 - **Done when:** every R16 and R17 box is ticked.
 
-### Step 11 — Commit the PDF and merge
+### Step 12 — Commit the PDF and merge
 
 Commit the rebuilt PDF to the PR (R18), dispatch the gate on the branch
 (`gh workflow run conformance.yml --ref <branch>`), wait for a green `verdict`, and squash-merge.
 
 - **Done when:** the PR is merged and `main` holds the new PDF.
 
-### Step 12 — Freeze the exact file you will upload
+### Step 13 — Freeze the exact file you will upload
 
-Rebuild from the merged commit (step 9 on `main`) or take the PDF from `main`, and record the
+Rebuild from the merged commit (step 10 on `main`) or take the PDF from `main`, and record the
 40-character commit hash and the SHA-256 of the file:
 
 ```bash
@@ -184,27 +202,27 @@ Put the commit hash into the "Additional notes" text in the metadata file (`<COM
 
 ## 5. Submit
 
-### Step 13 — Final pre-flight
+### Step 14 — Final pre-flight
 
-Re-read the abstract and keywords, confirm steps 1 to 6 are done, and confirm the licence choice
+Re-read the abstract and keywords, confirm steps 1 to 7 are done, and confirm the licence choice
 (CC BY, reasons in the metadata file). After the next step none of these can be taken back.
 
 - **Done when:** the owner has said "go" to themselves with the PDF, abstract and licence in front
   of them.
 
-### Step 14 — Fill in the form — **IRREVERSIBLE on submit**
+### Step 15 — Fill in the form — **IRREVERSIBLE on submit**
 
 Open <https://eprint.iacr.org/submit> and fill in each field from
 [submission-metadata-ostrakon-seal.md](submission-metadata-ostrakon-seal.md), in this order:
-title; author (name, affiliation, the email from step 4, ORCID if any); abstract (paste as plain
+title; author (name, affiliation, the email from step 5, ORCID if any); abstract (paste as plain
 text; fix any "invalid or unprintable characters" warning by retyping quotes and dashes); category
 (Applications); keywords; publication information ("published nowhere else"); PDF (the file from
-step 12); additional notes; message to editors; licence (**CC BY — cannot be changed later**);
+step 13); additional notes; message to editors; licence (**CC BY — cannot be changed later**);
 tick the conditions box. Click **Submit** once.
 
 - **Done when:** the site confirms receipt, and an email with the confirmation code arrives.
 
-### Step 15 — Keep the confirmation code safe
+### Step 16 — Keep the confirmation code safe
 
 The confirmation code is mailed to the contact author and is the only key for revising or
 withdrawing the paper (<https://eprint.iacr.org/revise>; a "Recover confirmation code" link exists
@@ -212,7 +230,7 @@ if it is lost). Store it in a password manager. Do not put it in the repository.
 
 - **Done when:** the code is stored outside the repository and the mail is archived.
 
-### Step 16 — Wait for the decision
+### Step 17 — Wait for the decision
 
 ePrint publishes no turnaround time (VERIFY: expect days). Acceptance or rejection arrives by email.
 If rejected, read the reason, fix it in the paper (a new PR), and decide whether to resubmit; a
@@ -223,15 +241,15 @@ rejected (not withdrawn) paper is not barred from resubmission (VERIFY).
 
 ## 6. After acceptance
 
-### Step 17 — Record the posting in the repository
+### Step 18 — Record the posting in the repository
 
 Add a short record file to this folder (for example `RECORD.md`): date submitted, date accepted,
-paper ID and URL `https://eprint.iacr.org/YYYY/NNNN`, the commit hash and SHA-256 from step 12,
+paper ID and URL `https://eprint.iacr.org/YYYY/NNNN`, the commit hash and SHA-256 from step 13,
 licence, and category. Never the confirmation code.
 
 - **Done when:** the record is merged.
 
-### Step 18 — Link the preprint from the repository
+### Step 19 — Link the preprint from the repository
 
 In one `docs(TSEAL-NNNNN)` PR:
 
@@ -241,20 +259,20 @@ In one `docs(TSEAL-NNNNN)` PR:
    to the OstrakonSeal reference.
 4. The whitepaper title page ([ostrakon-seal/latex/main.tex](../../../ostrakon-seal/latex/main.tex)):
    add "IACR ePrint YYYY/NNNN" to the build box, then rebuild and commit the PDF. This changes the
-   repository PDF only; the ePrint copy changes only if you post a revision (step 21).
+   repository PDF only; the ePrint copy changes only if you post a revision (step 22).
 5. The gate table of the [distribution-posture record](../../decisions/2026-06-10-distribution-posture.md)
    only if a reviewer comes out of it (condition 3); a posting alone does not meet the condition.
 
 - **Done when:** the PR is merged and every link resolves.
 
-### Step 19 — Tell the other venues
+### Step 20 — Tell the other venues
 
-The NIST pqc-forum announcement ([../03-nist-pqc-forum/GUIDE.md](../03-nist-pqc-forum/GUIDE.md))
+The NIST pqc-forum announcement ([../05-nist-pqc-forum/GUIDE.md](../05-nist-pqc-forum/GUIDE.md))
 goes after this one and links the preprint. Give it the ePrint URL.
 
 - **Done when:** the ePrint URL is in the pqc-forum draft.
 
-### Step 20 — Handle responses
+### Step 21 — Handle responses
 
 ePrint carries no comments (VERIFY). Responses arrive by email, on mailing lists, or as GitHub
 issues. For each substantive comment:
@@ -262,21 +280,21 @@ issues. For each substantive comment:
 1. Thank the sender; ask whether they want to be credited.
 2. Open a GitHub issue with a TSEAL ticket; quote the point, not the sender's address.
 3. If a claim in the paper is wrong: fix the LaTeX, add the retraction to [ERRATA.md](../../../ERRATA.md),
-   and post a revision (step 21). Never argue a correct objection away.
+   and post a revision (step 22). Never argue a correct objection away.
 4. If the sender offers a review, record it as a candidate for gate condition 3.
 
 - **Done when:** every comment has an issue or a recorded reply.
 
-### Step 21 — Post a revised version
+### Step 22 — Post a revised version
 
 Revise when a claim is corrected, when v2 reaches its V2.12 freeze, or when the external review
 reports. At <https://eprint.iacr.org/revise>, enter the paper ID and confirmation code, click
-**Revise**, upload the new PDF (built and frozen as in steps 9 to 12), and say in the public
+**Revise**, upload the new PDF (built and frozen as in steps 10 to 13), and say in the public
 "Additional notes" what changed and from which commit. All earlier versions stay online.
 
-- **Done when:** the new version is listed on the paper page and the record file (step 17) lists it.
+- **Done when:** the new version is listed on the paper page and the record file (step 18) lists it.
 
-### Step 22 — Withdrawal (only if unavoidable) — **IRREVERSIBLE**
+### Step 23 — Withdrawal (only if unavoidable) — **IRREVERSIBLE**
 
 Withdrawing keeps the title, abstract and every past version online, and the paper can never be
 resubmitted. Prefer a revision that states the problem. Withdraw only on counsel's advice (for

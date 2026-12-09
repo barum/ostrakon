@@ -50,8 +50,8 @@ with a line-count script on 2026-12-09 and are accurate to about ±10 % (non-bla
   (828 lines, non-normative composition argument).
 - Give a verdict on each claim (Lemma 1, C1–C12, Lemma 2, argument §12–§14). Each step is marked
   [PROOF], [SKETCH], [CITED] or [HEURISTIC]. Check each [CITED] result inside its own model.
-- Answer the open questions Q1–Q18 (SPEC-v2 §22). Q18 asks for a multi-user, multi-challenge
-  confidentiality bound for C1 under KEM `0x0042` and `0x0051`.
+- Answer the open questions Q1–Q19 (SPEC-v2 §22). Q18 asks for a multi-user, multi-challenge
+  confidentiality bound for C1 under KEM `0x0042` and `0x0051`. Q19 (random access and the signer trailer) postdates the 2026-12-05 V2.12 packet, which lists only Q1–Q18 and gives the argument as 773 lines (828 now).
 - The detailed brief is the
   [V2.12 review packet](../../reviews/2026-12-05-ostrakon-seal-v2-v2.12-packet.md) (claims table §3,
   questions §4, out of scope §5, deliverables §6, findings template).
@@ -138,7 +138,7 @@ The C family needs OpenSSL 3.5 or later. Toolchain floors are listed in the
    the time spent, and any in-scope part not read.
 2. A **findings table** in the packet template (ID, severity, location, finding, argument or
    reproduction, suggested change, whether a wire change is needed before freeze).
-3. For A1: a **verdict per claim** and an **answer per open question** (Q1–Q18). For B: a verdict
+3. For A1: a **verdict per claim** and an **answer per open question** (Q1–Q19). For B: a verdict
    per claim M1–M12 and answers to the SPEC §15 items.
 4. A **closing statement**. For A1: whether profile `0x01` is fit to freeze once the findings close.
 5. A **public summary** (or permission to publish the full report verbatim under `docs/reviews/`).

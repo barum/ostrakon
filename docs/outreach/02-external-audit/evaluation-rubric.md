@@ -10,9 +10,9 @@ A proposal that fails any of these is out, whatever its score.
 
 | # | Must-have | Pass? |
 |---|-----------|-------|
-| M1 | Prices and staffs **A1** (v2 spec and composition argument) with at least one named reviewer who has published or public work in provable security or cryptographic protocol analysis | |
+| M1 | If the proposal bids **A1** (v2 spec and composition argument): prices and staffs it with at least one named reviewer who has published or public work in provable security or cryptographic protocol analysis. Mark N/A for a proposal that does not bid A1 (for example a phase B-only bid) | |
 | M2 | Accepts the review commit and the blob list as the object of review, and will report the files and time actually read | |
-| M3 | Delivers a findings table in the packet template, a verdict per claim and an answer per open question (Q1–Q18 for A1) | |
+| M3 | Delivers a findings table in the packet template, a verdict per claim and an answer per open question (Q1–Q19 for A1) | |
 | M4 | Allows publication of the full report or an approved public summary in the repository | |
 | M5 | Includes at least one retest of the fixes | |
 | M6 | Will report findings privately with an embargo, and will not disclose before the agreed date | |
@@ -75,4 +75,4 @@ contracted separately, drop W9 and add its 5 points to W1.
 3. If the top two are within 25 points, prefer the one with the higher W1. A1 opens the V2.12 freeze
    and condition 3, and a weak proof review cannot be repaired by a strong code audit.
 4. If no proposal fits the A1 + A2 ceiling, award A1 alone to the best W1 and re-tender A2.
-5. Record the decision and reason on the winner's sheet before signing (guide step 11).
+5. Record the decision and reason on the winner's sheet before signing (guide step 16).

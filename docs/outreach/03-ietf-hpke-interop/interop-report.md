@@ -12,16 +12,22 @@ base mode. Its profile `0x02` is HPKE KEM `0x0051` MLKEM1024-P384 with KDF `0x00
 AEAD `0x0002` AES-256-GCM, taken from draft-ietf-hpke-pq-05 (SPEC-v2.md §3.1).
 
 We implemented that KEM in seven ports: Python, Go, Rust, C, C++ (a wrapper over the C port),
-TypeScript and Java. Only Go takes it from a library (the standard library's `crypto/hpke`); the
-other ports compose it from ML-KEM-1024, P-384, SHA3-256 and SHAKE-256 primitives.
+TypeScript and Java. Go and Python take the KEM from a library: Go from the standard library's
+`crypto/hpke`, Python from pyca/cryptography's HPKE (`hpke.KEM.MLKEM1024_P384`), adding only its own
+seed expansion. C, Rust, TypeScript and Java compose it from ML-KEM-1024, P-384, SHA3-256 and
+SHAKE-256 primitives, each for its own reason: OpenSSL 4.1.0 and JDK 27 HPKE define no ML-KEM KEM
+ids; in Rust it is a project choice (the key schedule is written over the crate's pinned primitives
+instead of adding a third-party HPKE crate); in TypeScript it avoids `@noble/post-quantum`'s literal
+single-candidate rule (section 4). C++ wraps the C port.
 
 Results, in short:
 
 - Python, Go and Rust reproduce the **whole** draft-05 KEM `0x0051` test-vector record (key pair,
   derandomised encapsulation, combiner, key schedule, ten sequential records). All seven ports
   reproduce its seed-to-public-key step. Section 3 has the detail.
-- All seven ports also reproduce an earlier KEM `0x0051` vector (the one in Go 1.27.4's
-  `crypto/hpke/testdata`), and the ports seal and open each other's envelopes.
+- Five ports (Python, Rust, C, TypeScript and Java) also reproduce an earlier KEM `0x0051` vector
+  (the one in Go 1.27.4's `crypto/hpke/testdata`, which Go's own `crypto/hpke` tests run); C++ does
+  not run it. The ports seal and open each other's envelopes.
 - **Finding 1.** The draft's seed expansion gives the P-384 scalar exactly one 48-byte candidate
   and fails if that candidate is rejected. Go's `crypto/hpke`, and every one of our ports with it,
   keeps reading candidates. The two rules give different results for about 2^-194 of all seeds.
@@ -42,7 +48,7 @@ Section 8 lists four questions for the working group.
 |------|---------------------|------|
 | Go | Standard library `crypto/hpke` `MLKEM1024P384()` (Go 1.27) | [go/v2/sealv2.go](../../../ostrakon-seal/go/v2/sealv2.go) |
 | Python | `cryptography` ≥ 51 HPKE with KEM `0x0051`. It builds the hybrid key only from its two halves and has no seed import, so the port expands the 32-byte seed itself | `_mlkem1024_p384_from_seed` in [python/ostrakon_seal_v2.py](../../../ostrakon-seal/python/ostrakon_seal_v2.py) |
-| Rust | Composed over RustCrypto `ml-kem` 0.3, `p384` =0.14.0 and `sha3` | `hybrid_from_seed` in [rust/src/v2/hpke.rs](../../../ostrakon-seal/rust/src/v2/hpke.rs) |
+| Rust | Composed over RustCrypto `ml-kem` 0.3, `p384` =0.14.0 and `sha3`, by project choice: the RFC 9180 key schedule is written over the crate's pinned primitives instead of adding a third-party HPKE crate (remediation task V2.5) | `hybrid_from_seed` in [rust/src/v2/hpke.rs](../../../ostrakon-seal/rust/src/v2/hpke.rs) |
 | C | Composed over OpenSSL ≥ 3.5 `EVP_PKEY` ML-KEM-1024 and EC P-384, with SHA3-256 and SHAKE-256. OpenSSL 4.1.0's `OSSL_HPKE` defines only the DHKEM ids `0x0010`–`0x0021` | `p2_expand_seed` and `p384_import_point` in [c/ostrakon_seal_v2.c](../../../ostrakon-seal/c/ostrakon_seal_v2.c) |
 | C++ | Wraps the C port | [cpp/ostrakon_seal_v2.hpp](../../../ostrakon-seal/cpp/ostrakon_seal_v2.hpp) |
 | TypeScript | Composed over `@noble/post-quantum` 0.7.1 ML-KEM-1024, `@noble/curves` 2.4.0 P-384 and `@noble/hashes`. The package has its own `ml_kem1024_p384`; we did not use it, for the reason in section 4 | `mlkem1024P384FromSeed` in [typescript/ostrakon_seal_v2_core.ts](../../../ostrakon-seal/typescript/ostrakon_seal_v2_core.ts) |
@@ -56,8 +62,10 @@ Every port uses the same layout and combiner:
 - shared secret: `ss = SHA3-256(ss_PQ ‖ ss_T ‖ ct_T ‖ ek_T ‖ "MLKEM1024-P384")`, where `ss_T` is the
   48-byte x-coordinate of the ECDH result.
 
-The RFC 9180 key schedule uses suite id `HPKE ‖ 0x0051 ‖ 0x0002 ‖ 0x0002`. The C, TypeScript and
-Java ports write it themselves.
+The RFC 9180 key schedule uses suite id `HPKE ‖ 0x0051 ‖ 0x0002 ‖ 0x0002`. The C, Rust (`key_schedule`
+in `hpke.rs`), TypeScript and Java ports write it themselves; Python does too, but only for
+identities whose keys are held by an external decapsulator (`cryptography`'s HPKE takes no
+decapsulation hook).
 
 Primitive choices and their rationale are in the
 [decision record](../../decisions/2026-12-06-seal-v2-profile-0x02-all-ports.md) and in the release
@@ -197,7 +205,7 @@ The X9.62 hybrid form (prefix `0x06` or `0x07`, followed by X and Y) is also 97 
 a check of `len(ek_T) == 97` or `len(ct_T) == 97` does not exclude it.
 
 We tested each library's P-384 public-key decoder with the point 2G and with fresh random points,
-encoded with prefix `0x04` and with the hybrid prefix. Section A.1 has the test program.
+encoded with prefix `0x04` and with the hybrid prefix. Appendix A.1 has the test program and says how the last two OpenSSL entries were checked.
 
 | Library (version) | `0x04` | Hybrid prefix, parity bit matches Y | Hybrid prefix, parity bit does not match Y |
 |-------------------|--------|-------------------------------------|--------------------------------------------|
@@ -292,7 +300,7 @@ checks is what keeps custodians out of reach of invalid input.
     own EC or ML-KEM code.
   - Go and Rust follow the project's constant-time rules, but nothing measures them.
   - Python, TypeScript and Java are **not verified constant-time**. `@noble/post-quantum` states
-    its ML-KEM is not constant time, and the TypeScript P-384 arithmetic is pure JavaScript.
+    it does not claim constant-time execution, and the TypeScript P-384 arithmetic is pure JavaScript.
   - Only software timing is in scope. Power, EM and similar channels are not.
 - The findings above are differences in **specification and library behaviour**. We do not claim
   any of them is an attack on KEM `0x0051`.
@@ -370,4 +378,10 @@ Output with OpenSSL 4.1.0:
 ```
 
 These are two runs. The prefix is `0x06` or `0x07` depending on the parity of Y in each run's
-random key. With the parity bit set wrong, the import is refused (section 5 table).
+random key.
+
+The program above does not cover two entries of the section 5 table; we checked them separately
+on 2026-12-09, with OpenSSL 4.1.0, by a variant of the program that (a) calls
+`EVP_PKEY_public_check` on the imported hybrid-form key, which returned 1 (pass) in every run, and
+(b) imports the point with the hybrid tag's parity bit set opposite to Y's, which
+`EVP_PKEY_fromdata` refused in every run.

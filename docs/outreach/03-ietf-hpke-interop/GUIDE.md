@@ -1,4 +1,4 @@
-# Outreach stage 1, part 1: interop report to the IETF HPKE working group
+# Outreach stage 1, part 3: interop report to the IETF HPKE working group
 
 TESS-00086. This is a step-by-step guide for the owner. It sends one implementation report on HPKE
 KEM `0x0051` (MLKEM1024-P384) of draft-ietf-hpke-pq-05 to the HPKE working group list. It also
@@ -25,7 +25,7 @@ Why:
 - **draft-ietf-hpke-pq is an HPKE WG document**: datatracker state "WG Document", group `hpke`.
   Its "About This Document" section says discussion takes place on `hpke@ietf.org`. The KEM id
   `0x0051`, the test vectors, and the question of what implementers hit all belong to this WG. The
-  WG's charter task 2 is "Define post-quantum algorithms for HPKE".
+  WG's charter task 2 reads "Define PQ algorithms for HPKE from among the following".
 - **Part of finding 1 belongs to CFRG.** The P-384 `RandomScalar` text and `Nseed` come from
   draft-irtf-cfrg-concrete-hybrid-kems (CFRG, IRTF stream). The email asks the HPKE WG first and
   offers to take that question to CFRG. The optional route for it is issue A in
@@ -53,24 +53,24 @@ Why:
 | GitHub contributions | "Any edit, commit, pull request, issue, comment or other change made to this repository constitutes Contributions to the IETF Standards Process" (BCP 78, BCP 79, TLP; code components under the Simplified BSD License) | `CONTRIBUTING.md` in both repositories |
 | IPR disclosures on the draft | The datatracker document page listed none | <https://datatracker.ietf.org/doc/draft-ietf-hpke-pq/> |
 
-**VERIFY** before step 9:
+**VERIFY** before step 11:
 
 - **VERIFY: non-member posting.** Neither the WG page nor the IETF list pages state the `hpke`
   list's policy. IETF list threads describe posts from non-subscribers as held for moderation.
-  Subscribe first (step 9) and post from the subscribed address. The mailman3 page and the IPR
+  Subscribe first (step 11) and post from the subscribed address. The mailman3 page and the IPR
   search page were behind a browser challenge for automated fetches, so check both in a browser.
 - **VERIFY: IPR search.** Open
   <https://datatracker.ietf.org/ipr/search/?submit=draft&id=draft-ietf-hpke-pq> in a browser and
   note whether any disclosure exists. Read it if one does. This is for awareness; it does not
   change what you may say.
 - **VERIFY: a newer draft revision.** -05 expires 2027-01-07, so a -06 may appear before you send
-  (step 7).
+  (step 8).
 - **VERIFY: "X9.62 hybrid form".** The report attributes the `0x06`/`0x07` point form to ANSI
   X9.62 (OpenSSL calls it `POINT_CONVERSION_HYBRID`). We believe SEC 1 v2.0 defines only the
   compressed and uncompressed forms. Confirm before sending, or change the wording to "the
   `0x06`/`0x07` 'hybrid' form".
 
-## 3. Prerequisites (all must hold before step 12)
+## 3. Prerequisites (all must hold before step 14)
 
 Each item is a check, not legal advice.
 
@@ -83,10 +83,13 @@ Each item is a check, not legal advice.
    archive is permanent and fixes the name in public. The owner decides (step 2).
 3. **Note Well and IPR.** You have read the Note Well and know of no undisclosed patent or patent
    application, owned or controlled by you, your employer or your sponsor, that covers what you
-   will post (steps 3 and 4).
+   will post (steps 4 and 5).
 4. **The report is merged.** The email links to `interop-report.md` on `main`, and that link only
-   works after this folder is merged (step 5).
+   works after this folder is merged (step 6).
 5. **A mailbox you will watch** for at least two weeks after sending.
+6. **Publication gate.** The distribution-posture gate counts "submitting a spec to an outside
+   venue" as publication. This report is not a spec submission in this guide's reading; the owner
+   decides (step 3).
 
 ## 4. Steps
 
@@ -110,7 +113,21 @@ Decide whether to post under the name "Ostrakon" before trademark clearance, or 
 
 **Done when:** the decision and its date are written in the TESS-00086 ticket or PR.
 
-### Step 3: Read the Note Well (OWNER-ONLY)
+### Step 3: Decide the publication-gate question (OWNER-ONLY)
+
+The [distribution-posture record](../../decisions/2026-06-10-distribution-posture.md) ("Gating
+decision") counts "submitting a spec to an outside venue" as publication, which needs all three
+gate conditions; condition 3 is not met. The interop report is an implementation report on
+someone else's draft, not a submission of an OstrakonSeal specification for adoption, and it
+publishes no package, tag or release. In this guide's reading the gate does not apply, but that is
+the owner's call. Either amend the record (a sentence under "Gating decision" that an
+implementation report or a preprint posted for review is not a spec submission), or write the
+reading down.
+
+**Done when:** the decision and its date are written in the TESS-00086 ticket or PR (or the record
+is amended in a merged PR), or the owner has decided to wait until the gate holds.
+
+### Step 4: Read the Note Well (OWNER-ONLY)
 
 Read <https://www.ietf.org/about/note-well/> in full, and skim BCP 78 (RFC 5378) and BCP 79
 (RFC 8179) through the links there.
@@ -118,7 +135,7 @@ Read <https://www.ietf.org/about/note-well/> in full, and skim BCP 78 (RFC 5378)
 **Done when:** you have read it and accept that posting to the list, or opening an issue on either
 GitHub repository, is a Contribution under those rules.
 
-### Step 4: Do the IPR self-check (OWNER-ONLY)
+### Step 5: Do the IPR self-check (OWNER-ONLY)
 
 Ask yourself, and your employer or sponsor if there is one: does any of us own or control a patent
 or patent application that covers MLKEM1024-P384, its seed expansion, point validation, or anything
@@ -127,15 +144,15 @@ do not post. Also do the IPR search in section 2 (VERIFY item).
 
 **Done when:** the answer is "none", or the disclosure is filed and you have its datatracker URL.
 
-### Step 5: Merge this kit to `main`
+### Step 6: Merge this kit to `main`
 
 Merge the PR that adds `docs/outreach/` (TESS-00086), with a green `verdict`.
 
 **Done when:** in a private browser window,
-<https://github.com/barum/ostrakon/blob/main/docs/outreach/01-ietf-hpke-interop/interop-report.md>
+<https://github.com/barum/ostrakon/blob/main/docs/outreach/03-ietf-hpke-interop/interop-report.md>
 opens and its relative links resolve.
 
-### Step 6: Pin the report's commit line
+### Step 7: Pin the report's commit line
 
 The report says it was checked at commit `0e66b05f88cd8827f94f68889eb5c369f4195813`. If any file
 the report cites changed between that commit and the merge (seed expansion, point checks, tests,
@@ -143,7 +160,7 @@ upstream pins), re-check the affected sentences, then update the commit line in 
 
 **Done when:** every file the report cites says the same thing at `main` as the report does.
 
-### Step 7: Refresh the external facts (the day you send)
+### Step 8: Refresh the external facts (the day you send)
 
 Re-check each item, and edit the report and email if anything changed:
 
@@ -161,7 +178,7 @@ Re-check each item, and edit the report and email if anything changed:
 
 **Done when:** each item is checked, and the report and email match what you found.
 
-### Step 8: Re-run the evidence (optional but recommended)
+### Step 9: Re-run the unit evidence (optional but recommended)
 
 From a clean checkout of `main`:
 
@@ -174,15 +191,19 @@ python3 -I -B tools/upstream-vectors/extract.py --verify
 
 Python needs a virtual environment with `cryptography` ≥ 51 and `pytest`, plus the generator-only
 packages in `ostrakon-seal/python/requirements-generator.txt` for the derandomised-encapsulation case
-(that case is skipped without them). For the OpenSSL observation, build and run
-the program in Appendix A.1 of the report against `pkg-config openssl`, with `LD_LIBRARY_PATH` set
-to its `libdir`.
+(that case is skipped without them).
 
-**Done when:** all four commands pass, and the program prints `import ok` for both forms with
-`same ECDH secret: yes`. If OpenSSL now refuses the hybrid form, rewrite finding 2 to name the
-versions that accept it.
+**Done when:** all four commands pass.
 
-### Step 9: Subscribe to the list (OWNER-ONLY)
+### Step 10: Re-run the OpenSSL program (optional but recommended)
+
+Build and run the program in Appendix A.1 of the report against `pkg-config openssl`, with
+`LD_LIBRARY_PATH` set to its `libdir`.
+
+**Done when:** the program prints `import ok` for both forms with `same ECDH secret: yes`. If
+OpenSSL now refuses the hybrid form, rewrite finding 2 to name the versions that accept it.
+
+### Step 11: Subscribe to the list (OWNER-ONLY)
 
 Subscribe the address you will post from at
 <https://mailman3.ietf.org/mailman3/lists/hpke.ietf.org/>, then confirm by email. This is
@@ -191,7 +212,7 @@ reversible: you can unsubscribe from the same page.
 **Done when:** you receive the welcome message, or a test of your subscription in the mailman UI
 shows you as a member.
 
-### Step 10: Read recent threads
+### Step 12: Read recent threads
 
 In <https://mailarchive.ietf.org/arch/browse/hpke>, read at least "Additional HKDF-SHA384 vectors
 for draft-ietf-hpke-pq" (October 2026) and "Reconciling hybrid composite keys" (December 2026).
@@ -199,7 +220,7 @@ for draft-ietf-hpke-pq" (October 2026) and "Reconciling hybrid composite keys" (
 **Done when:** you know whether to start a new thread or reply in an existing one, and the email's
 first line fits that choice.
 
-### Step 11: Fill in the email (OWNER-ONLY)
+### Step 13: Fill in the email (OWNER-ONLY)
 
 In [email-draft.md](email-draft.md):
 
@@ -210,7 +231,7 @@ In [email-draft.md](email-draft.md):
 
 **Done when:** the body has no `<...>` placeholder, and the link in it opens.
 
-### Step 12: Send the message (OWNER-ONLY, IRREVERSIBLE)
+### Step 14: Send the message (OWNER-ONLY, IRREVERSIBLE)
 
 Send the subject and body to `hpke@ietf.org` from the subscribed address, as **plain text** (no
 HTML, no attachments). Send it once. If it is held for moderation, wait; do not re-send.
@@ -220,20 +241,20 @@ HTML, no attachments). Send it once. If it is held for moderation, wait; do not 
 **Done when:** the message appears at <https://mailarchive.ietf.org/arch/browse/hpke>. Copy its
 archive URL.
 
-### Step 13: Record the post in the repository
+### Step 15: Record the post in the repository
 
-Add a file `docs/outreach/01-ietf-hpke-interop/OUTCOME.md` in a `docs(TESS-NNNNN) - …` PR. Give
+Add a file `docs/outreach/03-ietf-hpke-interop/OUTCOME.md` in a `docs(TESS-NNNNN) - …` PR. Give
 it the date sent, the archive URL, the draft revision at the time, and "awaiting replies".
 
 **Done when:** the PR is merged and the archive URL is in the repository.
 
-### Step 14: Handle replies (for 30 days; see section 5)
+### Step 16: Handle replies (for 30 days; see section 5)
 
 Answer on the list, in the thread. Log each reply in `OUTCOME.md` (date, who, what, action).
 
 **Done when:** day 30 has passed and `OUTCOME.md` has a summary.
 
-### Step 15 (optional): Open the GitHub issues (OWNER-ONLY, IRREVERSIBLE)
+### Step 17 (optional): Open the GitHub issues (OWNER-ONLY, IRREVERSIBLE)
 
 Open issues only if the list discussion does not already settle the questions, or if the chairs or
 authors ask for issues. Use [github-issue-draft.md](github-issue-draft.md):
@@ -245,7 +266,7 @@ Replace `<ARCHIVE-URL>` in each first. Each issue is an IETF Contribution (secti
 
 **Done when:** each issue you opened is linked in `OUTCOME.md`.
 
-### Step 16: Record the outcome and act on it
+### Step 18: Record the outcome and act on it
 
 When the discussion settles, update `OUTCOME.md` with the result. Then, depending on what the WG
 says:
@@ -280,9 +301,9 @@ totals.
 
 ## 6. Repository issues found while preparing this kit (not fixed here)
 
-- **The rejection probability is overstated.** About 14 files say "about 2^-190" (or "below
-  2^-189") for a rejected first P-384 candidate. Find them with
-  `grep -rn -e '2^-190' -e '2^-189' --exclude-dir=outreach .`. They include `ostrakon-seal/CLAUDE.md`,
+- **The rejection probability is overstated.** 15 files (outside this kit) say "about 2^-190" for
+  a rejected first P-384 candidate; some also say "below 2^-189". Find them with
+  `grep -rnF '2^-190' --exclude-dir=outreach .` (every file with "2^-189" is among them). They include `ostrakon-seal/CLAUDE.md`,
   the C, Java, TypeScript and Rust sources and READMEs, the TSEAL-00098/114/115/116 release notes,
   and the ostrakon-seal-impl skill. The exact value is (2^384 − n + 1) / 2^384 ≈ 2^-194.2, because
   2^384 − n ≈ 2^189.8; the 2^-190 and 2^-189 figures are true upper bounds, but loose. The report

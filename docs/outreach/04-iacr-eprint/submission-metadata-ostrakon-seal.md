@@ -6,7 +6,7 @@ Follow [GUIDE.md](GUIDE.md) step by step; this file only holds the values. Form 
 were read on the live form on 2026-12-09.
 
 Placeholders: `<affiliation>` and `<contact email>` are filled in by the owner at submission time
-(guide steps 4 and 5). This file never holds an email address.
+(guide steps 5 and 6). This file never holds an email address.
 
 ## Title
 
@@ -31,9 +31,9 @@ email."
 
 | Field | Value |
 |-------|-------|
-| Name | Bahram Samani |
+| Name | `<your name>` |
 | Affiliation | `<affiliation>` (for example "Independent researcher"; must match page 1 of the PDF) |
-| Email | `<contact email>` (owner fills in; it is published with the paper — guide step 4) |
+| Email | `<contact email>` (owner fills in; it is published with the paper — guide step 5) |
 | ORCID | optional; owner's choice |
 | ROR | leave empty unless the affiliation has one |
 
@@ -108,7 +108,7 @@ Specification and design rationale. The PDF is built from LaTeX in https://githu
 ```
 
 Replace `<COMMIT>` with the 40-character hash of the merged commit the PDF was built from (guide
-step 12).
+step 13).
 
 ## Message to the editors (private)
 

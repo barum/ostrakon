@@ -1,7 +1,7 @@
 # OstrakonSeal whitepaper: readiness checklist for IACR ePrint
 
 TESS-00086. The edits the OstrakonSeal paper needs before it goes to the Cryptology ePrint Archive.
-Nothing here has been applied: the LaTeX is unchanged. Make the edits in a separate PR (step 7 of
+Nothing here has been applied: the LaTeX is unchanged. Make the edits in a separate PR (step 8 of
 [GUIDE.md](GUIDE.md)), then tick the boxes.
 
 Checked against the worktree at `main` commit `0e66b05` and against the PDFs of the draft release
@@ -16,7 +16,7 @@ Checked against the worktree at `main` commit `0e66b05` and against the PDFs of 
 | Bibliography | **Fine.** Every `\citep`/`\citet` key in `ostrakon-seal/latex/*.tex` exists in [references.bib](../../../ostrakon-seal/latex/references.bib), and every entry is cited. |
 | Cross-references | **Fine.** `python3 -B tools/scripts/check-latex-refs.py ostrakon-seal/latex` reports 0 problems. |
 | Page size | **Fine.** `letterpaper`; ePrint accepts US Letter or A4. |
-| Local build | **Not run.** `latexmk` and `pdflatex` are not installed on the maintainer machine. CI's manual [latex.yml](../../../.github/workflows/latex.yml) builds the four papers and uploads each as the artifact `<paper>-whitepaper` (step 9 of the guide). |
+| Local build | **Not run.** `latexmk` and `pdflatex` are not installed on the maintainer machine. CI's manual [latex.yml](../../../.github/workflows/latex.yml) builds the four papers and uploads each as the artifact `<paper>-whitepaper` (step 10 of the guide). |
 | Abstract | **Missing.** No paper has an `abstract` environment. |
 | Author block | **Incomplete.** Name only, with "`ostrakon` monorepo maintainer" in place of an affiliation; no contact address. |
 | PDF metadata | **Empty.** `/Title` and `/Author` are blank in every PDF (no `\hypersetup{pdftitle=…}`). |
@@ -29,7 +29,7 @@ From the live ePrint pages, checked 2026-12-09 (sources in [GUIDE.md](GUIDE.md#1
   ("must not be anonymous and state title, author name(s), and a contact address or affiliation(s)
   on the first page").
 - The submit form adds: "The file should include the email address(es) of the author(s)." This
-  conflicts with the project's privacy rule; the owner decides (guide step 4).
+  conflicts with the project's privacy rule; the owner decides (guide step 5).
 - "Clear, readable, and self-contained" and "proofs or convincing arguments for any claims".
 
 ## Edits needed before submission
@@ -42,8 +42,8 @@ From the live ePrint pages, checked 2026-12-09 (sources in [GUIDE.md](GUIDE.md#1
   back to LaTeX, so the PDF and the form say the same thing.
 - [ ] **R2. First page: title, author, affiliation or contact.** File:
   [ostrakon-seal/latex/main.tex](../../../ostrakon-seal/latex/main.tex) (title page, lines 117 to
-  145). Replace "`ostrakon` monorepo maintainer" with the affiliation chosen in guide step 5
-  (for example "Independent researcher") and add the contact line chosen in guide step 4 and the
+  145). Replace "`ostrakon` monorepo maintainer" with the affiliation chosen in guide step 6
+  (for example "Independent researcher") and add the contact line chosen in guide step 5 and the
   repository URL `https://github.com/barum/ostrakon`. Consider dropping the large logo and the
   `titlepage` environment for a plain `\maketitle` first page with the abstract under it; that is
   what ePrint readers expect, and it keeps title, author, contact and abstract on page 1.
@@ -70,7 +70,7 @@ From the live ePrint pages, checked 2026-12-09 (sources in [GUIDE.md](GUIDE.md#1
   CI builds OpenSSL before writing the second half).
 - [ ] **R7. PDF metadata.** Files: all four `main.tex`, at least
   [ostrakon-seal/latex/main.tex](../../../ostrakon-seal/latex/main.tex). Add
-  `\hypersetup{pdftitle={…}, pdfauthor={Bahram Samani}, pdfsubject={…}, pdfkeywords={…}}` after
+  `\hypersetup{pdftitle={…}, pdfauthor={<your name>}, pdfsubject={…}, pdfkeywords={…}}` after
   `\usepackage{hyperref}`. Indexers read these fields.
 - [ ] **R8. Self-contained references to the repository.** Files: every `sec*.tex` in
   `ostrakon-seal/latex/`. The paper points at repository paths (`docs/NOT-DOING.md`,

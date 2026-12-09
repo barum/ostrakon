@@ -1,12 +1,12 @@
 # GitHub issue drafts (optional path)
 
 TESS-00086. These are drafts for the owner. Open them only after the list message has been sent
-and has appeared in the archive (GUIDE.md step 15), and only if the list discussion does not
+and has appeared in the archive (GUIDE.md step 17), and only if the list discussion does not
 already cover them. Nothing here has been sent.
 
 Both repositories take issues (checked 2026-12-09, `has_issues: true`). Each repository's
 `CONTRIBUTING.md` says that **any issue or comment is a Contribution to the IETF Standards Process**
-under BCP 78, BCP 79 and the IETF Trust Legal Provisions. Read the Note Well (GUIDE.md step 3)
+under BCP 78, BCP 79 and the IETF Trust Legal Provisions. Read the Note Well (GUIDE.md step 4)
 before you open either issue.
 
 | Issue | Repository | Why there |

@@ -1,6 +1,6 @@
 # OpenSSF Best Practices — Passing answers, ready to paste
 
-TESS-00086, outreach stage 1, part 5. One entry per **Passing** criterion, in the order and with
+TESS-00086, outreach stage 1, part 1. One entry per **Passing** criterion, in the order and with
 the exact IDs of the live criteria page. For each: the status to select, the justification to paste
 into the text box, and the evidence URL. How to enter them: [GUIDE.md](GUIDE.md). What is unmet and
 how to fix it: [gaps.md](gaps.md).
@@ -28,12 +28,12 @@ how to fix it: [gaps.md](gaps.md).
 | Reporting (8) | 7 | 0 | 1 |
 | Quality (13) | 9 | 4 | 0 |
 | Security (16) | 13 | 1 | 2 |
-| Analysis (8) | 6 | 2 | 0 |
-| **Total (67)** | **55** | **8** | **4** |
+| Analysis (8) | 5 | 3 | 0 |
+| **Total (67)** | **54** | **9** | **4** |
 
 What blocks the badge: **one MUST is Unmet — `warnings_fixed`** (a handful of
 compiler and clippy warnings, a sub-hour fix, see [gaps.md](gaps.md#g1-warnings_fixed-must--blocks-the-badge)).
-The other seven Unmet items are one SHOULD with a rationale (`crypto_pfs`) and six SUGGESTED, none of
+The other eight Unmet items are one SHOULD with a rationale (`crypto_pfs`) and seven SUGGESTED, none of
 which blocks Passing.
 
 ## Basics
@@ -230,7 +230,7 @@ GitHub Issues.
 ### report_responses — Met
 
 ```text
-In the last 2-12 months one external bug report was filed (issue #3, 2026-12-02); it was acknowledged, fixed (PR #15) and closed on 2026-12-04 with an explanation.
+No bug reports were submitted in the 2-12-month window: the only external bug report, issue #3, was filed on 2026-12-02, inside the last two months. It was acknowledged, fixed (PR #15) and closed with an explanation on 2026-12-04, within two days. Every bug report received so far has been acknowledged.
 ```
 
 URL: <https://github.com/barum/ostrakon/issues/3>
@@ -238,7 +238,7 @@ URL: <https://github.com/barum/ostrakon/issues/3>
 ### enhancement_responses — Met (SHOULD)
 
 ```text
-No enhancement requests were received in the last 2-12 months (the only issue filed is bug report #3, answered). Enhancement requests through GitHub Issues get a response; deliberate refusals are recorded with reopen conditions in docs/NOT-DOING.md.
+No enhancement requests were received in the last 2-12 months (the only issue filed is bug report #3, filed 2026-12-02 and answered within two days). Enhancement requests through GitHub Issues get a response; deliberate refusals are recorded with reopen conditions in docs/NOT-DOING.md.
 ```
 
 URL: <https://github.com/barum/ostrakon/blob/main/docs/NOT-DOING.md>
@@ -366,7 +366,7 @@ Fix: [gaps.md](gaps.md#g5-tests_documented_added-suggested).
 ### warnings — Met
 
 ```text
-C/C++: -Wall -Wextra -Wpedantic -Wshadow in every Makefile; Rust: cargo clippy -D warnings over ostrakon-seal in the merge gate; Go: go vet (ostrakon-mark, release signer); shell: shellcheck; workflows: actionlint.
+C/C++: -Wall -Wextra -Wpedantic -Wshadow in the Makefiles of ostrakon-id/c, ostrakon-id/cpp, ostrakon-hash/c, ostrakon-hash/cpp, ostrakon-seal/c and the tools/conformance/c and tools/conformance/cpp runners (C++ flags; their C compile uses -Wall); -Wall -Wextra -Wpedantic without -Wshadow in common/c and ostrakon-seal/cpp; the ostrakon-seal/c and ostrakon-seal/cpp ILP32 checks add -Werror (ostrakon-seal/cpp also -Wconversion -Wsign-conversion); Rust: cargo clippy -D warnings over ostrakon-seal in the merge gate; Go: go vet (ostrakon-mark, release signer); shell: shellcheck; workflows: actionlint.
 ```
 
 URL: <https://github.com/barum/ostrakon/blob/main/ostrakon-id/c/Makefile>
@@ -400,7 +400,7 @@ URL: <https://github.com/barum/ostrakon/blob/main/SECURITY.md>
 ### know_common_errors — Met
 
 ```text
-The maintainer knows the common errors for this kind of software and the code mitigates them: memory-safety bugs in C (ASan/UBSan/TSan in the gate, Valgrind evidence), timing side channels (constant-time rule, memcheck-based CT evidence), decryption oracles (single error class), weak randomness (CSPRNG-only, userspace-PRNG ban check), non-canonical encodings (Crockford pad-bit guard), supply-chain attacks (pins, lockfiles, advisory scans).
+The maintainer knows the common errors for this kind of software and the code mitigates them: memory-safety bugs in C (ASan/UBSan, and TSan for the HLC generator, in the gate's test targets of common/c and the OstrakonID and OstrakonHash C/C++ ports; Valgrind evidence for the OstrakonSeal C library in a manual job), timing side channels (constant-time rule, memcheck-based CT evidence), decryption oracles (single error class), weak randomness (CSPRNG-only, userspace-PRNG ban check), non-canonical encodings (Crockford pad-bit guard), supply-chain attacks (pins, lockfiles, advisory scans).
 ```
 
 URL: <https://github.com/barum/ostrakon/blob/main/ostrakon-seal/docs/side-channel-disclaimer.md>
@@ -536,18 +536,18 @@ Static analysis runs in the required verdict gate on every pull request before m
 ### dynamic_analysis — Met (SUGGESTED)
 
 ```text
-Before release: AddressSanitizer + UndefinedBehaviorSanitizer and ThreadSanitizer builds of the C/C++ ports in the gate's unit stage; Go tests with -race; a seeded cross-language differential fuzzer in the harness stage; Go native fuzzing and randomized decode replay in the per-language workflows; Valgrind Memcheck constant-time evidence for the OstrakonSeal C library (tools/ct/memcheck.sh).
+Before release: AddressSanitizer + UndefinedBehaviorSanitizer builds (plus ThreadSanitizer for the OstrakonID HLC generator) of common/c and the OstrakonID and OstrakonHash C/C++ ports in the gate's unit stage; Go tests with -race for OstrakonID, OstrakonHash and OstrakonMark; a seeded cross-language differential fuzzer in the harness stage; Go native fuzzing and randomized decode replay in the manual per-language workflows. The OstrakonSeal C and C++ test targets run without sanitizers; the OstrakonSeal C library has Valgrind Memcheck constant-time evidence (tools/ct/memcheck.sh) in the manual ct-evidence job, and an ASan+UBSan libFuzzer target (make fuzz) that no workflow runs.
 ```
 
 URL: <https://github.com/barum/ostrakon/blob/main/tools/ct/memcheck.sh>
 
-### dynamic_analysis_unsafe — Met (SUGGESTED)
+### dynamic_analysis_unsafe — Unmet (SUGGESTED)
 
 ```text
-C and C++ are the memory-unsafe languages: make test in common/c, ostrakon-id/c, ostrakon-hash/c and the C++ ports builds and runs the suites under -fsanitize=address,undefined (and thread for the HLC generator) in every verdict run; the OstrakonSeal C library is run under Valgrind Memcheck.
+Partly: make test in common/c, ostrakon-id/c, ostrakon-hash/c, ostrakon-id/cpp and ostrakon-hash/cpp builds and runs the suites under -fsanitize=address,undefined (and thread for the OstrakonID HLC generator) in every verdict run. But the OstrakonSeal C library and its C++ wrapper - the most security-critical C code - are tested without sanitizers: make test in ostrakon-seal/c and ostrakon-seal/cpp builds without -fsanitize, Valgrind Memcheck runs only in the manual ct-evidence job, and the ASan+UBSan fuzz target (make fuzz) is not run by any workflow. So memory-safety checking is not routine for all C/C++ code.
 ```
 
-URL: <https://github.com/barum/ostrakon/blob/main/common/c/Makefile>
+Fix: [gaps.md](gaps.md#g9-dynamic_analysis_unsafe-suggested).
 
 ### dynamic_analysis_enable_assertions — Unmet (SUGGESTED)
 
