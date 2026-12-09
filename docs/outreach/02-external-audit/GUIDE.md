@@ -1,4 +1,4 @@
-# External security review: owner's guide (stage 1)
+# Outreach stage 1, part 2 — External security review (owner's guide)
 
 - **Ticket:** TESS-00086 (outreach kit, stage 1)
 - **Prepared:** 2026-12-09. Web facts checked on 2026-12-09; each one names its source URL.
@@ -42,7 +42,7 @@ What the V2.12 review must cover, taken from the [packet](../../reviews/2026-12-
 - **Claims:** a verdict on Lemma 1, C1–C12, Lemma 2 and argument §12–§14 (the non-claims).
   **[SKETCH]** steps come first: C1 confidentiality, C2 error classes and timing, C8 downgrade,
   C11 trailer, C12 forward secrecy. Each **[CITED]** result is checked against its own model.
-- **Open questions** Q1–Q19 of SPEC-v2 §22. Q19 (random access and the signer trailer) postdates the 2026-12-05 V2.12 packet, which lists only Q1–Q18 and gives the argument as 773 lines (828 now); send Q19 with the packet. **Q18** (a multi-user, multi-challenge bound for C1 over
+- **Open questions** Q1–Q19 of SPEC-v2 §22. Q19 (random access and the signer trailer) postdates the 2026-12-05 V2.12 packet, which lists only Q1–Q18; send Q19 with the packet. **Q18** (a multi-user, multi-challenge bound for C1 over
   `n + q_r` challenge-derived stanzas, `u` honest keys and the number of challenges, for KEM `0x0042`
   and `0x0051`) is load-bearing, and so are Q1, Q2, Q7, Q8, Q16 and Q17. The packet suggests asking
   Q8, Q16 and Q17 (and possibly Q1, Q2, Q4) in public first, on C2SP Discourse or the CFRG list. Q7,
@@ -180,7 +180,7 @@ review can start before condition 1 is met, but the reviewer should know which h
 
 Choose a `main` commit with a green `verdict`. Dispatch it first if needed:
 `gh workflow run conformance.yml --ref main`. Record its hash.
-**Done when:** the commit hash is recorded, its `verdict` status is green, and the RFP's §8 names it.
+**Done when:** the commit hash is recorded, its `verdict` status is green, and the RFP's header table ("Review commit") names it.
 
 ### Step 4: Produce the in-scope blob list
 

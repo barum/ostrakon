@@ -51,7 +51,7 @@ with a line-count script on 2026-12-09 and are accurate to about ±10 % (non-bla
 - Give a verdict on each claim (Lemma 1, C1–C12, Lemma 2, argument §12–§14). Each step is marked
   [PROOF], [SKETCH], [CITED] or [HEURISTIC]. Check each [CITED] result inside its own model.
 - Answer the open questions Q1–Q19 (SPEC-v2 §22). Q18 asks for a multi-user, multi-challenge
-  confidentiality bound for C1 under KEM `0x0042` and `0x0051`. Q19 (random access and the signer trailer) postdates the 2026-12-05 V2.12 packet, which lists only Q1–Q18 and gives the argument as 773 lines (828 now).
+  confidentiality bound for C1 under KEM `0x0042` and `0x0051`. Q19 (random access and the signer trailer) postdates the 2026-12-05 V2.12 packet, which lists only Q1–Q18.
 - The detailed brief is the
   [V2.12 review packet](../../reviews/2026-12-05-ostrakon-seal-v2-v2.12-packet.md) (claims table §3,
   questions §4, out of scope §5, deliverables §6, findings template).

@@ -165,7 +165,7 @@ Findings that show any of these gaps is **worse than stated** are in scope.
 ## 9. Open questions
 
 - OstrakonSeal v2: Q1–Q19 in SPEC-v2 §22. Load-bearing: Q1, Q2, Q7, Q8, Q16, Q17, Q18. Which claim
-  each one affects is in argument §15 and the packet's §4. Q19 (random access and the signer trailer) postdates the 2026-12-05 V2.12 packet, which lists only Q1–Q18 and gives the argument as 773 lines (828 now).
+  each one affects is in argument §15 and the packet's §4. Q19 (random access and the signer trailer) postdates the 2026-12-05 V2.12 packet, which lists only Q1–Q18.
 - OstrakonMark: the SPEC §15 items, restated in the T4.11 packet's §5.
 - Project-level: none is asked of you. Export control and trademark are owner items.
 

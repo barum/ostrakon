@@ -121,6 +121,8 @@ set in July 2026. We keep a copy at
 Python, Rust, C, TypeScript and Java check seed → `pkRm` and `Decap(enc)` → `shared_secret` against
 it:
 
+- Python: `test_hpke_pq_vector` in [python/test_ostrakon_seal_v2.py](../../../ostrakon-seal/python/test_ostrakon_seal_v2.py).
+- Rust: `hpke_mlkem1024_p384_draft_vector` in [rust/src/v2/wycheproof_tests.rs](../../../ostrakon-seal/rust/src/v2/wycheproof_tests.rs).
 - C: `test_p2_hpke_pq_vector` in [c/test_ostrakon_seal_v2.c](../../../ostrakon-seal/c/test_ostrakon_seal_v2.c).
 - TypeScript: [typescript/test_ostrakon_seal_v2.ts](../../../ostrakon-seal/typescript/test_ostrakon_seal_v2.ts).
   The same test also checks `@noble/post-quantum`'s own `ml_kem1024_p384` against the vector.

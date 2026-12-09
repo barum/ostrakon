@@ -378,7 +378,8 @@ Not yet: on 2026-12-09 the C test file ostrakon-id/c/test_ostrakon_id.c emits th
 ```
 
 Fix first, then select Met with: *"Every build is warning-free; the merge gate fails on new warnings
-(clippy -D warnings over the workspace, -Werror in the gate's C/C++ builds)."* See
+(clippy -D warnings over the workspace)."* Add "-Werror in the gate's C/C++ builds" only if you
+also made -Werror part of the fix (optional in G1). See
 [gaps.md](gaps.md#g1-warnings_fixed-must--blocks-the-badge).
 
 ### warnings_strict — Unmet (SUGGESTED)

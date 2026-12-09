@@ -76,8 +76,8 @@ VERIFY: decide how you want to describe this. Reviewers will want to know.
 
 **Non-open-source components.** None. All code is Apache-2.0, including `common/c/hkdf_sha3.c`:
 since THASH-00017 (2026-12-05) it no longer carries the permutation once treated as derived from
-tiny_sha3 (MIT), and NOTICE states that no MIT-licensed code remains in the source tree. Dependencies are open source, except that the Java port uses the
-JDK's own providers (SunJCE, SUN, SunEC), which are part of the OpenJDK.
+tiny_sha3 (MIT), and NOTICE states that no MIT-licensed code remains in the source tree. Dependencies are open source; the Java port uses the JDK's own
+providers (SunJCE, SUN, SunEC), which are part of OpenJDK.
 
 **Encryption libraries used.**
 
@@ -94,9 +94,14 @@ The full, authoritative list is security invariant 7 in `CLAUDE.md`, and the pol
 [docs/supply-chain.md](../../supply-chain.md).
 
 **Fuzzing and dynamic analysis.**
-Coverage-guided fuzz targets exist for the decode paths in C, Rust and Go (for example
-`ostrakon-seal/rust/fuzz/`, `ostrakon-seal/c/fuzz_decrypt.c`, Go `fuzz_test.go`). The workflows run
-fuzz smoke runs, and OSS-Fuzz enrolment is proposed but not done
+Fuzz targets exist for OstrakonSeal decryption (`ostrakon-seal/rust/fuzz/` for cargo-fuzz,
+`ostrakon-seal/c/fuzz_decrypt.c`, Go native fuzz tests), but no workflow runs them: in CI the Go fuzz
+tests only replay their seed corpus inside `go test`. The manual per-language workflows run fuzz
+smoke runs over OstrakonID decoding only (Go native fuzzing for 20 s per target; random-input loops,
+not coverage-guided, in C, C++, Rust, Python and TypeScript). The merge gate runs a seeded
+cross-language differential fuzzer (`harness:differential-fuzz`, `tools/scripts/differential-fuzz.sh`)
+that includes OstrakonSeal v1 decryption in Python, Go and Rust. OSS-Fuzz enrolment is proposed but
+not done
 ([decision memo](../../decisions/2026-06-10-ossfuzz-enrollment.md)). Valgrind evidence for the
 constant-time rule exists for the C family ([tools/ct/memcheck.sh](../../../tools/ct/memcheck.sh)).
 105 "canary" mutants each break one security invariant and must be caught by a test or vector.

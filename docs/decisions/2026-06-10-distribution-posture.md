@@ -7,7 +7,8 @@
   **Versions and artefacts amended 2026-12-05** (TESS-00069, remediation tasks T10.2 + T10.3 — see the
   amendment directly below). **Posture restated 2026-12-05** (TESS-00073, remediation task T10.6 — the
   section directly below is the current record; everything after it is history plus the amendments
-  it cites). The known stale facts are resolved.
+  it cites). The known stale facts are resolved. **Release-signing row corrected 2026-12-09** (TESS-00086):
+  the key exists, so that row is closed.
 - **Owner:** Bahram Samani
 
 ## Current posture (2026-12-05, TESS-00073) — read this first
@@ -77,7 +78,7 @@ release conditions. Items only the owner can close:
 |------|------------------|--------|
 | Counsel's export-control determination (15 CFR 742.15(b)) | **Pending counsel**; no notification sent | [docs/export-control.md](../export-control.md) |
 | Trademark search for "Ostrakon" (software and security classes) | **Outstanding** (D2 decided the name, not its clearance). A preliminary knockout search (TESS-00085, 2026-12-05) found no identical class 9/42 US mark but several obstacles (OSTRACON US Reg. 6891914, Ostrakon Software GmbH, an `ostrakon` encryption CLI); counsel's full clearance search remains | [knockout](2026-12-05-ostrakon-trademark-knockout.md), [rename record](2026-12-04-rename-to-ostrakon.md), [name-clearance](2026-06-10-name-clearance.md) |
-| Release-signing key | **Exists since 2026-12-05** (TESS-00083, key id `634b413a1b2de49d…`; corrected 2026-12-09, TESS-00086). `release.yml` signs each draft release's `SHA256SUMS` with ML-DSA-87 (TESS-00072, TPQ.4), next to the classical GitHub build-provenance attestations; the unpublished draft release `release/v0.9.0` (created 2026-12-09) carries `SHA256SUMS.mldsa87.sig`. Nothing is published, tagged or on a registry; git tag signatures stay classical | [SECURITY.md](../../SECURITY.md) (release provenance row), [docs/release-signing.md](../release-signing.md) |
+| Release-signing key | **Closed. Exists since 2026-12-05** (TESS-00083, key id `634b413a1b2de49d…`; corrected 2026-12-09, TESS-00086). `release.yml` signs each draft release's `SHA256SUMS` with ML-DSA-87 (TESS-00072, TPQ.4), next to the classical GitHub build-provenance attestations; the unpublished draft release `release/v0.9.0` (created 2026-12-09) carries `SHA256SUMS.mldsa87.sig`. Nothing is published, tagged or on a registry; git tag signatures stay classical | [SECURITY.md](../../SECURITY.md) (release provenance row), [docs/release-signing.md](../release-signing.md) |
 | Outside reviewer or adopter (gate condition 3) | Not met | table under "Gating decision" |
 
 ### Licensing

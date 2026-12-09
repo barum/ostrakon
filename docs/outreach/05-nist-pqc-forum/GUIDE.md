@@ -135,7 +135,9 @@ a fixed commit, and say plainly that nothing is released or published. A reviewe
 what lets the release go out later.
 
 **Done when:** the owner has chosen A or B and written the choice, with the date, in the ticket
-TESS-00086 (or the PR that merges this kit).
+TESS-00086 (or the PR that merges this kit), together with the owner's reading that this post is not
+"submitting a spec to an outside venue" under the publication gate (or the decision record has been
+amended to say so).
 
 ### Step 5 — Pin the commit
 
