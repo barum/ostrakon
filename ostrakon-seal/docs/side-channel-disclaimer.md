@@ -19,7 +19,7 @@ authoritative table in [ostrakon-seal/CLAUDE.md](../CLAUDE.md):
 | Go | **stdlib `crypto/mlkem`** (Go 1.26+) | *Not* `filippo.io/mlkem` (named in an earlier revision; never shipped). |
 | Rust | RustCrypto [`ml-kem` 0.3](https://github.com/RustCrypto/KEMs/tree/master/ml-kem) | `#![forbid(unsafe_code)]`. |
 | C++ | wraps the C library | Inherits OpenSSL. |
-| TypeScript | `@noble/post-quantum` | Constant-time documented; pure JS. |
+| TypeScript | `@noble/post-quantum` | Pure JS; **no constant-time claim**: its README says the implementation "does not claim constant-time execution" (ML-KEM and ML-DSA alike; see the TypeScript row of the evidence table below). |
 | Java | SunJCE JEP 452 (JDK 24+) | *Not* BouncyCastle. The v2 draft's profile `0x02` (TSEAL-00116) takes its P-384 half from the JDK's SunEC (key generation, the public key of the seed's scalar, key agreement); the port writes no P-384 arithmetic on secrets and makes no timing claim for SunEC. |
 | CPython ext | wraps the C reference | Inherits OpenSSL. |
 
@@ -48,7 +48,7 @@ and the C reference dropped it.
 | Rust | Follows the rule, **not measured** | Non-short-circuit verdict; the pinned `aes-gcm`/`chacha20poly1305` crates verify the tag before decrypting (the audit measured a ~4.5 % instruction gap between a bad AEAD tag and a bad commitment) — permitted by the rule. |
 | Go | Follows the rule, **not measured** | stdlib AEADs verify the tag before decrypting; same reasoning as Rust. |
 | Python | **Not verified constant-time** | `hmac.compare_digest`; CPython gives no timing guarantee. |
-| TypeScript | **Not verified constant-time** | JavaScript gives no timing guarantee; `@noble/ciphers` AES-GCM verifies before decrypting, so the failing check shows for large payloads (finding `seal-ts-java-7`). The v2 draft port (`typescript/ostrakon_seal_v2.ts`, TSEAL-00095) is the same: secret comparisons go through a length-only-dependent loop, but nothing is measured, and `@noble/post-quantum` states its ML-KEM and ML-DSA are not constant time (ML-DSA signing has secret-dependent rejection loops). Its profile `0x02` (TSEAL-00115) adds P-384 key agreement from `@noble/curves` in pure JavaScript, also unmeasured. |
+| TypeScript | **Not verified constant-time** | JavaScript gives no timing guarantee; `@noble/ciphers` AES-GCM verifies before decrypting, so the failing check shows for large payloads (finding `seal-ts-java-7`). The v2 draft port (`typescript/ostrakon_seal_v2.ts`, TSEAL-00095) is the same: secret comparisons go through a length-only-dependent loop, but nothing is measured, and `@noble/post-quantum`'s README states that the library "does not claim constant-time execution", ML-KEM and ML-DSA alike (ML-DSA signing has secret-dependent rejection loops and early exits; checked 2026-12-09). Its profile `0x02` (TSEAL-00115) adds P-384 key agreement from `@noble/curves` in pure JavaScript, also unmeasured. |
 | Java | **Not verified constant-time** | JCE ChaCha20-Poly1305 and AES-GCM verify before decrypting (finding `seal-ts-java-7`). The v2 draft port (TSEAL-00096) compares the header MAC, payload commitment and AD with `MessageDigest.isEqual` and computes HMAC-SHA-384/512 in Java over SUN's digests; nothing about it is measured either. |
 
 **Timing posture, honestly stated.** A timing-histogram script ships at
