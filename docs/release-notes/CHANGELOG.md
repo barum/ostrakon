@@ -8,6 +8,7 @@ whitepaper, repo-wide doc/git hygiene. Per-project changes live in
 reference the former PQToolkit / PQID / PQHash / PQCrypt names are a historical
 ledger — kept verbatim; see TESS-00001 for the rename.)
 
+- 2026-12-09 — [TESS-00087 — Rust lockfiles: `serde_json` 1.0.157 and `serde` 1.0.230 for RUSTSEC-2026-0649, -0650 and -0659 (dev-dependencies and the conformance runner only; no shipped crate affected) (sec)](2026-12-09-tess-00087-serde-json-advisories.md)
 - 2026-12-05 — [TESS-00079 — Differential fuzzer: Crockford confusable-folding and bad-alphabet mutations implemented (the docs claimed them), OstrakonSeal v1 decrypt-side structural-mutation leg across the Tier 1 seal runners, SKIP/count/stderr hardening, and a bounded gated run as `harness:differential-fuzz` in `all.sh` (fix)](2026-12-05-tess-00079-differential-fuzz.md)
 - 2026-12-05 — [TESS-00082 — Remove Dependabot: `.github/dependabot.yml` deleted, dependency refreshes are manual and batched (`check-latest.sh`, manual `latest` job); invariant-7 crypto-pin moves stay `sec(...)` PRs; vulnerability alerts and the blocking advisory scan remain (chore)](2026-12-05-tess-00082-remove-dependabot.md)
 - 2026-12-05 — [TESS-00083 — ML-DSA-87 release-signing key provisioned (seed only in the repository secret, public key and key id committed) (sec)](2026-12-05-tess-00083-release-signing-key.md)
