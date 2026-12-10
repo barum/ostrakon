@@ -23,7 +23,7 @@ The project family was renamed by owner decision D2; see [docs/decisions/2026-12
 - **Conformance vectors**: contents byte-identical and file names kept (`tessera_hash_*.json`, the `tessera_hash_*` op names, the generators' `doc` strings marked `frozen vector content`). Only their project directories moved; `check-vector-freeze.sh` (via the `[[project_move]]` entries in `tools/conformance/freeze-exceptions.toml`) and `expected.py grow` map the old directories to the new ones.
 - **History**: release notes, CHANGELOG indexes, decision records, the remediation plans and the v1.2 seal audit keep their prose and file names.
 - **External names**: `transparency-dev/tessera`, an unrelated project.
-- **Binary artifacts**: the four whitepaper PDFs have been rebuilt and no longer show the old name; the logo PNGs were moved only and still show it until they are re-rendered. (The OstrakonID DOCX was deleted in TESS-00045.)
+- **Binary artifacts**: the four whitepaper PDFs have been rebuilt and no longer show the old name outside the frozen wire labels quoted in the OstrakonMark paper; the logo PNGs were moved only and still show it until they are re-rendered. (The OstrakonID DOCX was deleted in TESS-00045.)
 
 ## Authority order (when sources disagree)
 
