@@ -400,7 +400,7 @@ function openWithSecret(sid: Uint8Array, ss: Uint8Array, info: Uint8Array, aad: 
 // bytes, so P-384 gets ONE 48-byte candidate and RandomScalar fails if it is
 // rejected. Go, Python, Rust and this port keep reading candidates from the
 // stream instead; that differs from the draft only for seeds whose first
-// candidate is 0 or >= n (about 2^-190 of them), where the draft has no key.
+// candidate is 0 or >= n (about 2^-194 of them), where the draft has no key.
 // Matching Go is the deliberate choice, so every OstrakonSeal port derives
 // the same key from every seed.
 // @noble/post-quantum's own ml_kem1024_p384 (hybrid.js) follows the draft
@@ -443,7 +443,7 @@ export function mlkem1024P384FromSeed(seed: Uint8Array): Mlkem1024P384Key {
  * P-384 private scalar (1 <= k < n); rejected candidates are wiped. Same
  * rule as Go's P-384 NewPrivateKey loop in crypto/hpke and the Python
  * reference's _p384_scalar_from_stream. A candidate is out of range with
- * probability about 2^-190; exported so the unit suite can drive the loop. */
+ * probability about 2^-194; exported so the unit suite can drive the loop. */
 export function p384ScalarFromStream(read: (n: number) => Uint8Array): Uint8Array {
     for (;;) {
         const cand = read(P384_SCALAR_LEN);

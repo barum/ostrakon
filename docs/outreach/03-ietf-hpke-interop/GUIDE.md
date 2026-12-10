@@ -299,19 +299,16 @@ says:
 Do not make new claims in replies that the repository does not support. Do not quote conformance
 totals.
 
-## 6. Repository issues found while preparing this kit (not fixed here)
+## 6. Repository issues found while preparing this kit
 
-- **The rejection probability is overstated.** 15 files (outside this kit) say "about 2^-190" for
-  a rejected first P-384 candidate; some also say "below 2^-189". Find them with
-  `grep -rnF '2^-190' --exclude-dir=outreach .` (every file with "2^-189" is among them). They include `ostrakon-seal/CLAUDE.md`,
-  the C, Java, TypeScript and Rust sources and READMEs, the TSEAL-00098/114/115/116 release notes,
-  and the ostrakon-seal-impl skill. The exact value is (2^384 − n + 1) / 2^384 ≈ 2^-194.2, because
-  2^384 − n ≈ 2^189.8; the 2^-190 and 2^-189 figures are true upper bounds, but loose. The report
-  uses ≈ 2^-194. Fix the wording in a `docs(TSEAL-NNNNN)` ticket. Release notes are history, so
-  leave them as they are.
-- **The SPEC-v2.md status note is stale.** Its header still says that Rust implements "profile
-  `0x01` only (profile `0x02` deferred in Rust)". Rust has implemented profile `0x02` since
-  TSEAL-00097 (see SECURITY.md and the root `CLAUDE.md`).
+- **Fixed by TSEAL-00117: the rejection probability was overstated.** The sources, READMEs,
+  `ostrakon-seal/CLAUDE.md` and the ostrakon-seal-impl skill said "about 2^-190" (or "below
+  2^-189") for a rejected first P-384 candidate. They now say about 2^-194: the exact value is
+  (2^384 − n + 1) / 2^384 ≈ 2^-194.2, because 2^384 − n ≈ 2^189.8. The TSEAL-00098/114/115/116
+  release notes are history and keep the older, looser figure.
+- **Fixed by TSEAL-00117: the SPEC-v2.md status note was stale.** It said Rust implements
+  "profile `0x01` only". It now records profile `0x02` in Rust (TSEAL-00097), C (TSEAL-00114) and
+  Java (TSEAL-00116).
 
 ## 7. Evidence index
 

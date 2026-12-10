@@ -15,16 +15,19 @@
 > [go/v2/](go/v2/) (V2.4, TSEAL-00068) implements this text and interoperates with the Python
 > reference. Epoch bundles (section 13) are implemented in Python and Go since TSEAL-00078 (V2.8)
 > and in Rust (profile `0x01`) since TSEAL-00082. The Rust port [rust/src/v2/](rust/src/v2/) (V2.5, TSEAL-00069)
-> implements the Python reference's subset for profile `0x01` only (profile `0x02` deferred in
-> Rust) and interoperates with the Python reference in both directions. Draft, unfrozen
+> implements the Python reference's subset for profile `0x01` and, since TSEAL-00097, profile
+> `0x02` and decapsulator identities, and interoperates with the Python reference in both
+> directions. Draft, unfrozen
 > conformance vectors generated from the Python reference are in
 > [conformance/vectors-v2-draft/](conformance/vectors-v2-draft/) (V2.3, TSEAL-00070); the
 > Python, Go and Rust runners consume them (TSEAL-00073). The Java port
 > ([java/src/v2/](java/src/v2/), V2.13, TSEAL-00096) implements profile `0x01`, adds decapsulator
-> identities, and passes those vectors in its own test suite (it has no seal runner). The C port
-> [c/ostrakon_seal_v2.h](c/ostrakon_seal_v2.h) (V2.13, TSEAL-00094) implements profile `0x01` (no
-> profile `0x02`), including epoch bundles and decapsulator identities; its seal runner consumes the
-> same vectors. The TypeScript port (`typescript/ostrakon_seal_v2.ts`, TSEAL-00095) implements
+> identities, implements profile `0x02` since TSEAL-00116, and passes those vectors in its own
+> test suite (it has no seal runner). The C port
+> [c/ostrakon_seal_v2.h](c/ostrakon_seal_v2.h) (V2.13, TSEAL-00094) implements profile `0x01` and,
+> since TSEAL-00114, profile `0x02`, including epoch bundles and decapsulator identities; its seal
+> runner consumes the same vectors. Profile `0x02` is therefore in every v2 port
+> ([owner decision 2026-12-06](../docs/decisions/2026-12-06-seal-v2-profile-0x02-all-ports.md)). The TypeScript port (`typescript/ostrakon_seal_v2.ts`, TSEAL-00095) implements
 > profile `0x01` and, since TSEAL-00115, profile `0x02` (MLKEM1024-P384 composed per
 > draft-ietf-hpke-pq-05), and passes every draft record in its own test suite (no seal runner).
 > Random-access opening (section 11, "Random access") is implemented in Python, Go and
