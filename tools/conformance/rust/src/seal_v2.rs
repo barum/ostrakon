@@ -326,13 +326,13 @@ fn run_rewrap_then_open(r: &Value) -> R<()> {
         if !plaintext_matches(&pt, exp) {
             return Err(Stop::Fail(format!("new recipient {i}: plaintext differs")));
         }
-        if let Some(want) = exp.get("signer").and_then(Value::as_str) {
-            if signer_name(&res.signer) != want {
-                return Err(Stop::Fail(format!(
-                    "new recipient {i}: signer={} want={want}",
-                    signer_name(&res.signer)
-                )));
-            }
+        if let Some(want) = exp.get("signer").and_then(Value::as_str)
+            && signer_name(&res.signer) != want
+        {
+            return Err(Stop::Fail(format!(
+                "new recipient {i}: signer={} want={want}",
+                signer_name(&res.signer)
+            )));
         }
     }
     let dropped = identities(r, "dropped_identities").map_err(lib("dropped identity"))?;
@@ -448,10 +448,10 @@ fn run_seal_open(r: &Value) -> R<()> {
                 )));
             }
         }
-        if let Some(l) = exp.get("envelope_length").and_then(Value::as_u64) {
-            if env.len() as u64 != l {
-                return Err(Stop::Fail(format!("length {} want {l}", env.len())));
-            }
+        if let Some(l) = exp.get("envelope_length").and_then(Value::as_u64)
+            && env.len() as u64 != l
+        {
+            return Err(Stop::Fail(format!("length {} want {l}", env.len())));
         }
         for id in &ids {
             let o = OpenOptions {

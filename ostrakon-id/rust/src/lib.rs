@@ -485,10 +485,10 @@ impl HlcGenerator {
     /// [`Error::HlcDrift`] when it is more than [`HLC_MAX_DRIFT_MS`] ahead of
     /// the physical clock, and an RNG failure.
     pub fn new_id(&mut self, observe: Option<&OstrakonId>) -> Result<OstrakonId, Error> {
-        if let Some(peer) = observe {
-            if peer.variant() != VARIANT_HLC {
-                return Err(Error::UnknownVariant(peer.variant()));
-            }
+        if let Some(peer) = observe
+            && peer.variant() != VARIANT_HLC
+        {
+            return Err(Error::UnknownVariant(peer.variant()));
         }
         let mut out = [0u8; SIZE_BYTES];
         let mut rnd = [0u8; RANDOM_FIELD_BYTES];
@@ -546,7 +546,7 @@ impl HlcGenerator {
 }
 
 thread_local! {
-    static DEFAULT_STANDARD: Mutex<StandardGenerator> = Mutex::new(StandardGenerator::new());
+    static DEFAULT_STANDARD: Mutex<StandardGenerator> = const { Mutex::new(StandardGenerator::new()) };
 }
 
 /// Process-wide default HLC generator (TID-00032): one logical clock per

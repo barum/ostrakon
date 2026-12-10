@@ -14,6 +14,10 @@ categories = ["data-structures", "encoding"]
 # (TESS-00069): bench, fuzz and test programs stay in the repository. cargo
 # drops the [[bin]] targets whose sources are excluded from the packaged manifest.
 exclude = ["benches/", "src/bin/", "fuzz/", "tests/", "Cargo.lock"]
+# benches/bench_bin.rs is the `bench` [[bin]] target below (run it with
+# `cargo run --release --bin bench`); turn off bench auto-discovery so cargo
+# does not also build it as a `bench_bin` bench target (TESS-00088).
+autobenches = false
 
 # Runtime dependencies: OS randomness and Base64URL only. serde, serde_json
 # and hex were declared here but never used by the library (TID-00037,

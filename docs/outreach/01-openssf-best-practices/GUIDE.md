@@ -17,7 +17,7 @@ Facts were checked against the repository at `main` `0e66b05` and the live site 
 ## Where things stand (2026-12-09)
 
 - 67 Passing criteria: **54 Met, 9 Unmet, 4 N/A** ([passing-answers.md](passing-answers.md#tally)).
-- **One MUST is Unmet: `warnings_fixed`**, a small fix ([gaps.md G1](gaps.md#g1-warnings_fixed-must--blocks-the-badge)).
+- **One MUST is Unmet: `warnings_fixed`**, fixed by TESS-00088 (Phase A below; Met once it is merged) ([gaps.md G1](gaps.md#g1-warnings_fixed-must--fixed-by-tess-00088)).
   Everything else that is Unmet is a SHOULD with a rationale (`crypto_pfs`) or SUGGESTED, which do
   not block Passing.
 - The badge rule (from the badge's criteria document): every MUST Met or N/A; every SHOULD Met or
@@ -28,6 +28,9 @@ Steps marked **[owner-only]** need the owner's GitHub account, mailbox or a deci
 prepared by anyone (or Claude) as a normal PR through the `verdict` gate.
 
 ## Phase A — fix the blocking gap first
+
+Steps 1–5 are done in TESS-00088 (branch `fix/tess-00088-warnings`, check id `unit:rust:clippy`);
+what remains is Step 6.
 
 ### Step 1. Open a ticket and branch for the warnings fix
 
@@ -57,7 +60,7 @@ cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 ```
 
 Fix the four `ostrakon-id` and two `ostrakon-hash` findings listed in
-[gaps.md G1](gaps.md#g1-warnings_fixed-must--blocks-the-badge).
+[gaps.md G1](gaps.md#g1-warnings_fixed-must--fixed-by-tess-00088).
 
 Done when: the command above exits 0.
 

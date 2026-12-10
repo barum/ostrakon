@@ -21,7 +21,7 @@
 #               the OstrakonID storage rule (check_id_ordering.py: binary and byte-collated
 #               Crockford keys sort in generation order, Base64URL text does not; TID-00037)
 #   unit       every port's unit suite (python c cpp go rust typescript java cpython)
-#               (rust also runs `cargo clippy -D warnings` over ostrakon-seal, TSEAL-00085)
+#               (rust also runs `cargo clippy -D warnings` over the whole Cargo workspace, TESS-00088)
 #   harness     the full cross-language conformance harness (tools/conformance/run.sh),
 #               then the differential fuzzer (tools/scripts/differential-fuzz.sh, TESS-00079:
 #               200 OstrakonID/OstrakonHash inputs for the selected ports, 150 OstrakonSeal
@@ -177,7 +177,7 @@ unit go unit:go:ostrakon-seal cd ostrakon-seal/go && go test -count=1 -timeout 6
 unit go unit:go:ostrakon-mark cd ostrakon-mark/go && go vet ./... && go test -race -count=1 ./...
 unit go unit:go:release-pqsign cd tools/release/pqsign && go vet ./... && go test -count=1 ./...
 unit rust unit:rust:workspace cargo test --workspace --release --locked --quiet
-unit rust unit:rust:clippy-ostrakon-seal cargo clippy -p ostrakon-seal --all-targets --all-features --locked --quiet -- -D warnings
+unit rust unit:rust:clippy cargo clippy --workspace --all-targets --all-features --locked --quiet -- -D warnings
 unit typescript unit:typescript:ostrakon-id cd ostrakon-id/typescript && @NPM_INSTALL@ && npm test --silent
 unit typescript unit:typescript:ostrakon-hash cd ostrakon-hash/typescript && @NPM_INSTALL@ && npm test --silent
 unit typescript unit:typescript:ostrakon-seal cd ostrakon-seal/typescript && @NPM_INSTALL@ && npm test --silent

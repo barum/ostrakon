@@ -14,7 +14,7 @@ needs the owner's account or a decision, not code. Every fix below is a normal P
 
 | # | Criterion | Level | Blocks Passing? | Size |
 |---|-----------|-------|-----------------|------|
-| G1 | `warnings_fixed` | MUST | **yes** | XS–S |
+| G1 | `warnings_fixed` | MUST | yes, until TESS-00088 is merged | XS–S (done) |
 | G2 | `version_tags` | SUGGESTED | no | Owner + XS |
 | G3 | `crypto_pfs` | SHOULD | no (rationale given) | none (by design) |
 | G4 | `test_most` | SUGGESTED | no | S |
@@ -24,10 +24,11 @@ needs the owner's account or a decision, not code. Every fix below is a normal P
 | G8 | `warnings_strict` | SUGGESTED | no | S–M |
 | G9 | `dynamic_analysis_unsafe` | SUGGESTED | no | S |
 
-### G1. warnings_fixed (MUST — blocks the badge)
+### G1. warnings_fixed (MUST — fixed by TESS-00088)
 
-Found on 2026-12-09 by building in a scratch copy (`make -C ostrakon-id/c`, `make -C ostrakon-hash/c`,
-`cargo clippy -p <crate> --all-targets`, `cargo build --workspace --all-targets`):
+**Met once TESS-00088 is merged.** Found on 2026-12-09 by building in a scratch copy
+(`make -C ostrakon-id/c`, `make -C ostrakon-hash/c`, `cargo clippy -p <crate> --all-targets`,
+`cargo build --workspace --all-targets`):
 
 - `ostrakon-id/c/test_ostrakon_id.c` lines 438–440: three `-Wshadow` warnings (`g`, `a`, `b` shadow
   earlier locals). The library sources (`ostrakon_id.c`, `ostrakon_hash.c`) build clean.
@@ -36,20 +37,21 @@ Found on 2026-12-09 by building in a scratch copy (`make -C ostrakon-id/c`, `mak
 - clippy (default lints): `ostrakon-id` 4 (`collapsible_if` at `src/lib.rs:488`,
   `missing_const_for_thread_local` at `src/lib.rs:549`, a needless index loop in
   `src/bin/fuzz_decode.rs:91`, `manual_is_multiple_of` in `tests/vectors.rs:33`), `ostrakon-hash` 2.
-  `ostrakon-mark` and `ostrakon-seal` are clean.
+  `ostrakon-mark` and `ostrakon-seal` are clean. The workspace-wide run also found 4 in the Rust
+  conformance runners (`tools/conformance/rust`).
 
-Fix (one PR, `fix(TID-NNNNN)` plus `fix(THASH-NNNNN)` or a cross-cutting `chore(TESS-NNNNN)`):
+TESS-00088 fixed them, with no wire or API change:
 
-1. Rename the three shadowing locals in `ostrakon-id/c/test_ostrakon_id.c`.
-2. Remove the duplicate target in `ostrakon-id/rust/Cargo.toml` (keep the `[[bench]]` or the `[[bin]]`).
-3. Fix the six clippy lints (`cargo clippy --fix` covers most of them).
-4. Widen the gate so the warnings stay fixed: change `unit:rust:clippy-ostrakon-seal` in
-   `tools/check/all.sh` to `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`
-   (rename the check id, update `CLAUDE.md`'s CI table and `tools/check/selftest.sh` if it names it).
-   Optional: add `-Werror` to the C/C++ `test` targets that the gate runs (not to the default
-   `CFLAGS`, so downstream builds with newer compilers do not break).
+1. The shadowing locals in `ostrakon-id/c/test_ostrakon_id.c` are renamed (`sg`, `sa`, `sb`).
+2. `ostrakon-id/rust/Cargo.toml` sets `autobenches = false`, so `benches/bench_bin.rs` is only the
+   `[[bin]] bench` target (`cargo run --release --bin bench` is unchanged).
+3. The ten clippy findings are fixed by hand; the `full-digest-verify` canary anchor for
+   `ostrakon-hash/rust` moved with the `verify` loop.
+4. The gate holds the line: `unit:rust:clippy-ostrakon-seal` became `unit:rust:clippy`, which runs
+   `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`.
+   Not done: `-Werror` in the C/C++ `test` targets (optional; tracked under G8).
 
-Then set `warnings_fixed` to Met (text in [passing-answers.md](passing-answers.md#warnings_fixed--unmet-blocks-the-badge)).
+Then set `warnings_fixed` to Met (text in [passing-answers.md](passing-answers.md#warnings_fixed--met-once-tess-00088-is-merged)).
 
 ### G2. version_tags (SUGGESTED)
 

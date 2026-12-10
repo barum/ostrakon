@@ -283,8 +283,9 @@ impl OstrakonHash {
         if self.0[6] != VARIANT_OSTRAKON_HASH { return false; }
         let expected = shake256_64(content);
         let mut diff: u8 = 0;
-        for i in 0..OSTRAKON_HASH_TAIL_BYTES {
-            diff |= self.0[OSTRAKON_HASH_TAIL_OFFSET + i] ^ expected[i];
+        let tail = &self.0[OSTRAKON_HASH_TAIL_OFFSET..OSTRAKON_HASH_TAIL_OFFSET + OSTRAKON_HASH_TAIL_BYTES];
+        for (t, e) in tail.iter().zip(expected.iter()) {
+            diff |= t ^ e;
         }
         diff == 0
     }

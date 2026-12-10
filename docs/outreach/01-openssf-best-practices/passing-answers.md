@@ -32,7 +32,7 @@ how to fix it: [gaps.md](gaps.md).
 | **Total (67)** | **54** | **9** | **4** |
 
 What blocks the badge: **one MUST is Unmet — `warnings_fixed`** (a handful of
-compiler and clippy warnings, a sub-hour fix, see [gaps.md](gaps.md#g1-warnings_fixed-must--blocks-the-badge)).
+compiler and clippy warnings, fixed by TESS-00088 and Met once it is merged, see [gaps.md](gaps.md#g1-warnings_fixed-must--fixed-by-tess-00088)).
 The other eight Unmet items are one SHOULD with a rationale (`crypto_pfs`) and seven SUGGESTED, none of
 which blocks Passing.
 
@@ -366,26 +366,27 @@ Fix: [gaps.md](gaps.md#g5-tests_documented_added-suggested).
 ### warnings — Met
 
 ```text
-C/C++: -Wall -Wextra -Wpedantic -Wshadow in the Makefiles of ostrakon-id/c, ostrakon-id/cpp, ostrakon-hash/c, ostrakon-hash/cpp, ostrakon-seal/c and the tools/conformance/c and tools/conformance/cpp runners (C++ flags; their C compile uses -Wall); -Wall -Wextra -Wpedantic without -Wshadow in common/c and ostrakon-seal/cpp; the ostrakon-seal/c and ostrakon-seal/cpp ILP32 checks add -Werror (ostrakon-seal/cpp also -Wconversion -Wsign-conversion); Rust: cargo clippy -D warnings over ostrakon-seal in the merge gate; Go: go vet (ostrakon-mark, release signer); shell: shellcheck; workflows: actionlint.
+C/C++: -Wall -Wextra -Wpedantic -Wshadow in the Makefiles of ostrakon-id/c, ostrakon-id/cpp, ostrakon-hash/c, ostrakon-hash/cpp, ostrakon-seal/c and the tools/conformance/c and tools/conformance/cpp runners (C++ flags; their C compile uses -Wall); -Wall -Wextra -Wpedantic without -Wshadow in common/c and ostrakon-seal/cpp; the ostrakon-seal/c and ostrakon-seal/cpp ILP32 checks add -Werror (ostrakon-seal/cpp also -Wconversion -Wsign-conversion); Rust: cargo clippy -D warnings over the whole Cargo workspace in the merge gate (TESS-00088); Go: go vet (ostrakon-mark, release signer); shell: shellcheck; workflows: actionlint.
 ```
 
 URL: <https://github.com/barum/ostrakon/blob/main/ostrakon-id/c/Makefile>
 
-### warnings_fixed — Unmet (blocks the badge)
+### warnings_fixed — Met once TESS-00088 is merged
 
 ```text
-Not yet: on 2026-12-09 the C test file ostrakon-id/c/test_ostrakon_id.c emits three -Wshadow warnings, the ostrakon-id Cargo manifest emits one target warning, and clippy reports six lints in ostrakon-id/ostrakon-hash (only ostrakon-seal is held to clippy -D warnings).
+Every build is warning-free; the merge gate fails on new warnings (clippy -D warnings over the whole Cargo workspace). TESS-00088 fixed the three -Wshadow warnings in ostrakon-id/c/test_ostrakon_id.c, the duplicate Cargo target in ostrakon-id and ten clippy lints, and widened the gate's clippy check from ostrakon-seal to the workspace.
 ```
 
-Fix first, then select Met with: *"Every build is warning-free; the merge gate fails on new warnings
-(clippy -D warnings over the workspace)."* Add "-Werror in the gate's C/C++ builds" only if you
-also made -Werror part of the fix (optional in G1). See
-[gaps.md](gaps.md#g1-warnings_fixed-must--blocks-the-badge).
+URL: <https://github.com/barum/ostrakon/blob/main/tools/check/all.sh>
+
+Until TESS-00088 is on `main`, keep it Unmet. -Werror is not used in the gate's C/C++ builds
+(optional in G1, see G8). See
+[gaps.md](gaps.md#g1-warnings_fixed-must--fixed-by-tess-00088).
 
 ### warnings_strict — Unmet (SUGGESTED)
 
 ```text
-Warnings are not maximally strict: -Werror is not used in normal C/C++ builds, clippy -D warnings covers only ostrakon-seal, go vet covers two Go modules, and there is no Python/TypeScript linter in the gate.
+Warnings are not maximally strict: -Werror is not used in normal C/C++ builds, go vet covers two Go modules, and there is no Python/TypeScript linter in the gate.
 ```
 
 ## Security
@@ -509,7 +510,7 @@ No valid private credentials in the repository: the release-signing seed is only
 ### static_analysis — Met
 
 ```text
-Before every merge, and so before any release, the required verdict gate runs cargo clippy -D warnings (ostrakon-seal), go vet (ostrakon-mark, release signer), shellcheck -S warning over every shell script, actionlint over workflows, and project-specific static checks: check-pq-invariant.sh (bans classical public-key APIs and short keys outside an allow-list), check_csprng_apis.py (bans userspace PRNGs), vector-freeze and pin checks.
+Before every merge, and so before any release, the required verdict gate runs cargo clippy -D warnings (whole Cargo workspace), go vet (ostrakon-mark, release signer), shellcheck -S warning over every shell script, actionlint over workflows, and project-specific static checks: check-pq-invariant.sh (bans classical public-key APIs and short keys outside an allow-list), check_csprng_apis.py (bans userspace PRNGs), vector-freeze and pin checks.
 ```
 
 URL: <https://github.com/barum/ostrakon/blob/main/tools/check/all.sh>
