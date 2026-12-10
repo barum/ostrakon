@@ -114,7 +114,7 @@ loops), so long-term signer and epoch identity keys are the most exposed.
   exactly as Go's `crypto/hpke` and the Python reference: the private key is the 32-byte seed;
   SHAKE-256 of the seed gives the 64-byte ML-KEM-1024 seed, then 48-byte P-384 scalar candidates until
   one is in [1, n−1] (the draft takes one candidate and fails if it is rejected; Go, Python, Rust and
-  this port keep reading, which differs only for about 2^-190 of seeds); the public key is the ML-KEM-1024 key followed by the 97-byte uncompressed P-384
+  this port keep reading, which differs only for about 2^-194 of seeds); the public key is the ML-KEM-1024 key followed by the 97-byte uncompressed P-384
   point; the shared secret is SHA3-256(ss_ML-KEM ‖ x-coordinate ‖ ephemeral point ‖ recipient point ‖
   `"MLKEM1024-P384"`). It is checked against the draft-ietf-hpke-pq MLKEM1024-P384 vector
   (`../python/testdata/hpke_pq_mlkem1024_p384.json`), every profile-`0x02` draft record and live Python

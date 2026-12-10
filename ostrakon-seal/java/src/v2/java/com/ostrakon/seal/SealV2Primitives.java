@@ -503,7 +503,7 @@ final class SealV2Primitives {
     //     not the draft's: the draft fixes the SHAKE-256 output at 112 bytes
     //     (one candidate) and its RandomScalar FAILS when that candidate is
     //     rejected. The two differ only for seeds whose first candidate is
-    //     rejected (probability about 2^-190); this port follows Go so its
+    //     rejected (probability about 2^-194); this port follows Go so its
     //     keys match every other port's;
     //   pk  = ek_PQ (1 568) || SEC 1 uncompressed P-384 point (97)  (Npk  1 665)
     //   enc = ct_PQ (1 568) || ephemeral uncompressed point (97)    (Nenc 1 665)
@@ -715,7 +715,7 @@ final class SealV2Primitives {
                 Arrays.fill(s, (byte) 0);
             }
         }
-        // Each candidate is refused with probability below 2^-190. (The
+        // Each candidate is refused with probability below 2^-194. (The
         // draft would already fail after the first one; Go keeps reading.)
         throw new OstrakonSealV2.SealV2Error("no valid P-384 scalar in the seed's SHAKE-256 stream");
     }

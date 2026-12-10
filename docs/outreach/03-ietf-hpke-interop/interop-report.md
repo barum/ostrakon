@@ -197,8 +197,8 @@ also fail, with the same probability. Go generates the ephemeral key with `Gener
 generate it with each library's key generation, except in the derandomised test paths, which take
 it from `ikmE[32:]` as the vector specifies.
 
-(Our own documents describe this probability as "about 2^-190". That figure is a loose upper
-bound. The value computed above, about 2^-194, is the accurate one.)
+(Some of our older release notes describe this probability as "about 2^-190". That figure is a
+loose upper bound. The value computed above, about 2^-194, is the accurate one.)
 
 ## 5. Finding 2: OpenSSL accepts hybrid-form P-384 points
 

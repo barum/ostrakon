@@ -530,7 +530,7 @@ static int hybrid_combine(const uint8_t ss_pq[SS_LEN], const uint8_t ss_t[ECSS_L
  * candidate is rejected; Go's crypto/hpke (and the Python and Rust ports)
  * keep squeezing further 48-byte candidates instead. C follows Go so every
  * port derives the same key from every seed; the two differ only for seeds
- * whose first candidate is rejected (probability about 2^-190).
+ * whose first candidate is rejected (probability about 2^-194).
  */
 static int p2_expand_seed(const uint8_t seed[P2_SEED], uint8_t mlkem_seed[P1_SEED], EVP_PKEY **ec_out,
                           uint8_t point[PT_LEN]) {
@@ -552,7 +552,7 @@ static int p2_expand_seed(const uint8_t seed[P2_SEED], uint8_t mlkem_seed[P1_SEE
     for (;;) {
         if (EVP_DigestSqueeze(md, cand, EC_SCALAR) != 1 || !BN_bin2bn(cand, EC_SCALAR, k)) goto done;
         BN_set_flags(k, BN_FLG_CONSTTIME);
-        /* Rejection probability per candidate is below 2^-189; the loop is
+        /* Rejection probability per candidate is about 2^-194; the loop is
          * on a scalar the seed alone decides, as in every port. */
         if (!BN_is_zero(k) && BN_cmp(k, order) < 0) break;
     }

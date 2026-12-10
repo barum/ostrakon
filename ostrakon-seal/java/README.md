@@ -229,7 +229,7 @@ access, epoch keys (`issueEpochKey(identity, 2, seq)`, `epochRecipient(..., 2)`,
   (range check without data-dependent branches inside). Reading further candidates is Go's rule
   (also Python's and Rust's), **not the draft's**: draft-ietf-hpke-pq fixes the SHAKE-256 output at
   112 bytes and its RandomScalar fails when that one candidate is rejected. The two differ only
-  for seeds whose first candidate is rejected (about 2^-190); `enc = ct_PQ ‖ ephemeral point`;
+  for seeds whose first candidate is rejected (about 2^-194); `enc = ct_PQ ‖ ephemeral point`;
   `ss = SHA3-256(ss_PQ ‖ ss_T ‖ ct_T ‖ ek_T ‖ "MLKEM1024-P384")` (SUN's SHA3-256), then the same
   RFC 9180 key schedule with KEM id `0x0051`. Checked against the draft-ietf-hpke-pq KEM `0x0051`
   vector (`../python/testdata/hpke_pq_mlkem1024_p384.json`: seed → public key, enc → shared secret)

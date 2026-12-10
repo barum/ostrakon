@@ -158,7 +158,7 @@ pub(super) fn p384_scalar(b: &[u8]) -> Option<p384::SecretKey> {
 }
 
 /// A fresh P-384 ephemeral from the OS CSPRNG by rejection sampling (the
-/// chance that 48 random bytes are not a valid scalar is about 2^-190).
+/// chance that 48 random bytes are not a valid scalar is about 2^-194).
 fn p384_ephemeral() -> Result<p384::SecretKey, Error> {
     loop {
         let mut b = Zeroizing::new([0u8; P384_SCALAR_LEN]);

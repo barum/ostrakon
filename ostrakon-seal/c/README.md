@@ -218,7 +218,7 @@ ostrakon_seal_v2_identity_free(alice);
   SHAKE-256 output and its `RandomScalar` fails when the 48-byte candidate is rejected, while Go (and
   the Python and Rust ports) keep reading further candidates. C follows Go so that every port derives
   the same key from every seed; the two rules differ only for seeds whose first candidate is
-  rejected, about 2^-190 of them. On open, the P-384 half of every
+  rejected, about 2^-194 of them. On open, the P-384 half of every
   candidate stanza's `HPKE_ENC` is validated from public bytes **before** any KEM step or custodian
   call (SPEC-v2 §11 step 4, issue I2): an invalid point is a failed candidate (`DECRYPT_FAILED` if
   nothing else opens), never `CUSTODY`. A custodian identity of profile `0x02` takes two callbacks,

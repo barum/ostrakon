@@ -26,7 +26,7 @@
  *     (64 bytes to the ML-KEM-1024 seed, then 48-byte P-384 scalar
  *     candidates until one is in [1, n-1]; this differs from the draft,
  *     which reads exactly 112 bytes and fails on a rejected candidate, only
- *     for about 2^-190 of seeds: C follows Go on purpose, as Python and Rust
+ *     for about 2^-194 of seeds: C follows Go on purpose, as Python and Rust
  *     do), public key = ML-KEM-1024 key ||
  *     97-byte SEC 1 uncompressed P-384 point. The P-384 half of a received
  *     HPKE_ENC is validated from public bytes before any KEM step or
