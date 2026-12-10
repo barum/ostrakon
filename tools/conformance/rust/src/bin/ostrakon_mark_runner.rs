@@ -91,10 +91,10 @@ fn small<T: TryFrom<u64>>(r: &Value, k: &str, default: Option<u64>) -> R<T> {
         (None, Some(d)) => d,
         (None, None) => return harness(format!("vector record has no {k}")),
     };
-    T::try_from(v).or_else(|_| {
-        Err(Outcome::Unsupported(format!(
+    T::try_from(v).map_err(|_| {
+        Outcome::Unsupported(format!(
             "{k} {v} does not fit the API type"
-        )))
+        ))
     })
 }
 
@@ -285,7 +285,7 @@ fn run(r: &Value, c: &Ctx) -> R<Vec<String>> {
                 let seg = u64v(&o[0], "segment")?;
                 let v = u64v(&o[1], "variant")?;
                 let v = u8::try_from(v)
-                    .or_else(|_| Err(Outcome::Unsupported(format!("variant {v} outside u8"))))?;
+                    .map_err(|_| Outcome::Unsupported(format!("variant {v} outside u8")))?;
                 obs.push((seg, v));
             }
             let Some(cl) = field(r, "candidates")?.as_array() else {

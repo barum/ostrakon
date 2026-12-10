@@ -88,7 +88,7 @@ fn fuzz_valid(rng: &mut Rng) {
     raw[6] = variant;
     raw[7] = (counter >> 8) as u8;
     raw[8] = counter as u8;
-    for i in 9..SIZE_BYTES { raw[i] = rng.byte(); }
+    for byte in raw.iter_mut().skip(9) { *byte = rng.byte(); }
     let p = OstrakonId::from_bytes(&raw).expect("constructed OstrakonID must decode");
     assert_eq!(p.variant(), variant);
     assert_eq!(p.timestamp_ms(), ts);

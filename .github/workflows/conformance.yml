@@ -114,7 +114,7 @@ jobs:
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         with:
           toolchain: stable
-          # clippy for unit:rust:clippy-ostrakon-seal (TSEAL-00085)
+          # clippy for unit:rust:clippy (workspace-wide since TESS-00088)
           components: clippy
       - if: matrix.lang == 'rust'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -706,7 +706,7 @@ jobs:
           # Not Tier 1 or not platform-dependent: the conformance-only
           # OstrakonSeal C unit suite, the release signing tool, and clippy
           # (a lint; `unit (rust)` runs it on the current toolchain).
-          CHECK_SKIP: unit:c:ostrakon-seal unit:go:release-pqsign unit:rust:clippy-ostrakon-seal
+          CHECK_SKIP: unit:c:ostrakon-seal unit:go:release-pqsign unit:rust:clippy
         run: |
           # shellcheck disable=SC2086  # STAGES is a list of stage names
           bash tools/check/all.sh --langs "$PORT" $STAGES

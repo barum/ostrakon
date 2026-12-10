@@ -431,12 +431,10 @@ port = "rust"
 invariant = "full-digest-verify"
 file = "ostrakon-hash/rust/src/lib.rs"
 anchor = '''
-        for i in 0..OSTRAKON_HASH_TAIL_BYTES {
-            diff |= self.0[OSTRAKON_HASH_TAIL_OFFSET + i] ^ expected[i];
+        let tail = &self.0[OSTRAKON_HASH_TAIL_OFFSET..OSTRAKON_HASH_TAIL_OFFSET + OSTRAKON_HASH_TAIL_BYTES];
 '''
 mutant = '''
-        for i in 0..OSTRAKON_HASH_TAIL_BYTES - 1 {
-            diff |= self.0[OSTRAKON_HASH_TAIL_OFFSET + i] ^ expected[i];
+        let tail = &self.0[OSTRAKON_HASH_TAIL_OFFSET..OSTRAKON_HASH_TAIL_OFFSET + OSTRAKON_HASH_TAIL_BYTES - 1];
 '''
 build = "rust-hash"
 killed_by = ["rust-hash-vectors", "rust-conf-hash-verify"]

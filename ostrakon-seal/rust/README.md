@@ -62,7 +62,7 @@ go out of scope, and so is a plaintext the AEAD released but the verdict refused
 compiler makes on the stack or in registers are not covered, and the plaintext `decrypt` returns is the
 caller's. The nonce, AD and commitment comparisons use `subtle::ConstantTimeEq`. There is no synthetic-key
 "timing pad" (non-normative since TSEAL-00064). `cargo clippy --all-targets --all-features -- -D warnings`
-runs in the merge gate (`unit:rust:clippy-ostrakon-seal` in `tools/check/all.sh`).
+runs in the merge gate (`unit:rust:clippy` in `tools/check/all.sh`, which covers the whole Cargo workspace since TESS-00088).
 
 `#![forbid(unsafe_code)]` at the crate root. OS CSPRNG via `getrandom::fill` (getentropy / getrandom(2) / BCryptGenRandom per platform, TSEAL-00041; no direct `/dev/urandom` read); no userspace PRNG fallback per the umbrella security invariants.
 
