@@ -1,6 +1,6 @@
 {
   "name": "ostrakon-id",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "description": "OstrakonID: 41-byte sortable identifier (Standard + HLC variants) - TypeScript reference implementation",
   "license": "Apache-2.0",
   "repository": {

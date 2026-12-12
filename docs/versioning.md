@@ -2,7 +2,7 @@
 
 One version story for the Ostrakon family (TESS-00069, remediation task T10.3). Four things carry a
 version, and they move independently. None of them is derived from another, and a reader must never
-infer one from the other: OstrakonSeal **spec** v1.3 is implemented by OstrakonSeal **packages** 0.9.0,
+infer one from the other: OstrakonSeal **spec** v1.3 is implemented by OstrakonSeal **packages** 0.9.1,
 and both write **wire** variant `0x04`.
 
 | Axis | Form | Where it lives | Moves when |

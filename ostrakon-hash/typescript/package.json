@@ -1,6 +1,6 @@
 {
   "name": "ostrakon-hash",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "description": "OstrakonHash: 73-byte SHAKE-256 content hash format - TypeScript reference implementation",
   "license": "Apache-2.0",
   "repository": {
