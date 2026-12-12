@@ -3,6 +3,6 @@
 //     go run ./ostrakon-hash/examples/go
 module github.com/barum/ostrakon/ostrakon-hash/examples/go
 
-go 1.27.4
+go 1.27.5
 
 require github.com/barum/ostrakon/ostrakon-hash/go v0.0.0

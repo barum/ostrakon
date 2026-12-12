@@ -109,6 +109,7 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.27"
+          check-latest: true
           cache-dependency-path: "**/go.sum"
       - if: matrix.lang == 'rust'
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
@@ -152,6 +153,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.27"
+          check-latest: true
           cache-dependency-path: "**/go.sum"
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         with:
@@ -210,6 +212,7 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.27"
+          check-latest: true
           cache-dependency-path: "**/go.sum"
       - if: steps.scope.outputs.run == 'true'
         name: Install actionlint (pinned, checksum-verified)
@@ -268,6 +271,7 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.27"
+          check-latest: true
           cache-dependency-path: "**/go.sum"
       - if: steps.scope.outputs.run == 'true'
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
@@ -299,6 +303,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.27"
+          check-latest: true
           cache-dependency-path: "**/go.sum"
       - name: Install govulncheck (pinned; module checksums verified by sum.golang.org)
         run: |
@@ -451,6 +456,7 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.27"
+          check-latest: true
           cache-dependency-path: "**/go.sum"
       - if: steps.scope.outputs.run == 'true'
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
@@ -572,6 +578,7 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.27"
+          check-latest: true
           cache-dependency-path: "**/go.sum"
       - if: steps.scope.outputs.run == 'true'
         name: tools/check/all.sh packaging
@@ -588,7 +595,7 @@ jobs:
   #     (Python os.urandom, Go crypto/rand, Rust getrandom). C and C++ have no
   #     Windows CSPRNG path and are declared unsupported there (SECURITY.md);
   #   - minimum toolchain: the floor SECURITY.md declares (CPython 3.11, Go
-  #     1.27.4 from go.mod, Rust 1.89 = the highest rust-version in Cargo.lock;
+  #     1.27.5 from go.mod, Rust 1.89 = the highest rust-version in Cargo.lock;
   #     C: strict ISO C11 with a second compiler, clang -std=c11
   #     -pedantic-errors), unit suites and harness;
   #   - C: a 32-bit (gcc -m32) build and a big-endian s390x cross build run
@@ -617,7 +624,7 @@ jobs:
           - { leg: windows-go, os: windows-latest, lang: go, stages: unit }
           - { leg: windows-rust, os: windows-latest, lang: rust, stages: unit }
           - { leg: min-python-3.11, os: ubuntu-latest, lang: python, python: "3.11", stages: unit harness }
-          - { leg: min-go-1.27.4, os: ubuntu-latest, lang: go, go: "1.27.4", stages: unit harness }
+          - { leg: min-go-1.27.5, os: ubuntu-latest, lang: go, go: "1.27.5", stages: unit harness }
           - { leg: min-rust-1.89, os: ubuntu-latest, lang: rust, rust: "1.89", stages: unit harness }
           - { leg: min-c-iso-c11-clang, os: ubuntu-latest, lang: c, portability: cc }
           - { leg: c-32bit, os: ubuntu-latest, lang: c, portability: m32 }
@@ -677,6 +684,7 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ matrix.go || '1.27' }}
+          check-latest: true
           cache-dependency-path: "**/go.sum"
       - if: steps.scope.outputs.run == 'true' && matrix.lang == 'rust'
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
