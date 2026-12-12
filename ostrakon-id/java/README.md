@@ -17,7 +17,7 @@ variants). The whitepaper at [../latex/](../latex/) is normative; the Python ref
 - `new HLCGenerator(maxDriftMs)`: `0` means the normative 60 000 ms; `[1, 60 000]` tightens it; anything
   else is rejected.
 - `OstrakonId` never exposes its internal array: `toBytes()` returns a copy.
-- Generators always use a fresh platform `SecureRandom`; there is no constructor taking a caller's RNG.
+- Generators draw the random tail from the OS CSPRNG of a pinned JDK provider (`NativePRNGNonBlocking` from `SUN`, or `Windows-PRNG` from `SunMSCAPI`), each checked to be the JDK's own class (TID-00038): a provider registered ahead of the JDK ones is never used, and an impostor provider makes the constructor throw `IllegalStateException`. There is no constructor taking a caller's RNG.
 - `StandardGenerator` never stalls (TESS-00054, TID-00034): one clock read per call; at or behind `lastTs`
   it stays on `lastTs`; counter exhaustion emits at `lastTs + 1` without waiting. A reading outside
   `[0, OstrakonId.MAX_TIMESTAMP_MS]` (e.g. pre-1970), or exhaustion at that maximum, throws

@@ -200,7 +200,7 @@ no userspace PRNG fallback is permitted (see normative §3 in the whitepaper).
 | Go          | [`crypto/rand.Read`](go/ostrakon_id.go)                        |
 | Rust        | [`getrandom::fill`](rust/src/lib.rs)                    |
 | TypeScript  | `node:crypto.randomFillSync` / `crypto.getRandomValues` |
-| Java        | `java.security.SecureRandom`                            |
+| Java        | `SecureRandom` `NativePRNGNonBlocking` from the JDK `SUN` provider (`Windows-PRNG` from `SunMSCAPI` on Windows), each pinned by provider object and checked to be the JDK class (TID-00038) |
 | CPython ext | Same as C (compiles the C reference)                    |
 
 ## Invariants that hold across every implementation

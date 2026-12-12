@@ -2,7 +2,10 @@
 
 package com.ostrakon.id;
 
+import java.security.NoSuchAlgorithmException;
+import java.security.Provider;
 import java.security.SecureRandom;
+import java.security.Security;
 
 /**
  * Generator for Standard OstrakonIDs (variant 0x01). Wall-clock time source.
@@ -68,13 +71,60 @@ public class StandardGenerator {
     private int  counter = 0;        // 16-bit unsigned, held in an int
 
     /**
-     * The random tail always comes from a fresh platform {@link SecureRandom}
-     * (OS-seeded). There is deliberately no constructor taking a caller's
+     * The random tail always comes from the OS CSPRNG of a pinned JDK
+     * provider ({@link #osRandom()}, TID-00038). There is deliberately no constructor taking a caller's
      * {@code SecureRandom} (TID-00033): such an instance can be seeded into a
      * deterministic stream, which the CSPRNG invariant forbids.
      */
     public StandardGenerator() {
-        this.rng = new SecureRandom();
+        this.rng = osRandom();
+    }
+
+    // ---- OS CSPRNG (TID-00038) ----------------------------------------------
+    //
+    // The tail is requested from a named JDK provider object, never by
+    // algorithm name alone and never through `new SecureRandom()`: a provider
+    // registered ahead of the JDK ones would otherwise silently supply the
+    // bytes. The provider object is checked to be the JDK's own class in its
+    // JDK module, so a third-party provider that merely registers under the
+    // name "SUN" is refused. Missing or substituted providers fail closed
+    // with IllegalStateException and no generator is built (umbrella security
+    // invariant 1). Same rule as the OstrakonSeal Java port (TSEAL-00079).
+
+    private static Provider jdkProvider(String name, String className, String module) {
+        Provider p = Security.getProvider(name);
+        if (p == null || !p.getClass().getName().equals(className)
+                || p.getClass().getModule() == null
+                || !module.equals(p.getClass().getModule().getName())) {
+            throw new IllegalStateException("JDK provider " + name + " (" + className
+                + ") is not installed; refusing to use another provider for the random tail");
+        }
+        return p;
+    }
+
+    /**
+     * The OS CSPRNG: {@code NativePRNGNonBlocking} from SUN on Unix-like
+     * systems (reads {@code /dev/urandom}, which on Linux is the
+     * {@code getrandom} pool), or {@code Windows-PRNG} from SunMSCAPI
+     * ({@code BCryptGenRandom}) on Windows. No userspace-PRNG fallback.
+     * Shared with {@link HLCGenerator}.
+     *
+     * @throws IllegalStateException if neither OS source is available
+     */
+    static SecureRandom osRandom() {
+        try {
+            return SecureRandom.getInstance("NativePRNGNonBlocking",
+                jdkProvider("SUN", "sun.security.provider.Sun", "java.base"));
+        } catch (NoSuchAlgorithmException e) {
+            // Not a Unix-like platform; try the Windows OS source.
+        }
+        try {
+            Provider ms = jdkProvider("SunMSCAPI", "sun.security.mscapi.SunMSCAPI", "jdk.crypto.mscapi");
+            return SecureRandom.getInstance("Windows-PRNG", ms);
+        } catch (NoSuchAlgorithmException | IllegalStateException e) {
+            throw new IllegalStateException(
+                "no OS CSPRNG available (NativePRNGNonBlocking / Windows-PRNG)", e);
+        }
     }
 
     /**

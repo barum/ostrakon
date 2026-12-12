@@ -13,7 +13,7 @@ package com.ostrakon.id;
  *
  * <p>For high-throughput single-thread hot paths, prefer the plain
  * {@link StandardGenerator}. Like the base class, it draws its random tail
- * from a fresh platform {@code SecureRandom} only (TID-00033).
+ * from the pinned JDK OS CSPRNG only (TID-00033, TID-00038).
  */
 public final class SynchronizedStandardGenerator extends StandardGenerator {
 
