@@ -7,4 +7,4 @@
 // library only (no require block).
 module github.com/barum/ostrakon/ostrakon-mark/go
 
-go 1.27.4
+go 1.27.5

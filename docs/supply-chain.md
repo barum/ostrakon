@@ -95,7 +95,7 @@ The cryptographic providers and the versions CI exercises today (instead of a Cy
 |----------|--------------------------|-----------------|-----------------------------|
 | OpenSSL (C, C++, CPython seal) | 4.1.1 built from source | macOS Homebrew `openssl@4` (`ostrakon-seal.yml`) | 3.5 (ML-KEM) — **3.5.x not exercised in CI**, follow-up |
 | SunJCE ML-KEM (Java seal) | JDK 27 | JDK 24 and 27 (`ostrakon-seal.yml`); 17, 21, 25, 27 for ID/Hash (`java.yml`) | JDK 24 (seal), 17 (ID/Hash) |
-| Go stdlib `crypto/mlkem`, `crypto/ecdh` | Go 1.27 | Go 1.27 (`go.yml`) | `go 1.27.4` (`go.work`); Go 1.26 cannot build the workspace |
+| Go stdlib `crypto/mlkem`, `crypto/ecdh` | Go 1.27 | Go 1.27 (`go.yml`) | `go 1.27.5` (`go.work`); Go 1.26 cannot build the workspace |
 | `@noble/*` (TypeScript seal) | Node 26, exact pins | Node 22, 24, 26 (`typescript.yml`) | Node 22 |
 | `cryptography`, `kyber-py`, `pycryptodome` (Python) | Python 3.15, locked | Python 3.11–3.15 (`python.yml`, `cpython.yml`, `ostrakon-seal.yml`) | Python 3.11 |
 | RustCrypto crates | Rust stable, locked | — | — |
