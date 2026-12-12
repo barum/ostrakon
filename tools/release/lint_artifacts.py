@@ -12,15 +12,22 @@ TESS-00069 / remediation task T10.2. Run after tools/release/build-artifacts.sh 
 Lint (every artefact):
   * the expected set is present (names and versions from tools/release/versions.toml) and nothing else;
   * LICENSE and NOTICE are inside, byte-identical to the repository root;
-  * no bench, fuzz or test program, and no file outside the package's public surface.
+  * no bench, fuzz or test program, and no file outside the package's public surface;
+  * the OstrakonSeal v2 DRAFT ships in every OstrakonSeal artefact (TSEAL-00118, owner decision
+    docs/decisions/2026-12-12-seal-v2-in-releases.md): the crate's `v2` module, the npm subpath export
+    `ostrakon-seal/v2`, the Python modules `ostrakon_seal_v2` / `ostrakon_seal_migrate`, and the
+    classifier jar ostrakon-seal-V-v2-draft.jar (JDK 25+; the v1 jar keeps its JDK 24 floor).
 
 Smoke tests (each in a fresh environment, from the artefact only):
   * Python: a new venv installs each wheel; the console scripts `ostrakon-id` and `ostrakon-hash` run
     (`--version` reports the package version; `new` / `hash` print a value of the right length);
-    ostrakon_seal (with its hash-pinned `cryptography` lock) seals and opens one envelope.
-  * npm: a new directory installs each tarball and imports it (OstrakonSeal: one round trip).
+    ostrakon_seal (with its hash-pinned `cryptography` lock) seals and opens one envelope, and so does
+    the v2 draft module ostrakon_seal_v2 for both profiles (ostrakon_seal_migrate imports).
+  * npm: a new directory installs each tarball and imports it (OstrakonSeal: one round trip, and one
+    v2 draft round trip per profile through `ostrakon-seal/v2`).
   * crates: `cargo package` already built each packaged crate (build-artifacts.sh); not repeated here.
-  * jars: the classes load (`java -cp JAR` on a small reflection probe).
+  * jars: the classes load (`java -cp JAR` on a small reflection probe; OstrakonSealV2 from the
+    v2-draft jar beside the v1 jar).
 
 Exit status: 0 ok, 1 problems found, 2 usage error.
 """
@@ -62,6 +69,10 @@ def expected_names(versions: dict[str, str], kit: int) -> dict[str, tuple[str, s
         out[f"{p}-{v}.crate"] = ("crate", p)
         out[f"{p}-{v}.tgz"] = ("npm", p)
         out[f"{p}-{v}.jar"] = ("jar", p)
+        if p == "ostrakon-seal":
+            # The v2 DRAFT classes need JDK 25+, so they ship as a classifier jar beside the JDK 24 v1
+            # jar (TSEAL-00118).
+            out[f"{p}-{v}-v2-draft.jar"] = ("jar", p)
         out[f"{u}-{v}.tar.gz"] = ("sdist", p)
         out[f"{u}-{v}-py3-none-any.whl"] = ("wheel", p)
     out[f"ostrakon-vectors-kit-{kit}.tar.gz"] = ("kit", "")
@@ -114,12 +125,12 @@ def lint_one(path: Path, kind: str, project: str, version: str, kit: int) -> lis
     if kind == "npm":
         for name in files:
             rel = name.split("/", 1)[1]
-            if not re.match(r"^(package\.json|README\.md|LICENSE|NOTICE|dist/[a-z_]+\.(js|d\.ts))$", rel):
+            if not re.match(r"^(package\.json|README\.md|LICENSE|NOTICE|dist/[a-z0-9_]+\.(js|d\.ts))$", rel):
                 probs.append(f"{path.name}: unexpected member {name}")
     if kind == "wheel":
         u = project.replace("-", "_")
         for name in files:
-            if not (name.startswith(f"{u}-{version}.dist-info/") or re.match(rf"^{u}(_fast|_cli)?\.py$", name)):
+            if not (name.startswith(f"{u}-{version}.dist-info/") or re.match(rf"^{u}(_fast|_cli|_v2|_migrate)?\.py$", name)):
                 probs.append(f"{path.name}: unexpected member {name}")
     if kind == "jar":
         pkg = "com/ostrakon/" + project.split("-", 1)[1] + "/"
@@ -177,6 +188,17 @@ def smoke_python(out: Path, versions: dict[str, str], tmp: Path) -> list[str]:
         )
         if run([str(py), "-I", "-c", probe], env=env, cwd=tmp).strip() != "ok":
             probs.append("python smoke: ostrakon_seal round trip failed")
+        probe_v2 = (
+            "import ostrakon_seal_v2 as v2, ostrakon_seal_migrate\n"
+            "for profile in (0x01, 0x02):  # both v2 draft profiles\n"
+            "    ident = v2.Identity.generate(profile)\n"
+            "    env = v2.seal(b'smoke', [ident.public_key], b'ad', profile)\n"
+            "    msg, _ = v2.open_envelope(env, [ident], b'ad')\n"
+            "    assert msg == b'smoke'\n"
+            "print('ok')\n"
+        )
+        if run([str(py), "-I", "-c", probe_v2], env=env, cwd=tmp).strip() != "ok":
+            probs.append("python smoke: ostrakon_seal_v2 (draft) round trip failed")
     except RuntimeError as e:
         probs.append(f"python smoke: {e}")
     return probs
@@ -195,6 +217,14 @@ def smoke_npm(out: Path, versions: dict[str, str], tmp: Path) -> list[str]:
             " const ad = new Uint8Array([1]); const pt = new TextEncoder().encode('smoke');"
             " const env = m.encrypt(pt, pub, m.SUITE_MLKEM1024_AESGCM, ad);"
             " if (new TextDecoder().decode(m.decrypt(env, priv, ad)) !== 'smoke') throw new Error('round trip');"
+        ),
+        "ostrakon-seal/v2": (
+            "import * as v2 from 'ostrakon-seal/v2'; const ad = new Uint8Array([1]);"
+            " const pt = new TextEncoder().encode('smoke');"
+            " for (const p of [0x01, 0x02]) {"
+            " const id = v2.Identity.generate(p); const env = v2.seal(pt, [id.publicKey], ad, p);"
+            " if (new TextDecoder().decode(v2.openEnvelope(env, [id], ad).message) !== 'smoke')"
+            " throw new Error('v2 round trip'); }"
         ),
     }
     try:
@@ -219,6 +249,10 @@ def smoke_jar(out: Path, versions: dict[str, str], tmp: Path) -> list[str]:
             jar = out / f"{p}-{versions[p]}.jar"
             if run(["java", "-cp", str(jar), str(src), cls], cwd=tmp).strip() != "ok":
                 probs.append(f"jar smoke: {cls} did not load from {jar.name}")
+        v = versions["ostrakon-seal"]
+        cp = os.pathsep.join(str(out / f"ostrakon-seal-{v}{c}.jar") for c in ("-v2-draft", ""))
+        if run(["java", "-cp", cp, str(src), "com.ostrakon.seal.OstrakonSealV2"], cwd=tmp).strip() != "ok":
+            probs.append("jar smoke: com.ostrakon.seal.OstrakonSealV2 did not load from the v2-draft jar")
     except RuntimeError as e:
         probs.append(f"jar smoke: {e}")
     return probs

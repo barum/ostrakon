@@ -47,7 +47,9 @@ Either form yields the same envelope decryptions; the seed form is the canonical
 
 ## OstrakonSeal v2 draft: `v2/` (TSEAL-00068)
 
-**DRAFT — do not seal data you need to keep.** Package `sealv2`
+**DRAFT — do not seal data you need to keep.** It ships with this module, marked draft and unfrozen:
+not covered by the module's semver, wire format may change until the V2.12 freeze (TSEAL-00118,
+[owner decision](../../docs/decisions/2026-12-12-seal-v2-in-releases.md)). Package `sealv2`
 (`github.com/barum/ostrakon/ostrakon-seal/go/v2`) is the Go port of [../SPEC-v2.md](../SPEC-v2.md)
 on the standard library only (`crypto/hpke` `MLKEM1024()` / `MLKEM1024P384()`, `crypto/mldsa`,
 AES-256-GCM, HKDF, HMAC-SHA-512). Variant `0x06` is draft; the v1 package above keeps rejecting it.

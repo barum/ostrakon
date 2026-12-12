@@ -19,6 +19,10 @@
     ".": {
       "types": "./dist/ostrakon_seal.d.ts",
       "default": "./dist/ostrakon_seal.js"
+    },
+    "./v2": {
+      "types": "./dist/ostrakon_seal_v2.d.ts",
+      "default": "./dist/ostrakon_seal_v2.js"
     }
   },
   "files": [
@@ -26,6 +30,10 @@
     "dist/ostrakon_seal.d.ts",
     "dist/clock.js",
     "dist/clock.d.ts",
+    "dist/ostrakon_seal_v2.js",
+    "dist/ostrakon_seal_v2.d.ts",
+    "dist/ostrakon_seal_v2_core.js",
+    "dist/ostrakon_seal_v2_core.d.ts",
     "README.md",
     "LICENSE",
     "NOTICE"

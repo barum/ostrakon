@@ -56,7 +56,9 @@ mod consistency_tests;
 pub use key_id::{KEY_ID_BYTES, KEY_ID_HINT_BYTES, key_id};
 
 /// OstrakonSeal v2 DRAFT (variant 0x06, SPEC-v2.md; TSEAL-00069). Not frozen;
-/// do not seal data you need to keep with it.
+/// do not seal data you need to keep with it. Shipped in this crate as draft
+/// (TSEAL-00118): not covered by the crate's semver, and its wire format may
+/// change until the V2.12 freeze.
 pub mod v2;
 
 // ---------------------------------------------------------------------------

@@ -12,9 +12,11 @@
  * are met. Until then SPEC-v2.md outranks this file, and where this file and
  * the Python reference disagree, this file is the bug.
  *
- * Not exported from the npm package (package.json "exports" names only the
- * v1 entry point) until V2.12, as the Python v2 module is not in
- * pyproject.toml.
+ * Shipped in the npm package as the subpath export "ostrakon-seal/v2"
+ * (TSEAL-00118, owner decision 2026-12-12), marked draft and unfrozen: not
+ * covered by the package's semver, and the wire format may change until
+ * V2.12. The internal primitive layer ostrakon_seal_v2_core.ts (with the test
+ * seams) ships as a file but is not in the "exports" map.
  *
  * What it implements (SPEC-v2.md section in brackets), for profile 0x01
  * (HPKE KEM 0x0042 ML-KEM-1024, HKDF-SHA384, AES-256-GCM) and profile 0x02

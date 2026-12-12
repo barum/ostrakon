@@ -10,6 +10,12 @@ wire format may still change until the freeze gates of remediation task V2.12
 are met. Until then SPEC-v2.md outranks this file: where they disagree, this
 file is the bug.
 
+Shipped in the `ostrakon-seal` sdist and wheel since TSEAL-00118 (owner
+decision 2026-12-12, docs/decisions/2026-12-12-seal-v2-in-releases.md),
+marked draft and unfrozen: this module is not covered by the package's
+version number, and an envelope sealed with it may not open with a frozen v2
+decoder.
+
 What this module implements (SPEC-v2.md section in brackets):
 
 * profiles 0x01 (HPKE KEM 0x0042 ML-KEM-1024) and 0x02 (KEM 0x0051

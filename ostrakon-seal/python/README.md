@@ -51,9 +51,9 @@ Reference numbers under `../benchmarks/python.txt` (refreshed for the `cryptogra
 |------|---------|
 | `ostrakon_seal.py` | Readable canonical reference |
 | `test_ostrakon_seal.py` | pytest suite (run it for the current test count) |
-| `ostrakon_seal_v2.py` | **Draft** OstrakonSeal v2 reference (TSEAL-00065), see below; not packaged |
+| `ostrakon_seal_v2.py` | **Draft** OstrakonSeal v2 reference (TSEAL-00065), see below; in the sdist and wheel since TSEAL-00118, draft and unfrozen |
 | `test_ostrakon_seal_v2.py` | pytest suite for the v2 draft (tamper matrix, equivocating sender, rewrap, 256 MiB constant-memory round trip, Wycheproof Cobblestone-256 and `hpke_mlkem1024_*`, byte-exact sealing KATs from `conformance/vectors-v2-draft/unit/seal_kat.json`; `OSTRAKON_SEAL_V2_SLOW=1` adds the 2^32 + 17-byte KAT) |
-| `ostrakon_seal_migrate.py` | v1 → v2 draft re-seal helper `reseal_v1_to_v2` (TSEAL-00074); not packaged |
+| `ostrakon_seal_migrate.py` | v1 → v2 draft re-seal helper `reseal_v1_to_v2` (TSEAL-00074); in the sdist and wheel since TSEAL-00118, draft |
 | `test_ostrakon_seal_migrate.py` | pytest suite for the re-seal helper |
 | `bench.py` | Micro-bench |
 | `requirements.txt` | Runtime dependency floor (`cryptography >= 51`) |

@@ -52,7 +52,8 @@ repository `node_modules`.
   repository. Installing the package directory itself (`npm install /path/to/<project>/typescript`)
   links it and works only after `npm ci && npm run build` in that directory. Check:
   `packaging:artifacts` (TESS-00069) builds each tarball with `npm ci && npm pack` and installs and
-  imports all three in a new directory (OstrakonSeal: one round trip).
+  imports all three in a new directory (OstrakonSeal: one round trip, plus one round trip per profile
+  through the v2 draft subpath `ostrakon-seal/v2`, TSEAL-00118).
 
 ### What is not published, on purpose
 
@@ -60,12 +61,16 @@ repository `node_modules`.
   the Rust crate is `publish = false`, the npm package is `"private": true`, there is no Python
   package, and `release.yml` builds no OstrakonMark artefact. A decoded mark must not be used as
   evidence ([admission record](2026-12-04-tesseramark-admission.md)).
-- **OstrakonSeal v2** (variant `0x06`, **draft**): no v2 package, no v2 tag, draft vectors in no kit
-  ([docs/versioning.md](../versioning.md) §4). The Python v2 reference is not in `pyproject.toml`.
-  **Open item for T10.7:** the Rust v2 module (`ostrakon_seal::v2`) and the Go v2 package
-  (`ostrakon-seal/go/v2`) live inside the v1 crate and module, so the first `ostrakon-seal` crate or
-  Go tag would carry them. Before that tag, either gate them (Cargo feature; separate Go module) or
-  state in the release notes that they are draft and unfrozen.
+- **OstrakonSeal v2** (variant `0x06`, **draft**): no separate v2 package, no v2 tag, draft vectors in
+  no kit ([docs/versioning.md](../versioning.md) §4). Since TSEAL-00118 the v2 draft code **ships
+  inside every OstrakonSeal artefact**, marked draft and unfrozen and not covered by the package's
+  semver (owner decision [2026-12-12-seal-v2-in-releases.md](2026-12-12-seal-v2-in-releases.md)): the
+  Rust crate's `ostrakon_seal::v2`, the Go package `ostrakon-seal/go/v2`, the npm subpath export
+  `ostrakon-seal/v2`, the Python modules `ostrakon_seal_v2` and `ostrakon_seal_migrate`, and the Maven
+  classifier jar `ostrakon-seal-X.Y.Z-v2-draft.jar` (JDK 25+). Every draft release body states it.
+  *The former open item for T10.7* (the v2 code inside the v1 crate and Go module: gate it, or state
+  that it is draft and unfrozen) **is closed by TSEAL-00118 through the "state it" branch**; T10.7
+  itself stays open.
 - **Registry name reservations** (stub uploads): not done; they wait for the trademark search.
 
 ### Gate and owner-only items still open

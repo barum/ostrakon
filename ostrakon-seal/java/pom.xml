@@ -135,4 +135,141 @@
       </plugin>
     </plugins>
   </build>
+
+  <!-- OstrakonSeal v2 DRAFT (TSEAL-00118, owner decision 2026-12-12,
+       docs/decisions/2026-12-12-seal-v2-in-releases.md). The v2 classes
+       (src/v2) need JDK 25+ (KDF API, JEP 510) while the v1 jar keeps its JDK 24
+       floor, so they are NOT compiled into the v1 jar: on JDK 25+ this profile
+       compiles them with release 25 against the v1 classes, runs the v2 test suite
+       in the test phase (as `make test-v2` does), and packages them alone as the
+       classifier jar ostrakon-seal-V-v2-draft.jar (use it beside the v1 jar). Draft
+       and unfrozen: not covered by the package version; wire format may change
+       until the V2.12 freeze. On JDK 24 the profile is inactive and `mvn package`
+       builds v1 only, as before. javac and java are called directly, like the
+       Makefile, so the v1 compiler configuration stays untouched. -->
+  <profiles>
+    <profile>
+      <id>v2-draft</id>
+      <activation>
+        <jdk>[25,)</jdk>
+      </activation>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.codehaus.mojo</groupId>
+            <artifactId>exec-maven-plugin</artifactId>
+            <version>3.8.0</version>
+            <executions>
+              <execution>
+                <id>compile-v2-draft</id>
+                <phase>process-classes</phase>
+                <goals>
+                  <goal>exec</goal>
+                </goals>
+                <configuration>
+                  <executable>${java.home}/bin/javac</executable>
+                  <arguments>
+                    <argument>--release</argument>
+                    <argument>25</argument>
+                    <argument>-encoding</argument>
+                    <argument>UTF-8</argument>
+                    <argument>-implicit:none</argument>
+                    <argument>-d</argument>
+                    <argument>${project.build.directory}/v2-draft-classes</argument>
+                    <argument>-cp</argument>
+                    <argument>${project.build.outputDirectory}</argument>
+                    <argument>${project.basedir}/src/v2/java/com/ostrakon/seal/SealV2Primitives.java</argument>
+                    <argument>${project.basedir}/src/v2/java/com/ostrakon/seal/OstrakonSealV2.java</argument>
+                  </arguments>
+                </configuration>
+              </execution>
+              <execution>
+                <id>compile-v2-draft-tests</id>
+                <phase>process-test-classes</phase>
+                <goals>
+                  <goal>exec</goal>
+                </goals>
+                <configuration>
+                  <skip>${skipTests}</skip>
+                  <executable>${java.home}/bin/javac</executable>
+                  <arguments>
+                    <argument>--release</argument>
+                    <argument>25</argument>
+                    <argument>-encoding</argument>
+                    <argument>UTF-8</argument>
+                    <argument>-implicit:none</argument>
+                    <argument>-d</argument>
+                    <argument>${project.build.directory}/v2-draft-test-classes</argument>
+                    <argument>-cp</argument>
+                    <argument>${project.build.directory}/v2-draft-classes${path.separator}${project.build.outputDirectory}</argument>
+                    <argument>${project.basedir}/src/test-v2/java/com/ostrakon/seal/Json.java</argument>
+                    <argument>${project.basedir}/src/test-v2/java/com/ostrakon/seal/OstrakonSealV2Test.java</argument>
+                  </arguments>
+                </configuration>
+              </execution>
+              <execution>
+                <id>run-v2-draft-tests</id>
+                <phase>test</phase>
+                <goals>
+                  <goal>exec</goal>
+                </goals>
+                <configuration>
+                  <skip>${skipTests}</skip>
+                  <executable>${java.home}/bin/java</executable>
+                  <arguments>
+                    <argument>-cp</argument>
+                    <argument>${project.build.directory}/v2-draft-test-classes${path.separator}${project.build.directory}/v2-draft-classes${path.separator}${project.build.outputDirectory}</argument>
+                    <argument>com.ostrakon.seal.OstrakonSealV2Test</argument>
+                  </arguments>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+          <!-- LICENSE and NOTICE travel in the v2-draft jar too. -->
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-resources-plugin</artifactId>
+            <executions>
+              <execution>
+                <id>v2-draft-license</id>
+                <phase>process-classes</phase>
+                <goals>
+                  <goal>copy-resources</goal>
+                </goals>
+                <configuration>
+                  <outputDirectory>${project.build.directory}/v2-draft-classes/META-INF</outputDirectory>
+                  <resources>
+                    <resource>
+                      <directory>${project.basedir}/../..</directory>
+                      <includes>
+                        <include>LICENSE</include>
+                        <include>NOTICE</include>
+                      </includes>
+                    </resource>
+                  </resources>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-jar-plugin</artifactId>
+            <executions>
+              <execution>
+                <id>v2-draft-jar</id>
+                <phase>package</phase>
+                <goals>
+                  <goal>jar</goal>
+                </goals>
+                <configuration>
+                  <classifier>v2-draft</classifier>
+                  <classesDirectory>${project.build.directory}/v2-draft-classes</classesDirectory>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+  </profiles>
 </project>

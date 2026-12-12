@@ -44,8 +44,12 @@ described below.
 
 **DRAFT. Do not seal data you need to keep with it.** [`ostrakon_seal_v2.ts`](ostrakon_seal_v2.ts)
 ports the v2 draft ([../SPEC-v2.md](../SPEC-v2.md), variant `0x06`, *draft* in the registry) after the
-Python reference `../python/ostrakon_seal_v2.py`, which outranks it. It is **not exported** from the
-npm package (the `exports` map names only the v1 entry point) until the V2.12 freeze, and it is
+Python reference `../python/ostrakon_seal_v2.py`, which outranks it. Since TSEAL-00118 (owner
+decision [2026-12-12](../../docs/decisions/2026-12-12-seal-v2-in-releases.md)) it ships in the npm
+package as the subpath export **`ostrakon-seal/v2`** (`import * as v2 from "ostrakon-seal/v2"`), marked
+draft and unfrozen: it is not covered by the package's semver, its wire format may change until the
+V2.12 freeze, and its internal primitive layer `ostrakon_seal_v2_core.js` (with the test seams) ships as
+a file but is not in the `exports` map. It is
 **not verified constant-time**: pure JavaScript gives no timing guarantee, and `@noble/post-quantum`
 says its ML-KEM and ML-DSA are not constant time (ML-DSA signing has secret-dependent rejection
 loops), so long-term signer and epoch identity keys are the most exposed.

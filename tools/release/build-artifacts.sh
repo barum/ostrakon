@@ -10,12 +10,16 @@
 #   Rust     ostrakon-{id,hash,seal}-V.crate        cargo package (verified: the packaged crate is built)
 #   npm      ostrakon-{id,hash,seal}-V.tgz          npm ci + npm pack (the prepare script runs tsc)
 #   Java     ostrakon-{id,hash,seal}-V.jar          mvn package (runs the test suite; no -DskipTests)
+#            ostrakon-seal-V-v2-draft.jar           the OstrakonSeal v2 DRAFT classes (JDK 25+, the pom's
+#                                                   `v2-draft` profile; TSEAL-00118), beside the JDK 24 v1 jar
 #   Python   ostrakon_{id,hash,seal}-V.tar.gz       sdist, then the wheel built from the unpacked sdist
 #            ostrakon_{id,hash,seal}-V-py3-none-any.whl
 #   Vectors  ostrakon-vectors-kit-N.tar.gz          the frozen */conformance/vectors/ trees (vector kit N)
 #
 # V and N come from tools/release/versions.toml. Go, C and C++ are consumed from the tagged hub source
-# and have no artefact; OstrakonMark is unpublishable until the Phase 4 exit and is never built here;
+# and have no artefact (the Go v2 draft package ships in the ostrakon-seal/go source like the Rust
+# crate's `v2` module; the OstrakonSeal npm and Python artefacts carry the v2 draft too, TSEAL-00118,
+# marked draft and unfrozen); OstrakonMark is unpublishable until the Phase 4 exit and is never built here;
 # the CPython extensions are build-from-checkout only. Whitepaper PDFs are built by release.yml.
 #
 # Then run tools/release/lint_artifacts.py OUTDIR. The Python builds use setuptools from the caller's
@@ -26,7 +30,7 @@
 #                   release.yml and CI never set it)
 set -euo pipefail
 
-[ $# -eq 1 ] || { sed -n '4,26p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+[ $# -eq 1 ] || { sed -n '4,30p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 mkdir -p "$1"
 OUT="$(cd "$1" && pwd)"
@@ -66,6 +70,10 @@ for p in $PROJECTS; do
   (cd "$p/java" && mvn -B -q clean package)
   cp "$p/java/target/$p-$(version_of "$p").jar" "$OUT/"
 done
+# The OstrakonSeal v2 draft jar: built only on JDK 25+ (pom profile `v2-draft`); a release needs it.
+v2jar="ostrakon-seal/java/target/ostrakon-seal-$(version_of ostrakon-seal)-v2-draft.jar"
+[ -f "$v2jar" ] || { echo "build-artifacts.sh: $v2jar not built (the OstrakonSeal v2 draft jar needs JDK 25+)" >&2; exit 1; }
+cp "$v2jar" "$OUT/"
 
 echo "== Python sdists and wheels (setuptools.build_meta, wheel built from the sdist)"
 for p in $PROJECTS; do
