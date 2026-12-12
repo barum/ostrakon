@@ -83,7 +83,7 @@ salt reuse the chunk nonces). What each artefact carries and how it is fenced:
 - Nothing to do for v1 users: the v1 entry points, the v1 jar and every dependency are unchanged.
 - To try the v2 draft from an artefact: npm `ostrakon-seal/v2`; Python `ostrakon_seal_v2`; Java put
   `ostrakon-seal-X.Y.Z-v2-draft.jar` **instead of** `ostrakon-seal-X.Y.Z.jar` on a JDK 25+ class path
-  (it contains the v1 API too; with both jars on the class path the JVM reports a sealing violation);
+  (it contains the v1 API too; never put both jars on the class path: with the v1 jar first the JVM reports a sealing violation; with the v2-draft jar first the v1 jar is silently shadowed (harmless: the classes are identical and the package stays sealed));
   Rust `ostrakon_seal::v2`; Go `github.com/barum/ostrakon/ostrakon-seal/go/v2`. Do not seal data you
   need to keep with it.
 
@@ -92,7 +92,8 @@ salt reuse the chunk nonces). What each artefact carries and how it is fenced:
 - `bash tools/check/all.sh packaging` — `build-artifacts.sh` builds the v2-draft jar (running the v2
   Java suite inside `mvn package`), the npm tarball with `ostrakon-seal/v2`, the sdist and wheel with
   the two v2 modules; `lint_artifacts.py` expects the new jar, allow-lists its members (no test class
-  or test helper), checks its manifest (`Sealed: true`, `Java-Version: 25`), and smoke-tests the v2
+  or test helper), requires its v1 classes and Keccak to be byte-identical to the v1 jar's (both
+  ways), checks its manifest (`Sealed: true`, `Java-Version: 25`), and smoke-tests the v2
   draft from each artefact in a clean environment: Python and npm seal and open once per profile
   `0x01`/`0x02`; npm refuses a bare import of `dist/ostrakon_seal_v2_core.js`; Java loads
   `OstrakonSeal` and `OstrakonSealV2` from the v2-draft jar alone and refuses a planted

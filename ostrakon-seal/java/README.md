@@ -282,7 +282,7 @@ the JDK 24 leg. **Packaged as a separate classifier jar** (TSEAL-00118,
 writes `target/ostrakon-seal-0.9.0-v2-draft.jar` (coordinates `io.github.barum:ostrakon-seal:0.9.0:v2-draft`),
 a **self-contained superset** of the v1 jar (v1 classes, the `common/java` Keccak and the v2 classes)
 whose manifest seals every package (`Sealed: true`, `Java-Version: 25`). Use it **instead of** the v1 jar
-(`--class-path ostrakon-seal-0.9.0-v2-draft.jar`), never beside it: the JVM refuses to load a class of a
+(`--class-path ostrakon-seal-0.9.0-v2-draft.jar`); never put both jars on the class path: with the v1 jar first the JVM reports a sealing violation; with the v2-draft jar first the v1 jar is silently shadowed (harmless: the classes are identical and the package stays sealed). The JVM refuses to load a class of a
 sealed package from another class-path entry, which is what keeps the package-private v2 test seams
 (`Seams`, `sealStreamWith`, `setEpochNowForTesting`) unreachable from consumer code. The v1 jar keeps its
 JDK 24 floor; on JDK 24 `mvn package` builds v1 only. Draft and unfrozen: not covered by the package version,

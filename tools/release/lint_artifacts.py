@@ -19,7 +19,8 @@ Lint (every artefact):
     classifier jar ostrakon-seal-V-v2-draft.jar (JDK 25+; the v1 jar keeps its JDK 24 floor). That jar
     is a self-contained superset of the v1 jar whose manifest seals every package (`Sealed: true`,
     `Java-Version: 25`), so no other class-path entry can add a class to com.ostrakon.seal and reach
-    the package-private v2 test seams; its members are allow-listed (no test class or test helper).
+    the package-private v2 test seams; its members are allow-listed (no test class or test helper),
+    and every v1 class and the common Keccak inside it are byte-identical to the v1 jar's (both ways).
 
 Smoke tests (each in a fresh environment, from the artefact only):
   * Python: a new venv installs each wheel; the console scripts `ostrakon-id` and `ostrakon-hash` run
@@ -170,6 +171,22 @@ def lint_v2_draft_jar(path: Path, files: dict[str, bytes]) -> list[str]:
         probs.append(f"{path.name}: manifest does not seal its packages (`Sealed: true` missing)")
     if attrs.get("Java-Version", "").strip() != "25":
         probs.append(f"{path.name}: manifest Java-Version is {attrs.get('Java-Version')!r}, want '25'")
+    # The v1 classes and the common Keccak inside the superset must be the v1 jar's, byte for byte, in
+    # both directions: no v1 class missing from either jar, none different (review of PR #169).
+    v1 = path.with_name(path.name.replace("-v2-draft.jar", ".jar"))
+    if not v1.is_file():
+        probs.append(f"{path.name}: the v1 jar {v1.name} is missing, cannot compare the v1 classes")
+        return probs
+    v1_classes = {n: b for n, b in members(v1, "jar").items() if n.endswith(".class")}
+    v2_only = re.compile(r"^com/ostrakon/seal/(OstrakonSealV2|SealV2Primitives)(\$[A-Za-z0-9_$]+)?\.class$")
+    for name, data in sorted(v1_classes.items()):
+        if name not in files:
+            probs.append(f"{path.name}: v1 class {name} from {v1.name} is missing")
+        elif files[name] != data:
+            probs.append(f"{path.name}: {name} differs from the same entry in {v1.name}")
+    for name in sorted(files):
+        if name.endswith(".class") and not v2_only.match(name) and name not in v1_classes:
+            probs.append(f"{path.name}: {name} is neither a v2 class nor in {v1.name}")
     return probs
 
 

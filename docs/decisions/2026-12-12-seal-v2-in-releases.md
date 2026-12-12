@@ -36,7 +36,7 @@ T10.7: either gate the v2 code out of the v1 packages, or state that it is draft
 | Go module `ostrakon-seal/go` (consumed from source) | package `github.com/barum/ostrakon/ostrakon-seal/go/v2` (unchanged) |
 | npm tarball `ostrakon-seal` | subpath export `ostrakon-seal/v2` (`dist/ostrakon_seal_v2.js`); the internal primitive layer `dist/ostrakon_seal_v2_core.js` ships as a file, outside the `exports` map |
 | Python sdist and wheel `ostrakon_seal` | modules `ostrakon_seal_v2` and `ostrakon_seal_migrate` (the v1 → v2 re-seal helper; library functions, no CLI) |
-| Maven | separate classifier jar `ostrakon-seal-X.Y.Z-v2-draft.jar` (coordinates `io.github.barum:ostrakon-seal:X.Y.Z:v2-draft`): a self-contained superset of the v1 jar with every package sealed, used **instead of** the v1 jar |
+| Maven | separate classifier jar `ostrakon-seal-X.Y.Z-v2-draft.jar` (coordinates `io.github.barum:ostrakon-seal:X.Y.Z:v2-draft`): a self-contained superset of the v1 jar with every package sealed, used **instead of** the v1 jar (never put both jars on the class path: with the v1 jar first the JVM reports a sealing violation; with the v2-draft jar first the v1 jar is silently shadowed (harmless: the classes are identical and the package stays sealed)) |
 | C, C++, CPython ext | no release artefact exists for them; nothing changes |
 
 What "draft and unfrozen" means for every one of them:

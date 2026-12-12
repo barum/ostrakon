@@ -144,7 +144,8 @@
        in the test phase (as `make test-v2` does), and packages the classifier jar
        ostrakon-seal-V-v2-draft.jar: a self-contained superset (the v1 classes, the
        common/java Keccak and the v2 classes) with every package SEALED in its
-       manifest. Use it INSTEAD of the v1 jar, never beside it. Sealing is what keeps
+       manifest. Use it INSTEAD of the v1 jar, never beside it (v1 jar first: sealing
+       violation; v2-draft jar first: the identical v1 classes are shadowed). Sealing is what keeps
        the package-private v2 test seams (OstrakonSealV2.Seams, sealStreamWith,
        setEpochNowForTesting; TSEAL-00063, TESS-00062) unreachable: no other jar or
        directory can add a class to com.ostrakon.seal (the JVM throws a sealing
