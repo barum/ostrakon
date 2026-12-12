@@ -2,7 +2,7 @@
 
 One version story for the Ostrakon family (TESS-00069, remediation task T10.3). Four things carry a
 version, and they move independently. None of them is derived from another, and a reader must never
-infer one from the other: OstrakonSeal **spec** v1.3 is implemented by OstrakonSeal **packages** 0.9.0,
+infer one from the other: OstrakonSeal **spec** v1.3 is implemented by OstrakonSeal **packages** 0.9.1,
 and both write **wire** variant `0x04`.
 
 | Axis | Form | Where it lives | Moves when |
@@ -53,8 +53,8 @@ Every package of OstrakonID, OstrakonHash and OstrakonSeal — Python, Rust, Typ
   [distribution posture](decisions/2026-06-10-distribution-posture.md)); the first `1.0.0` of a
   format follows that review.
 
-Semver applies per language: a Rust-only fix may ship as Rust 0.9.1 while every other language stays
-0.9.0. Today every language of a project moves in lockstep, so
+Semver applies per language: a Rust-only fix may ship as Rust 0.9.2 while every other language stays
+0.9.1. Today every language of a project moves in lockstep, so
 [versions.toml](../tools/release/versions.toml) has one `version` per project; a language that
 diverges gets an entry under `[projects.<project>.lang]`. `python3 -B tools/release/versions.py
 --write` rewrites every manifest, lockfile, header and `__version__` constant from that table, and

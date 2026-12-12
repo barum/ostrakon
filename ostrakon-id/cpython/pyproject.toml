@@ -20,7 +20,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ostrakon-id-ext"
-version = "0.9.0"
+version = "0.9.1"
 description = "CPython extension binding for the OstrakonID reference C implementation (build-from-checkout only; not published)"
 # PEP 639 SPDX string: the build backend floor (setuptools >= 84) supports it; the old
 # table form is deprecated there. A no-isolation `setup.py build_ext` needs setuptools >= 77.

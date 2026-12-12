@@ -17,13 +17,13 @@
 # review (docs/versioning.md). OstrakonMark stays 0.x until the Phase 4 exit (T4.11).
 
 [projects.ostrakon-id]
-version = "0.9.0"
+version = "0.9.1"
 
 [projects.ostrakon-hash]
-version = "0.9.0"
+version = "0.9.1"
 
 [projects.ostrakon-seal]
-version = "0.9.0"
+version = "0.9.1"
 
 [projects.ostrakon-mark]
 version = "0.1.0"
@@ -31,7 +31,7 @@ version = "0.1.0"
 # common/c installs the shared Keccak/HKDF/random headers for C consumers; it follows the id/hash/seal
 # packages that vendor it.
 [projects.common]
-version = "0.9.0"
+version = "0.9.1"
 
 # The conformance-vector kit (docs/versioning.md, axis 4). Released as vectors/kit-N; N increases by
 # one whenever a release adds vector records. Kits are append-only: kit N+1 contains every record of

@@ -73,8 +73,8 @@ extern "C" {
  */
 #define OSTRAKON_SEAL_VERSION_MAJOR             0
 #define OSTRAKON_SEAL_VERSION_MINOR             9
-#define OSTRAKON_SEAL_VERSION_PATCH             0
-#define OSTRAKON_SEAL_VERSION_STRING            "0.9.0"
+#define OSTRAKON_SEAL_VERSION_PATCH             1
+#define OSTRAKON_SEAL_VERSION_STRING            "0.9.1"
 #define OSTRAKON_SEAL_VERSION_NUMBER            ((OSTRAKON_SEAL_VERSION_MAJOR << 16) \
                                                 | (OSTRAKON_SEAL_VERSION_MINOR << 8) \
                                                 | OSTRAKON_SEAL_VERSION_PATCH)

@@ -26,7 +26,7 @@ CFLAGS ?= -Wall -Wextra -Wpedantic -std=c11 -O2
 # Install layout (TESS-00014). Override PREFIX and/or DESTDIR as needed:
 #   make install PREFIX=/opt/ostrakon
 #   make install DESTDIR=/tmp/stage
-VERSION    ?= 0.9.0
+VERSION    ?= 0.9.1
 PREFIX     ?= /usr/local
 INCLUDEDIR  = $(PREFIX)/include/ostrakon
 LIBDIR      = $(PREFIX)/lib

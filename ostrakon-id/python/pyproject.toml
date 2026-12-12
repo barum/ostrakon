@@ -12,7 +12,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ostrakon-id"
-version = "0.9.0"
+version = "0.9.1"
 description = "OstrakonID — 41-byte time-sortable identifier (Standard + HLC variants), Python reference implementation"
 readme = "README.md"
 license = "Apache-2.0"

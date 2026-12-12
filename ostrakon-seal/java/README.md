@@ -79,15 +79,15 @@ Build the jar locally from the Maven pom (TESS-00014; requires JDK 24+ for JEP 4
 
 ```bash
 cd ostrakon-seal/java
-mvn -q package                       # runs the tests, then → target/ostrakon-seal-0.9.0.jar
-                                     # (JDK 25+: also the v2 draft → target/ostrakon-seal-0.9.0-v2-draft.jar)
+mvn -q package                       # runs the tests, then → target/ostrakon-seal-0.9.1.jar
+                                     # (JDK 25+: also the v2 draft → target/ostrakon-seal-0.9.1-v2-draft.jar)
 ```
 
-Consume it as a local jar (`--class-path target/ostrakon-seal-0.9.0.jar`), or install it into your local
+Consume it as a local jar (`--class-path target/ostrakon-seal-0.9.1.jar`), or install it into your local
 repository for Maven/Gradle builds:
 
 ```bash
-mvn -q install                       # coordinates: io.github.barum:ostrakon-seal:0.9.0
+mvn -q install                       # coordinates: io.github.barum:ostrakon-seal:0.9.1
 ```
 
 ## Errors
@@ -279,10 +279,10 @@ with `--release 25`; `make test` runs v1 and v2 and fails on an older `javac`; `
 the JDK 24 leg. **Packaged as a separate classifier jar** (TSEAL-00118,
 [owner decision](../../docs/decisions/2026-12-12-seal-v2-in-releases.md)): on JDK 25+ the pom's
 `v2-draft` profile compiles `src/v2` with `--release 25`, runs the v2 suite in the `test` phase and
-writes `target/ostrakon-seal-0.9.0-v2-draft.jar` (coordinates `io.github.barum:ostrakon-seal:0.9.0:v2-draft`),
+writes `target/ostrakon-seal-0.9.1-v2-draft.jar` (coordinates `io.github.barum:ostrakon-seal:0.9.1:v2-draft`),
 a **self-contained superset** of the v1 jar (v1 classes, the `common/java` Keccak and the v2 classes)
 whose manifest seals every package (`Sealed: true`, `Java-Version: 25`). Use it **instead of** the v1 jar
-(`--class-path ostrakon-seal-0.9.0-v2-draft.jar`); never put both jars on the class path: with the v1 jar first the JVM reports a sealing violation; with the v2-draft jar first the v1 jar is silently shadowed (harmless: the classes are identical and the package stays sealed). The JVM refuses to load a class of a
+(`--class-path ostrakon-seal-0.9.1-v2-draft.jar`); never put both jars on the class path: with the v1 jar first the JVM reports a sealing violation; with the v2-draft jar first the v1 jar is silently shadowed (harmless: the classes are identical and the package stays sealed). The JVM refuses to load a class of a
 sealed package from another class-path entry, which is what keeps the package-private v2 test seams
 (`Seams`, `sealStreamWith`, `setEpochNowForTesting`) unreachable from consumer code. The v1 jar keeps its
 JDK 24 floor; on JDK 24 `mvn package` builds v1 only. Draft and unfrozen: not covered by the package version,

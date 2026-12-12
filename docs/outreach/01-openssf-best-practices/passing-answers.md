@@ -184,7 +184,7 @@ Note: the criterion's details allow commit IDs as the identifier. Once the first
 ### version_semver — Met (SUGGESTED)
 
 ```text
-Packages use Semantic Versioning (MAJOR.MINOR.PATCH, currently 0.9.0; OstrakonMark 0.1.0); specifications carry vMAJOR.MINOR; see docs/versioning.md.
+Packages use Semantic Versioning (MAJOR.MINOR.PATCH, currently 0.9.1; OstrakonMark 0.1.0); specifications carry vMAJOR.MINOR; see docs/versioning.md.
 ```
 
 URL: <https://github.com/barum/ostrakon/blob/main/docs/versioning.md>
