@@ -38,6 +38,8 @@ public class OstrakonIdTest {
         run("error_taxonomy",                     OstrakonIdTest::testErrorTaxonomy);
         run("internal_bytes_not_exposed",         OstrakonIdTest::testInternalBytesNotExposed);
         run("no_caller_supplied_rng",             OstrakonIdTest::testNoCallerSuppliedRng);
+        run("tail_ignores_first_provider",        OstrakonIdTest::testTailIgnoresFirstProvider);
+        run("impostor_sun_provider_refused",      OstrakonIdTest::testImpostorSunProviderRefused);
         run("b64_decode_rejects_unknown_variant",      OstrakonIdTest::testB64DecodeRejectsUnknownVariant);
         run("crockford_decode_rejects_unknown_variant", OstrakonIdTest::testCrockfordDecodeRejectsUnknownVariant);
         run("standard_clock_regression_clamps",     OstrakonIdTest::testStandardClockRegressionClamps);
@@ -345,6 +347,87 @@ public class OstrakonIdTest {
                 }
             }
         }
+    }
+
+    // ---- Pinned OS CSPRNG (TID-00038) ---------------------------------------
+
+    /** A SecureRandomSpi that serves only 0xA5 bytes: a planted, predictable source. */
+    public static final class ConstantSpi extends java.security.SecureRandomSpi {
+        @Override protected void engineSetSeed(byte[] seed) { }
+        @Override protected void engineNextBytes(byte[] bytes) { java.util.Arrays.fill(bytes, (byte) 0xA5); }
+        @Override protected byte[] engineGenerateSeed(int n) { byte[] b = new byte[n]; engineNextBytes(b); return b; }
+    }
+
+    /** A provider offering every SecureRandom name the JDK uses, all backed by ConstantSpi. */
+    private static java.security.Provider constantProvider(String name) {
+        return new java.security.Provider(name, "1.0", "TID-00038 test: constant randomness") {
+            {
+                for (String alg : new String[] { "NativePRNGNonBlocking", "NativePRNG", "DRBG",
+                                                 "SHA1PRNG", "Windows-PRNG" }) {
+                    putService(new java.security.Provider.Service(this, "SecureRandom", alg,
+                            ConstantSpi.class.getName(), null, null) {
+                        @Override public Object newInstance(Object param) { return new ConstantSpi(); }
+                    });
+                }
+            }
+        };
+    }
+
+    private static boolean tailIsConstant(OstrakonId id) {
+        byte[] b = id.toBytes();
+        for (int i = 9; i < 41; i++) if (b[i] != (byte) 0xA5) return false;
+        return true;
+    }
+
+    private static void testTailIgnoresFirstProvider() {
+        java.security.Provider fake = constantProvider("OstrakonIdFakeFirst");
+        java.security.Security.insertProviderAt(fake, 1);
+        try {
+            // The planted provider is what an unpinned `new SecureRandom()` would use.
+            byte[] probe = new byte[32];
+            new java.security.SecureRandom().nextBytes(probe);
+            assertTrue(probe[0] == (byte) 0xA5 && probe[31] == (byte) 0xA5,
+                "test setup: planted provider is not the JCA default");
+            assertTrue(!tailIsConstant(new StandardGenerator().next()), "StandardGenerator used the planted provider");
+            assertTrue(!tailIsConstant(new SynchronizedStandardGenerator().next()),
+                "SynchronizedStandardGenerator used the planted provider");
+            assertTrue(!tailIsConstant(new HLCGenerator(0).next()), "HLCGenerator used the planted provider");
+        } finally {
+            java.security.Security.removeProvider(fake.getName());
+        }
+    }
+
+    private static void testImpostorSunProviderRefused() {
+        java.security.Provider real = java.security.Security.getProvider("SUN");
+        int pos = java.util.Arrays.asList(java.security.Security.getProviders()).indexOf(real) + 1;
+        java.security.Security.removeProvider("SUN");
+        try {
+            java.security.Security.insertProviderAt(constantProvider("SUN"), pos);
+            Runnable[] ctors = {
+                () -> new StandardGenerator(),
+                () -> new SynchronizedStandardGenerator(),
+                () -> new HLCGenerator(0),
+            };
+            for (Runnable c : ctors) {
+                try {
+                    c.run();
+                    throw new AssertionError("generator built over an impostor SUN provider");
+                } catch (IllegalStateException expected) {
+                    // The impostor must be reported as SUN, not routed into the Windows fallback.
+                    assertTrue(expected.getMessage() != null && expected.getMessage().contains("SUN"),
+                        "impostor not reported as SUN: " + expected.getMessage());
+                }
+            }
+        } finally {
+            java.security.Security.removeProvider("SUN");
+            java.security.Security.insertProviderAt(real, pos);
+        }
+        // The class check refuses this impostor; the module check is defence in depth
+        // that a class-path test cannot reach (it cannot define a class in sun.security.provider).
+        assertTrue(java.security.Security.getProvider("SUN") == real
+            && java.util.Arrays.asList(java.security.Security.getProviders()).indexOf(real) + 1 == pos,
+            "real SUN not restored at its position");
+        assertTrue(!tailIsConstant(new StandardGenerator().next()), "real SUN not usable after restore");
     }
 
     private static final byte[] UNKNOWN_VARIANTS = { 0x00, 0x03, 0x05, (byte) 0xFF };

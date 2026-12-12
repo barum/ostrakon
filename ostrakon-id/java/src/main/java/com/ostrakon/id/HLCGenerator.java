@@ -63,8 +63,8 @@ public class HLCGenerator {
      *        normative 60,000 ms are rejected with
      *        {@link IllegalArgumentException}.
      *
-     * <p>The random tail always comes from a fresh platform {@link SecureRandom}
-     * (OS-seeded); there is deliberately no constructor taking a caller's
+     * <p>The random tail always comes from the OS CSPRNG of a pinned JDK
+     * provider ({@code StandardGenerator.osRandom()}, TID-00038); there is deliberately no constructor taking a caller's
      * {@code SecureRandom}, which could be seeded into a deterministic stream.
      */
     public HLCGenerator(long maxDriftMs) {
@@ -77,7 +77,7 @@ public class HLCGenerator {
                 + "normative HLC drift bound may be tightened locally but never relaxed (got "
                 + maxDriftMs + ")");
         }
-        this.rng = new SecureRandom();
+        this.rng = StandardGenerator.osRandom();
         this.maxDriftMs = maxDriftMs;
     }
 
