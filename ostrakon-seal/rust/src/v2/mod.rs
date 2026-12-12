@@ -10,7 +10,7 @@
 //! remediation task V2.12 are met. Until then SPEC-v2.md outranks this file,
 //! then the Python reference `../python/ostrakon_seal_v2.py`.
 //!
-//! **Shipped in the published crate, draft and unfrozen** (TSEAL-00118, owner
+//! **Packaged in the crate, draft and unfrozen** (TSEAL-00118, owner
 //! decision `docs/decisions/2026-12-12-seal-v2-in-releases.md`): this module
 //! is not covered by the crate's semver; a patch or minor release may change
 //! or remove it, and an envelope sealed with it may not open with a frozen v2

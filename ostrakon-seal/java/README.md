@@ -280,9 +280,12 @@ the JDK 24 leg. **Packaged as a separate classifier jar** (TSEAL-00118,
 [owner decision](../../docs/decisions/2026-12-12-seal-v2-in-releases.md)): on JDK 25+ the pom's
 `v2-draft` profile compiles `src/v2` with `--release 25`, runs the v2 suite in the `test` phase and
 writes `target/ostrakon-seal-0.9.0-v2-draft.jar` (coordinates `io.github.barum:ostrakon-seal:0.9.0:v2-draft`),
-which holds only the v2 classes and is used beside the v1 jar
-(`--class-path ostrakon-seal-0.9.0.jar:ostrakon-seal-0.9.0-v2-draft.jar`). The v1 jar keeps its JDK 24
-floor; on JDK 24 `mvn package` builds v1 only. Draft and unfrozen: not covered by the package version,
+a **self-contained superset** of the v1 jar (v1 classes, the `common/java` Keccak and the v2 classes)
+whose manifest seals every package (`Sealed: true`, `Java-Version: 25`). Use it **instead of** the v1 jar
+(`--class-path ostrakon-seal-0.9.0-v2-draft.jar`), never beside it: the JVM refuses to load a class of a
+sealed package from another class-path entry, which is what keeps the package-private v2 test seams
+(`Seams`, `sealStreamWith`, `setEpochNowForTesting`) unreachable from consumer code. The v1 jar keeps its
+JDK 24 floor; on JDK 24 `mvn package` builds v1 only. Draft and unfrozen: not covered by the package version,
 wire format may change until the V2.12 freeze.
 
 **Not verified constant-time** ([../docs/side-channel-disclaimer.md](../docs/side-channel-disclaimer.md)).

@@ -65,18 +65,22 @@ profile `0x01` (TSEAL-00095, V2.13; v2 Tier 1 for profile `0x01` under TSEAL-000
 other ports): seal, open, rewrap, inspect, streaming with release after verify and `openFile`
 (temporary name, rename on success), signer trailer and epoch bundles; profile `0x02` since
 TSEAL-00115 (seal, open, 32-byte seeds); random-access opening since TSEAL-00105
-(`openRandomAccess`); no decapsulator identities and no `reseal_v1_to_v2`. Its v1 decoder still rejects `0x06`; the v2 module is not exported from the
-npm package and is not verified constant-time ([typescript/README.md](../typescript/README.md)).
-Packages: none of the v2 code
-is packaged or published; `ostrakon_seal_v2.py` and `ostrakon_seal_migrate.py` are not in
-`pyproject.toml`.
+(`openRandomAccess`); no decapsulator identities and no `reseal_v1_to_v2`. Its v1 decoder still rejects `0x06`; the v2 module ships in the npm
+package as the subpath export `ostrakon-seal/v2` (TSEAL-00118) and is not verified constant-time
+([typescript/README.md](../typescript/README.md)).
+Packages (TSEAL-00118, [owner decision](../../docs/decisions/2026-12-12-seal-v2-in-releases.md)): every
+OstrakonSeal release artefact carries the v2 draft, marked draft and unfrozen and outside the
+packages' semver: the Rust crate's `ostrakon_seal::v2`, the Go package `go/v2`, the npm subpath
+`ostrakon-seal/v2`, the Python modules `ostrakon_seal_v2` and `ostrakon_seal_migrate` in the sdist and
+wheel, and the Java jar `ostrakon-seal-X.Y.Z-v2-draft.jar`. Nothing is published to a registry yet.
 
 Java also has v2 code (TSEAL-00096, V2.13, JDK 25+): `OstrakonSealV2` in
 [../java/](../java/README.md) seals, opens, re-wraps and inspects profile `0x01`, with the signer
 trailer, epoch keys and `KEM.Decapsulator` identities, and since TSEAL-00116 profile `0x02` too
 (32-byte seeds, the P-384 half from the JDK's SunEC, `KEM.Decapsulator` + `P384KeyExchange`
-identities). It is a draft like the others, not packaged,
-and has no `reseal_v1_to_v2`. Its v1 class `OstrakonSeal` still rejects variant `0x06`.
+identities). It is a draft like the others, packaged as the classifier jar
+`ostrakon-seal-X.Y.Z-v2-draft.jar` (JDK 25+; a sealed, self-contained superset of the v1 jar, used
+instead of it), and has no `reseal_v1_to_v2`. Its v1 class `OstrakonSeal` still rejects variant `0x06`.
 
 ## 4. Safe to do today
 

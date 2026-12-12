@@ -11,7 +11,8 @@
 #   npm      ostrakon-{id,hash,seal}-V.tgz          npm ci + npm pack (the prepare script runs tsc)
 #   Java     ostrakon-{id,hash,seal}-V.jar          mvn package (runs the test suite; no -DskipTests)
 #            ostrakon-seal-V-v2-draft.jar           the OstrakonSeal v2 DRAFT classes (JDK 25+, the pom's
-#                                                   `v2-draft` profile; TSEAL-00118), beside the JDK 24 v1 jar
+#                                                   `v2-draft` profile; TSEAL-00118): a sealed, self-contained
+#                                                   superset of the JDK 24 v1 jar, used instead of it
 #   Python   ostrakon_{id,hash,seal}-V.tar.gz       sdist, then the wheel built from the unpacked sdist
 #            ostrakon_{id,hash,seal}-V-py3-none-any.whl
 #   Vectors  ostrakon-vectors-kit-N.tar.gz          the frozen */conformance/vectors/ trees (vector kit N)

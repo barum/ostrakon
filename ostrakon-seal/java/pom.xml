@@ -141,9 +141,16 @@
        (src/v2) need JDK 25+ (KDF API, JEP 510) while the v1 jar keeps its JDK 24
        floor, so they are NOT compiled into the v1 jar: on JDK 25+ this profile
        compiles them with release 25 against the v1 classes, runs the v2 test suite
-       in the test phase (as `make test-v2` does), and packages them alone as the
-       classifier jar ostrakon-seal-V-v2-draft.jar (use it beside the v1 jar). Draft
-       and unfrozen: not covered by the package version; wire format may change
+       in the test phase (as `make test-v2` does), and packages the classifier jar
+       ostrakon-seal-V-v2-draft.jar: a self-contained superset (the v1 classes, the
+       common/java Keccak and the v2 classes) with every package SEALED in its
+       manifest. Use it INSTEAD of the v1 jar, never beside it. Sealing is what keeps
+       the package-private v2 test seams (OstrakonSealV2.Seams, sealStreamWith,
+       setEpochNowForTesting; TSEAL-00063, TESS-00062) unreachable: no other jar or
+       directory can add a class to com.ostrakon.seal (the JVM throws a sealing
+       violation). Moving v2 to its own package was not done because it would make
+       v1 internals public, including OneShotRandom, a fixed-bytes SecureRandom.
+       Draft and unfrozen: not covered by the package version; wire format may change
        until the V2.12 freeze. On JDK 24 the profile is inactive and `mvn package`
        builds v1 only, as before. javac and java are called directly, like the
        Makefile, so the v1 compiler configuration stays untouched. -->
@@ -225,26 +232,24 @@
               </execution>
             </executions>
           </plugin>
-          <!-- LICENSE and NOTICE travel in the v2-draft jar too. -->
+          <!-- The v1 classes, the common/java Keccak and META-INF/LICENSE + NOTICE
+               (everything in target/classes) go into the v2-draft jar too, so it is
+               self-contained and its sealed packages come from one jar only. -->
           <plugin>
             <groupId>org.apache.maven.plugins</groupId>
             <artifactId>maven-resources-plugin</artifactId>
             <executions>
               <execution>
-                <id>v2-draft-license</id>
+                <id>v2-draft-v1-classes</id>
                 <phase>process-classes</phase>
                 <goals>
                   <goal>copy-resources</goal>
                 </goals>
                 <configuration>
-                  <outputDirectory>${project.build.directory}/v2-draft-classes/META-INF</outputDirectory>
+                  <outputDirectory>${project.build.directory}/v2-draft-classes</outputDirectory>
                   <resources>
                     <resource>
-                      <directory>${project.basedir}/../..</directory>
-                      <includes>
-                        <include>LICENSE</include>
-                        <include>NOTICE</include>
-                      </includes>
+                      <directory>${project.build.outputDirectory}</directory>
                     </resource>
                   </resources>
                 </configuration>
@@ -264,6 +269,14 @@
                 <configuration>
                   <classifier>v2-draft</classifier>
                   <classesDirectory>${project.build.directory}/v2-draft-classes</classesDirectory>
+                  <archive>
+                    <manifestEntries>
+                      <!-- Every package in this jar is sealed (see the profile comment). -->
+                      <Sealed>true</Sealed>
+                      <!-- The v2 classes are compiled for release 25. -->
+                      <Java-Version>25</Java-Version>
+                    </manifestEntries>
+                  </archive>
                 </configuration>
               </execution>
             </executions>
