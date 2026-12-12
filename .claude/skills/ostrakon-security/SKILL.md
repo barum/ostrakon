@@ -34,7 +34,7 @@ OstrakonID's 32-byte random tail must come from:
 | Go | `crypto/rand.Read` |
 | Rust | `rand::rngs::OsRng` or `getrandom` crate |
 | TypeScript | `crypto.getRandomValues` (browser/node webcrypto) |
-| Java | `java.security.SecureRandom` (NativePRNG / Windows-PRNG) |
+| Java | `SecureRandom` from a named, class-checked JDK provider object: `NativePRNGNonBlocking` from `SUN` (`Windows-PRNG` from `SunMSCAPI` on Windows); never `new SecureRandom()` or a name-only lookup (OstrakonSeal TSEAL-00079, OstrakonID TID-00038) |
 | CPython ext | `getrandom` / `BCryptGenRandom` |
 
 **Anti-patterns to flag**: `rand()`, `Math.random()`, `java.util.Random`, `rand::thread_rng()` without OsRng backing, any "fast PRNG" with non-CSPRNG seeding, any fallback that swallows a CSPRNG failure and returns synthesized bytes.

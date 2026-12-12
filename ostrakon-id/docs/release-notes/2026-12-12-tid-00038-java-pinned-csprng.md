@@ -7,14 +7,18 @@ constructor returns the first `SecureRandom` service of the highest-priority JCA
 provider registered ahead of the JDK ones (by `java.security` configuration, a library calling
 `Security.insertProviderAt`, or an application server) silently supplied the 32-byte random tail.
 The TESS-00091 claim-validation run showed it: with a planted provider at position 1 serving a
-constant stream, every Java-generated OstrakonID carried that constant as its tail. On Linux, the
-default without a planted provider is `NativePRNG`, which mixes `/dev/urandom` with a SHA1PRNG
-stream rather than returning the OS bytes. The OstrakonSeal Java port already pinned its randomness
+constant stream, every Java-generated OstrakonID carried that constant as its tail. Without a
+planted provider, a default Linux JDK already used `NativePRNG`; it and the pinned
+`NativePRNGNonBlocking` produce bytes the same way (`/dev/urandom` XORed with an OS-seeded SHA1PRNG
+stream inside the JDK) and differ only in `generateSeed`, which the generators do not call. So on a
+default JDK the bytes are produced as before; what changes is that nothing else can be substituted.
+That source is an OS-seeded generator inside the pinned platform library, which umbrella invariant 1
+allows. The OstrakonSeal Java port already pinned its randomness
 (TSEAL-00079); the OstrakonID port did not.
 
 `StandardGenerator`, `SynchronizedStandardGenerator` and `HLCGenerator` now take randomness only
 from `StandardGenerator.osRandom()` (package-private): `NativePRNGNonBlocking` from the `SUN`
-provider object (`/dev/urandom`, the `getrandom` pool on Linux), or `Windows-PRNG` from `SunMSCAPI`
+provider object (`/dev/urandom` mixed as above), or `Windows-PRNG` from `SunMSCAPI`
 (`BCryptGenRandom`) on Windows. Each provider object is checked to be the JDK's own class in its JDK
 module (`sun.security.provider.Sun` in `java.base`, `sun.security.mscapi.SunMSCAPI` in
 `jdk.crypto.mscapi`), as the OstrakonSeal port does, so a provider that merely registers under the
@@ -34,6 +38,9 @@ they used whatever `SecureRandom` the JCA configuration supplied.
 
 None for a standard JDK. A deployment that deliberately removes or replaces the `SUN` provider
 must keep it installed (it may sit at any position) to construct an OstrakonID generator.
+A process that cannot read `/dev/urandom` (some sandboxes or minimal containers) used to fall back
+silently to the JDK's `DRBG` or `SHA1PRNG`; it now gets `IllegalStateException` from the
+constructor. That is intended: no OstrakonID is produced without the OS source.
 
 ## Security considerations
 
@@ -45,8 +52,9 @@ must keep it installed (it may sit at any position) to construct an OstrakonID g
   and an impostor `SUN` provider makes construction fail closed.
 - **Residual:** code with full reflective access to `java.base` internals, or a modified JDK, can
   still replace the source; that is outside the threat model, as for the OstrakonSeal Java port.
-  `NativePRNGNonBlocking` reads `/dev/urandom`, which never blocks on Linux after the pool is
-  initialised (the `getrandom` semantics).
+  `NativePRNGNonBlocking` reads `/dev/urandom`, which does not block; on Linux kernels before
+  5.18 it can return bytes before the kernel pool is initialised (early boot only). The JDK does not
+  call `getrandom(2)`.
 
 ## Test plan
 

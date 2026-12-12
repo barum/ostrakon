@@ -97,15 +97,15 @@ public class StandardGenerator {
                 || p.getClass().getModule() == null
                 || !module.equals(p.getClass().getModule().getName())) {
             throw new IllegalStateException("JDK provider " + name + " (" + className
-                + ") is not installed; refusing to use another provider for the random tail");
+                + ") is missing or is not the JDK's own class; refusing to use another provider for the random tail");
         }
         return p;
     }
 
     /**
      * The OS CSPRNG: {@code NativePRNGNonBlocking} from SUN on Unix-like
-     * systems (reads {@code /dev/urandom}, which on Linux is the
-     * {@code getrandom} pool), or {@code Windows-PRNG} from SunMSCAPI
+     * systems ({@code /dev/urandom} XORed with an OS-seeded SHA1PRNG stream
+     * inside the JDK), or {@code Windows-PRNG} from SunMSCAPI
      * ({@code BCryptGenRandom}) on Windows. No userspace-PRNG fallback.
      * Shared with {@link HLCGenerator}.
      *

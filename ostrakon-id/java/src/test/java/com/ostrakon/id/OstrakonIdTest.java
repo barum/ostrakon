@@ -412,13 +412,22 @@ public class OstrakonIdTest {
                 try {
                     c.run();
                     throw new AssertionError("generator built over an impostor SUN provider");
-                } catch (IllegalStateException expected) { }
+                } catch (IllegalStateException expected) {
+                    // The impostor must be reported as SUN, not routed into the Windows fallback.
+                    assertTrue(expected.getMessage() != null && expected.getMessage().contains("SUN"),
+                        "impostor not reported as SUN: " + expected.getMessage());
+                }
             }
         } finally {
             java.security.Security.removeProvider("SUN");
             java.security.Security.insertProviderAt(real, pos);
         }
-        assertTrue(!tailIsConstant(new StandardGenerator().next()), "real SUN not restored");
+        // The class check refuses this impostor; the module check is defence in depth
+        // that a class-path test cannot reach (it cannot define a class in sun.security.provider).
+        assertTrue(java.security.Security.getProvider("SUN") == real
+            && java.util.Arrays.asList(java.security.Security.getProviders()).indexOf(real) + 1 == pos,
+            "real SUN not restored at its position");
+        assertTrue(!tailIsConstant(new StandardGenerator().next()), "real SUN not usable after restore");
     }
 
     private static final byte[] UNKNOWN_VARIANTS = { 0x00, 0x03, 0x05, (byte) 0xFF };
