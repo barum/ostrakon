@@ -89,7 +89,7 @@ maintainer's own threat-model walk-through, not a line-by-line review.
 | Language | Tier | Platforms | Minimum toolchain | Seal runner | Hybrid | Last line-by-line review |
 |----------|------|-----------|-------------------|-------------|--------|--------------------------|
 | Python | **Tier 1** (reference) | Linux gate; platform gate (macOS, Linux arm64, Windows) | CPython 3.11, tested floor (CI matrix 3.11–3.15) | n/a | n/a | none |
-| Go | **Tier 1** | Linux gate; platform gate (macOS, Linux arm64, Windows) | Go 1.27.4 (`go.mod`), tested floor | n/a | n/a | none |
+| Go | **Tier 1** | Linux gate; platform gate (macOS, Linux arm64, Windows) | Go 1.27.5 (`go.mod`), tested floor | n/a | n/a | none |
 | Rust | **Tier 1** | Linux gate; platform gate (macOS, Linux arm64, Windows) | Rust 1.89, tested floor (the workspace builds with one `Cargo.lock`; its highest `rust-version` is RustCrypto `aes` 0.9; no `rust-version` declared, so the MSRV-aware resolver never holds a dependency back) | n/a | n/a | none |
 | C | **Tier 1** (C ABI) | Linux gate; platform gate (macOS, Linux arm64, 32-bit x86, s390x big-endian); Windows unsupported | ISO C11 compiler, tested with gcc and `clang -std=c11 -pedantic-errors`; shared `common/c/random.c` (`getrandom`/`getentropy`; no Windows CSPRNG path) | n/a | n/a | none |
 | C++ | Conformance-only — **independent implementation** (header-only, includes no C source) | Linux gate; macOS; Windows unsupported | C++20 compiler (no Windows CSPRNG path) | n/a | n/a | none |
@@ -102,7 +102,7 @@ maintainer's own threat-model walk-through, not a line-by-line review.
 | Language | Tier | Platforms | Minimum toolchain | Seal runner | Hybrid | Last line-by-line review |
 |----------|------|-----------|-------------------|-------------|--------|--------------------------|
 | Python | **Tier 1** (reference) | Linux gate; platform gate (macOS, Linux arm64, Windows) | CPython 3.11, tested floor (stdlib `hashlib.shake_256`) | n/a | n/a | none |
-| Go | **Tier 1** | Linux gate; platform gate (macOS, Linux arm64, Windows) | Go 1.27.4 (`go.mod`), tested floor | n/a | n/a | none |
+| Go | **Tier 1** | Linux gate; platform gate (macOS, Linux arm64, Windows) | Go 1.27.5 (`go.mod`), tested floor | n/a | n/a | none |
 | Rust | **Tier 1** | Linux gate; platform gate (macOS, Linux arm64, Windows) | Rust 1.89, tested floor (workspace `Cargo.lock`) | n/a | n/a | none |
 | C | **Tier 1** (C ABI) | Linux gate; platform gate (macOS, Linux arm64, 32-bit x86, s390x big-endian); Windows unsupported | ISO C11 compiler, tested with gcc and `clang -std=c11 -pedantic-errors`; shared `common/c/keccak.c` | n/a | n/a | none |
 | C++ | Conformance-only — **independent implementation** of the format (header-only; links only the shared `common/c` Keccak, not the OstrakonHash C library) | Linux gate; macOS; Windows unsupported | C++20 compiler | n/a | n/a | none |
@@ -115,7 +115,7 @@ maintainer's own threat-model walk-through, not a line-by-line review.
 | Language | Tier | Platforms | Minimum toolchain | Seal runner | Hybrid `0x06` | Last line-by-line review |
 |----------|------|-----------|-------------------|-------------|---------------|--------------------------|
 | Python | **Tier 1** (reference) | Linux gate; platform gate (macOS, Linux arm64, Windows) | CPython 3.11, tested floor; `cryptography` ≥ 51 for ML-KEM-1024 and X25519 (TSEAL-00055; `kyber-py` is generator-only) | yes | yes (harness) | none |
-| Go | **Tier 1** | Linux gate; platform gate (macOS, Linux arm64, Windows) | Go 1.27.4, tested floor (stdlib `crypto/mlkem`, `crypto/ecdh`) | yes | yes (harness) | `bd174d6` (AI-session review, TSEAL-00080; v1 only, not v2) |
+| Go | **Tier 1** | Linux gate; platform gate (macOS, Linux arm64, Windows) | Go 1.27.5, tested floor (stdlib `crypto/mlkem`, `crypto/ecdh`) | yes | yes (harness) | `bd174d6` (AI-session review, TSEAL-00080; v1 only, not v2) |
 | Rust | **Tier 1** | Linux gate; platform gate (macOS, Linux arm64, Windows) | Rust 1.89, tested floor (workspace `Cargo.lock`); pinned RustCrypto crates | yes | yes (harness) | `bd174d6` (AI-session review, TSEAL-00080; v1 only, not v2) |
 | C | Conformance-only (has a seal runner, so the harness checks it) | Linux gate; macOS (also run by the C harness of the macOS and Linux arm64 platform legs); Windows unsupported | C11 compiler + OpenSSL 3.5 (ML-KEM and X25519 via `EVP_PKEY`) | yes | yes (harness) | none |
 | C++ | Conformance-only — **wraps the C library** (`#include "ostrakon_seal.h"`; the v2 draft `ostrakon_seal_v2.hpp` wraps `ostrakon_seal_v2.h`, TSEAL-00107) | Linux gate (in-suite tests only); macOS | C++20 compiler + the C library + OpenSSL 3.5 | no | yes (in-suite KAT only) | none |
@@ -129,7 +129,7 @@ OstrakonSeal v2 (draft, Phase 3A) tiers, per the D4 amendment of 2026-12-05 (TSE
 | v2 port | v2 tier | Scope required | Minimum toolchain |
 |---------|---------|----------------|-------------------|
 | Python | **Tier 1** (reference) | profiles `0x01`/`0x02` | CPython 3.11 + `cryptography` ≥ 51 |
-| Go | **Tier 1** | profiles `0x01`/`0x02` | Go 1.27.4 |
+| Go | **Tier 1** | profiles `0x01`/`0x02` | Go 1.27.5 |
 | Rust | **Tier 1** | profiles `0x01`/`0x02` (`0x02` since TSEAL-00097) | Rust 1.85 |
 | C | **Tier 1** — v2 draft code for profile `0x01` (TSEAL-00094, `c/ostrakon_seal_v2.h`) and profile `0x02` (TSEAL-00114, [decision](docs/decisions/2026-12-06-seal-v2-profile-0x02-all-ports.md)) | profiles `0x01`/`0x02` in full (seal, open, rewrap, inspect, random access, signer, epoch keys, decapsulator identities; `0x02` against draft-ietf-hpke-pq-05, draft until the D15 gate) | C11 + OpenSSL 3.5 (P-384 via `EVP_PKEY` EC); secret draws via `RAND_priv_bytes` |
 | TypeScript | **Tier 1** — v2 draft code for profile `0x01` (TSEAL-00095, `typescript/ostrakon_seal_v2.ts`) and profile `0x02` (TSEAL-00115) | profiles `0x01`/`0x02` (`0x02` draft); no decapsulator identities | Node.js 22 |
@@ -159,7 +159,7 @@ None of them is verified constant-time ([v2-security-argument.md](ostrakon-seal/
 |----------|------|-----------|-------------------|-------------|--------|--------------------------|
 | Python | **Tier 1** (reference) | Linux gate (unit suite and harness, TMARK-00015; statistical tests in `mark-slow`); platform gate (macOS, Linux arm64, Windows) | CPython 3.11, tested floor (repo floor; no `pyproject.toml`) | n/a | n/a | none |
 | Rust | **Tier 1** (spec v0.2, TMARK-00010) | Linux gate (unit suite and harness, TMARK-00015); platform gate (macOS, Linux arm64, Windows) | Rust 1.89, tested floor (`aes` 0.9 needs it); `sha3` 0.10 | n/a | n/a | none |
-| Go | **Tier 1** (spec v0.2, TMARK-00017) | Linux gate (unit suite and harness, TMARK-00017); platform gate (macOS, Linux arm64, Windows) | Go 1.27.4 (`go.mod`), tested floor; stdlib only (`crypto/sha3` cSHAKE256, `crypto/aes`) | n/a | n/a | none |
+| Go | **Tier 1** (spec v0.2, TMARK-00017) | Linux gate (unit suite and harness, TMARK-00017); platform gate (macOS, Linux arm64, Windows) | Go 1.27.5 (`go.mod`), tested floor; stdlib only (`crypto/sha3` cSHAKE256, `crypto/aes`) | n/a | n/a | none |
 | TypeScript | Conformance-only (spec v0.2, TMARK-00011) | Linux gate (unit suite and harness, TMARK-00015) | Node.js 22 | n/a | n/a | none |
 
 OstrakonMark is **experimental, pre-1.0**: the v0 accusation math is known invalid (`mark-design-0`,
