@@ -41,12 +41,12 @@ Build the jar locally from the Maven pom (TESS-00014):
 
 ```bash
 cd ostrakon-id/java
-mvn -q package                       # runs the tests, then → target/ostrakon-id-0.9.0.jar
+mvn -q package                       # runs the tests, then → target/ostrakon-id-0.9.1.jar
 ```
 
-Consume it as a local jar (`--class-path target/ostrakon-id-0.9.0.jar`), or install it into your local
+Consume it as a local jar (`--class-path target/ostrakon-id-0.9.1.jar`), or install it into your local
 repository for Maven/Gradle builds:
 
 ```bash
-mvn -q install                       # coordinates: io.github.barum:ostrakon-id:0.9.0
+mvn -q install                       # coordinates: io.github.barum:ostrakon-id:0.9.1
 ```
