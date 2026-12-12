@@ -22,6 +22,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ matrix.go }}
+          check-latest: true
           cache-dependency-path: "**/go.sum"
       # -race is the CI test command (TP-098); coverage is informational, no
       # gate (TP-102). -covermode=atomic is required when combined with -race.
