@@ -9,7 +9,11 @@
 // OstrakonSeal v1 decoder rejects it, no frozen vector pins it, and the wire
 // format may still change until the freeze gates of remediation task V2.12 are
 // met. Until then SPEC-v2.md outranks this code; where they disagree, this
-// code is the bug. The Python reference ../../python/ostrakon_seal_v2.py
+// code is the bug. Shipped with the OstrakonSeal Go module as draft and
+// unfrozen (TSEAL-00118, owner decision
+// docs/decisions/2026-12-12-seal-v2-in-releases.md): this package is not
+// covered by the module's semver; any release may change or remove it.
+// The Python reference ../../python/ostrakon_seal_v2.py
 // (TSEAL-00065) is the other implementation; the two interoperate (see
 // interop_test.go).
 //

@@ -264,6 +264,15 @@ jobs:
             echo "every asset. The crates, sdists, wheels and vector kit carry GitHub build-provenance"
             echo "attestations (gh attestation verify <file> --repo ${GITHUB_REPOSITORY})."
             echo
+            echo "OstrakonSeal v2 is a DRAFT (TSEAL-00118, docs/decisions/2026-12-12-seal-v2-in-releases.md):"
+            echo "the OstrakonSeal artefacts carry the v2 draft code (Rust module ostrakon_seal::v2, Go package"
+            echo "ostrakon-seal/go/v2, npm subpath ostrakon-seal/v2, Python modules ostrakon_seal_v2 and"
+            echo "ostrakon_seal_migrate, ostrakon-seal-${VERSION}-v2-draft.jar for JDK 25+: a sealed superset of"
+            echo "the v1 jar, used instead of it, never beside it). Variant 0x06 stays"
+            echo "draft in REGISTRY.md, its wire format may change until the V2.12 freeze, it is not covered by"
+            echo "the packages' semver, and its draft vectors are not in the vector kit. Do not seal data you"
+            echo "need to keep with it."
+            echo
             if [ "$PQ_SIGNED" = "true" ]; then
               echo "Post-quantum signature: SHA256SUMS.mldsa87.sig is an ML-DSA-87 signature over"
               echo "SHA256SUMS by the release key ${PQ_KEYID} (tools/release/keys/release-mldsa87.pub.pem)."

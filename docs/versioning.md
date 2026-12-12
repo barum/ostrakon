@@ -70,7 +70,12 @@ with a `KIT` file naming the source commit and a `SHA256SUMS`, are released as
 `ostrakon-vectors-kit-N.tar.gz` (built by [tools/release/build-artifacts.sh](../tools/release/build-artifacts.sh)).
 Kits are append-only: kit N+1 contains every record of kit N byte for byte. N increases by one in
 the first release after records are appended. OstrakonMark vectors (pre-1.0) and the OstrakonSeal v2
-draft vectors are not frozen and are in no kit. Kit 1 is the first kit published from the hub; it
+draft vectors are not frozen and are in no kit. The OstrakonSeal v2 draft *code* does ship, inside
+every OstrakonSeal package (Rust `ostrakon_seal::v2`, Go `ostrakon-seal/go/v2`, npm `ostrakon-seal/v2`,
+Python `ostrakon_seal_v2` / `ostrakon_seal_migrate`, the classifier jar
+`ostrakon-seal-X.Y.Z-v2-draft.jar`; TSEAL-00118,
+[owner decision](decisions/2026-12-12-seal-v2-in-releases.md)), marked draft and unfrozen: it is not
+covered by the package's semver (§3), and its wire format may change until the V2.12 freeze. Kit 1 is the first kit published from the hub; it
 supersedes the retired `tessera-vectors` `v1.3.1`/`v1.3.2` tags, whose records it contains.
 
 ## Tags (hub only, path-prefixed)

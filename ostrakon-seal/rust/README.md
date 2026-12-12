@@ -107,7 +107,10 @@ The Rust port consumes the 64-byte FIPS 203 seed (d || z) from KAT vectors via `
 
 ## OstrakonSeal v2 DRAFT (`ostrakon_seal::v2`, TSEAL-00069)
 
-**Draft — do not seal data you need to keep.** `ostrakon_seal::v2` ports [../SPEC-v2.md](../SPEC-v2.md)
+**Draft — do not seal data you need to keep.** The module is packaged in the crate (nothing is published to a registry yet), marked draft and
+unfrozen: it is not covered by the crate's semver and its wire format may change until the V2.12 freeze
+(TSEAL-00118, [owner decision](../../docs/decisions/2026-12-12-seal-v2-in-releases.md)).
+`ostrakon_seal::v2` ports [../SPEC-v2.md](../SPEC-v2.md)
 (variant `0x06`, registry status *draft*) and mirrors the Python reference
 [../python/ostrakon_seal_v2.py](../python/ostrakon_seal_v2.py): `seal_stream` / `seal`, `open_stream` /
 `open` / `open_file`, `rewrap_stream` / `rewrap`, `inspect`, `RecipientPublicKey`, `Identity` (seed

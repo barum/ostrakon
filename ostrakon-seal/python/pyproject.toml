@@ -42,5 +42,11 @@ Repository = "https://github.com/barum/ostrakon"
 
 [tool.setuptools]
 # Flat module, not a package (orchestrator-decided contract; no package-dir
-# restructure).
-py-modules = ["ostrakon_seal"]
+# restructure). Since TSEAL-00118 (owner decision 2026-12-12,
+# docs/decisions/2026-12-12-seal-v2-in-releases.md) the distribution also
+# carries the OstrakonSeal v2 DRAFT reference `ostrakon_seal_v2` and the
+# v1 -> v2 re-seal helper `ostrakon_seal_migrate` (library functions, no
+# CLI). Both are draft and unfrozen: not covered by this package's version
+# number, wire format may change until the V2.12 freeze. Same `cryptography`
+# pin, no new dependency.
+py-modules = ["ostrakon_seal", "ostrakon_seal_v2", "ostrakon_seal_migrate"]

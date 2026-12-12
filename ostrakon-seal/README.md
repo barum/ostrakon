@@ -39,7 +39,11 @@ Wraps a plaintext into an envelope that **only the intended recipient's ML-KEM-1
   the Go port [go/v2/](go/v2/) (TSEAL-00068) and the Rust port `ostrakon_seal::v2` (TSEAL-00069),
   plus the C (with a C++ wrapper), TypeScript and Java draft ports; both profiles, `0x01` and `0x02`,
   are implemented in every v2 port (`0x02` in C/C++, TypeScript and Java since TSEAL-00114/00115/00116),
-  none packaged, with draft, unfrozen vectors in
+  shipped in every OstrakonSeal release artefact as draft and unfrozen, outside the packages' semver
+  (TSEAL-00118, [owner decision](../docs/decisions/2026-12-12-seal-v2-in-releases.md): npm subpath
+  `ostrakon-seal/v2`, Python modules `ostrakon_seal_v2` / `ostrakon_seal_migrate`, Maven classifier jar
+  `ostrakon-seal-X.Y.Z-v2-draft.jar` for JDK 25+, and the Rust `v2` module and Go `go/v2` package),
+  with draft, unfrozen vectors in
   [conformance/vectors-v2-draft/](conformance/vectors-v2-draft/) consumed by the Python, Go and
   Rust runners (TSEAL-00070, TSEAL-00073). The format may still change, v1 decoders reject it, and nothing you need to keep
   should be sealed with it. Migrating from v1: [docs/migration-v1-to-v2.md](docs/migration-v1-to-v2.md)
