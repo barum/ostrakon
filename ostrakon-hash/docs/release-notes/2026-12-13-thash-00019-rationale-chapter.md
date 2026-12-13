@@ -53,7 +53,7 @@ rewrites) and the regenerated `tools/claims/results/summary.json`
    successor), `cidspec` (IPFS CID specification, specs.ipfs.tech/cid: CIDv0 is a 34-byte sha2-256 multihash;
    CIDv1 grammar), `ocidescriptor` (OCI image-spec descriptors: implementations MUST implement
    SHA-256 and MAY implement SHA-512 digest verification). `multicodec`, `gittransition` and
-   `cidspec` carry an access date so that natbib no longer labels two entries "(Multiformats, b)".
+   `cidspec` (and `ocidescriptor`) carry a year and an access date so that natbib no longer labels two entries "(Multiformats, b)".
 4. **Corrected rewrites in `tools/claims/review.json`.** The C-HASH-015 rewrite recorded in
    `citations.json` said that C, C++ and Java share one Keccak permutation. That is false: Java uses
    its own Keccak in `common/java`, which it shares with OstrakonSeal's Java port (`common/README.md`,
