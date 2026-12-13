@@ -60,7 +60,7 @@ validated module now exists for the C and Go ports, with the stated approved-ser
 - `bash tools/scripts/check-md-links.sh`: 0 broken.
 - The v0 reproduction: `git worktree add --detach /tmp/v0 a3352dd && cd /tmp/v0/ostrakon-mark/python &&
   python3 test_v0_flaws.py` prints the figures above.
-- `latex.yml` dispatched on the branch; the four rebuilt PDFs are committed verbatim.
+- `latex.yml` run 49057251430 on the branch; the four rebuilt PDFs are committed verbatim.
 - `verdict` gate dispatched on the branch.
 
 ## Rollback
