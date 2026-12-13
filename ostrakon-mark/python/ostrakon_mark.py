@@ -286,14 +286,34 @@ def observation_set(observations):
     ``BAD_OBSERVATION`` for a variant other than 0/1 or a segment outside [0, 2^64). The set is a
     function of the capture alone; nothing here looks at a candidate.
     """
-    seen = {}
+    return _sorted_observations(_collect_observations(observations)[0])
+
+
+def _collect_observations(observations):
+    """The one linear pass of SPEC §5.1: validates every observation and returns
+    ``({segment: variant or None}, L_cov)`` (``None`` marks a conflicting segment, dropped).
+
+    ``L_cov`` is kept as a running count so that ``Mark.score`` can apply the §5.3 limit before it
+    sorts, groups or scores anything. The raw number of readings is not ``L_cov`` (repeated and
+    conflicting readings are legal), so no check on it is allowed here."""
+    seen, live = {}, 0
     for o in observations:
         if not isinstance(o, (tuple, list)) or len(o) != 2:
             raise TypeError("observation must be a (segment, variant) pair")
         s, v = _need_int(o[0], "segment"), _need_int(o[1], "variant")
         if not 0 <= s <= SEGMENT_MAX or v not in (0, 1):
             raise MarkError("BAD_OBSERVATION", "segment must be in [0, 2^64) and variant 0 or 1")
-        seen[s] = v if seen.get(s, v) == v else None
+        prev = seen.get(s, -1)
+        if prev == -1:
+            seen[s] = v
+            live += 1
+        elif prev is not None and prev != v:
+            seen[s] = None
+            live -= 1
+    return seen, live
+
+
+def _sorted_observations(seen):
     return sorted((s, v) for s, v in seen.items() if v is not None)
 
 
@@ -471,14 +491,16 @@ class Mark:
         [0, 2^40). Returns ``Score`` records sorted by bound (ascending), then by
         agreements (descending), then by code. Nothing returned is an accusation (§5.5).
         """
-        obs = observation_set(observations)
+        seen, l_cov = _collect_observations(observations)
         codes = [_check_code(c) for c in candidates]
         _need_int(n_total, "n_total")
         if not codes or len(set(codes)) != len(codes) or n_total < len(codes):
             raise MarkError("BAD_COUNT", "need distinct candidates and N >= candidates scored")
-        l_cov = len(obs)
+        # §5.3 limit: checked right after the one validating pass, before the set is sorted or
+        # grouped and before any pattern block or binomial tail is computed.
         if l_cov > MAX_L_COV:
             raise MarkError("BAD_COUNT", "more distinct covered segments than the §5.3 limit 2^14")
+        obs = _sorted_observations(seen)
         by_block = {}
         for s, v in obs:
             by_block.setdefault(s >> 12, []).append((s, v))

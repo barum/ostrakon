@@ -3,7 +3,7 @@
 //! Keys (SPEC v0.2 §3), the per-(asset, PROFILE, MODE, epoch) codec: allocation permutation
 //! (§4.1, §4.2), per-session pattern (§4.3), binding tag (§4.5) and scoring (§5, the only decode).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use zeroize::Zeroizing;
 
@@ -159,23 +159,61 @@ impl Score {
 /// `BAD_OBSERVATION` for a variant other than 0 or 1 (a segment outside `[0, 2^64)` cannot be
 /// represented). The set is a function of the capture alone; nothing here looks at a candidate.
 pub fn observation_set(observations: &[(u64, u8)]) -> Result<Vec<(u64, u8)>, MarkError> {
-    let mut seen: BTreeMap<u64, Option<u8>> = BTreeMap::new();
+    Ok(collect_observations(observations)?.into_sorted())
+}
+
+/// The one linear pass of SPEC §5.1: every observation validated, one entry per distinct segment
+/// (`None` marks a conflicting segment, dropped), and `L_cov` kept as a running count, so that
+/// [`Mark::score`] applies the §5.3 limit before it sorts, groups or scores anything. The raw
+/// number of readings is not `L_cov` (repeated and conflicting readings are legal), so nothing
+/// here may reject on it. A `HashMap` (SipHash with per-process random keys) keeps the pass
+/// linear without sorting; the sort happens only in [`Collected::into_sorted`].
+struct Collected {
+    seen: HashMap<u64, Option<u8>>,
+    l_cov: u64,
+}
+
+fn collect_observations(observations: &[(u64, u8)]) -> Result<Collected, MarkError> {
+    let mut seen: HashMap<u64, Option<u8>> = HashMap::new();
+    let mut l_cov: u64 = 0;
     for &(s, v) in observations {
         if v > 1 {
             return Err(MarkError::BadObservation);
         }
-        seen.entry(s)
-            .and_modify(|prev| {
-                if *prev != Some(v) {
+        match seen.get_mut(&s) {
+            None => {
+                seen.insert(s, Some(v));
+                l_cov += 1;
+            }
+            Some(prev) => {
+                if prev.is_some() && *prev != Some(v) {
                     *prev = None;
+                    l_cov -= 1;
                 }
-            })
-            .or_insert(Some(v));
+            }
+        }
     }
-    Ok(seen
-        .into_iter()
-        .filter_map(|(s, v)| v.map(|v| (s, v)))
-        .collect())
+    Ok(Collected { seen, l_cov })
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Test-only count of `Collected::into_sorted` calls (TMARK-00019).
+    static SORTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+impl Collected {
+    fn into_sorted(self) -> Vec<(u64, u8)> {
+        #[cfg(test)]
+        SORTS.with(|c| c.set(c.get() + 1));
+        let mut out: Vec<(u64, u8)> = self
+            .seen
+            .into_iter()
+            .filter_map(|(s, v)| v.map(|v| (s, v)))
+            .collect();
+        out.sort_unstable();
+        out
+    }
 }
 
 /// Codec for one asset key, PROFILE, MODE and epoch, holding the SPEC §3 subkeys.
@@ -381,7 +419,7 @@ impl Mark {
         candidates: &[u64],
         n_total: u64,
     ) -> Result<Vec<Score>, MarkError> {
-        let obs = observation_set(observations)?;
+        let collected = collect_observations(observations)?;
         for &c in candidates {
             check_code(c)?;
         }
@@ -394,10 +432,13 @@ impl Mark {
         {
             return Err(MarkError::BadCount);
         }
-        let l_cov = obs.len() as u64;
+        // §5.3 limit: checked right after the one validating pass, before the set is sorted or
+        // grouped and before any pattern block or binomial tail is computed.
+        let l_cov = collected.l_cov;
         if l_cov > crate::bound::MAX_L_COV {
             return Err(MarkError::BadCount);
         }
+        let obs = collected.into_sorted();
         let mut by_block: BTreeMap<u64, Vec<(u64, u8)>> = BTreeMap::new();
         for &(s, v) in &obs {
             by_block.entry(s >> 12).or_default().push((s, v));
@@ -438,5 +479,41 @@ impl Mark {
         // is exactly the (bound asc, agreements desc, code asc) order of SPEC §11.
         out.sort_by(|a, b| b.agreements.cmp(&a.agreements).then(a.code.cmp(&b.code)));
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// TMARK-00019: SPEC §5.3 applies the limit after the one validating pass of §5.1 and before
+    /// anything else that depends on `L_cov`: an over-limit capture is `BAD_COUNT` without the set
+    /// ever being sorted (and so without any grouping, pattern block or tail).
+    #[test]
+    fn l_cov_limit_before_sorting() {
+        let m = Mark::new(
+            &AssetKey::from_bytes([7; 32]),
+            Profile::Ms40,
+            PrpMode::Kmac,
+            1,
+        );
+        let src = m.allocate(1).unwrap();
+        let over: Vec<(u64, u8)> = (0..=crate::bound::MAX_L_COV)
+            .map(|s| (s * 4096, (s & 1) as u8))
+            .collect();
+        SORTS.with(|c| c.set(0));
+        assert_eq!(m.score(&over, &[src], 1), Err(MarkError::BadCount));
+        assert_eq!(
+            SORTS.with(|c| c.get()),
+            0,
+            "sorted before the §5.3 limit check"
+        );
+        // At the limit the set is sorted once and scored.
+        let at = &over[..crate::bound::MAX_L_COV as usize];
+        assert_eq!(
+            m.score(at, &[src], 1).unwrap()[0].l_cov,
+            crate::bound::MAX_L_COV
+        );
+        assert_eq!(SORTS.with(|c| c.get()), 1);
     }
 }
