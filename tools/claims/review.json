@@ -25,6 +25,14 @@
       "covers_quote": false,
       "reason": "The arithmetic assumes UUIDv7 with 74 random bits; Go 1.27's standard uuid.NewV7 uses rand_a for sub-millisecond time and has 62.",
       "rewrite": "For a UUIDv7 generator that fills all 74 bits after the timestamp with randomness, the expected number of collisions over a year at 10^8 aggregate IDs/s is about 8 x 10^-3; generators that spend rand_a on time or a counter (Go 1.27's uuid.NewV7 keeps 62 random bits) have a smaller margin."
+    },
+    "C-HASH-015": {
+      "rewrite": "The C and C++ ports use the one C Keccak-f[1600] permutation in common/c (keccak_f1600.h, THASH-00017); the Java port uses the separate Keccak in common/java, which it shares with OstrakonSeal's Java port; Python, Go, Rust and TypeScript use their own SHAKE-256 sources. None has been externally audited.",
+      "reason": "the citations.json rewrite said C, C++ and Java share one permutation; Java has its own (common/java)"
+    },
+    "C-HASH-008": {
+      "rewrite": "Generic quantum collision search on a 512-bit output takes about 2^171 queries with BHT, a model that ignores memory cost; this is an estimate under one cost model, not a bound and not a post-quantum property.",
+      "reason": "the recorded rewrite said 'at least ~2^170'; the exact BHT figure 2^(512/3) is 2^170.7, about 2^171 (as in the whitepaper's security section), and BHT gives no lower bound"
     }
   }
 }
