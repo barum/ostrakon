@@ -150,8 +150,14 @@ struct Row {
 fn render(rows: &[Row]) -> String {
     let mut s = String::new();
     s.push_str("{\n");
-    s.push_str(&format!("  \"language\": \"rust\",\n  \"toolchain\": {},\n", js(&toolchain())));
-    s.push_str(&format!("  \"cpu_clock\": {},\n", js(util::cpu_clock_name())));
+    s.push_str(&format!(
+        "  \"language\": \"rust\",\n  \"toolchain\": {},\n",
+        js(&toolchain())
+    ));
+    s.push_str(&format!(
+        "  \"cpu_clock\": {},\n",
+        js(util::cpu_clock_name())
+    ));
     s.push_str("  \"claims\": [\n");
     for (i, r) in rows.iter().enumerate() {
         s.push_str(&format!(
@@ -202,13 +208,26 @@ fn main() -> ExitCode {
         .as_array()
         .unwrap()
         .iter()
-        .filter(|c| c["languages"].as_array().is_some_and(|l| l.iter().any(|x| x == "rust")))
+        .filter(|c| {
+            c["languages"]
+                .as_array()
+                .is_some_and(|l| l.iter().any(|x| x == "rust"))
+        })
         .collect();
     let reg = registry();
-    let missing: Vec<&str> = all.iter().map(|c| c["id"].as_str().unwrap()).filter(|id| !reg.contains_key(id)).collect();
-    let extra: Vec<&&str> = reg.keys().filter(|k| !all.iter().any(|c| c["id"] == **k)).collect();
+    let missing: Vec<&str> = all
+        .iter()
+        .map(|c| c["id"].as_str().unwrap())
+        .filter(|id| !reg.contains_key(id))
+        .collect();
+    let extra: Vec<&&str> = reg
+        .keys()
+        .filter(|k| !all.iter().any(|c| c["id"] == **k))
+        .collect();
     if !missing.is_empty() || !extra.is_empty() {
-        eprintln!("claim registry out of step with claims.json: missing {missing:?}, not rust-listed {extra:?}");
+        eprintln!(
+            "claim registry out of step with claims.json: missing {missing:?}, not rust-listed {extra:?}"
+        );
         return ExitCode::from(2);
     }
     let started = std::time::Instant::now();
@@ -222,18 +241,38 @@ fn main() -> ExitCode {
         }
         let t = std::time::Instant::now();
         let outcome = reg[id]();
-        eprintln!("{id:<11} {:<16} {:>7.1} s  {}", outcome.verdict.as_str(), t.elapsed().as_secs_f64(), if outcome.verdict == util::Verdict::Confirmed { outcome.measured.chars().take(150).collect::<String>() } else { format!("{} | {}", outcome.measured, outcome.notes) });
-        rows.push(Row { id: id.to_string(), expected: c["expected"].as_str().unwrap_or("").to_string(), outcome });
+        eprintln!(
+            "{id:<11} {:<16} {:>7.1} s  {}",
+            outcome.verdict.as_str(),
+            t.elapsed().as_secs_f64(),
+            if outcome.verdict == util::Verdict::Confirmed {
+                outcome.measured.chars().take(150).collect::<String>()
+            } else {
+                format!("{} | {}", outcome.measured, outcome.notes)
+            }
+        );
+        rows.push(Row {
+            id: id.to_string(),
+            expected: c["expected"].as_str().unwrap_or("").to_string(),
+            outcome,
+        });
     }
     let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
     for r in &rows {
         *counts.entry(r.outcome.verdict.as_str()).or_default() += 1;
     }
-    eprintln!("{} claims in {:.0} s: {counts:?}", rows.len(), started.elapsed().as_secs_f64());
+    eprintln!(
+        "{} claims in {:.0} s: {counts:?}",
+        rows.len(),
+        started.elapsed().as_secs_f64()
+    );
 
     if check {
         let path = repo_root().join("tools/claims/results/rust.json");
-        let committed: Value = match std::fs::read_to_string(&path).ok().and_then(|s| serde_json::from_str(&s).ok()) {
+        let committed: Value = match std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+        {
             Some(v) => v,
             None => {
                 eprintln!("--check: cannot read {}", path.display());
@@ -244,7 +283,12 @@ fn main() -> ExitCode {
             .as_array()
             .unwrap()
             .iter()
-            .map(|c| (c["id"].as_str().unwrap().to_string(), c["verdict"].as_str().unwrap().to_string()))
+            .map(|c| {
+                (
+                    c["id"].as_str().unwrap().to_string(),
+                    c["verdict"].as_str().unwrap().to_string(),
+                )
+            })
             .collect();
         let mut diffs = Vec::new();
         for r in &rows {
@@ -255,10 +299,18 @@ fn main() -> ExitCode {
             }
         }
         if only.is_none() && old.len() != rows.len() {
-            diffs.push(format!("committed file has {} claims, run has {}", old.len(), rows.len()));
+            diffs.push(format!(
+                "committed file has {} claims, run has {}",
+                old.len(),
+                rows.len()
+            ));
         }
         if !diffs.is_empty() {
-            eprintln!("--check: verdicts differ from {}:\n  {}", path.display(), diffs.join("\n  "));
+            eprintln!(
+                "--check: verdicts differ from {}:\n  {}",
+                path.display(),
+                diffs.join("\n  ")
+            );
             return ExitCode::FAILURE;
         }
         eprintln!("--check: every verdict matches {}", path.display());

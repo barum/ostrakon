@@ -40,8 +40,18 @@ pub struct Outcome {
     pub notes: String,
 }
 
-pub fn out(verdict: Verdict, measured: impl Into<String>, evidence: &'static str, notes: impl Into<String>) -> Outcome {
-    Outcome { verdict, measured: measured.into(), evidence, notes: notes.into() }
+pub fn out(
+    verdict: Verdict,
+    measured: impl Into<String>,
+    evidence: &'static str,
+    notes: impl Into<String>,
+) -> Outcome {
+    Outcome {
+        verdict,
+        measured: measured.into(),
+        evidence,
+        notes: notes.into(),
+    }
 }
 
 /// `Confirmed` if every check passed, else `Refuted`, with the failures in the notes.
@@ -52,7 +62,10 @@ pub struct Checks {
 
 impl Checks {
     pub fn new() -> Self {
-        Self { failures: Vec::new(), count: 0 }
+        Self {
+            failures: Vec::new(),
+            count: 0,
+        }
     }
     pub fn check(&mut self, ok: bool, what: impl FnOnce() -> String) {
         self.count += 1;
@@ -67,7 +80,12 @@ impl Checks {
         if self.ok() {
             format!("{} checks passed", self.count)
         } else {
-            format!("{} of {} checks failed: {}", self.failures.len(), self.count, self.failures.join("; "))
+            format!(
+                "{} of {} checks failed: {}",
+                self.failures.len(),
+                self.count,
+                self.failures.join("; ")
+            )
         }
     }
 }
@@ -99,7 +117,9 @@ pub fn read_text(rel: &str) -> String {
 }
 
 pub fn s<'a>(v: &'a Value, k: &str) -> &'a str {
-    v.get(k).and_then(Value::as_str).unwrap_or_else(|| panic!("missing string field {k} in {v}"))
+    v.get(k)
+        .and_then(Value::as_str)
+        .unwrap_or_else(|| panic!("missing string field {k} in {v}"))
 }
 
 /// A number that a vector may store as a JSON number or a decimal string.
@@ -113,7 +133,10 @@ pub fn num(v: &Value, k: &str) -> u64 {
 
 pub fn hexd(s: &str) -> Vec<u8> {
     assert!(s.len().is_multiple_of(2), "odd hex length");
-    (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).expect("hex")).collect()
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).expect("hex"))
+        .collect()
 }
 
 pub fn hexe(b: &[u8]) -> String {
@@ -138,7 +161,10 @@ pub fn cpu_ns() -> u64 {
     }
     use std::sync::OnceLock;
     static START: OnceLock<std::time::Instant> = OnceLock::new();
-    START.get_or_init(std::time::Instant::now).elapsed().as_nanos() as u64
+    START
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_nanos() as u64
 }
 
 pub fn cpu_clock_name() -> &'static str {
@@ -159,7 +185,11 @@ pub fn time_cpu(mut f: impl FnMut()) -> u64 {
 pub fn median(v: &mut [f64]) -> f64 {
     v.sort_by(|a, b| a.partial_cmp(b).unwrap());
     let n = v.len();
-    if n % 2 == 1 { v[n / 2] } else { (v[n / 2 - 1] + v[n / 2]) / 2.0 }
+    if n % 2 == 1 {
+        v[n / 2]
+    } else {
+        (v[n / 2 - 1] + v[n / 2]) / 2.0
+    }
 }
 
 /// Interleaved measurement of several alternatives: `reps` rounds, each runs every alternative
@@ -335,7 +365,11 @@ impl Big {
         let mut r = Vec::with_capacity(self.0.len() - w);
         for i in w..self.0.len() {
             let lo = self.0[i] >> b;
-            let hi = if b > 0 && i + 1 < self.0.len() { self.0[i + 1] << (64 - b) } else { 0 };
+            let hi = if b > 0 && i + 1 < self.0.len() {
+                self.0[i + 1] << (64 - b)
+            } else {
+                0
+            };
             r.push(lo | hi);
         }
         let mut x = Big(r);
@@ -428,7 +462,11 @@ pub fn ratio_pow2_to_f64(num: &Big, exp: u64) -> f64 {
     let bl = num.bit_len() as i64;
     let e = bl - 1 - exp as i64; // value in [2^e, 2^(e+1))
     // Number of low bits to drop so that the kept integer m has value m * 2^(drop - exp).
-    let drop: i64 = if e >= -1022 { bl - 53 } else { exp as i64 - 1074 };
+    let drop: i64 = if e >= -1022 {
+        bl - 53
+    } else {
+        exp as i64 - 1074
+    };
     let (mut m, scale) = if drop <= 0 {
         (num.low_u64() << (-drop) as u32, drop - exp as i64)
     } else {
@@ -502,7 +540,9 @@ pub fn chi2_pooled(observed: &[f64], expected: &[f64]) -> (f64, usize) {
 
 /// Binomial(n, 1/2) probabilities as f64 (exact counts, one rounding each).
 pub fn binom_half_pmf(n: u64) -> Vec<f64> {
-    (0..=n).map(|k| ratio_pow2_to_f64(&binom(n, k), n)).collect()
+    (0..=n)
+        .map(|k| ratio_pow2_to_f64(&binom(n, k), n))
+        .collect()
 }
 
 /// Fenwick tree for insertion ranks.
@@ -512,20 +552,23 @@ impl Fenwick {
     pub fn new(n: usize) -> Self {
         Fenwick(vec![0; n + 1])
     }
+    // The workspace builds on Rust 1.89 (min-rust CI leg), which has no `isolate_lowest_one`.
+    #[allow(unknown_lints, clippy::manual_isolate_lowest_one)]
     pub fn add(&mut self, i: usize) {
         let mut i = i + 1;
         while i < self.0.len() {
             self.0[i] += 1;
-            i += i.isolate_lowest_one();
+            i += i & i.wrapping_neg(); // lowest set bit
         }
     }
     /// Number of inserted indices < i.
+    #[allow(unknown_lints, clippy::manual_isolate_lowest_one)]
     pub fn prefix(&self, i: usize) -> u64 {
         let mut i = i;
         let mut s = 0u64;
         while i > 0 {
             s += self.0[i] as u64;
-            i -= i.isolate_lowest_one();
+            i -= i & i.wrapping_neg();
         }
         s
     }
@@ -558,10 +601,19 @@ mod tests {
 
     #[test]
     fn rounding() {
-        assert_eq!(ratio_pow2_to_f64(&Big::from_u64(1), 1074), f64::from_bits(1));
+        assert_eq!(
+            ratio_pow2_to_f64(&Big::from_u64(1), 1074),
+            f64::from_bits(1)
+        );
         assert_eq!(ratio_pow2_to_f64(&Big::from_u64(1), 1075), 0.0); // tie to even
-        assert_eq!(ratio_pow2_to_f64(&Big::from_u64(3), 1075), f64::from_bits(2)); // 1.5 -> 2
-        assert_eq!(ratio_pow2_to_f64(&Big::from_u64(1_000_000), 49), 1_000_000f64 / 2f64.powi(49));
+        assert_eq!(
+            ratio_pow2_to_f64(&Big::from_u64(3), 1075),
+            f64::from_bits(2)
+        ); // 1.5 -> 2
+        assert_eq!(
+            ratio_pow2_to_f64(&Big::from_u64(1_000_000), 49),
+            1_000_000f64 / 2f64.powi(49)
+        );
         let x = Big::from_u64((1u64 << 54) + 3); // 2^54 + 3 -> rounds to 2^54 + 4
         assert_eq!(ratio_pow2_to_f64(&x, 0), 18014398509481988.0);
     }
