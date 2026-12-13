@@ -40,6 +40,8 @@
 \usepackage[nameinlink]{cleveref}
 % Long repository paths are set with \path, which may break after / . _ and - (TSEAL-00119).
 \expandafter\def\expandafter\UrlBreaks\expandafter{\UrlBreaks\do\-}
+% Let inline code (\texttt, \code) hyphenate and break after underscores, so long identifiers stay inside the margin.
+\usepackage[htt]{hyphenat}
 \hypersetup{
   pdftitle={OstrakonSeal: A Key-Committing ML-KEM-1024 Encryption Envelope with a Cross-Language Known-Answer Contract},
   pdfauthor={Bahram Samani},
