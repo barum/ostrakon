@@ -9,7 +9,8 @@ Two jobs on the OstrakonSeal whitepaper ([ostrakon-seal/latex/](../../latex/)), 
 
 **1. ePrint readiness.** Every open item of
 [docs/outreach/04-iacr-eprint/paper-readiness-checklist.md](../../../docs/outreach/04-iacr-eprint/paper-readiness-checklist.md)
-except the optional R15 is done and ticked there:
+except the optional R15 is done and ticked there, except R16 (rebuild from the merged commit on `main`
+at submission; a squash merge creates a new commit), which stays open:
 
 - Page 1 is a plain `\maketitle` page: title (the one in
   [submission-metadata-ostrakon-seal.md](../../../docs/outreach/04-iacr-eprint/submission-metadata-ostrakon-seal.md)),
@@ -17,12 +18,14 @@ except the optional R15 is done and ticked there:
   ("Spec v1.3 (wire format frozen) · document revision 2026-12-13"), the abstract, and a build box
   naming the repository, the source commit and the build time. No email address: a LaTeX comment marks
   that owner decision as pending (GUIDE step 5). The logo and the `titlepage` environment are gone.
-- The abstract is the metadata file's abstract word for word, plus one sentence on the new comparison;
-  the metadata file was updated to match.
+- The abstract is the metadata file's abstract, with the implementation sentence made exact ("tested
+  against the frozen known-answer vectors they implement", since Java does not implement `0x06`) and one
+  sentence on the new comparison; the metadata file was updated to the same text.
 - `\hypersetup` sets `/Title`, `/Author`, `/Subject` and `/Keywords`.
-- The Makefile's `buildinfo` target also writes `\buildCommit` (`git rev-parse --short=12 HEAD`,
+- The Makefile's `buildinfo` target also writes `\buildCommit` (`git describe --always --dirty --abbrev=12`,
   `unknown` outside a checkout); `main.tex` falls back to `unknown` for an older `_buildinfo.tex`.
-  The Makefile also runs up to two more `pdflatex` passes while LaTeX asks for a rerun (the longtables
+  The Makefile also runs up to two more `pdflatex` passes while LaTeX asks for a rerun (`Rerun to get`
+  or `Rerun LaTeX`; a failing pass stops the build) (the longtables
   and page labels needed a fourth pass; every earlier build ended with "Label(s) may have changed").
 - Layout: the ML-KEM source and randomness tables in §5 ran up to 746 pt past the margin and are now
   `tabularx`; repository paths are set with `\path` (breaks after `/ . _ -`), and `hyphenat`
@@ -71,19 +74,25 @@ Named as left out: C-SEAL-006, -007, -008, -021, -023, -034 (kept only as guidan
 
 **Claim inventory change.** C-SEAL-026 (AES-256-GCM vs ChaCha20-Poly1305 speed) was refuted with no
 recorded rewrite. [tools/claims/review.json](../../../tools/claims/review.json) now records one that
-states only the ratios the four legs measured (ChaCha20-Poly1305 / AES-256-GCM CPU time about
-1.0–1.35 in Rust, 1.55 in Go, 1.58 in Python; Java's SunJCE 6.3 for the bare AEAD, 1.43 for a whole
-1 MiB encryption), on the loaded host they were measured on; `summary.json` and `REPORT.md` are
-regenerated (`summarize.py --check` green). No result file changed.
+states only the ratios the four legs measured (AES-256-GCM at least as fast; ChaCha20-Poly1305 /
+AES-256-GCM CPU time 1.0–1.35 across single runs in Rust, about 1.05–1.10 over repeated runs, 1.55 in
+Go, 1.58 in Python; Java's SunJCE 6.3 for the bare AEAD, 1.43 for a whole 1 MiB encryption), on the
+loaded host they were measured on. C-SEAL-032 gains a date correction: draft-08 is dated 18 November
+2026 (2026-12-07 is only Datatracker's last-updated date). `summary.json` and `REPORT.md` are
+regenerated after rebasing onto #176 and #177, whose `review.json` entries are kept (`summarize.py
+--check` green). No result file changed.
 
-**Bibliography.** New entries, each read at its URL on 2026-12-13 and each with an author field (so
-natbib never prints a key fragment): NIST IR 8545, NIST SP 800-232, draft-ietf-mls-pq-ciphersuites-08,
-Signal's PQXDH post, Apple's PQ3 post, the Google Cloud KMS release notes. Chrome, OpenSSH and AWS
-facts are cited by claim ID only: their pages blocked or truncated automated reading here, and
-`tools/claims/results/citations.json` records the check. Every existing entry already had an author.
+**Bibliography.** New entries, each with an author field (so natbib never prints a key fragment).
+Read at their URL on 2026-12-13: NIST IR 8545, NIST SP 800-232, draft-ietf-mls-pq-ciphersuites-08
+(dated 18 November 2026), Signal's PQXDH post, Apple's PQ3 post, the Google Cloud KMS release notes.
+Cited at the primary-source URL the claim check recorded in `tools/claims/results/citations.json`
+(`note = {Accessed 2026-12-12}`; their pages blocked or truncated automated reading here): the Google
+Security Blog post on Chrome and ML-KEM, the OpenSSH release notes, the AWS Security Blog post on
+ML-KEM TLS in KMS. Signal's later announcement that every device must support PQXDH has no recorded
+URL and is cited by claim ID only (C-SEAL-044). Every existing entry already had an author.
 
 **Rebuilt PDF.** `ostrakon-seal/latex/OstrakonSeal_Whitepaper.pdf`, built by the `latex.yml`
-workflow (run 49066177662) from commit `6a600297c22d` of this branch, 48 pages, SHA-256 `52137da7a37590a3d70a56fe496bb8f92dea133223216a487b52e24569a1ca6a`. Checked with pypdf: page 1
+workflow (run RUN_ID) from commit `BUILD_COMMIT` of this branch, PAGES pages, SHA-256 `PDF_SHA256`. Checked with pypdf: page 1
 has the title, author, affiliation, contact URL and abstract; `/Title` and `/Author` set; no
 "Tessera"; US Letter; every font embedded; no natbib key-fragment citation such as "(fip,". The
 submission copy must be rebuilt from the merged commit (GUIDE step 13), so its hash will differ.
@@ -112,7 +121,7 @@ page 1.
   rewrite.
 - `bash tools/scripts/check-pq-invariant.sh` — OK.
 - `bash tools/scripts/check-md-links.sh` — OK.
-- `latex.yml` dispatched on the branch (run 49066177662): build green; the final pass of the log has no
+- `latex.yml` dispatched on the branch (run RUN_ID): build green; the final pass of the log has no
   undefined reference or citation and no rerun request.
 - pypdf checks on the built PDF as listed under Summary.
 

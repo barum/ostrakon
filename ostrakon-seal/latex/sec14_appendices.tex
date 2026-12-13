@@ -83,7 +83,7 @@ v1.0 alpha   & 2026-05-20 & PQCK-00001--00010 & Spec + Python/C/Go/Rust referenc
 v1.1         & 2026-05-21 & PQCK-00011--00019 & C++ / TypeScript / Java / CPython ext ports; \texttt{.tseal-key-v1.1} keyfile format (embeds pubkey); CSPRNG path rewire; AEGIS-128L evaluation (deferred). C switched from \texttt{mlkem-native} to OpenSSL 3.5 \texttt{EVP\_KEM}; Java switched from BouncyCastle 1.79+ to SunJCE JEP 452; Go switched from \path{filippo.io/mlkem} to stdlib \path{crypto/mlkem}. \\
 v1.2         & 2026-05-21 & PQCK-00020--00026 & \textbf{Hybrid suite \code{0x06}} (Python only); reference CLI binary; GitHub Actions matrix; bench sweep; internal security audit doc; AEGIS deferral recorded. \\
 v1.3 partial & 2026-05-21 & PQCK-00027--00029 & Hybrid suite \code{0x06} ports to Rust (PQCK-00028) and Go (PQCK-00029). AES-NI/ARMv8 intrinsics deferral for Rust (PQCK-00027). \\
-v1.3 hardening & 2026-06-08--10 & TSEAL-00035--00045 & BadKey suite/key consistency completed across all eight ports (TSEAL-00035--00038); CLI suite-flag hard-error (TSEAL-00039); keyfile KDF block, fail-closed (TSEAL-00040); KAT expansion + append-only vector freeze; suite-\code{0x06} rejection tests in the five non-hybrid ports (TSEAL-00044); whitepaper truthfulness errata (TSEAL-00045, this revision). \\
+v1.3 hardening & 2026-06-08--10 & TSEAL-00035--00045 & BadKey suite/key consistency completed across all eight ports (TSEAL-00035--00038); CLI suite-flag hard-error (TSEAL-00039); keyfile KDF block, fail-closed (TSEAL-00040); KAT expansion + append-only vector freeze; suite-\code{0x06} rejection tests in the five non-hybrid ports (TSEAL-00044); whitepaper truthfulness errata (TSEAL-00045). \\
 \bottomrule
 \end{tabularx}
 \end{center}
@@ -97,7 +97,7 @@ The plugin protocol, the \texttt{.tseal-key-v1.1} keyfile (v1.1, v1.3 hardening)
 
 \textbf{Author:} Bahram Samani, independent researcher. Contact through the repository, \url{https://github.com/barum/ostrakon}.
 
-This document is built from the LaTeX sources under \path{ostrakon-seal/latex/} at the commit named on the first page (\texttt{pdflatex}, \texttt{bibtex}, \texttt{pdflatex} twice, per the Makefile). The PDF is regenerated and committed alongside any normative change.
+This document is built from the LaTeX sources under \path{ostrakon-seal/latex/} at the commit named on the first page (\texttt{pdflatex}, \texttt{bibtex}, \texttt{pdflatex} twice, then up to two further passes while LaTeX asks for a rerun, per the Makefile). The PDF is regenerated and committed alongside any normative change.
 
 \textbf{Authority order} (when sources disagree): this document, then the Python reference \path{ostrakon-seal/python/ostrakon_seal.py}, then the Go and Rust ports, then the other ports. The C header \path{ostrakon-seal/c/ostrakon_seal.h} defines only the C port's own ABI. A cross-language disagreement is never resolved by changing the specification to match an outlier; the outlier is fixed.
 

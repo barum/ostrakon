@@ -1,8 +1,8 @@
 # OstrakonSeal whitepaper: readiness checklist for IACR ePrint
 
 TESS-00086. The edits the OstrakonSeal paper needs before it goes to the Cryptology ePrint Archive.
-TSEAL-00119 applied every item except the optional R15 (step 8 of [GUIDE.md](GUIDE.md)); each ticked
-box says what was done.
+TSEAL-00119 applied every item except the optional R15 and R16, which needs the merged commit (step 8 of
+[GUIDE.md](GUIDE.md)); each ticked box says what was done.
 
 Checked against the worktree at `main` commit `0e66b05` and against the PDFs of the draft release
 `release/v0.9.0` (built 2026-12-09 19:32 UTC from that commit) on 2026-12-09. Re-checked and applied
@@ -145,9 +145,9 @@ From the live ePrint pages, checked 2026-12-09 (sources in [GUIDE.md](GUIDE.md#1
 
 ### Before the final build
 
-- [x] **R16. Rebuild from the merged commit** with `make` (or CI `latex.yml`) so `_buildinfo.tex`
+- [ ] **R16. Rebuild from the merged commit** with `make` (or CI `latex.yml`) so `_buildinfo.tex`
   carries the build date, and confirm the build log has no undefined references or citations.
-  Done in TSEAL-00119: built by `latex.yml` on the PR branch (see the release note for the commit); the log has no undefined references or citations in the final pass. The submission copy must still be rebuilt from the merged commit (GUIDE step 13).
+  Open: rebuild from the merged commit on main at submission (squash merge creates a new commit); page 1 then names a commit on main. TSEAL-00119 built and checked the PDF from its branch head only (see the release note).
 - [x] **R17. Check the built PDF**: page 1 shows title, author, affiliation or contact and the
   abstract; fonts are embedded (`pdffonts` shows `emb yes` for every font); the page size is US
   Letter; the PDF text contains no "Tessera" (OstrakonSeal has no frozen label with that name; its

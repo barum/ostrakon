@@ -1906,7 +1906,7 @@
       "notes": [
         "Content is right, but the cited revision is stale: the current draft is -08 (2026-12-07), which now assigns code points 0x0010-0x0022 (ML-KEM-768/1024 pure and hybrid). RFC 9420 s17.1 defines no PQ cipher suite (0x0001-0x0007 are DHKEM)."
       ],
-      "rewrite": "MLS (RFC 9420) defines no post-quantum cipher suites; draft-ietf-mls-pq-ciphersuites-08 (December 2026) adds pure ML-KEM-768/1024 and hybrid suites. MLS offers member signatures, forward secrecy and post-compromise security.",
+      "rewrite": "MLS (RFC 9420) defines no post-quantum cipher suites; draft-ietf-mls-pq-ciphersuites-08 (dated 18 November 2026) adds pure ML-KEM-768/1024 and hybrid suites. MLS offers member signatures, forward secrecy and post-compromise security.",
       "publish": "rewrite"
     },
     {

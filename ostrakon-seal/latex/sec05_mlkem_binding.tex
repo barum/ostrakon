@@ -52,7 +52,7 @@ Port & Source & Kind \\
 Rust & \texttt{getrandom::fill} for the seed, $m$ (\code{encapsulate\_deterministic}) and the ephemeral & OS directly \\
 Go & \path{crypto/rand} (ephemeral via \texttt{ecdh}); \path{crypto/mlkem} draws $m$ internally & OS directly (a DRBG seeded from the OS in Go's FIPS~140-3 mode) \\
 Python & seed from \texttt{os.urandom}; $m$ and the ephemeral inside \texttt{cryptography} & OS directly / OpenSSL DRBG \\
-C, C++, CPython ext & OpenSSL \code{RAND\_priv\_bytes} for the seed and the ephemeral; the ML-KEM provider's encapsulation & OpenSSL private DRBG seeded from the OS \\
+C, C++, CPython ext & OpenSSL \code{RAND\_priv\_bytes} for the seed and the ephemeral; the ML-KEM provider's encapsulation & OpenSSL DRBGs seeded from the OS (the private instance for the seed and the X25519 scalars) \\
 TypeScript & \texttt{node:crypto} \code{randomBytes}; \texttt{@noble} via \code{crypto.getRandomValues} & Node's OpenSSL DRBG \\
 Java & \texttt{NativePRNGNonBlocking} (SUN) or \texttt{Windows-PRNG}, named explicitly & OS source (NativePRNG mixes in a SHA1PRNG stream) \\
 \bottomrule

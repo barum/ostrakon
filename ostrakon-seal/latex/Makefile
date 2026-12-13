@@ -11,11 +11,11 @@ PDF    ?= OstrakonSeal_Whitepaper.pdf
 all: $(PDF)
 
 # Regenerate the build-info include with the *current* UTC date/time and the
-# source commit (TSEAL-00119; "unknown" outside a git checkout).
+# source commit (TSEAL-00119; git describe --dirty, "unknown" outside a git checkout).
 buildinfo:
 	@DATE=$$(date -u +"%B %-d, %Y"); \
 	 TIME=$$(date -u +"%H:%M UTC"); \
-	 COMMIT=$$(git rev-parse --short=12 HEAD 2>/dev/null || echo unknown); \
+	 COMMIT=$$(git describe --always --dirty --abbrev=12 2>/dev/null || echo unknown); \
 	 printf '%% Auto-generated at build time. Do not edit.\n\\newcommand{\\buildDate}{%s}\n\\newcommand{\\buildTime}{%s}\n\\newcommand{\\buildCommit}{%s}\n' "$$DATE" "$$TIME" "$$COMMIT" > _buildinfo.tex; \
 	 echo "Regenerated _buildinfo.tex: $$DATE $$TIME $$COMMIT"
 
@@ -25,9 +25,9 @@ $(PDF): buildinfo $(NAME).tex references.bib $(wildcard sec*.tex)
 	$(LATEX)  -interaction=nonstopmode -halt-on-error $(NAME).tex
 	$(LATEX)  -interaction=nonstopmode -halt-on-error $(NAME).tex
 	@# Longtable widths and page labels can need further passes (TSEAL-00119).
-	@for i in 1 2; do grep -q 'Rerun to get' $(NAME).log || break; \
-	  $(LATEX) -interaction=nonstopmode -halt-on-error $(NAME).tex; done
-	@if grep -q 'Rerun to get' $(NAME).log; then echo 'warning: LaTeX still asks for a rerun'; fi
+	@for i in 1 2; do grep -Eq 'Rerun to get|Rerun LaTeX' $(NAME).log || break; \
+	  $(LATEX) -interaction=nonstopmode -halt-on-error $(NAME).tex || exit 1; done
+	@if grep -Eq 'Rerun to get|Rerun LaTeX' $(NAME).log; then echo 'warning: LaTeX still asks for a rerun'; fi
 	cp $(NAME).pdf $(PDF)
 
 clean:
