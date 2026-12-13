@@ -42,7 +42,7 @@ The one-line verdicts:
 
 \begin{itemize}
   \item \textbf{UUIDv4} for throwaway operational IDs where you need broad library compatibility and don't care about ordering.
-  \item \textbf{UUIDv7} for time-ordered UUIDs where being in RFC 9562 outweighs the narrower collision margin at very high aggregate rates (\S\ref{sec:security-birthday}), and where you control all generators (so they all use Method 3 of RFC 9562 §6.2 rather than the optional non-monotonic Method 2).
+  \item \textbf{UUIDv7} for time-ordered UUIDs where being in RFC 9562 outweighs the narrower collision margin at very high aggregate rates (\S\ref{sec:security-birthday}), and where you control all generators (so they all use one of the monotonicity methods of RFC 9562 §6.2: a counter, monotonic random, or extra clock precision).
   \item \textbf{ULID} for 16-byte time-ordered identifiers with a community spec, broad ecosystem support, and an 80-bit random field that is ample below roughly $10^{9}$ aggregate IDs/s.
   \item \textbf{KSUID} for a 20-byte identifier with the largest possible random tail when second-granularity ordering is good enough.
   \item \textbf{Snowflake} when bytes are at an absolute premium, you can run a coordination service for unique machine IDs, and you accept that uniqueness depends on machine-ID assignment correctness rather than cryptographic randomness.

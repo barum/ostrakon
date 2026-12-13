@@ -78,7 +78,7 @@ Use UUIDv7 for ordinary primary keys. Specifically, prefer UUIDv7 when:
 
 - IDs never leave your trust boundary and never act as access-granting handles — the 256-bit tail buys nothing;
 - you want the native 16-byte `uuid` column type, now with server-side generation (`uuidv7()` in PostgreSQL 18,
-  <https://www.postgresql.org/docs/18/functions-uuid.html>) and first-class ORM/driver support everywhere;
+  <https://www.postgresql.org/docs/18/functions-uuid.html>) and broad ORM and driver support;
 - the table is hot and heavily secondary-indexed on InnoDB, where the clustered-key multiplication above bites;
 - your ecosystem assumes 128-bit IDs (schema registries, existing uuid-typed APIs).
 
