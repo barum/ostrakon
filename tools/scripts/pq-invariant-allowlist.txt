@@ -144,7 +144,7 @@ pk  tools/claims/go/hybrid.go                          x25519\w*|ecdh   # TESS-0
 pk  tools/claims/rust/src/c_seal.rs                    x25519\w*|diffie_hellman   # TESS-00091: same, Rust (pinned x25519-dalek, as ostrakon-seal/rust)
 pk  tools/claims/rust/src/c_umb.rs                     x25519   # TESS-00091: names suite 0x06's X25519 half in a cross-format check
 pk  tools/claims/rust/Cargo.toml                       x25519   # TESS-00091: x25519-dalek, the version ostrakon-seal/rust already pins
-pk  tools/claims/python/claims.py                      x25519\w*|x25519privatekey|x25519publickey   # TESS-00091: hybrid 0x06 KAT re-derivation via `cryptography`, as the seal reference
+pk  tools/claims/python/claims.py                      x25519\w*   # TESS-00091: hybrid 0x06 KAT re-derivation via `cryptography`, as the seal reference
 pk  tools/claims/gen_claims.py                         x25519\w*|ecdhe?|ed25519|p256|p384   # TESS-00091: claim TEXT quoted from retired chapters (inventory data, no crypto)
 # --- Short symmetric keys: published known-answer tests only ---
 sym common/c/test_common.c                              key\[20\]   # HMAC-SHA3-256 KAT, key = 0x0b * 20 (RFC 4231 test-case-1 shape)

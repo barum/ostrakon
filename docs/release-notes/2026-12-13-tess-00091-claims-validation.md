@@ -23,8 +23,13 @@ This change adds that check, [tools/claims/](../../tools/claims/README.md):
 - **Primary sources.** `results/citations.json`: the 64 standard-fact and opinion claims checked
   against RFCs, NIST publications and vendors' own pages on 2026-12-12 (18 confirmed, 14 partial,
   12 refuted, 4 stale, 4 unverifiable, 12 opinion), each with a sourced rewrite.
-- **One verdict per claim.** `summarize.py` writes `results/summary.json` and `REPORT.md`: 103
-  confirmed (may return as worded), 60 only in the rewritten form, 16 stay out. `summarize.py
+- **One verdict per claim.** `summarize.py` writes `results/summary.json` and `REPORT.md`: 98
+  may return as worded, 50 only in their recorded rewritten form, 31 stay out (16 opinion,
+  unverifiable or untestable; 15 partial or refuted with no rewrite yet). `review.json` caps at
+  partial five claims whose tests cover only part of the sentence (absolute cycle counts and
+  microseconds, "learns nothing", "no distinguishing oracle", the 74-bit UUIDv7 assumption) and gives
+  their rewrites. Results are committed snapshots; performance was measured on a loaded host and
+  should be re-measured on a quiet machine before a number is quoted. `summarize.py
   --check` is the new `validator:claims` in `tools/check/all.sh` (part of `verdict`); the language
   legs are run by hand because they take minutes and measure performance.
 - **v0 reproduction.** `reproduce-mark-v0.sh` re-runs the OstrakonMark v0 flaw harness at

@@ -25,6 +25,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 LANGS = ["rust", "go", "python", "java"]
 ORDER = {"refuted": 0, "partial": 1, "confirmed": 2, "untestable-here": 3}
+CITATION_VERDICTS = {"confirmed", "partial", "refuted", "stale", "unverifiable", "opinion"}
 
 
 def load(path):
@@ -43,7 +44,7 @@ def publish_status(verdict, rewrite):
     if verdict == "confirmed":
         return "as worded"
     if verdict in ("partial", "refuted", "stale"):
-        return "rewrite" if rewrite else "drop"
+        return "rewrite" if rewrite else "drop (no rewrite)"
     return "drop"
 
 
@@ -54,7 +55,11 @@ def main():
 
     claims = load(HERE / "claims.json")["claims"]
     by_id = {c["id"]: c for c in claims}
+    review = load(HERE / "review.json")["claims"] if (HERE / "review.json").exists() else {}
     results, problems = {}, []
+    for cid in review:
+        if cid not in by_id:
+            problems.append(f"review.json: unknown claim {cid}")
     for lang in LANGS:
         p = HERE / "results" / f"{lang}.json"
         if not p.exists():
@@ -66,6 +71,8 @@ def main():
                 problems.append(f"{lang}: {r['id']} listed twice")
             if r["id"] not in by_id:
                 problems.append(f"{lang}: unknown claim {r['id']}")
+            if r.get("verdict") not in ORDER:
+                problems.append(f"{lang}: {r['id']} has unknown verdict {r.get('verdict')!r}")
             seen[r["id"]] = r
         for c in claims:
             if c["testable_by"] in ("code", "math") and lang in c["languages"] and c["id"] not in seen:
@@ -75,6 +82,9 @@ def main():
     for c in claims:
         if c["testable_by"] in ("citation", "none") and c["id"] not in cites:
             problems.append(f"citations: {c['id']} not checked")
+    for cid, r in cites.items():
+        if r.get("verdict") not in CITATION_VERDICTS:
+            problems.append(f"citations: {cid} has unknown verdict {r.get('verdict')!r}")
 
     if problems:
         print("\n".join(problems), file=sys.stderr)
@@ -94,13 +104,20 @@ def main():
             notes = [f"{lang}: {results[lang][c['id']]['notes']}" for lang in per
                      if per[lang] in ("refuted", "partial")]
             row["notes"] = notes
-            row["rewrite"] = c.get("rewrite") or (notes[0] if notes else None)
+            # Only a written rewrite counts; a failure note is not a publishable sentence.
+            row["rewrite"] = c.get("rewrite")
         else:
             r = cites.get(c["id"], {})
             row["verdict"] = r.get("verdict", "unchecked")
             row["source_url"] = r.get("source_url")
             row["notes"] = [r.get("notes", "")]
             row["rewrite"] = r.get("rewrite") or c.get("rewrite")
+        rv = review.get(c["id"], {})
+        if rv.get("rewrite"):
+            row["rewrite"] = rv["rewrite"]
+        if rv.get("covers_quote") is False and row["verdict"] == "confirmed":
+            row["verdict"] = "partial"
+            row["notes"] = row.get("notes", []) + [f"review: {rv.get('reason', 'tests cover only part of the quote')}"]
         row["publish"] = publish_status(row["verdict"], row["rewrite"])
         out.append(row)
 
@@ -119,7 +136,13 @@ def main():
              "papers) was tested in Rust, Go, Python and Java against the repository's own ports, or "
              "checked against its primary source. A claim may return to a whitepaper as worded only if "
              "it is **confirmed**; partial, refuted and stale claims only in their rewritten form, citing "
-             "the check; the rest stay out.", "",
+             "the check; the rest stay out. `review.json` caps at partial the claims whose tests cover only "
+             "part of the quoted sentence.", "",
+             "Results are committed snapshots: `validator:claims` checks that they are complete and that this "
+             "report is current, not that a re-run gives the same verdicts. Re-run each leg's `--check` when a "
+             "claim or a port changes. The performance figures were measured on a shared, heavily loaded host "
+             "(CPU time, ratios with tolerances); re-measure on a quiet machine before quoting a performance "
+             "number.", "",
              "## Totals", "",
              "| Verdict | Claims |", "|---|---|"]
     for k, v in sorted(count("verdict", out).items(), key=lambda kv: -kv[1]):

@@ -1,0 +1,30 @@
+{
+  "_doc": "Review overrides (TESS-00091, PR #175 review). covers_quote=false caps a claim at 'partial': its tests check only part of the quoted sentence, so it may return only in the rewritten form below. rewrite supplies a truthful wording for a claim the inventory gave none. summarize.py applies this file.",
+  "claims": {
+    "C-SEAL-024": {
+      "covers_quote": false,
+      "reason": "Only the ML-KEM-1024/768 CPU-time ratio was measured (1.30-1.48 across legs); the absolute Zen 4 cycle counts and ML-KEM-512 were not.",
+      "rewrite": "ML-KEM-1024 costs about 1.3 to 1.5 times ML-KEM-768 per operation in the Rust, Go, Python and Java ports (CPU-time ratio, tools/claims/); absolute cycle counts depend on the CPU and library and are not claimed."
+    },
+    "C-SEAL-005": {
+      "covers_quote": false,
+      "reason": "The added X25519 work and the 32-byte growth were checked; the absolute 50 us on an M4 Max was not, and the measured hybrid/pure ratio was 1.5-2.0, not uniformly 2x.",
+      "rewrite": "Hybrid suite 0x06 adds one X25519 key generation and one X25519 exchange on encrypt and one exchange on decrypt, and 32 bytes to the KEM ciphertext; measured hybrid encrypt costs 1.5 to 2 times the pure ML-KEM-1024 path (tools/claims/)."
+    },
+    "C-MARK-026": {
+      "covers_quote": false,
+      "reason": "A statistical test cannot prove 'learns nothing'; the property rests on KMAC256 being a PRF. The tested predictors stayed at chance.",
+      "rewrite": "Assuming KMAC256 is a pseudorandom function, an adversary without K_pattern who has seen any segments of any sessions predicts a victim's variant on an unseen segment no better than a fair coin; the predictors tested in tools/claims/ stayed at chance."
+    },
+    "C-SEAL-016": {
+      "covers_quote": false,
+      "reason": "Only the error class and message were checked, not timing; Python, TypeScript and Java are not verified constant-time.",
+      "rewrite": "Every authentication-class failure returns one DecryptionError class with one message in every port; structural errors (truncation, unknown variant or suite, suite/key mismatch) are distinguishable. Timing is covered by the side-channel disclaimer, not by this statement."
+    },
+    "C-ID-027": {
+      "covers_quote": false,
+      "reason": "The arithmetic assumes UUIDv7 with 74 random bits; Go 1.27's standard uuid.NewV7 uses rand_a for sub-millisecond time and has 62.",
+      "rewrite": "For a UUIDv7 generator that fills all 74 bits after the timestamp with randomness, the expected number of collisions over a year at 10^8 aggregate IDs/s is about 8 x 10^-3; generators that spend rand_a on time or a counter (Go 1.27's uuid.NewV7 keeps 62 random bits) have a smaller margin."
+    }
+  }
+}

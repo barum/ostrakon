@@ -72,4 +72,6 @@ last commit with the Python v0 reference, for the v0 figures no current port can
 
 A sentence may go back into a whitepaper only if its claim is `confirmed` in REPORT.md, or in the
 rewritten form REPORT.md records for a `partial`, `refuted` or `stale` claim, and the sentence cites
-this directory or the primary source. `opinion`, `unverifiable` and `untestable` claims stay out.
+this directory or the primary source. `opinion`, `unverifiable` and `untestable` claims stay out. [review.json](review.json) caps at `partial` the claims whose tests cover only part of the
+quoted sentence and records their rewrites; a `partial` or `refuted` claim without a rewrite stays
+out until one is written and checked.

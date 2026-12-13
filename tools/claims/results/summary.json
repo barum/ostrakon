@@ -36,8 +36,8 @@
         "rust: Statistics pass. The second half of the test plan (inject bytes through a CSPRNG test seam and see them verbatim in the tail) cannot run: the Rust port has no CSPRNG seam (only a clock hook). Source reading shows StandardGenerator::new_id copies getrandom::fill output to bytes 9..41 unchanged, but no program checks that here. Rewrite: 'Each OstrakonID carries 256 bits drawn from the OS CSPRNG; 10^6 tails showed no duplicate and no per-bit or per-byte bias.'",
         "java: Unguessable and collision-free as worded (256-bit tails, statistics pass). But the 'tail == OS-CSPRNG output, no userspace PRNG' part does not hold for Java: StandardGenerator and HLCGenerator call `new SecureRandom()`, i.e. the JCA default, which is SUN NativePRNG (/dev/urandom XORed with a SHA1PRNG mixing stream) and which any provider inserted first replaces: the injected provider's bytes appeared verbatim in the tails. OstrakonSeal Java pins NativePRNGNonBlocking from SUN; OstrakonID Java does not. Truthful Java wording: 'the 32-byte tail is copied verbatim from java.security.SecureRandom (JCA default, NativePRNG on Linux); the provider is not pinned.'"
       ],
-      "rewrite": "rust: Statistics pass. The second half of the test plan (inject bytes through a CSPRNG test seam and see them verbatim in the tail) cannot run: the Rust port has no CSPRNG seam (only a clock hook). Source reading shows StandardGenerator::new_id copies getrandom::fill output to bytes 9..41 unchanged, but no program checks that here. Rewrite: 'Each OstrakonID carries 256 bits drawn from the OS CSPRNG; 10^6 tails showed no duplicate and no per-bit or per-byte bias.'",
-      "publish": "rewrite"
+      "rewrite": null,
+      "publish": "drop (no rewrite)"
     },
     {
       "id": "C-ID-003",
@@ -169,8 +169,8 @@
       "notes": [
         "go: Pass criteria: ratio <= 1.5 and <= 2.2 us per ID (shared, loaded host). The rate clause holds for Go (about a million IDs per second per thread or better). When the ratio exceeds 1.5 the 'dominated by the CSPRNG' clause fails for Go: the OS-CSPRNG read is only about half of the CPU cost (the rest is the mutex, the clock read and the header). Truthful rewrite: The native reference implementations generate on the order of a million IDs per second per thread or more; the OS CSPRNG read is a large share (about half in Go) of the cost."
       ],
-      "rewrite": "go: Pass criteria: ratio <= 1.5 and <= 2.2 us per ID (shared, loaded host). The rate clause holds for Go (about a million IDs per second per thread or better). When the ratio exceeds 1.5 the 'dominated by the CSPRNG' clause fails for Go: the OS-CSPRNG read is only about half of the CPU cost (the rest is the mutex, the clock read and the header). Truthful rewrite: The native reference implementations generate on the order of a million IDs per second per thread or more; the OS CSPRNG read is a large share (about half in Go) of the cost.",
-      "publish": "rewrite"
+      "rewrite": null,
+      "publish": "drop (no rewrite)"
     },
     {
       "id": "C-ID-010",
@@ -459,11 +459,13 @@
         "go": "confirmed",
         "python": "confirmed"
       },
-      "verdict": "confirmed",
+      "verdict": "partial",
       "languages_disagree": false,
-      "notes": [],
-      "rewrite": null,
-      "publish": "as worded"
+      "notes": [
+        "review: The arithmetic assumes UUIDv7 with 74 random bits; Go 1.27's standard uuid.NewV7 uses rand_a for sub-millisecond time and has 62."
+      ],
+      "rewrite": "For a UUIDv7 generator that fills all 74 bits after the timestamp with randomness, the expected number of collisions over a year at 10^8 aggregate IDs/s is about 8 x 10^-3; generators that spend rand_a on time or a counter (Go 1.27's uuid.NewV7 keeps 62 random bits) have a smaller margin.",
+      "publish": "rewrite"
     },
     {
       "id": "C-ID-028",
@@ -694,8 +696,8 @@
         "go: Every length cell is right. The NanoID 'Bytes ~16' cell is not a storage size: 126 bits is 15.75 bytes of entropy, but a NanoID is stored as 21 ASCII bytes. Truthful rewrite: give NanoID as 21 bytes (126 random bits).",
         "java: Every length and bit count in the table reproduces. The NanoID 'Bytes ~16' cell is not a byte size: NanoID has no binary form, its value is 21 ASCII bytes carrying 126 bits (15.75 bytes) of entropy. Truthful cell: 'NanoID: 126 bits, 21 B (ASCII), 21 chars'."
       ],
-      "rewrite": "go: Every length cell is right. The NanoID 'Bytes ~16' cell is not a storage size: 126 bits is 15.75 bytes of entropy, but a NanoID is stored as 21 ASCII bytes. Truthful rewrite: give NanoID as 21 bytes (126 random bits).",
-      "publish": "rewrite"
+      "rewrite": null,
+      "publish": "drop (no rewrite)"
     },
     {
       "id": "C-ID-043",
@@ -1445,11 +1447,13 @@
         "go": "confirmed",
         "python": "confirmed"
       },
-      "verdict": "confirmed",
+      "verdict": "partial",
       "languages_disagree": false,
-      "notes": [],
-      "rewrite": null,
-      "publish": "as worded"
+      "notes": [
+        "review: The added X25519 work and the 32-byte growth were checked; the absolute 50 us on an M4 Max was not, and the measured hybrid/pure ratio was 1.5-2.0, not uniformly 2x."
+      ],
+      "rewrite": "Hybrid suite 0x06 adds one X25519 key generation and one X25519 exchange on encrypt and one exchange on decrypt, and 32 bytes to the KEM ciphertext; measured hybrid encrypt costs 1.5 to 2 times the pure ML-KEM-1024 path (tools/claims/).",
+      "publish": "rewrite"
     },
     {
       "id": "C-SEAL-006",
@@ -1627,11 +1631,13 @@
         "python": "confirmed",
         "java": "confirmed"
       },
-      "verdict": "confirmed",
+      "verdict": "partial",
       "languages_disagree": false,
-      "notes": [],
-      "rewrite": null,
-      "publish": "as worded"
+      "notes": [
+        "review: Only the error class and message were checked, not timing; Python, TypeScript and Java are not verified constant-time."
+      ],
+      "rewrite": "Every authentication-class failure returns one DecryptionError class with one message in every port; structural errors (truncation, unknown variant or suite, suite/key mismatch) are distinguishable. Timing is covered by the side-channel disclaimer, not by this statement.",
+      "publish": "rewrite"
     },
     {
       "id": "C-SEAL-017",
@@ -1723,8 +1729,8 @@
         "go: Go part confirmed. commitment.json records are utc_commit inputs (the Go commit function is unexported) and were checked with an independent HMAC-SHA3-256. Not done here: cross-production (envelopes sealed by Rust/Python/Java opened in Go and vice versa) and Java's UNKNOWN_SUITE for 0x06, which need the other legs; 'all eight ports ship 0x01/0x02' is not checkable from Go.",
         "java: The Java half holds (0x01/0x02 interoperate with the Python-produced vectors; Java rejects 0x06). The cross-production half (Java envelopes decrypted by Python, Go and Rust) and the 'all eight ports' census are not run by this leg; the other legs and tools/conformance/run.sh cover them. The Java leg alone supports: 'Java opens every 0x01/0x02 KAT byte-identically and rejects 0x06 as UNKNOWN_SUITE.'"
       ],
-      "rewrite": "rust: 36 checks passed Only the Python -> Rust direction is shown here; envelopes sealed by Rust and opened by Go, Python and Java (and Java's UNKNOWN_SUITE for 0x06) are outside a single-language run. Rewrite after the merge: list the measured directions.",
-      "publish": "rewrite"
+      "rewrite": null,
+      "publish": "drop (no rewrite)"
     },
     {
       "id": "C-SEAL-022",
@@ -1761,8 +1767,8 @@
       "notes": [
         "go: The 768 and 1024 pk/ct rows match. Not measurable in Go: the ML-KEM-512 row (crypto/mlkem has no 512) and the expanded decapsulation-key sizes 2,400 / 3,168 (Go exposes only the 64-byte seed); the NIST categories are a FIPS 203 citation. Those cells rest on the Python/Rust/Java legs."
       ],
-      "rewrite": "go: The 768 and 1024 pk/ct rows match. Not measurable in Go: the ML-KEM-512 row (crypto/mlkem has no 512) and the expanded decapsulation-key sizes 2,400 / 3,168 (Go exposes only the 64-byte seed); the NIST categories are a FIPS 203 citation. Those cells rest on the Python/Rust/Java legs.",
-      "publish": "rewrite"
+      "rewrite": null,
+      "publish": "drop (no rewrite)"
     },
     {
       "id": "C-SEAL-024",
@@ -1776,11 +1782,13 @@
         "python": "confirmed",
         "java": "confirmed"
       },
-      "verdict": "confirmed",
+      "verdict": "partial",
       "languages_disagree": false,
-      "notes": [],
-      "rewrite": null,
-      "publish": "as worded"
+      "notes": [
+        "review: Only the ML-KEM-1024/768 CPU-time ratio was measured (1.30-1.48 across legs); the absolute Zen 4 cycle counts and ML-KEM-512 were not."
+      ],
+      "rewrite": "ML-KEM-1024 costs about 1.3 to 1.5 times ML-KEM-768 per operation in the Rust, Go, Python and Java ports (CPU-time ratio, tools/claims/); absolute cycle counts depend on the CPU and library and are not claimed.",
+      "publish": "rewrite"
     },
     {
       "id": "C-SEAL-025",
@@ -1814,8 +1822,8 @@
         "rust: With the pinned RustCrypto aes-gcm 0.11 and chacha20poly1305 0.11 on this AES-NI/VAES host, AES-256-GCM is only ~1.05-1.10x faster than ChaCha20-Poly1305 (repeated runs), well short of the claimed 1.8-2.9x (single runs on this loaded host have ranged 1.0-1.35, so the plan's 1.2 bar is not met reliably either); the tabulated GB/s figures (OpenSSL-class implementations on other hosts) are not reproduced. Rewrite: give the measured ratio per implementation and host, and drop the 'AES ~2x faster' generalisation for the Rust port.",
         "go: The table's absolute GB/s are not reproduced. AES-256-GCM is faster than ChaCha20-Poly1305 on this AES-NI host (the plan's pass mark, ratio >= 1.2), but by less than the 1.8-2.9x the table implies (confirmed needs >= 1.8; Go's ChaCha20-Poly1305 has an AVX2 path, so the ratio is host- and library-specific). Truthful rewrite: With AES instructions, AES-256-GCM is faster than ChaCha20-Poly1305 (by 1.3-1.5x in Go on an AMD EPYC 7R13, under the 1.8-2.9x of the table; the margin depends on CPU and library); ChaCha20-Poly1305 (suite 0x02) is for hosts without AES hardware."
       ],
-      "rewrite": "rust: With the pinned RustCrypto aes-gcm 0.11 and chacha20poly1305 0.11 on this AES-NI/VAES host, AES-256-GCM is only ~1.05-1.10x faster than ChaCha20-Poly1305 (repeated runs), well short of the claimed 1.8-2.9x (single runs on this loaded host have ranged 1.0-1.35, so the plan's 1.2 bar is not met reliably either); the tabulated GB/s figures (OpenSSL-class implementations on other hosts) are not reproduced. Rewrite: give the measured ratio per implementation and host, and drop the 'AES ~2x faster' generalisation for the Rust port.",
-      "publish": "rewrite"
+      "rewrite": null,
+      "publish": "drop (no rewrite)"
     },
     {
       "id": "C-SEAL-027",
@@ -2264,8 +2272,8 @@
         "rust: false_match_probability and accusation_threshold reject L > 2^14 before any work. Mark.score can only learn L_cov after de-duplicating the observations (SPEC 5.1), so its BAD_COUNT costs O(n log n) in the number of observations passed in (allocation of the de-duplicated set included); it does skip all KMAC and bound work. Rewrite: 'the bound functions reject L > 2^14 before any work; Mark.score rejects it before any keyed or bound computation, after de-duplicating the observations'.",
         "python: false_match_* and accusation_threshold reject L > 2^14 as BAD_COUNT before any L-dependent work (the 1e9 call costs < 1% of the limit call). Mark.score, however, first builds the deduplicated, sorted observation set (O(L log L) time, O(L) memory) and only then checks L_cov; its rejection costs 12% of a full score at the limit. Truthful rewrite: '... are BAD_COUNT, raised before any binomial-tail or pattern (KMAC) work; Mark.score first deduplicates the observations, which is linear in the input.'"
       ],
-      "rewrite": "rust: false_match_probability and accusation_threshold reject L > 2^14 before any work. Mark.score can only learn L_cov after de-duplicating the observations (SPEC 5.1), so its BAD_COUNT costs O(n log n) in the number of observations passed in (allocation of the de-duplicated set included); it does skip all KMAC and bound work. Rewrite: 'the bound functions reject L > 2^14 before any work; Mark.score rejects it before any keyed or bound computation, after de-duplicating the observations'.",
-      "publish": "rewrite"
+      "rewrite": null,
+      "publish": "drop (no rewrite)"
     },
     {
       "id": "C-MARK-010",
@@ -2300,8 +2308,8 @@
       "notes": [
         "rust: The Rust figures are within 4x of the stated ones. The Python/Go ratios the plan asks for need the other legs' measurements; Rust cannot measure them."
       ],
-      "rewrite": "rust: The Rust figures are within 4x of the stated ones. The Python/Go ratios the plan asks for need the other legs' measurements; Rust cannot measure them.",
-      "publish": "rewrite"
+      "rewrite": null,
+      "publish": "drop (no rewrite)"
     },
     {
       "id": "C-MARK-012",
@@ -2404,8 +2412,8 @@
       "notes": [
         "rust: The arithmetic is exact. That t = 1/(300 c0), m = 100 c0^2 k and Z = 20 c0 k are Tardos's (J. ACM 2008) constants is a citation this program cannot check; keep it as a cited statement, not a tested one."
       ],
-      "rewrite": "rust: The arithmetic is exact. That t = 1/(300 c0), m = 100 c0^2 k and Z = 20 c0 k are Tardos's (J. ACM 2008) constants is a citation this program cannot check; keep it as a cited statement, not a tested one.",
-      "publish": "rewrite"
+      "rewrite": null,
+      "publish": "drop (no rewrite)"
     },
     {
       "id": "C-MARK-018",
@@ -2439,8 +2447,8 @@
         "go: The v0.2 halves hold. The v0 figures (40/40 re-stamps, 44 innocent accusations over 5 trials) cannot be measured in Go: no port implements v0 any more (the v0 reproduction lived in Python).",
         "python: v0.2 halves confirmed (0/40 re-stamps, no innocent accused, a colluder traced in every trial). The v0 figures (40/40, 44 innocents over 5 trials) cannot be reproduced: the v0 codec was deleted in TMARK-00009 and the harness says so. Truthful rewrite: 'Against v0.2 the one-cycle re-stamp frames the victim in 0/40 trials and the two-colluder trials accuse no innocent (test_v0_flaws.py); the v0 figures are historical.'"
       ],
-      "rewrite": "go: The v0.2 halves hold. The v0 figures (40/40 re-stamps, 44 innocent accusations over 5 trials) cannot be measured in Go: no port implements v0 any more (the v0 reproduction lived in Python).",
-      "publish": "rewrite"
+      "rewrite": null,
+      "publish": "drop (no rewrite)"
     },
     {
       "id": "C-MARK-020",
@@ -2551,11 +2559,13 @@
         "go": "confirmed",
         "python": "confirmed"
       },
-      "verdict": "confirmed",
+      "verdict": "partial",
       "languages_disagree": false,
-      "notes": [],
-      "rewrite": null,
-      "publish": "as worded"
+      "notes": [
+        "review: A statistical test cannot prove 'learns nothing'; the property rests on KMAC256 being a PRF. The tested predictors stayed at chance."
+      ],
+      "rewrite": "Assuming KMAC256 is a pseudorandom function, an adversary without K_pattern who has seen any segments of any sessions predicts a victim's variant on an unseen segment no better than a fair coin; the predictors tested in tools/claims/ stayed at chance.",
+      "publish": "rewrite"
     },
     {
       "id": "C-MARK-027",
@@ -2624,8 +2634,8 @@
         "go: Every Go decoder accepts exactly its own REGISTRY.md bytes (0x01/0x02 ID, 0x03 Hash, 0x04 Seal v1, 0x05 Mark; 0x06, the Seal v2 draft, is rejected by every released decoder). The quoted table is stale: it lists 0x05-0xFE as reserved-future and names three projects, but 0x05 is OstrakonMark now. Truthful rewrite: The variant byte at offset 6 is allocated in REGISTRY.md; every decoder accepts exactly its own bytes and rejects all others.",
         "python: Every Python decode entry point accepts exactly its own bytes per REGISTRY.md and rejects 0x06 (v2 draft). The quoted text is stale: it names 'three projects' and '0x05-0xFE reserved-future', but 0x05 is OstrakonMark and 0x06 the OstrakonSeal v2 draft. Truthful rewrite: 'The variant byte at offset 6 names one of the four formats in REGISTRY.md (0x06 draft); every decoder rejects every byte it does not own.'"
       ],
-      "rewrite": "rust: Every decoder accepts exactly its own bytes per REGISTRY.md. As worded the claim is stale: four projects own variant bytes (not three), 0x05 is OstrakonMark and 0x06 the OstrakonSeal v2 draft, so '0x05-0xFE reserved-future' is wrong. Rewrite: 'Each decoder accepts only the variant bytes REGISTRY.md assigns to it and rejects the other values.'",
-      "publish": "rewrite"
+      "rewrite": null,
+      "publish": "drop (no rewrite)"
     },
     {
       "id": "C-UMB-002",
@@ -2708,8 +2718,8 @@
       "notes": [
         "go: No module dependency and no ML-KEM; but Go's standard library links its internal SHA-3 (crypto/internal/fips140/sha3, reached through the FIPS 140 module behind crypto/rand) into every OstrakonID binary, so 'need not pull in SHAKE-256' holds at the dependency level, not the binary level. Truthful rewrite: OstrakonID depends on no other ostrakon project and no third-party module; it needs neither OstrakonHash's SHAKE-256 nor ML-KEM (Go's standard library may still link SHA-3 internally)."
       ],
-      "rewrite": "go: No module dependency and no ML-KEM; but Go's standard library links its internal SHA-3 (crypto/internal/fips140/sha3, reached through the FIPS 140 module behind crypto/rand) into every OstrakonID binary, so 'need not pull in SHAKE-256' holds at the dependency level, not the binary level. Truthful rewrite: OstrakonID depends on no other ostrakon project and no third-party module; it needs neither OstrakonHash's SHAKE-256 nor ML-KEM (Go's standard library may still link SHA-3 internally).",
-      "publish": "rewrite"
+      "rewrite": null,
+      "publish": "drop (no rewrite)"
     },
     {
       "id": "C-UMB-006",
@@ -2835,8 +2845,8 @@
         "python: False for OstrakonMark (4 ports: Python, Go, Rust, TypeScript), and OstrakonSeal suite 0x06 is not in Java; cross-language byte identity is the harness's job (and the other legs). Truthful rewrite: 'OstrakonID, OstrakonHash and OstrakonSeal ship eight ports and OstrakonMark four, all consuming the same KAT vectors in the cross-language harness.'",
         "java: Not every project ships eight languages: OstrakonMark has no Java, C, C++ or CPython port, and Java does not implement OstrakonSeal suite 0x06. Cross-language decoding of the Java artefacts by Python/Go/Rust is not run by this leg. Truthful: 'OstrakonID, OstrakonHash and OstrakonSeal v1 (suites 0x01/0x02) have eight ports that pass the same cross-language KAT harness; OstrakonMark has four (Python, Rust, Go, TypeScript); hybrid 0x06 is in seven (not Java).'"
       ],
-      "rewrite": "rust: A single-language run shows only Rust self-consistency and the Python -> Rust direction; 'byte-identical across all pairs' of the four languages needs the cross-production matrix after the merge. 'Eight languages' in the quote is wider than the plan's four. 2102 checks passed",
-      "publish": "rewrite"
+      "rewrite": null,
+      "publish": "drop (no rewrite)"
     },
     {
       "id": "C-UMB-013",
@@ -2853,8 +2863,8 @@
       "notes": [
         "rust: All four library crates forbid unsafe code and no Rust source uses `unsafe`, but the attribute is not 'everywhere': these binary roots lack it: ostrakon-id/rust/fuzz/src/lib.rs, ostrakon-id/rust/benches/bench_bin.rs, ostrakon-id/rust/src/bin/fuzz_decode.rs, ostrakon-hash/rust/fuzz/src/lib.rs, ostrakon-seal/rust/examples/v2_p384_interop.rs, ostrakon-seal/rust/examples/v2_interop.rs, ostrakon-seal/rust/fuzz/src/lib.rs, ostrakon-seal/rust/benches/bench_bin.rs, tools/conformance/rust/src/bin/conformance_runner.rs, tools/conformance/rust/src/bin/ostrakon_mark_runner.rs, tools/conformance/rust/src/bin/ostrakon_seal_runner.rs. Rewrite: 'Every Rust library crate is #![forbid(unsafe_code)] and no Rust source in the repository contains unsafe code.'"
       ],
-      "rewrite": "rust: All four library crates forbid unsafe code and no Rust source uses `unsafe`, but the attribute is not 'everywhere': these binary roots lack it: ostrakon-id/rust/fuzz/src/lib.rs, ostrakon-id/rust/benches/bench_bin.rs, ostrakon-id/rust/src/bin/fuzz_decode.rs, ostrakon-hash/rust/fuzz/src/lib.rs, ostrakon-seal/rust/examples/v2_p384_interop.rs, ostrakon-seal/rust/examples/v2_interop.rs, ostrakon-seal/rust/fuzz/src/lib.rs, ostrakon-seal/rust/benches/bench_bin.rs, tools/conformance/rust/src/bin/conformance_runner.rs, tools/conformance/rust/src/bin/ostrakon_mark_runner.rs, tools/conformance/rust/src/bin/ostrakon_seal_runner.rs. Rewrite: 'Every Rust library crate is #![forbid(unsafe_code)] and no Rust source in the repository contains unsafe code.'",
-      "publish": "rewrite"
+      "rewrite": null,
+      "publish": "drop (no rewrite)"
     },
     {
       "id": "C-UMB-014",
@@ -2904,8 +2914,8 @@
         "python: OstrakonID: every tail byte comes from os.urandom and a failing source raises with no output. OstrakonSeal (Python): only key generation uses os.urandom; ML-KEM encapsulation randomness and the 0x06 X25519 ephemeral come from OpenSSL's OS-seeded DRBG inside `cryptography` (no seam reaches them), not directly from the OS CSPRNG, the same position CLAUDE.md records for the C family. Truthful rewrite: 'Randomness comes from the OS CSPRNG or an OS-seeded DRBG inside the pinned crypto library (OpenSSL via cryptography in Python, C); no project-written PRNG, no fallback.'",
         "java: No-fallback holds (a failing source raises and yields no ID), and OstrakonSeal Java pins SUN NativePRNGNonBlocking. But OstrakonID Java takes the JCA default SecureRandom: on Linux that is NativePRNG, which XORs /dev/urandom with a SHA1PRNG mixing stream (a userspace PRNG seeded from the OS), and any provider registered ahead of SUN silently supplies the tail (shown above). Truthful: 'Randomness comes from the OS CSPRNG via each language's standard API; in Java, OstrakonID uses the JCA default SecureRandom (unpinned) and OstrakonSeal the SUN NativePRNGNonBlocking source; no port has a non-OS fallback.'"
       ],
-      "rewrite": "rust: The lexical scan passes and the Rust sources route every random byte through getrandom with errors propagated. The dynamic half (route the CSPRNG to a recorder, make it fail, assert no output) cannot run in Rust: neither the ID nor the Seal crate has a CSPRNG seam, by design (TSEAL-00063). Rewrite: state the lexical check and the source-level call path as the evidence.",
-      "publish": "rewrite"
+      "rewrite": null,
+      "publish": "drop (no rewrite)"
     },
     {
       "id": "C-UMB-017",
