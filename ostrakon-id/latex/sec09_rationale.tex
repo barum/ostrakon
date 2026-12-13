@@ -29,20 +29,21 @@ Table~\ref{tab:rationale-compare} lists, per format, only properties that a clai
 
 \begin{table}[h]
 \centering
-\small
+\footnotesize
+\setlength{\tabcolsep}{4pt}
 \renewcommand{\arraystretch}{1.15}
-\begin{tabularx}{\textwidth}{@{}l l l l X l@{}}
+\begin{tabularx}{\textwidth}{@{}l l l r X l@{}}
 \toprule
-\textbf{Format} & \textbf{Size} & \textbf{Time field} & \textbf{Random bits} & \textbf{Consecutive order (one generator)} & \textbf{Claims} \\
+\textbf{Format} & \textbf{Size} & \textbf{Time} & \textbf{Rand.\ bits} & \textbf{Consecutive order} & \textbf{Claims (C-ID-)} \\
 \midrule
-UUIDv4 \citep{rfc4122}     & 16 B & none       & 122 & $\approx 50\%$ & C-ID-020, 007 \\
-UUIDv7 \citep{rfc9562}     & 16 B & 48-bit ms  & 74$^{a}$ & 100\% with an RFC~9562 \S6.2 method, $\approx 50\%$ with none & C-ID-025, 027, 007, 054 \\
-ULID \citep{ulid}          & 16 B & 48-bit ms  & 80  & $\approx 50\%$ plain; 100\% in the monotonic mode & C-ID-035, 007 \\
-KSUID \citep{ksuid}        & 20 B & 32-bit s   & 128 & $\approx 50\%$ within one second & C-ID-037, 007 \\
-Snowflake \citep{snowflake} & 8 B & 41-bit ms  & 0$^{b}$ & not measured & C-ID-039, 012 \\
-TSID \citep{tsidcreator}   & 8 B  & 42-bit ms  & 22$^{c}$ & not measured & C-ID-040 \\
-NanoID (default)           & 21 chars & ---    & 126 & not measured & C-ID-041 \\
-OstrakonID                 & 41 B & 48-bit ms  & 256 & 100\% & C-ID-001, 007, 008 \\
+UUIDv4 \citep{rfc4122}      & 16 B     & none      & 122       & $\approx 50\%$ & 020, 007 \\
+UUIDv7 \citep{rfc9562}      & 16 B     & 48-bit ms & 74$^{a}$  & 100\% with a \S6.2 method; $\approx 50\%$ without & 025, 027, 007, 054 \\
+ULID \citep{ulid}           & 16 B     & 48-bit ms & 80        & $\approx 50\%$; monotonic mode 100\% & 035, 007 \\
+KSUID \citep{ksuid}         & 20 B     & 32-bit s  & 128       & $\approx 50\%$ within a second & 037, 007 \\
+Snowflake \citep{snowflake} & 8 B      & 41-bit ms & 0$^{b}$   & not measured & 039, 012 \\
+TSID \citep{tsidcreator}    & 8 B      & 42-bit ms & 22$^{c}$  & not measured & 040 \\
+NanoID (default)            & 21 chars & ---       & 126       & not measured & 041 \\
+OstrakonID                  & 41 B     & 48-bit ms & 256       & 100\% & 001, 007, 008 \\
 \bottomrule
 \end{tabularx}
 
@@ -53,7 +54,7 @@ $^{a}$ The 74 bits after the timestamp are random by default; RFC~9562 lets a ge
 $^{b}$ 10-bit machine ID and 12-bit sequence, both assigned, not random (claims C-ID-039, C-ID-012). \quad
 $^{c}$ A 22-bit random/sequence component; by default 10 of its bits are a node identifier and the rest a counter (claim C-ID-040).
 \end{minipage}
-\caption{Identifier formats compared by checked properties. Claim numbers are C-ID claims in \texttt{tools/claims/}; for example ``007'' is C-ID-007.}
+\caption{Identifier formats compared by checked properties. The last column gives C-ID claim numbers in \texttt{tools/claims/}; for example ``007'' is C-ID-007. ``Consecutive order'' is measured for one generator.}
 \label{tab:rationale-compare}
 \end{table}
 
@@ -64,7 +65,7 @@ $^{c}$ A 22-bit random/sequence component; by default 10 of its bits are a node 
 
 \paragraph{UUIDv7.} UUIDv7 packs into 16 bytes: 48 bits of millisecond timestamp, 4 bits fixed to the value 7 (version), 12 bits of \code{rand\_a}, 2 bits fixed to UUID's standard variant marker, and 62 bits of \code{rand\_b} --- 74 random bits total, distributed across two non-contiguous fields (claim C-ID-025, \texttt{tools/claims/}; \citealp{rfc9562}). UUIDv7 (RFC~9562, May 2024) is the time-ordered UUID version the RFC recommends for new systems; UUIDv6 is also time-ordered but exists for UUIDv1 compatibility (claim C-ID-024, \texttt{tools/claims/}).
 
-RFC~9562 \S6.2 describes three optional methods for monotonicity within a millisecond --- a dedicated counter of 12 to 42 bits, a randomly seeded counter incremented per UUID, and extra clock precision in \code{rand\_a} --- and a generator that uses none of them orders IDs within a millisecond at random (claim C-ID-028, \texttt{tools/claims/}). Such a generator orders consecutive IDs within a millisecond about half the time (claim C-ID-054, \texttt{tools/claims/}). Common generators do use a method: CPython's \code{uuid.uuid7()} (3.14 and later) uses a counter and orders consecutive IDs 100\% in one process (claim C-ID-029, \texttt{tools/claims/}); PostgreSQL~18's \code{uuidv7()} fills \code{rand\_a} with a sub-millisecond fraction (Method~3) and is monotonic within one backend; \code{java-uuid-generator}'s time-based epoch generator increments the random field within a millisecond (Method~2); and Go's standard library generates UUIDv7 since Go~1.27 (\code{uuid.NewV7}) (claim C-ID-030, \texttt{tools/claims/}). A UUIDv7 carries no field that records which \S6.2 method, if any, produced it (claim C-ID-031, \texttt{tools/claims/}), so a consumer cannot tell from the value whether intra-millisecond order was guaranteed. In OstrakonID the counter is part of the format, so the guarantee does not depend on the generator (claim C-ID-008, \texttt{tools/claims/}).
+RFC~9562 \S6.2 describes three optional methods for monotonicity within a millisecond --- a dedicated counter of 12 to 42 bits, a randomly seeded counter incremented per UUID, and extra clock precision in \code{rand\_a} --- and a generator that uses none of them orders IDs within a millisecond at random (claim C-ID-028, \texttt{tools/claims/}). Such a generator orders consecutive IDs within a millisecond about half the time (claim C-ID-054, \texttt{tools/claims/}). Several generators do use a method: CPython's \code{uuid.uuid7()} (3.14 and later) uses a counter and orders consecutive IDs 100\% in one process (claim C-ID-029, \texttt{tools/claims/}); PostgreSQL~18's \code{uuidv7()} fills \code{rand\_a} with a sub-millisecond fraction (Method~3) and is monotonic within one backend; \code{java-uuid-generator}'s time-based epoch generator increments the random field within a millisecond (Method~2); and Go's standard library generates UUIDv7 since Go~1.27 (\code{uuid.NewV7}) (claim C-ID-030, \texttt{tools/claims/}). A UUIDv7 carries no field that records which \S6.2 method, if any, produced it (claim C-ID-031, \texttt{tools/claims/}), so a consumer cannot tell from the value whether intra-millisecond order was guaranteed. In OstrakonID the counter is part of the format, so the guarantee does not depend on the generator (claim C-ID-008, \texttt{tools/claims/}).
 
 RFC~9562 defines no logical-clock mode and no drift bound for UUIDv7; IDs from nodes with skewed clocks sort by each node's wall clock (claim C-ID-032, \texttt{tools/claims/}). UUIDv7 and ULID already brought sortability to random identifiers; OstrakonID's difference is the field width plus a Hybrid-Logical-Clock variant for causal ordering across nodes (claim C-ID-016, \texttt{tools/claims/}).
 
