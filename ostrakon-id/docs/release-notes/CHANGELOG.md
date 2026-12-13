@@ -2,6 +2,7 @@
 
 Reverse-chronological. One entry per PR (or per logical change shipped together).
 
+- 2026-12-13 — [TID-00039 — Whitepaper part "Design Rationale and Comparison": why 41 bytes, comparison with UUIDv4/UUIDv7/ULID/KSUID/Snowflake/TSID/NanoID, collision workloads, when to use UUIDv7, checked migration rules; every paragraph cites its `tools/claims/` claim IDs; PDF metadata and independent-researcher affiliation (docs)](2026-12-13-tid-00039-rationale-chapter.md)
 - 2026-12-12 — [TID-00038 — Java generators take the random tail from the pinned JDK OS CSPRNG (`NativePRNGNonBlocking` from a verified `SUN`), not from `new SecureRandom()` (sec)](2026-12-12-tid-00038-java-pinned-csprng.md)
 - 2026-12-05 — [TID-00037 — Rust crate drops unused `serde`/`serde_json`/`hex` runtime dependencies; storage rule (41-byte binary key, Crockford only upper case under a byte collation, Base64URL never ordered) with `check_id_ordering.py` in `verdict`; capability threat model; `ostrakon-hash/go` no longer requires `ostrakon-id/go v0.0.0`; Go and npm consumption paths checked from a clean directory (sec)](2026-12-05-tid-00037-deps-storage-consumption.md)
 - 2026-12-05 — [TID-00036 — Every published benchmark number has a capture: one methodology for every OstrakonID and OstrakonHash harness, `tools/bench/capture.sh` (host, toolchain, CPU time), new captures, ULID baseline draws the CSPRNG per ID, whitepaper quotes captured figures (fix)](2026-12-05-tid-00036-bench-captures.md)
