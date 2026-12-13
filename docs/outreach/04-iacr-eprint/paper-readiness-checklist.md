@@ -62,12 +62,14 @@ From the live ePrint pages, checked 2026-12-09 (sources in [GUIDE.md](GUIDE.md#1
   and push to `main`". Since TESS-00081 every workflow is manual dispatch only. Rewrite: the
   `verdict` job is dispatched by hand on the branch before merging and writes the commit status
   branch protection reads.
-- [ ] **R6. "FIPS 140-3 candidate".** File:
+- [x] **R6. "FIPS 140-3 candidate".** File:
   [ostrakon-seal/latex/sec05_mlkem_binding.tex](../../../ostrakon-seal/latex/sec05_mlkem_binding.tex),
   line 19 (C row of the ML-KEM source table). In a cryptography venue this reads as a validation
   claim. Replace with a statement that is plainly true, for example "OpenSSL's constant-time path;
   this project makes no FIPS 140-3 claim and builds OpenSSL without its FIPS provider" (VERIFY: how
   CI builds OpenSSL before writing the second half).
+  Done in TESS-00092: the row now names the validated OpenSSL FIPS Provider 3.5.9 (CMVP #5586) and
+  says the project makes no FIPS claim.
 - [ ] **R7. PDF metadata.** Files: all four `main.tex`, at least
   [ostrakon-seal/latex/main.tex](../../../ostrakon-seal/latex/main.tex). Add
   `\hypersetup{pdftitle={…}, pdfauthor={<your name>}, pdfsubject={…}, pdfkeywords={…}}` after

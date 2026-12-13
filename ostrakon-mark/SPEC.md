@@ -339,7 +339,8 @@ So at least one colluder reaches `j*` with probability at least `P[Bin(L_cov, 1/
 while every innocent stays under the §5.3 bound. With noise the colluder side degrades as in §9.
 This is the property `test_two_colluder_mix_traces_a_colluder_and_no_innocent` checks; v0 failed it
 because its inflated bound made innocents accusable (44 innocent accusations over 5 trials in the
-harness).
+harness; reproduced on 2026-12-13 with `test_v0_flaws.py` at commit `a3352dd`, the last commit with
+the v0 code, TESS-00091).
 
 For **three or more** colluders MS40 has **no** tracing guarantee. Example: three colluders who, on
 every segment where they disagree, output the minority variant leave each colluder with expected
