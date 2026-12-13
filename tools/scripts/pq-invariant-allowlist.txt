@@ -140,5 +140,11 @@ pk  ostrakon-seal/cpp/ostrakon_seal_v2.hpp             p-?384|ecdh   # TSEAL-001
 pk  ostrakon-seal/cpp/test_ostrakon_seal_v2.cpp        p-?384   # TSEAL-00114: C++ profile 0x02 tests (P-384 test custodian beside ML-KEM-1024)
 pk  tools/conformance/c/seal_v2_ops.c                  p-?384   # TSEAL-00114: C runner names profile 0x02 MLKEM1024-P384 (KEM 0x0051)
 pk  tools/ct/ct_harness_v2.c                           p-?384   # TSEAL-00114: Memcheck over profile 0x02 MLKEM1024-P384 opens (P-384 secret beside the ML-KEM-1024 one)
+pk  tools/claims/go/hybrid.go                          x25519\w*|ecdh   # TESS-00091: claim checks re-derive frozen hybrid 0x06 KAT envelopes independently of the port
+pk  tools/claims/rust/src/c_seal.rs                    x25519\w*|diffie_hellman   # TESS-00091: same, Rust (pinned x25519-dalek, as ostrakon-seal/rust)
+pk  tools/claims/rust/src/c_umb.rs                     x25519   # TESS-00091: names suite 0x06's X25519 half in a cross-format check
+pk  tools/claims/rust/Cargo.toml                       x25519   # TESS-00091: x25519-dalek, the version ostrakon-seal/rust already pins
+pk  tools/claims/python/claims.py                      x25519\w*|x25519privatekey|x25519publickey   # TESS-00091: hybrid 0x06 KAT re-derivation via `cryptography`, as the seal reference
+pk  tools/claims/gen_claims.py                         x25519\w*|ecdhe?|ed25519|p256|p384   # TESS-00091: claim TEXT quoted from retired chapters (inventory data, no crypto)
 # --- Short symmetric keys: published known-answer tests only ---
 sym common/c/test_common.c                              key\[20\]   # HMAC-SHA3-256 KAT, key = 0x0b * 20 (RFC 4231 test-case-1 shape)

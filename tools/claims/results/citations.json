@@ -1,0 +1,517 @@
+{
+  "checked": "2026-12-12",
+  "claims": [
+    {
+      "id": "C-ID-012",
+      "verdict": "confirmed",
+      "source_url": "https://github.com/twitter-archive/snowflake/blob/snowflake-2010/README.mkd",
+      "source_quote": "configured machine id - 10 bits - gives us up to 1024 machines",
+      "notes": "Archived Twitter Snowflake README states the 10-bit machine id and 1024 machines. 'cannot even enumerate such a fleet' depends on the (unsourced) fleet size in C-ID-013.",
+      "rewrite": "Twitter's original Snowflake layout has a 10-bit machine-id field, so one ID space holds at most 1,024 concurrent generators (twitter-archive/snowflake README)."
+    },
+    {
+      "id": "C-ID-013",
+      "verdict": "unverifiable",
+      "source_url": null,
+      "source_quote": null,
+      "notes": "Contains an unsourced quantitative fact ('pushing past one million accelerators'); no primary source was found that dates a single training cluster at >1M accelerators. The rest is framing.",
+      "rewrite": "Drop the cluster-size figure, or cite one dated primary deployment statement; keep only: 'Distributed systems mint identifiers on many nodes with no central allocator in the hot path.'"
+    },
+    {
+      "id": "C-ID-016",
+      "verdict": "confirmed",
+      "source_url": "https://www.rfc-editor.org/rfc/rfc9562.txt",
+      "source_quote": "filling the remaining 74 bits, excluding the required version and variant bits, with random bits",
+      "notes": "RFC 9562 s5.7: 74 bits (random or counter/sub-ms subfields), Unix-epoch ms timestamp, no logical-clock mode (s6.4 covers node IDs and central registry only). ULID spec (github.com/ulid/spec): 48-bit time + 80-bit randomness, wall clock only. 'OstrakonID's difference' is project-internal.",
+      "rewrite": null
+    },
+    {
+      "id": "C-ID-017",
+      "verdict": "opinion",
+      "source_url": null,
+      "source_quote": null,
+      "notes": "An argument (the ERRATA #9 corrected form), not a citable fact. It is consistent with the cited facts: Grover/BHT need a function oracle, and a CSPRNG draw is not a function output. Keep the proposed rewrite.",
+      "rewrite": "OstrakonID makes no post-quantum claim: its tail is a random value, not a function output, so Grover and BHT do not apply."
+    },
+    {
+      "id": "C-ID-018",
+      "verdict": "refuted",
+      "source_url": "https://csrc.nist.gov/CSRC/media/Projects/Post-Quantum-Cryptography/documents/call-for-proposals-final-dec-2016.pdf",
+      "source_quote": "collision search on a 256-bit hash function (e.g. SHA256/ SHA3-256)",
+      "notes": "Retracted claim. A random 256-bit tail has no second-preimage notion (no function), and the NIST category for ML-KEM-1024 is 5 (AES-256 key search), not '128-bit second preimage'; the comparison to ML-KEM-1024's target is wrong.",
+      "rewrite": "OstrakonID's 256-bit tail is drawn from the OS CSPRNG; guessing a specific ID's tail succeeds with probability 2^-256 per guess. No post-quantum claim is made."
+    },
+    {
+      "id": "C-ID-024",
+      "verdict": "refuted",
+      "source_url": "https://www.rfc-editor.org/rfc/rfc9562.txt",
+      "source_quote": "UUIDv6 and UUIDv7 are designed so that implementations that require sorting (e.g., database indexes) sort as opaque raw bytes",
+      "notes": "'the only RFC-standardized time-sortable UUID variant' is false: RFC 9562 s6.11 makes UUIDv6 sortable too (s5.6: for UUIDv1 contexts). Standard-library half: CPython 3.14 uuid.uuid7 (2025) and .NET 9 Guid.CreateVersion7 (2024) confirmed; Go added uuid.NewV7 only in Go 1.27 (2026).",
+      "rewrite": "UUIDv7 (RFC 9562, May 2024) is the time-ordered UUID version the RFC recommends for new systems ('Implementations SHOULD utilize UUIDv7 instead of UUIDv1 and UUIDv6 if possible'); UUIDv6 is also time-ordered but exists for UUIDv1 compatibility. Python 3.14 (uuid.uuid7), .NET 9 (Guid.CreateVersion7) and Go 1.27 (uuid.NewV7) generate it in their standard libraries."
+    },
+    {
+      "id": "C-ID-025",
+      "verdict": "confirmed",
+      "source_url": "https://www.rfc-editor.org/rfc/rfc9562.txt",
+      "source_quote": "rand_b: The final 62 bits of pseudorandom data ... rand_a: 12 bits of pseudorandom data",
+      "notes": "Figure 11: unix_ts_ms 48, ver 4 (0b0111), rand_a 12, var 2 (0b10), rand_b 62; 74 bits in two non-contiguous fields. Note s5.7 lets implementations fill those 74 bits with sub-ms fraction/counter, so 'random' is the default, not a guarantee.",
+      "rewrite": null
+    },
+    {
+      "id": "C-ID-028",
+      "verdict": "refuted",
+      "source_url": "https://www.rfc-editor.org/rfc/rfc9562.txt",
+      "source_quote": "Monotonic Random (Method 2): With this method, the random data is extended to also function as a counter.",
+      "notes": "The quote mis-describes s6.2: Method 1 is a 12-to-42-bit dedicated counter (not 'only 4,096 per ms'); Method 2 is a randomly seeded counter incremented per UUID, which IS monotonic (not 'random bits with no counter'); Method 3 is extra clock precision (not a re-randomizing counter). The rewrite in claims.json matches the RFC.",
+      "rewrite": "RFC 9562 section 6.2 describes three optional methods for monotonicity within a millisecond (a dedicated counter of 12-42 bits, a randomly seeded counter incremented per UUID, extra clock precision in rand_a); a generator that uses none of them orders IDs within a millisecond at random."
+    },
+    {
+      "id": "C-ID-030",
+      "verdict": "refuted",
+      "source_url": "https://pkg.go.dev/uuid",
+      "source_quote": "NewV7 always returns UUIDs which sort in increasing order, except when the system clock moves backwards.",
+      "notes": "PostgreSQL 18 uuidv7(): Method 3 confirmed by the source comment in src/backend/utils/adt/uuid.c ('we employ the method \"Replace Leftmost Random Bits with Increased Clock Precision (Method 3)\"'), monotonic per backend, not globally 'fully sorted'. java-uuid-generator's timeBasedEpochGenerator increments the stored random bytes by 1 within a millisecond (TimeBasedEpochGenerator.construct), i.e. RFC Method 2 with increment 1, not Method 1. Go: stale, Go 1.27 (2026) added the standard library 'uuid' package with NewV7 (api/go1.27.txt, go.dev/doc/go1.27 'New uuid package').",
+      "rewrite": "PostgreSQL 18's uuidv7() fills rand_a with a sub-millisecond fraction (RFC 9562 Method 3) and is monotonic within one backend; java-uuid-generator's timeBasedEpochGenerator increments the random field within a millisecond (Method 2); Go's standard library generates UUIDv7 since Go 1.27 (uuid.NewV7)."
+    },
+    {
+      "id": "C-ID-031",
+      "verdict": "confirmed",
+      "source_url": "https://www.rfc-editor.org/rfc/rfc9562.txt",
+      "source_quote": "Alternatively, implementations MAY fill the 74 bits, jointly, with a combination of the following subfields",
+      "notes": "s5.7 defines no field that records which (if any) s6.2 method filled rand_a/rand_b, so the method cannot be read from the wire. Use the narrower rewrite.",
+      "rewrite": "A UUIDv7 carries no field that records which RFC 9562 section 6.2 method, if any, produced it."
+    },
+    {
+      "id": "C-ID-032",
+      "verdict": "partial",
+      "source_url": "https://www.rfc-editor.org/rfc/rfc9562.txt",
+      "source_quote": "UUIDv7 utilizes a Unix Epoch timestamp. If other timestamp sources or a custom timestamp Epoch are required, UUIDv8 MUST be used.",
+      "notes": "No logical-clock mode, causal field or drift bound in RFC 9562 (s5.7, s6.1, s6.4): confirmed. '50 ms - a routine cross-data-center NTP skew' has no primary source; drop it.",
+      "rewrite": "RFC 9562 defines no logical-clock mode and no drift bound for UUIDv7; IDs from nodes with skewed clocks sort by each node's wall clock."
+    },
+    {
+      "id": "C-ID-034",
+      "verdict": "opinion",
+      "source_url": null,
+      "source_quote": null,
+      "notes": "'essentially zero cost' and 'cross-region NTP skew is reliably under 60 s' are unmeasured deployment assumptions. The rewrite states only facts of the format.",
+      "rewrite": "Carrying an HLC observation costs 41 bytes per message; the 60 s drift bound rejects any peer more than 60,000 ms ahead."
+    },
+    {
+      "id": "C-ID-035",
+      "verdict": "partial",
+      "source_url": "https://github.com/ulid/spec",
+      "source_quote": "If the same millisecond is detected, the random component is incremented by 1 bit in the least significant bit position (with carrying).",
+      "notes": "Layout (48-bit ms time + 80-bit randomness, 128 bits, Crockford Base32, 26 chars) confirmed. 'guarantees lexicographic time ordering' holds only to the millisecond; within a millisecond only in the monotonic mode (README 'Monotonicity'). 'popular community standard' is not citable.",
+      "rewrite": "ULID (community spec, github.com/ulid/spec) is 48-bit ms time + 80 random bits in 16 bytes, Crockford-encoded; it sorts by millisecond, and within a millisecond only when the monotonic mode is used."
+    },
+    {
+      "id": "C-ID-038",
+      "verdict": "partial",
+      "source_url": "https://github.com/segmentio/ksuid",
+      "source_quote": "a 32-bit unsigned integer UTC timestamp and a 128-bit randomly generated payload",
+      "notes": "KSUID: 20 bytes, 128 random bits (confirmed). 'largest in the under-32-byte category' holds only against the formats in the table (UUIDv7 74, ULID 80, UUIDv4 122, TSID/Snowflake 0-22); configurable formats (e.g. NanoID) can carry more random bits below 32 bytes.",
+      "rewrite": "Among the fixed-layout formats compared here, KSUID has the widest random field under 32 bytes (128 bits)."
+    },
+    {
+      "id": "C-ID-039",
+      "verdict": "confirmed",
+      "source_url": "https://github.com/twitter-archive/snowflake/blob/snowflake-2010/README.mkd",
+      "source_quote": "time - 41 bits (millisecond precision w/ a custom epoch gives us 69 years) ... configured machine id - 10 bits ... sequence number - 12 bits",
+      "notes": "41+10+12 = 63 bits kept 'under 64bits' (README); no random field, so 0 random bits. The README does not mention the sign bit; 'packed into a 64-bit integer' is consistent. The machine id is configured per machine.",
+      "rewrite": null
+    },
+    {
+      "id": "C-ID-040",
+      "verdict": "confirmed",
+      "source_url": "https://github.com/f4b6a3/tsid-creator",
+      "source_quote": "Time component (42 bits) ... Random component (22 bits)",
+      "notes": "tsid-creator README: 64-bit integer, 13-char Crockford base32 string. Note the 22-bit 'random' component is node id (0-20 bits, default 10) + counter, so by default only the initial counter value is random.",
+      "rewrite": null
+    },
+    {
+      "id": "C-ID-044",
+      "verdict": "opinion",
+      "source_url": null,
+      "source_quote": null,
+      "notes": "Positioning verdicts; not citable. Each reduces to measurable rows (size, random bits, sortedness, logical clock).",
+      "rewrite": "Replace with the per-property table (bytes, random bits, consecutive sortedness, logical clock) whose cells are measured by the claims above; keep the 'use something else' guidance of sec05_part4_when."
+    },
+    {
+      "id": "C-ID-045",
+      "verdict": "opinion",
+      "source_url": null,
+      "source_quote": null,
+      "notes": "'not yet' / 'Proposed' implies a standardization effort that does not exist. UUIDv7 being an RFC is confirmed (RFC 9562).",
+      "rewrite": "UUIDv7 is an IETF RFC (RFC 9562); OstrakonID is a project specification with no standardization effort."
+    },
+    {
+      "id": "C-ID-050",
+      "verdict": "unverifiable",
+      "source_url": null,
+      "source_quote": null,
+      "notes": "Uncited scale narrative (cluster size, IDs per run, data-center count, retention), retracted with the chapter; no primary source for any figure.",
+      "rewrite": "Drop; state workloads as parameters (rate, duration) and let collision.py compute the figures."
+    },
+    {
+      "id": "C-ID-058",
+      "verdict": "partial",
+      "source_url": "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=OJ:L_202401689",
+      "source_quote": "High-risk AI systems shall technically allow for the automatic recording of events (logs) over the lifetime of the system.",
+      "notes": "Regulation (EU) 2024/1689 Art. 12 requires event logging for high-risk AI systems only, and Art. 53 requires general-purpose model providers to publish a 'sufficiently detailed summary about the content used for training'; neither is a general log of 'what data was used, what decisions were made, and when' for all training and inference. NIST AI RMF 1.0 is voluntary. 'converging' is opinion. Irrelevant to an identifier format.",
+      "rewrite": "Drop from an identifier paper; OstrakonID provides no audit property."
+    },
+    {
+      "id": "C-ID-059",
+      "verdict": "unverifiable",
+      "source_url": null,
+      "source_quote": null,
+      "notes": "Narrative with unsourced claims (2014 Common Crawl use, retrieval through 2050, 'supports this trivially' for GDPR/CCPA deletion).",
+      "rewrite": "Drop."
+    },
+    {
+      "id": "C-ID-060",
+      "verdict": "opinion",
+      "source_url": null,
+      "source_quote": null,
+      "notes": "Retracted narrative ('<1% of infrastructure cost', 'next thirty years') with no source.",
+      "rewrite": "Use the current TL;DR callout: 'Most systems should use UUIDv7 ... Reach for OstrakonID only when you need one of its specific properties.'"
+    },
+    {
+      "id": "C-ID-061",
+      "verdict": "refuted",
+      "source_url": "https://dev.mysql.com/doc/refman/9.5/en/miscellaneous-functions.html",
+      "source_quote": "UUID() returns a value that conforms to UUID version 1 as described in RFC 4122.",
+      "notes": "'supported by every major database and language' is false: MySQL 9.5 has no UUIDv7 generator (only UUID(), version 1). Standardized (RFC 9562), 16 bytes and time-sortable are confirmed; PostgreSQL 18, CPython 3.14, .NET 9 and Go 1.27 generate it natively.",
+      "rewrite": "UUIDv7 is standardized (RFC 9562), 16 bytes and time-sortable, and can be stored in any database with a UUID or 16-byte binary column; native generators exist in some databases (PostgreSQL 18) and standard libraries (Python 3.14, .NET 9, Go 1.27) but not all (MySQL 9.5 generates only version 1)."
+    },
+    {
+      "id": "C-HASH-007",
+      "verdict": "partial",
+      "source_url": "https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.202.pdf",
+      "source_quote": "SHAKE256 d min(d/2, 256) >= min(d, 256) min(d, 256)",
+      "notes": "FIPS 202 Table 4 confirms SHA-256 128/256, SHA3-512 256/512, SHAKE256 min(d/2,256)/>=min(d,256) (so OstrakonHash's d=512 gives 256/256). BLAKE3 row is wrong: the BLAKE3 spec says 'BLAKE3 targets 128-bit security for all of its security goals. That is, 128-bit security against (second-)preimage, collision...' (github.com/BLAKE3-team/BLAKE3-specs, blake3.pdf), so preimage is 128, not 256. BLAKE2b-512: RFC 7693 lists collision security 2**256 but makes 'no independent assertion' of preimage strength, so the 512 preimage entry is not claimed by the primary source.",
+      "rewrite": "Table per FIPS 202 Table 4 and the designers' documents: SHA-256 128/256; SHA3-512 256/512; SHAKE256 (d=512) 256/256; BLAKE3 (256-bit output) 128/128 (designers' target); BLAKE2b-512 256 collision (RFC 7693; preimage not stated); OstrakonHash v1 256/256."
+    },
+    {
+      "id": "C-HASH-011",
+      "verdict": "confirmed",
+      "source_url": "https://csrc.nist.gov/CSRC/media/Projects/Post-Quantum-Cryptography/documents/call-for-proposals-final-dec-2016.pdf",
+      "source_quote": "2) Any attack that breaks the relevant security definition must require computational resources comparable to or greater than those required for collision search on a 256-bit hash function (e.g. SHA256/ SHA3-256)",
+      "notes": "Category 2 reference confirmed in the 2016 NIST PQC Call for Proposals s4.A.5. 'None of these hashes has a quantum-specific weakness' is an assessment, not a NIST statement.",
+      "rewrite": null
+    },
+    {
+      "id": "C-HASH-012",
+      "verdict": "partial",
+      "source_url": "https://www.w3.org/TR/SRI/",
+      "source_quote": "extending two HTML elements with an integrity attribute that contains a cryptographic hash of the representation of the resource",
+      "notes": "Git SHA-1 broken: SHAttered, 23 Feb 2017 (git hash-function-transition.adoc) confirmed; Git SHA-256 '32-byte SHA-256 hash' confirmed; OCI digest sha256 (32 B) is the common algorithm, sha512 also registered. IPFS: the CID spec defines CIDv0 (34-byte bare multihash) and CIDv1; 36 bytes is CIDv1 + sha2-256 + one-byte codec, but the spec does not make CIDv1 'the default'. SRI: an 'integrity' attribute carrying base64 digest(s), not an 'inline data-URI'.",
+      "rewrite": "SRI carries a base64 SHA-512 (or SHA-256/384) digest in an HTML 'integrity' attribute (64 raw bytes for SHA-512), not a data URI; an IPFS CIDv1 with sha2-256 and a one-byte codec is 36 bytes (CIDv0: 34); other rows as tabulated."
+    },
+    {
+      "id": "C-HASH-015",
+      "verdict": "refuted",
+      "source_url": null,
+      "source_quote": null,
+      "notes": "Retracted (ERRATA E14/seed_hash-3). No external audit exists (CLAUDE.md, SECURITY.md); Python/Go/Rust use their own pinned SHAKE-256; OstrakonSeal's HKDF uses SHA3-256, not SHAKE-256 (FIPS 202 defines them as distinct functions). Repository-internal fact, checked against CLAUDE.md and common/README.md.",
+      "rewrite": "The C, C++ and Java ports share one Keccak-f[1600] permutation under common/ (THASH-00017); Python, Go and Rust use their pinned SHAKE-256 sources. None has been externally audited."
+    },
+    {
+      "id": "C-HASH-021",
+      "verdict": "opinion",
+      "source_url": null,
+      "source_quote": null,
+      "notes": "Analogy to IPFS CIDv1; not citable. The rewrite states the format facts.",
+      "rewrite": "OstrakonHash fixes one hash (SHAKE-256, 64-byte output) and one 9-byte unauthenticated header; it has no codec table."
+    },
+    {
+      "id": "C-SEAL-008",
+      "verdict": "opinion",
+      "source_url": null,
+      "source_quote": null,
+      "notes": "Unprofiled causal explanation for a benchmark gap; no source and no profile.",
+      "rewrite": "Drop, or replace with a profile of the C decrypt path."
+    },
+    {
+      "id": "C-SEAL-010",
+      "verdict": "partial",
+      "source_url": "https://eprint.iacr.org/2024/039",
+      "source_quote": "Loosely speaking, this means X-Wing is secure if either X25519 or ML-KEM-768 is secure.",
+      "notes": "The 'break both' property is a design goal of suite 0x06, not a proven result: X-Wing's classical IND-CCA proof (and the Giacon-Heuer-Poettering combiner results) hash the recipient public key, which the 0x06 combiner omits (frozen legacy, TSEAL-00086). The ML-KEM side is bound via the ML-KEM ciphertext in the hash.",
+      "rewrite": "Suite 0x06 is designed so that recovering the session key requires breaking both ML-KEM-1024 and X25519; its combiner omits the recipient X25519 key, so it lacks the proof that X-Wing has, is frozen legacy, and v2 profile 0x02 supersedes it."
+    },
+    {
+      "id": "C-SEAL-013",
+      "verdict": "confirmed",
+      "source_url": "https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.203.pdf",
+      "source_quote": "ML-KEM-1024 is claimed to be in security category 5",
+      "notes": "FIPS 203 s5 assigns ML-KEM-1024 category 5; the 2016 CfP defines category 2 as collision search on a 256-bit hash (SHA256/SHA3-256), the generic 128-bit collision bound of a 256-bit tag.",
+      "rewrite": null
+    },
+    {
+      "id": "C-SEAL-014",
+      "verdict": "confirmed",
+      "source_url": "https://eprint.iacr.org/2020/1491",
+      "source_quote": "efficient key multi-collision algorithms ... against widely used authenticated encryption with associated data (AEAD) schemes, including AES-GCM, XSalsa20/Poly1305, and ChaCha20/Poly1305",
+      "notes": "Len-Grubbs-Ristenpart (USENIX Security 2021) show AES-GCM and ChaCha20-Poly1305 are not key-committing. age (c2sp.org/age 'Header MAC') MACs the header with HMAC-SHA-256 keyed by HKDF(file key, 'header'), which binds the file key before payload decryption.",
+      "rewrite": null
+    },
+    {
+      "id": "C-SEAL-025",
+      "verdict": "partial",
+      "source_url": "https://nvlpubs.nist.gov/nistpubs/ir/2025/NIST.IR.8545.pdf",
+      "source_quote": "hqc-128 I 2 249 40 4 497 ... hqc-128 I 105 197 360 ... mceliece348864 137345 49 120 ... I 261120 6492 96",
+      "notes": "NIST IR 8545 (March 2025; HQC selected) gives HQC-128 pk 2,249, sk 40 (seed form), ct 4,497 bytes and 105k/197k/360k cycles, not ct 4,433 / sk 2,305 / 142k/256k/384k. Classic McEliece 348864 sizes (261,120 / 6,492 / 96) and keygen ~1.4x10^8 cycles match; encaps/decaps are 49k/120k in IR 8545, not 73k/132k. HQC parameters may change again in the HQC FIPS.",
+      "rewrite": "Per NIST IR 8545 (March 2025): HQC-128 (category 1) pk 2,249 B, ct 4,497 B, 105k/197k/360k cycles (keygen/encaps/decaps); Classic McEliece 348864 pk 261,120 B, sk 6,492 B, ct 96 B, ~1.37x10^8/49k/120k cycles."
+    },
+    {
+      "id": "C-SEAL-027",
+      "verdict": "refuted",
+      "source_url": "https://www.rfc-editor.org/rfc/rfc10032.txt",
+      "source_quote": "Request for Comments: 10032 ... Category: Informational ... September 2026 ... The AEGIS Authenticated Encryption Algorithms",
+      "notes": "Status facts are wrong: RFC 9678 is 'Forward Secrecy Extension to ... EAP-AKA' FS' (March 2025), not AEGIS; AEGIS is RFC 10032 (IRTF, Informational, September 2026). Ascon is NIST SP 800-232 (August 2025), not 'FIPS 232', and its AEAD is named Ascon-AEAD128 (derived from Ascon-128a). The '2-3x' ratio holds only for AEGIS-128L per the claim's own table (AEGIS-256 ~1.8x). Cycle figures were not re-checked against eBACS.",
+      "rewrite": "AEGIS is specified in RFC 10032 (IRTF, Informational, September 2026); Ascon-AEAD128 is standardized in NIST SP 800-232 (August 2025); AEGIS-128L is ~2.5-2.8x and AEGIS-256 ~1.6-1.8x AES-256-GCM in the cited measurements."
+    },
+    {
+      "id": "C-SEAL-028",
+      "verdict": "confirmed",
+      "source_url": "https://github.com/pyca/cryptography/blob/main/CHANGELOG.rst",
+      "source_quote": "(no AEGIS entry in the pyca/cryptography changelog through 51.0.1, 2026-12-03)",
+      "notes": "Absence checked today, which also covers 2026-05-21: no AEGIS in pyca/cryptography (CHANGELOG through 52.0.0-dev), Go 1.27 standard library (no crypto/aegis), JDK 27 providers (none list AEGIS), or OpenSSL master CHANGES.md. AEGIS has since become RFC 10032 (Sep 2026).",
+      "rewrite": null
+    },
+    {
+      "id": "C-SEAL-029",
+      "verdict": "confirmed",
+      "source_url": "https://github.com/FiloSottile/age/releases/tag/v1.4.0",
+      "source_quote": "age-keygen now defaults to post-quantum keys. age now warns on any use of legacy non-PQ keys.",
+      "notes": "age v1.4.0 released 2026-12-01; v1.3.0 (2025-12-27): 'age now has native post-quantum recipients based on HPKE with a hybrid ML-KEM-768 KEM'. C2SP age.md: header MAC with HMAC-SHA-256 over the file key; no sender authentication or forward secrecy mechanism in the format. 'default' means age-keygen's default key type.",
+      "rewrite": null
+    },
+    {
+      "id": "C-SEAL-030",
+      "verdict": "confirmed",
+      "source_url": "https://www.ietf.org/archive/id/draft-ietf-hpke-pq-05.txt",
+      "source_quote": "The KEMs defined in this document do not support AuthEncap/AuthDecap",
+      "notes": "IANA section: 0x0040/0x0041/0x0042 ML-KEM-512/768/1024; 0x0050 MLKEM768-P256, 0x0051 MLKEM1024-P384, 0x647a MLKEM768-X25519. -05 (6 July 2026) is still the latest revision per datatracker (no RFC yet).",
+      "rewrite": null
+    },
+    {
+      "id": "C-SEAL-031",
+      "verdict": "confirmed",
+      "source_url": "https://www.rfc-editor.org/rfc/rfc9936.txt",
+      "source_quote": "This document specifies the direct use of ML-KEM ... sets from [FIPS203], namely ML-KEM-512, ML-KEM-768, and ML-KEM-1024.",
+      "notes": "RFC 9936, Standards Track, March 2026, via KEMRecipientInfo (RFC 9629). Content encryption is ordinary CMS (no key commitment); authenticity only via SignedData.",
+      "rewrite": null
+    },
+    {
+      "id": "C-SEAL-032",
+      "verdict": "stale",
+      "source_url": "https://www.ietf.org/archive/id/draft-ietf-mls-pq-ciphersuites-08.txt",
+      "source_quote": "0x0017|MLS_192_MLKEM1024_AES256GCM_SHA384_P384",
+      "notes": "Content is right, but the cited revision is stale: the current draft is -08 (2026-12-07), which now assigns code points 0x0010-0x0022 (ML-KEM-768/1024 pure and hybrid). RFC 9420 s17.1 defines no PQ cipher suite (0x0001-0x0007 are DHKEM).",
+      "rewrite": "MLS (RFC 9420) defines no post-quantum cipher suites; draft-ietf-mls-pq-ciphersuites-08 (December 2026) adds pure ML-KEM-768/1024 and hybrid suites. MLS offers member signatures, forward secrecy and post-compromise security."
+    },
+    {
+      "id": "C-SEAL-033",
+      "verdict": "confirmed",
+      "source_url": "https://www.ietf.org/archive/id/draft-ietf-hpke-pq-05.txt",
+      "source_quote": "0x0042 | ML-KEM-1024",
+      "notes": "The external 'not unique' half is supported: pure ML-KEM-1024 is in draft-ietf-hpke-pq-05 (KEM 0x0042) and RFC 9936 (CMS). The 'lacks' list matches the repository's stated non-properties (CLAUDE.md invariant 8). 'adds' half is repo-internal, covered by code claims.",
+      "rewrite": null
+    },
+    {
+      "id": "C-SEAL-034",
+      "verdict": "opinion",
+      "source_url": null,
+      "source_quote": null,
+      "notes": "Guidance; its premises are C-SEAL-029..032. Note HPKE-PQ is still a draft (-05) and the MLS PQ suites draft is at -08.",
+      "rewrite": "Keep as guidance (it is already in the current TL;DR), tied to the dated comparison table in ostrakon-seal/docs/hpke-pq-comparison.md."
+    },
+    {
+      "id": "C-SEAL-035",
+      "verdict": "confirmed",
+      "source_url": "https://media.defense.gov/2022/Sep/07/2003071836/-1/-1/0/CSI_CNSA_2.0_FAQ_.PDF",
+      "source_quote": "Use SHA-384 or SHA-512 for all classification levels ... SHA3-384 or SHA3-512 allowed for internal hardware functionality only",
+      "notes": "NSA CNSA 2.0 lists SHA-384/SHA-512 only; SHA-3 is limited to internal hardware use, so SHA3-256 in HKDF/UtC is outside CNSA 2.0. The NSA PDF refused automated download (403); the quote is from the CNSA 2.0 FAQ as indexed, so re-check the PDF by hand before publishing.",
+      "rewrite": null
+    },
+    {
+      "id": "C-SEAL-036",
+      "verdict": "stale",
+      "source_url": "https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/5586",
+      "source_quote": "Module Name OpenSSL FIPS Provider Standard FIPS 140-3 Status Active ... ML-KEM EncapDecap ... HMAC-SHA3-256 ... KDA HKDF SP800-56Cr2",
+      "notes": "'the Python reference (kyber-py)' is stale: the reference uses cryptography >= 51; kyber-py is generator-only. CMVP certificate #5586 (OpenSSL FIPS Provider, initial validation 11/13/2026) now lists ML-KEM, HMAC-SHA3-256 and HKDF as approved; ostrakon-seal/docs/fips-deployment.md still says the 3.5.4 validation is pending (the version on cert #5586 was not confirmed here). The OstrakonSeal envelope itself is not a validated module either way.",
+      "rewrite": "No OstrakonSeal implementation is a FIPS 140-3 validated module; the C port can use the primitives of a validated OpenSSL FIPS provider (e.g. CMVP #5586, which lists ML-KEM, HMAC-SHA3-256 and HKDF) when that provider is configured; see ostrakon-seal/docs/fips-deployment.md."
+    },
+    {
+      "id": "C-SEAL-037",
+      "verdict": "partial",
+      "source_url": null,
+      "source_quote": null,
+      "notes": "Over-broad as worded (repo fact, checked against ostrakon-seal/docs/side-channel-disclaimer.md and CLAUDE.md invariant 8): only the C family has constant-time evidence that can fail (tools/ct/memcheck.sh); Rust and Go follow the rule unmeasured; Python, TypeScript and Java are not verified constant-time. The out-of-scope list (power, EM, DVFS, prefetcher) is correct.",
+      "rewrite": "The C family has constant-time evidence that can fail (tools/ct/memcheck.sh); Rust and Go follow the constant-time decrypt rule unmeasured; Python, TypeScript and Java are not verified constant-time. Power, EM, DVFS and prefetcher channels are out of scope."
+    },
+    {
+      "id": "C-SEAL-038",
+      "verdict": "partial",
+      "source_url": "https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.203.pdf",
+      "source_quote": "ML-KEM is believed to satisfy so-called IND-CCA2 security",
+      "notes": "FIPS 203 states ML-KEM is 'believed to satisfy' IND-CCA2 based on MLWE, not that it 'is' secure. UtC: Bellare-Hoang, 'Efficient Schemes for Committing Authenticated Encryption' (EUROCRYPT 2022, eprint 2022/268) gives ciphertexts that commit to the key, which addresses key-confusion; 'closes multi-recipient key confusion' is a reasonable reading but not their wording.",
+      "rewrite": "ML-KEM-1024 is believed IND-CCA2-secure under Module-LWE (FIPS 203); AES-256-GCM and ChaCha20-Poly1305 give confidentiality and integrity under their standard assumptions but do not commit to the key; the UtC transform (Bellare-Hoang 2022) makes the ciphertext commit to the key."
+    },
+    {
+      "id": "C-SEAL-039",
+      "verdict": "partial",
+      "source_url": "https://github.com/paseto-standard/paseto-spec/blob/master/docs/01-Protocol-Versions/Version4.md",
+      "source_quote": "Generate 32 random bytes from the OS's CSPRNG, n.",
+      "notes": "Forward-secrecy half is consistent with the sources: PQXDH spec ('PQXDH provides post-quantum forward secrecy'), Apple PQ3 post (symmetric ratchet 'to achieve forward secrecy'), OpenSSH 10.0 mlkem768x25519-sha256, and TLS hybrid ECDHE-MLKEM (now RFC 10024, August 2026). PASETO v4.local is symmetric, but it uses a random 32-byte nonce from which Ek/Ak and the XChaCha20 nonce are derived via keyed BLAKE2b; 'inspired' is unverifiable history and the design is not 'deterministic nonce'.",
+      "rewrite": "PASETO v4.local (symmetric) derives per-message encryption and MAC keys and the cipher nonce from a random 32-byte nonce with keyed BLAKE2b, then encrypts-then-MACs; OstrakonSeal similarly derives its AEAD nonce from K_session instead of choosing it."
+    },
+    {
+      "id": "C-SEAL-040",
+      "verdict": "unverifiable",
+      "source_url": "https://radar.cloudflare.com/post-quantum",
+      "source_quote": null,
+      "notes": "Cloudflare Radar is a live dashboard; no dated primary snapshot for April 2026 with ~38% origin / ~32% browser figures could be retrieved (API needs a token). Do not publish the figures without an archived Radar export.",
+      "rewrite": "Cite a dated Cloudflare Radar export (with its retrieval date) for the share of TLS 1.3 connections using X25519MLKEM768, or drop the figures."
+    },
+    {
+      "id": "C-SEAL-041",
+      "verdict": "partial",
+      "source_url": "https://security.googleblog.com/2024/09/a-new-path-for-kyber-on-web.html",
+      "source_quote": "Chrome 131 on Linux, macOS, Windows: Chrome will switch the key encapsulation mechanism to the final standard version of ML-KEM.",
+      "notes": "Chrome 131 (Nov 2024) switching to X25519MLKEM768 is confirmed (Chrome Enterprise release notes; Google security blog, 2024-09-13, which also says Chrome would not support Kyber and ML-KEM at once, i.e. X25519Kyber768 left in 131). No primary source found for 'fully removed in Chrome 141'; chromestatus 5257822742249472 instead says the PostQuantumKeyAgreementEnabled policy stays through Chrome 145 and is removed in 147. The Google blog and Chrome pages blocked automated fetch; quote from the Chrome Enterprise release notes as indexed.",
+      "rewrite": "Chrome 131 (November 2024) replaced X25519Kyber768 with X25519MLKEM768 on desktop; the PostQuantumKeyAgreementEnabled policy is available through Chrome 145 (chromestatus)."
+    },
+    {
+      "id": "C-SEAL-042",
+      "verdict": "confirmed",
+      "source_url": "https://www.openssh.com/releasenotes.html",
+      "source_quote": "the hybrid post-quantum algorithm mlkem768x25519-sha256 is now used by default for key agreement.",
+      "notes": "OpenSSH 10.0, released 2025-04-09.",
+      "rewrite": null
+    },
+    {
+      "id": "C-SEAL-043",
+      "verdict": "partial",
+      "source_url": "https://security.apple.com/blog/imessage-pq3/",
+      "source_quote": "Support for PQ3 will start to roll out with the public releases of iOS 17.4, iPadOS 17.4, macOS 14.4, and watchOS 10.4",
+      "notes": "iOS 17.4 (March 2024) confirmed by Apple's post of 2024-02-21. '~1B devices' does not appear in the Apple post; no primary source found.",
+      "rewrite": "Apple iMessage PQ3 rolled out from iOS 17.4, iPadOS 17.4, macOS 14.4 and watchOS 10.4 (March 2024)."
+    },
+    {
+      "id": "C-SEAL-044",
+      "verdict": "refuted",
+      "source_url": "https://signal.org/blog/pqxdh/",
+      "source_quote": "In the coming months (after sufficient time has passed for everyone using Signal to update), we will disable X3DH for new chats and require PQXDH for all new chats.",
+      "notes": "Signal introduced PQXDH on 19 Sep 2023 but did not make it mandatory then; the post defers the requirement. A later Signal support article says Signal 'will soon begin requiring PQXDH support', but its date could not be retrieved (403). PQXDH was not 'mandatory from Sep 2023'.",
+      "rewrite": "Signal: PQXDH introduced September 2023 (clients from then on); Signal later announced it would require PQXDH support on every device (support.signal.org)."
+    },
+    {
+      "id": "C-SEAL-045",
+      "verdict": "refuted",
+      "source_url": "https://aws.amazon.com/blogs/security/ml-kem-post-quantum-tls-now-supported-in-aws-kms-acm-and-secrets-manager/",
+      "source_quote": "These three AWS services have previously deployed support for CRYSTALS-Kyber, the predecessor of ML-KEM.",
+      "notes": "No primary source for 'GA Oct 2024'. AWS announced ML-KEM hybrid PQ TLS for KMS, ACM and Secrets Manager on 2025-04-07 (the post's datetime), after earlier CRYSTALS-Kyber hybrid support; the KMS developer guide now says hybrid PQ TLS is supported 'in all AWS Regions where it is available, on all endpoints including FIPS 140-3 validated endpoints'.",
+      "rewrite": "AWS KMS endpoints support hybrid ML-KEM post-quantum TLS since April 2025 (AWS Security Blog, 2025-04-07), on all endpoints including FIPS endpoints (KMS developer guide); earlier deployments used CRYSTALS-Kyber."
+    },
+    {
+      "id": "C-SEAL-046",
+      "verdict": "refuted",
+      "source_url": "https://docs.cloud.google.com/kms/docs/release-notes",
+      "source_quote": "July 16, 2026 Feature Cloud KMS supports the following post-quantum computing (PQC) signing algorithms in General Availability",
+      "notes": "Cloud KMS release notes: PQ signing Public Preview 2025-02-21, GA 2026-07-16 (not Feb 2026); KEMs (ML_KEM_768, ML_KEM_1024, KEM_XWING) Preview 2025-09-23. Google's 2026-08-11 PQC roadmap post says ML-KEM, ML-DSA and SLH-DSA in Cloud KMS 'are now generally available', so 'PQ KEM preview' is stale too. Quantum-safe key import is Preview (2026-08-06).",
+      "rewrite": "Google Cloud KMS: post-quantum signing (ML-DSA, SLH-DSA) GA since 16 July 2026; ML-KEM generally available per Google's 11 August 2026 roadmap post; quantum-safe key import in Preview (August 2026)."
+    },
+    {
+      "id": "C-SEAL-047",
+      "verdict": "opinion",
+      "source_url": null,
+      "source_quote": null,
+      "notes": "Positioning ('hybrid has won'); not citable as worded.",
+      "rewrite": "Suites 0x01/0x02 are pure ML-KEM-1024 by design; suite 0x06 offers the X25519 hybrid."
+    },
+    {
+      "id": "C-MARK-021",
+      "verdict": "confirmed",
+      "source_url": "https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-185.pdf",
+      "source_quote": "When used as a MAC, applications of this Recommendation shall not select an output length L that is less than 32 bits",
+      "notes": "SP 800-185 s8.4.2 confirmed. The '+16..20 segments' figure assumes one tag bit per segment (project-internal arithmetic, 32-16 and 32-12).",
+      "rewrite": null
+    },
+    {
+      "id": "C-MARK-029",
+      "verdict": "confirmed",
+      "source_url": "https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-185.pdf",
+      "source_quote": "cSHAKE256, KMAC256, TupleHash256, and ParallelHash256 each provides a security strength of 256 bits against generic attacks.",
+      "notes": "Classical 256-bit strength confirmed by SP 800-185 s8.1 (keys >= required strength, s4). The quantum figure is the generic Grover square-root bound on 256-bit key search, matching NIST PQC category 5 (AES-256 key search); SP 800-185 itself says nothing about quantum attacks.",
+      "rewrite": null
+    },
+    {
+      "id": "C-UMB-010",
+      "verdict": "partial",
+      "source_url": "https://github.com/openssh/openssh-portable/blob/master/PROTOCOL.sshsig",
+      "source_quote": "The purpose of the namespace value is to specify an unambiguous interpretation domain for the signature, e.g. file signing.",
+      "notes": "SSHSIG has a mandatory namespace (domain separation) - confirmed. CMS SignedData (RFC 5652) and OpenPGP (RFC 9580) identify the signer but have no comparable built-in namespace; domain separation there needs signed attributes/notations. 'Ed25519 otherwise' conflicts with CLAUDE.md invariant 9 rule 2 (a classical signature only beside a post-quantum one).",
+      "rewrite": "Sign provenance statements with an established signer (SSHSIG with a dedicated namespace, CMS or OpenPGP) using ML-DSA, or a hybrid that includes ML-DSA."
+    },
+    {
+      "id": "C-UMB-014",
+      "verdict": "opinion",
+      "source_url": null,
+      "source_quote": null,
+      "notes": "'audited deps' and 'strongest constant-time toolchain' are unsupported. Rewrite checked: every ostrakon-*/rust/src/lib.rs carries forbid(unsafe_code).",
+      "rewrite": "Go uses the standard library plus golang.org/x/crypto (pinned); Rust forbids unsafe code in the ostrakon crates."
+    },
+    {
+      "id": "C-UMB-015",
+      "verdict": "refuted",
+      "source_url": null,
+      "source_quote": null,
+      "notes": "Retracted (ERRATA E11/pq-claims-13): only OstrakonSeal's ML-KEM key transport answers a quantum threat; ID and hash widths are not post-quantum properties.",
+      "rewrite": "Only OstrakonSeal answers a quantum threat (ML-KEM-1024 key transport, conditionally); OstrakonID and OstrakonHash are wider classical constructions, and OstrakonSeal is the only project that makes a confidentiality claim."
+    },
+    {
+      "id": "C-UMB-017",
+      "verdict": "opinion",
+      "source_url": null,
+      "source_quote": null,
+      "notes": "Untested argument; the ID tail is secret until published, so generator timing is not obviously irrelevant.",
+      "rewrite": "OstrakonID and OstrakonHash hold no keys; their outputs are meant to be public."
+    },
+    {
+      "id": "C-UMB-018",
+      "verdict": "refuted",
+      "source_url": "https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.202.pdf",
+      "source_quote": "SHA3-256(M) = KECCAK[512] (M || 01, 256); ... SHAKE256(M, d) = KECCAK[512] (M || 1111, d).",
+      "notes": "FIPS 202 defines SHA3-256 and SHAKE256 as distinct functions (SHA3-256 = KECCAK[512](M||01, 256); SHAKE256 = KECCAK[512](M||1111, d): same capacity, different domain-separation suffix) built on the same Keccak-p[1600,24] permutation. HKDF-SHA3-256 uses SHA3-256, not SHAKE-256; only a break of the shared permutation would affect both.",
+      "rewrite": "OstrakonSeal's KDF (HKDF-SHA3-256) and OstrakonHash (SHAKE-256) share the Keccak-f[1600] permutation; a break of the permutation would affect both."
+    },
+    {
+      "id": "C-UMB-019",
+      "verdict": "stale",
+      "source_url": null,
+      "source_quote": null,
+      "notes": "Repo-internal fact, checked against common/README.md: keccak.{h,c} is used by OstrakonHash alone; random.c by OstrakonID only (OstrakonSeal C moved to OpenSSL RAND, TSEAL-00093); hkdf_sha3.{h,c} serves OstrakonSeal; one permutation in keccak_f1600.h (THASH-00017).",
+      "rewrite": "common/c: keccak.c (OstrakonHash), random.c (OstrakonID), hkdf_sha3.c (OstrakonSeal); one Keccak-f[1600] permutation in keccak_f1600.h shared by keccak.c and hkdf_sha3.c."
+    },
+    {
+      "id": "C-UMB-020",
+      "verdict": "stale",
+      "source_url": null,
+      "source_quote": null,
+      "notes": "Repo-internal metadata: packages are 0.9.1 (OstrakonMark 0.1.0) per tools/release/versions.toml and docs/versioning.md; 0x05 is OstrakonMark in REGISTRY.md; page counts changed with TESS-00045.",
+      "rewrite": "Drop version and page-count statements from prose; link docs/versioning.md and REGISTRY.md."
+    },
+    {
+      "id": "C-UMB-021",
+      "verdict": "opinion",
+      "source_url": null,
+      "source_quote": null,
+      "notes": "Positioning; 'one dependency surface' contradicts the projects being separate packages.",
+      "rewrite": "The formats are separate packages that share only the variant-byte registry and the conformance harness."
+    }
+  ]
+}

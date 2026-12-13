@@ -1,0 +1,1927 @@
+{
+  "language": "python",
+  "toolchain": "Python 3.15.3",
+  "claims": [
+    {
+      "id": "C-ID-001",
+      "verdict": "confirmed",
+      "measured": "20000 generated IDs: 0 layout violations; decode.json 10 records: 0 field mismatches",
+      "expected": "41 bytes; TS at offset 0 (6 B), VARIANT at 6, COUNTER at 7 (2 B), RANDOM at 9 (32 B)",
+      "evidence": "id_layout",
+      "notes": "Layout TS(6)|VARIANT(1)|COUNTER(2)|RANDOM(32), big-endian, from both generators. HLC timestamps equal wall clock here only because no peer was observed."
+    },
+    {
+      "id": "C-ID-002",
+      "verdict": "confirmed",
+      "measured": {
+        "ids": 1000000,
+        "distinct_tails": 1000000,
+        "max_bit_z": 2.6,
+        "byte_chi2_255dof": 222.1,
+        "chi2_p": 0.9323,
+        "tail_equals_injected_urandom": true,
+        "urandom_calls_per_id": [
+          1,
+          32
+        ],
+        "no_userspace_prng_import": true
+      },
+      "expected": "tails uniform and distinct; tail == OS-CSPRNG output",
+      "evidence": "id_tail_randomness",
+      "notes": "Tail is os.urandom(32) verbatim (seam: module-level os.urandom). 'Unguessable' and 'collisions out of reach' rest on the 256-bit OS-CSPRNG draw; the statistics only fail to refute uniformity."
+    },
+    {
+      "id": "C-ID-003",
+      "verdict": "confirmed",
+      "measured": "100000 IDs: 0 failures; 58 vectors: 0 failures",
+      "expected": "55 and 66 characters; byte-identical round trip",
+      "evidence": "id_encodings",
+      "notes": "55-char unpadded Base64URL and 66-char Crockford; binary->text->binary is the identity."
+    },
+    {
+      "id": "C-ID-004",
+      "verdict": "confirmed",
+      "measured": "10000 IDs x 7 alias forms: 0 mismatches; 0 non-canonical encodings",
+      "expected": "aliases accepted; encode canonical; binary round trip exact",
+      "evidence": "id_crockford_aliases",
+      "notes": "Text->binary is many-to-one (case, I/L->1, O->0); encode emits only the canonical uppercase alphabet (ERRATA #10 corrected form)."
+    },
+    {
+      "id": "C-ID-005",
+      "verdict": "confirmed",
+      "measured": "6000/6000 non-zero-pad variants rejected (0 with a class other than InvalidEncoding)",
+      "expected": "every non-zero pad pattern rejected",
+      "evidence": "id_pad_bits",
+      "notes": "Base64URL: 328 = 54*6 + 4, so the final symbol carries 4 value bits + 2 pad bits; Crockford: 328 = 65*5 + 3, final symbol 3 value bits + 2 pad bits."
+    },
+    {
+      "id": "C-ID-006",
+      "verdict": "confirmed",
+      "measured": {
+        "standard": {
+          "ids": 100000,
+          "ms_span": 634,
+          "binary_sorted_eq_generation": true,
+          "crockford_sorted_eq_generation": true
+        },
+        "hlc": {
+          "ids": 100000,
+          "ms_span": 361,
+          "binary_sorted_eq_generation": true,
+          "crockford_sorted_eq_generation": true
+        },
+        "base64url_inversion_exhibited": true
+      },
+      "expected": "binary and Crockford order == generation order (100%); at least one Base64URL inversion exists",
+      "evidence": "id_sort_orders",
+      "notes": "One generator per variant, >= 100 ms of IDs. Base64URL strings do not sort like their bytes ('-' = 62 sorts before 'A' = 0 in ASCII)."
+    },
+    {
+      "id": "C-ID-007",
+      "verdict": "partial",
+      "measured": {
+        "OstrakonID-standard": 1.0,
+        "OstrakonID-hlc": 1.0,
+        "UUIDv4": 0.50047,
+        "KSUID": 0.49991,
+        "UUIDv7-minimal": 0.50194,
+        "ULID-minimal": 0.50115,
+        "ULID-monotonic": 1.0,
+        "UUIDv7-cpython-stdlib": 1.0
+      },
+      "expected": "OstrakonID 1.0; UUIDv4 ~0.5; KSUID ~0.5; minimal UUIDv7 ~0.5",
+      "evidence": "id_vs_formats_sortedness",
+      "notes": "OstrakonID 1.0 exactly; UUIDv4/KSUID/minimal UUIDv7 ~0.5 as claimed. But the claim fails as worded: CPython's uuid.uuid7() (counter, RFC 9562 6.2 Method 1) measured 1.0, i.e. not beaten, and 'matching ULID' holds only for a monotonic ULID generator (spec-minimal ULID measured 0.50115). Truthful rewrite: 'Consecutive OstrakonIDs from one generator are 100% time-sorted by construction; UUIDv4 and KSUID (within a second) and any UUIDv7/ULID generator without a monotonic counter are ~50%; CPython's uuid.uuid7 and monotonic ULID generators are also 100%.'"
+    },
+    {
+      "id": "C-ID-008",
+      "verdict": "confirmed",
+      "measured": {
+        "standard": {
+          "strictly_increasing": true,
+          "ms_used": 10,
+          "counter_step_min": 1,
+          "counter_step_max": 16,
+          "rollover_is_last_ts_plus_1": true,
+          "cpu_s": 0.29
+        },
+        "hlc": {
+          "strictly_increasing": true,
+          "ms_used": 2,
+          "counter_step_min": 1,
+          "counter_step_max": 1,
+          "rollover_is_last_ts_plus_1": true,
+          "cpu_s": 0.213
+        }
+      },
+      "expected": "strictly increasing within and across the exhausted millisecond; no stall",
+      "evidence": "id_intra_ms",
+      "notes": "Frozen clock, 70 000 IDs per generator: strictly increasing, exhaustion borrows last_ts + 1, no stall. Note for the test plan: the Python Standard generator advances its counter by a random step in 1..16 and starts each ms at a random 0..255 offset, so it exhausts a millisecond after ~7 700 IDs (not 65 536) and 'counter +1 per call' holds only for HLC. The claim (strict monotonicity) holds."
+    },
+    {
+      "id": "C-ID-009",
+      "verdict": "untestable-here",
+      "measured": {
+        "generate_us_per_id_cpu": 3.808,
+        "urandom32_us_cpu": 0.857,
+        "ratio_generate_over_csprng": 4.44,
+        "ids_per_cpu_second": 262593
+      },
+      "expected": "ratio close to 1; native ports >= ~0.45 M IDs per CPU-second",
+      "evidence": "id_perf_vs_csprng",
+      "notes": "The claim is about the native ports (Rust, Go, Java legs decide it); the test plan makes Python report-only. In Python the generator costs ~ratio x one 32-byte os.urandom read (it also draws a second, 1-byte os.urandom for the counter step), so here the cost is not dominated by the CSPRNG alone."
+    },
+    {
+      "id": "C-ID-010",
+      "verdict": "confirmed",
+      "measured": {
+        "T+60000_accepted": true,
+        "T+60001_HLCDriftError": true,
+        "state_unchanged": true,
+        "next_id_not_clamped": true,
+        "override_api": false
+      },
+      "expected": "T+60000 accepted; T+60001 hard error; larger override rejected",
+      "evidence": "id_hlc_drift",
+      "notes": "Python exposes no drift override (the MAY is unused), so the configuration part does not apply here."
+    },
+    {
+      "id": "C-ID-011",
+      "verdict": "partial",
+      "measured": {
+        "whole_stream_ULID": "4.14e+11",
+        "whole_stream_UUIDv4": "9.40e-02",
+        "whole_stream_OstrakonID": "4.32e-42",
+        "bucketed_ULID_32y_1e9ps": "4.177e-01",
+        "collision.py_ULID": "4.177e-01",
+        "P_ULID_bucketed": 0.341
+      },
+      "expected": "whole-stream: UUIDv4 0.094, OstrakonID 4.3e-42 (ULID bound > 1, meaningless); bucketed ULID ~0.42",
+      "evidence": "id_birthday_fleet",
+      "notes": "UUIDv4 9.4% and OstrakonID 4.3e-42 confirmed exactly, bucketed ULID 0.42 confirmed (and matches collision.py). The ULID row '~1 (effectively certain)' is refuted: the whole-stream figure is 4.1e11, not a probability, and the bucketed model gives P = 0.34. Truthful rewrite: the claims.json rewrite ('ULID ~0.4 expected collisions over 32 years at 1e9/s; UUIDv4 ~9% at 1e18; OstrakonID ~4e-42')."
+    },
+    {
+      "id": "C-ID-014",
+      "verdict": "partial",
+      "measured": {
+        "OstrakonID": {
+          "rightmost_append_fraction": 1.0,
+          "mean_relative_rank": 1.0
+        },
+        "UUIDv4": {
+          "rightmost_append_fraction": 0.00011,
+          "mean_relative_rank": 0.4996
+        }
+      },
+      "expected": "OstrakonID 100% right-most appends; UUIDv4 ~0% (mean rank ~n/2)",
+      "evidence": "id_btree_locality",
+      "notes": "200000 keys in generation order into an ordered index (Fenwick-tree ranks). Locality confirmed: every OstrakonID appends at the right edge, UUIDv4 lands at uniformly random ranks (mean relative rank ~0.5). 'Destroys B-tree performance' is not measured (no B-tree benchmark). Truthful rewrite: the claims.json rewrite."
+    },
+    {
+      "id": "C-ID-015",
+      "verdict": "partial",
+      "measured": {
+        "E_1e15ps_100y": "1.363e-41"
+      },
+      "expected": "E ~ 1.4e-41 at 10^15 IDs/s for a century",
+      "evidence": "id_extreme_rate",
+      "notes": "E = 1.36e-41 confirmed exactly (< 1e-40). 'Regardless of fleet size' / 'at any rate' is not true as worded: the expectation grows with the square of the per-ms count and reaches 1 near 2^128 IDs per ms. Truthful rewrite: the claims.json rewrite (any aggregate rate up to 1e15 IDs/s for a century: E < 1e-40)."
+    },
+    {
+      "id": "C-ID-019",
+      "verdict": "confirmed",
+      "measured": {
+        "forged": true,
+        "copy": true
+      },
+      "expected": "forged and copied IDs accepted: no authenticity",
+      "evidence": "id_forgeable",
+      "notes": "A hand-built back-dated ID and a byte copy pass every decode surface; nothing in the format authenticates time or origin."
+    },
+    {
+      "id": "C-ID-020",
+      "verdict": "confirmed",
+      "measured": {
+        "bytes": 16,
+        "b64url": 22,
+        "hyphenated": 36,
+        "varying_bits": 122
+      },
+      "expected": "16 B / 22 / 36 chars; exactly 122 varying bits",
+      "evidence": "id_uuidv4_facts",
+      "notes": "stdlib uuid.uuid4; 122 of 128 bit positions vary over the sample (6 fixed version/variant bits)."
+    },
+    {
+      "id": "C-ID-021",
+      "verdict": "confirmed",
+      "measured": {
+        "N": "3.2610e+18",
+        "years": "103.3"
+      },
+      "expected": "~103 years",
+      "evidence": "id_uuidv4_century",
+      "notes": "Whole-stream N^2/2^123 = 1 -> N = 2^61.5; at 1e9/s that is ~103 years (365.25-day years)."
+    },
+    {
+      "id": "C-ID-022",
+      "verdict": "confirmed",
+      "measured": {
+        "41/16": 2.5625,
+        "41/8": 5.125
+      },
+      "expected": "2.56 and 5.1",
+      "evidence": "id_size_ratio",
+      "notes": "2.56 ('roughly 2.5x') and 5.125 ('5x')."
+    },
+    {
+      "id": "C-ID-023",
+      "verdict": "refuted",
+      "measured": {
+        "1-16/41": "61.0%",
+        "16/41": "39.0%"
+      },
+      "expected": "39% smaller (claim)",
+      "evidence": "id_ulid_smaller",
+      "notes": "ULID is 61% smaller than OstrakonID; 39% is ULID's size as a fraction of OstrakonID's. Truthful rewrite: 'ULID is 61% smaller than OstrakonID (16 vs 41 bytes; a ULID is 39% of the size).'"
+    },
+    {
+      "id": "C-ID-026",
+      "verdict": "confirmed",
+      "measured": {
+        "UUIDv7_years": 1.197,
+        "OstrakonID_years": "7.34e+54",
+        "collision.py_UUIDv7": 1.197
+      },
+      "expected": "UUIDv7 ~1.2 y; OstrakonID ~7.3e54 y",
+      "evidence": "id_years_to_one",
+      "notes": "Bucketed model, k = 1e6 per ms, 365.25-day years (ERRATA #7 corrected form)."
+    },
+    {
+      "id": "C-ID-027",
+      "verdict": "confirmed",
+      "measured": {
+        "E_per_year_1e8ps": "8.353e-03"
+      },
+      "expected": "~8.4e-3 per year",
+      "evidence": "id_uuidv7_1e8",
+      "notes": "8.35e-3 per year at 1e8/s (k = 1e5 per ms); the bucketed expectation is increasing in k, so it stays below 1e-2 below that rate."
+    },
+    {
+      "id": "C-ID-029",
+      "verdict": "refuted",
+      "measured": {
+        "python": "3.15.3",
+        "sorted_fraction": 1.0
+      },
+      "expected": "50.18% (claim)",
+      "evidence": "id_cpython_uuid7",
+      "notes": "CPython's uuid.uuid7 keeps a counter (RFC 9562 6.2 Method 1) and orders consecutive IDs 100% in one process; 50.18% is not reproducible. Truthful rewrite: the claims.json rewrite."
+    },
+    {
+      "id": "C-ID-033",
+      "verdict": "confirmed",
+      "measured": {
+        "hlc_violations": 0,
+        "hlc_causal_pairs": 39999,
+        "standard_control_violations": 10000
+      },
+      "expected": "all causal pairs ordered for HLC; Standard variant violates ordering under skew",
+      "evidence": "id_hlc_causality",
+      "notes": "10000 rounds A->B->B->A with random delays; B's clock 5 s behind, then 59 s ahead (inside the drift bound). HLC orders every send-before-receive pair; the Standard variant does not."
+    },
+    {
+      "id": "C-ID-036",
+      "verdict": "confirmed",
+      "measured": {
+        "years": 76.62
+      },
+      "expected": "~77 years",
+      "evidence": "id_ulid_77y",
+      "notes": "Bucketed, k = 1e6 per ms, b = 80."
+    },
+    {
+      "id": "C-ID-037",
+      "verdict": "confirmed",
+      "measured": {
+        "bytes": 20,
+        "base62": 27,
+        "b64url": 27,
+        "sorted_within_second": 0.4999,
+        "ci_3sigma": [
+          0.4951,
+          0.5046
+        ]
+      },
+      "expected": "20 B, 27 chars; ~50% sorted within a second",
+      "evidence": "id_ksuid",
+      "notes": "KSUID built per the segmentio layout (epoch 1 400 000 000)."
+    },
+    {
+      "id": "C-ID-041",
+      "verdict": "confirmed",
+      "measured": {
+        "bits": 126.0,
+        "chars_for_256": 43
+      },
+      "expected": "126 bits; 43 characters",
+      "evidence": "id_nanoid",
+      "notes": ""
+    },
+    {
+      "id": "C-ID-042",
+      "verdict": "confirmed",
+      "measured": {
+        "b64url": {
+          "16": 22,
+          "20": 27,
+          "8": 11,
+          "41": 55
+        },
+        "crockford_64bit": 13,
+        "nanoid_default": 21
+      },
+      "expected": "lengths as tabulated",
+      "evidence": "id_table_lengths",
+      "notes": "NanoID default length 21 is a citation (nanoid's default size), not measured. The 'Bytes ~16' cell is entropy (126 bits = 15.75 B); the ASCII form is 21 bytes."
+    },
+    {
+      "id": "C-ID-043",
+      "verdict": "confirmed",
+      "measured": {
+        "max_other": 128,
+        "ostrakon": 256
+      },
+      "expected": "256 > 128 (widest)",
+      "evidence": "id_widest",
+      "notes": "256 random bits exceeds every row of the comparison table (UUIDv7 74 = rand_a 12 + rand_b 62)."
+    },
+    {
+      "id": "C-ID-046",
+      "verdict": "confirmed",
+      "measured": {
+        "recomputable_from_old_id": true,
+        "max_tail_entropy_bits": 122
+      },
+      "expected": "derived tail entropy <= 122 bits; recomputable",
+      "evidence": "id_derived_tail",
+      "notes": "H(f(X)) <= H(X) = 122 bits for any deterministic f; the toy f = SHAKE-256(UUID) is recomputable by anyone holding the old ID."
+    },
+    {
+      "id": "C-ID-047",
+      "verdict": "partial",
+      "measured": {
+        "n^2/2^257": "4.32e-54"
+      },
+      "expected": "~4.3e-54",
+      "evidence": "id_backfill",
+      "notes": "4.3e-54 confirmed exactly. 'Guaranteed unique' is an overstatement: uniqueness is probabilistic. Truthful rewrite: the claims.json rewrite (collide with probability below 1e-53)."
+    },
+    {
+      "id": "C-ID-048",
+      "verdict": "confirmed",
+      "measured": {
+        "foreign_rejected": {
+          "uuid36": true,
+          "uuid32hex": true,
+          "uuid_b64_22": true,
+          "ulid26": true,
+          "ksuid27": true,
+          "snowflake": true
+        },
+        "ostrakon_both_accepted": true
+      },
+      "expected": "foreign formats rejected; both OstrakonID encodings accepted",
+      "evidence": "id_foreign_rejected",
+      "notes": "Length alone disambiguates these formats (none is 55 or 66 characters)."
+    },
+    {
+      "id": "C-ID-049",
+      "verdict": "confirmed",
+      "measured": {
+        "accepted": {
+          "binary": [
+            1,
+            2
+          ],
+          "b64url": [
+            1,
+            2
+          ],
+          "crockford": [
+            1,
+            2
+          ]
+        },
+        "reject_classes": [
+          "UnknownVariant"
+        ]
+      },
+      "expected": "only 0x01/0x02 accepted; 254 values UNKNOWN_VARIANT at all three surfaces",
+      "evidence": "id_variant_sweep",
+      "notes": "254 values rejected as UnknownVariant at the binary, Base64URL and Crockford surfaces."
+    },
+    {
+      "id": "C-ID-051",
+      "verdict": "confirmed",
+      "measured": {
+        "bucketed_E": "4.064e-10",
+        "whole_run": "6.617e+00",
+        "ratio": "1.628e+10",
+        "M_ms": "1.577e+10",
+        "montecarlo_b16": {
+          "buckets": 20000,
+          "k": 50,
+          "observed_pairs": 374,
+          "expected": 373.8,
+          "z": 0.01
+        }
+      },
+      "expected": "whole-run / bucketed ratio ~ 1.6e10 (= M) for UUIDv7; Monte-Carlo matches formula",
+      "evidence": "id_bucketed_vs_whole",
+      "notes": "Whole-run / bucketed = M/(1 - 1/k) = 1.63e10 for the six-month UUIDv7 run; the Monte-Carlo colliding-pair count matches M k(k-1)/(2*2^b). Uses Python's Mersenne Twister only as a simulation source (not a port)."
+    },
+    {
+      "id": "C-ID-052",
+      "verdict": "confirmed",
+      "measured": {
+        "k_exact_31.71": {
+          "UUIDv7": "4.06e-10",
+          "ULID": "6.35e-12",
+          "OstrakonID": "6.63e-65"
+        },
+        "k_rounded_32": {
+          "UUIDv7": "4.14e-10",
+          "ULID": "6.47e-12",
+          "OstrakonID": "6.75e-65"
+        }
+      },
+      "expected": "UUIDv7 4.1e-10; ULID 6.4e-12; OstrakonID 6.7e-65",
+      "evidence": "id_six_month_run",
+      "notes": "Day count 182.5. The table rounds k to 32 per ms (which gives 4.1e-10 / 6.4e-12 / 6.7e-65); with the exact k = 31.71 the figures are 4.1e-10 / 6.3e-12 / 6.6e-65 (within 5%)."
+    },
+    {
+      "id": "C-ID-053",
+      "verdict": "confirmed",
+      "measured": {
+        "UUIDv7_E": "4.12e-01",
+        "UUIDv7_P": "3.37e-01",
+        "ULID_E": "6.43e-03",
+        "UUIDv4_E": "2.27e-05",
+        "OstrakonID_E": "6.72e-56"
+      },
+      "expected": "as tabulated",
+      "evidence": "id_180_days",
+      "notes": "M = 180 days of ms, k = 1e6; UUIDv4 whole-stream N(N-1)/2^123."
+    },
+    {
+      "id": "C-ID-054",
+      "verdict": "partial",
+      "measured": {
+        "no_method_sorted": 0.49954,
+        "ci_3sigma": [
+          0.498,
+          0.501
+        ],
+        "rfc_method2_sorted": 1.0
+      },
+      "expected": "no-method ~0.5; RFC Method 2 1.0 (so the attribution to Method 2 is wrong)",
+      "evidence": "id_uuidv7_methods",
+      "notes": "Frozen millisecond. A generator with no RFC 9562 6.2 method is ~50% ordered, but RFC 6.2 Method 2 (monotonic random) is 100% ordered, so blaming 'a Method-2 generator' is wrong. Truthful rewrite: the claims.json rewrite."
+    },
+    {
+      "id": "C-ID-055",
+      "verdict": "confirmed",
+      "measured": {
+        "1e10": "0.25 TB",
+        "1e11": "2.5 TB",
+        "1e12": "25 TB",
+        "1e13": "250 TB",
+        "x3_at_1e12": "75 TB"
+      },
+      "expected": "250 GB, 2.5 TB, 25 TB, 250 TB; 75 TB",
+      "evidence": "id_storage",
+      "notes": "Decimal units."
+    },
+    {
+      "id": "C-ID-056",
+      "verdict": "refuted",
+      "measured": {
+        "table_implied_bytes": "0.825 PB",
+        "ids_needed_for_390PB_x3": "5.20e+15"
+      },
+      "expected": "390 PB (claim); table implies < 1 PB",
+      "evidence": "id_390pb",
+      "notes": "The document's own table (1e12 + 1e13 IDs, 25 extra bytes, three copies) gives 0.83 PB; 390 PB would need 5.2e15 IDs, a scenario the text never states. The $7.8M/yr figure depends on an unstated price. Truthful rewrite: drop, or 'At 25 extra bytes per ID, 1e13 IDs stored three times add 0.75 PB.'"
+    },
+    {
+      "id": "C-ID-057",
+      "verdict": "partial",
+      "measured": {
+        "python_ids_per_cpu_second": 350308,
+        "1e9/4.6e6": 217.4,
+        "640/1e6": "0.064%"
+      },
+      "expected": "Go ~4.6 M/s per CPU-second (claim); 217 threads; 0.064%",
+      "evidence": "id_cluster_threads",
+      "notes": "Arithmetic confirmed (217 threads; 640 of 1e6 cores = 0.064%, which assumes one core per node). The 2.3 M/s (C) and 4.6 M/s (Go) rates are not measurable in this leg (Go/Rust/Java legs). Truthful rewrite: the claims.json rewrite (threads = 1e9 / measured per-thread rate)."
+    },
+    {
+      "id": "C-HASH-001",
+      "verdict": "confirmed",
+      "measured": "1000 contents (0 B..64 KiB): 0 failures vs pycryptodome SHAKE-256; hash_only.json 13 records: 0 failures",
+      "expected": "73 bytes; tail == SHAKE-256(content, 64)",
+      "evidence": "hash_layout",
+      "notes": "Independent SHAKE-256 is pycryptodome's (not hashlib, which the port uses)."
+    },
+    {
+      "id": "C-HASH-002",
+      "verdict": "confirmed",
+      "measured": "10000 hashes: 0 failures; 82 vectors: 0 failures",
+      "expected": "98 and 117 characters; exact round trip",
+      "evidence": "hash_encodings",
+      "notes": ""
+    },
+    {
+      "id": "C-HASH-003",
+      "verdict": "confirmed",
+      "measured": {
+        "rejected": 16000,
+        "variants": 16000,
+        "final_b64_chars": [
+          "A",
+          "Q",
+          "g",
+          "w"
+        ]
+      },
+      "expected": "all non-zero pads rejected; final Base64URL char in {A,Q,g,w}",
+      "evidence": "hash_pad_bits",
+      "notes": "584 = 97*6 + 2 (Base64URL: 2 value + 4 pad bits, final in {A,Q,g,w}); 584 = 116*5 + 4 (Crockford: 4 value + 1 pad bit)."
+    },
+    {
+      "id": "C-HASH-004",
+      "verdict": "confirmed",
+      "measured": "0 alias mismatches, 0 non-canonical encodings",
+      "expected": "aliases accepted; encode canonical",
+      "evidence": "hash_aliases",
+      "notes": ""
+    },
+    {
+      "id": "C-HASH-005",
+      "verdict": "confirmed",
+      "measured": {
+        "hashes": 100000,
+        "ms_span": 353,
+        "binary_and_crockford_order_eq_generation": true,
+        "counter_0_then_plus1_per_ms": true
+      },
+      "expected": "100% generation order; counter sequence visible",
+      "evidence": "hash_sortable",
+      "notes": "Counter starts at 0 in each new millisecond and increments by 1 within it."
+    },
+    {
+      "id": "C-HASH-006",
+      "verdict": "confirmed",
+      "measured": {
+        "tails_equal": true,
+        "headers_differ": true,
+        "same_content_true": true,
+        "same_content_false_for_other": true
+      },
+      "expected": "tails equal, headers differ; same_content true only for equal content",
+      "evidence": "hash_identity_tail",
+      "notes": "Second language: only the Python leg here; the tails match hash_only.json, which every port replays."
+    },
+    {
+      "id": "C-HASH-008",
+      "verdict": "partial",
+      "measured": {
+        "BHT_exponent": 170.67,
+        "Grover_exponent": 256
+      },
+      "expected": "2^170.7 BHT queries, 2^256 Grover queries; retracted as security claims",
+      "evidence": "hash_quantum_figures",
+      "notes": "Arithmetic confirmed (2^170.7 BHT queries, 2^256 Grover queries), but as security claims these figures are retracted: BHT ignores memory cost and the numbers are query-count estimates under one cost model, not bounds. Truthful rewrite: the claims.json rewrite."
+    },
+    {
+      "id": "C-HASH-009",
+      "verdict": "confirmed",
+      "measured": {
+        "P": "3.729e-119"
+      },
+      "expected": "3.7e-119",
+      "evidence": "hash_birthday",
+      "notes": "3.7e-119, 'about 4e-119' at one significant figure."
+    },
+    {
+      "id": "C-HASH-010",
+      "verdict": "confirmed",
+      "measured": {
+        "collision": [
+          256,
+          128
+        ],
+        "preimage": [
+          256,
+          256
+        ]
+      },
+      "expected": "256 = 2 x 128; preimage 256 = 256",
+      "evidence": "hash_vs_sha256",
+      "notes": "Generic exponents (FIPS 202 SHAKE256 at d = 512: collision min(d/2, 256) = 256, preimage min(d, 256) = 256)."
+    },
+    {
+      "id": "C-HASH-013",
+      "verdict": "confirmed",
+      "measured": {
+        "forged_header_accepted_and_verifies": true
+      },
+      "expected": "forged header accepted; verify true",
+      "evidence": "hash_header_unauth",
+      "notes": "The 9-byte header is an unauthenticated receipt: any timestamp/counter passes every surface and verify()."
+    },
+    {
+      "id": "C-HASH-014",
+      "verdict": "confirmed",
+      "measured": {
+        "accepted": {
+          "binary": [
+            3
+          ],
+          "b64url": [
+            3
+          ],
+          "crockford": [
+            3
+          ]
+        },
+        "verify_accepts": [
+          3
+        ]
+      },
+      "expected": "only 0x03 accepted",
+      "evidence": "hash_variant_sweep",
+      "notes": ""
+    },
+    {
+      "id": "C-HASH-016",
+      "verdict": "confirmed",
+      "measured": {
+        "b64_shorter": "32.9%",
+        "crockford_shorter": "19.9%"
+      },
+      "expected": "32.9% and 19.9%",
+      "evidence": "hash_hex_compare",
+      "notes": ""
+    },
+    {
+      "id": "C-HASH-017",
+      "verdict": "confirmed",
+      "measured": {
+        "len": 64,
+        "equals_shake256_64": true,
+        "equals_tail": true
+      },
+      "expected": "64 bytes; equal to the tail",
+      "evidence": "hash_only",
+      "notes": ""
+    },
+    {
+      "id": "C-HASH-018",
+      "verdict": "confirmed",
+      "measured": {
+        "form_len": 66,
+        "0x40_is_varint_64": true,
+        "python_multihash_api": false
+      },
+      "expected": "0x19 0x40 || 64-byte tail",
+      "evidence": "hash_multihash",
+      "notes": "The Python reference has no multihash API; the form 0x19 0x40 || tail is constructed here from the 64-byte SHAKE-256 tail. 0x19 = shake-256 is a citation of the multiformats multicodec table, not checked offline."
+    },
+    {
+      "id": "C-HASH-019",
+      "verdict": "confirmed",
+      "measured": {
+        "pin_recovered": true,
+        "tail_identical_across_processes": true
+      },
+      "expected": "PIN recovered; tails identical across processes",
+      "evidence": "hash_guessable",
+      "notes": "10^4 candidates recover a 4-digit PIN; no salt (the tail is identical in a second process)."
+    },
+    {
+      "id": "C-HASH-020",
+      "verdict": "confirmed",
+      "measured": {
+        "api_parameters": {
+          "hash_only": [
+            "content"
+          ],
+          "hash_at": [
+            "content",
+            "timestamp_ms",
+            "counter"
+          ],
+          "verify": [
+            "raw",
+            "content"
+          ],
+          "Generator.new": [
+            "self",
+            "content"
+          ]
+        },
+        "key_parameters": []
+      },
+      "expected": "anyone can produce valid hashes; no key parameter",
+      "evidence": "hash_keyless",
+      "notes": "No API takes a secret; any party produces a value that verify() accepts."
+    },
+    {
+      "id": "C-SEAL-001",
+      "verdict": "confirmed",
+      "measured": {
+        "cases": 27,
+        "violations": 0,
+        "fixed_overhead_0x01": 1644,
+        "fixed_overhead_0x06": 1676
+      },
+      "expected": "fixed overhead 1644 B + AD (+32 B for 0x06)",
+      "evidence": "seal_layout",
+      "notes": "Header TS(6)|VARIANT|SUITE|COUNTER(2)|KEM_CT_LEN(2)|AD_LEN(4); body KEM_CT|AD|NONCE|AEAD_CT|TAG|COMMIT."
+    },
+    {
+      "id": "C-SEAL-002",
+      "verdict": "confirmed",
+      "measured": {
+        "records": 17,
+        "failures": 0,
+        "suites": [
+          1,
+          2,
+          6
+        ]
+      },
+      "expected": "plaintext reproduced from primitives alone",
+      "evidence": "seal_rederive",
+      "notes": "Every positive decrypt record of decrypt/ad_binding/hybrid_decrypt/hybrid_ad_binding opened from primitives alone: cryptography ML-KEM-1024 and X25519, own HKDF-SHA3-256 (hmac+hashlib), pycryptodome SHAKE-256, cryptography AES-256-GCM / ChaCha20-Poly1305. The ML-KEM library is the same pinned one the port uses."
+    },
+    {
+      "id": "C-SEAL-003",
+      "verdict": "confirmed",
+      "measured": {
+        "0x01": {
+          "peek_accepts": [
+            1,
+            2
+          ],
+          "decrypts": [
+            1
+          ],
+          "unassigned_class": [
+            "UnknownSuite"
+          ]
+        },
+        "0x02": {
+          "peek_accepts": [
+            1,
+            2
+          ],
+          "decrypts": [
+            2
+          ],
+          "unassigned_class": [
+            "UnknownSuite"
+          ]
+        },
+        "0x06": {
+          "peek_accepts": [
+            6
+          ],
+          "decrypts": [
+            6
+          ],
+          "unassigned_class": [
+            "UnknownSuite"
+          ]
+        }
+      },
+      "expected": "only 0x01, 0x02, 0x06 (Java: 0x01, 0x02) accepted",
+      "evidence": "seal_suite_sweep",
+      "notes": "Every unassigned suite byte is UnknownSuite; only the envelope's own suite decrypts (a rewritten 0x01<->0x02 is BadKey with the matching key, 0x06 an InvalidLength because KEM_CT_LEN is pinned per suite)."
+    },
+    {
+      "id": "C-SEAL-004",
+      "verdict": "confirmed",
+      "measured": {
+        "accepted": {
+          "peek_header": [
+            4
+          ],
+          "peek_ad": [
+            4
+          ],
+          "decrypt": [
+            4
+          ]
+        },
+        "validate_true": [
+          4
+        ]
+      },
+      "expected": "only 0x04 accepted (0x06, the v2 draft byte, rejected by v1)",
+      "evidence": "seal_variant_sweep",
+      "notes": "0x06 (v2 draft) is rejected by the v1 decoder."
+    },
+    {
+      "id": "C-SEAL-005",
+      "verdict": "confirmed",
+      "measured": {
+        "kem_ct_growth_bytes": 32,
+        "python_encrypt_ratio_0x06_over_0x01": 2.04,
+        "python_decrypt_ratio": 1.51,
+        "python_encrypt_overhead": "104%",
+        "calls_per_round": 400,
+        "loadavg_1m": 54.7,
+        "cpus": 16
+      },
+      "expected": "+32 B; encrypt ~2x, decrypt ~1.2-1.5x",
+      "evidence": "seal_hybrid_cost",
+      "notes": "+32 B KEM_CT confirmed; one extra X25519 keygen + DH on encrypt and one DH on decrypt by inspection of the reference. Python (report-only in the plan) measures encrypt 2.04x and decrypt 1.51x, consistent with 'roughly 2x' on encrypt (bounds used here: encrypt [1.5, 2.6], decrypt [1.0, 2.0]). The absolute ~50 us on an Apple M4 Max with Go is not testable here; the Go/Rust legs test the ratio bounds of the plan."
+    },
+    {
+      "id": "C-SEAL-006",
+      "verdict": "untestable-here",
+      "measured": {
+        "keygen_ops_per_cpu_s": 3974,
+        "encrypt_1KiB_ops_per_cpu_s": 6923,
+        "decrypt_1KiB_ops_per_cpu_s": 6461,
+        "encrypt_1MiB_ops_per_cpu_s": 200
+      },
+      "expected": "ratios as tabulated",
+      "evidence": "seal_bench_table",
+      "notes": "The claim is cross-language ratios (Go/Rust, Rust/Go, Go/Python) and 'Go is the fastest'; one leg cannot test it. Python per-op CPU rates reported for the cross-leg comparison. Note the claimed table itself has C ahead of Go on keygen and encrypt 1 KiB."
+    },
+    {
+      "id": "C-SEAL-009",
+      "verdict": "confirmed",
+      "measured": {
+        "records": 6,
+        "failures": 0,
+        "recipient_x25519_pk_not_hashed": true
+      },
+      "expected": "byte-identical K_session and plaintext; recipient X25519 key not hashed",
+      "evidence": "seal_hybrid_combiner",
+      "notes": "K_session = SHAKE-256('pqcrypt v1 hybrid combiner' || ss_mlkem || x_ss || ml_kem_ct || x_eph_pk, 32) recomputed with pycryptodome SHAKE-256; adding the recipient X25519 key (as X-Wing does) fails to open, so it is its own combiner."
+    },
+    {
+      "id": "C-SEAL-011",
+      "verdict": "confirmed",
+      "measured": {
+        "rewrites[own key, key of new suite]": {
+          "0x01->0x02": [
+            "BadKey",
+            "DecryptionError"
+          ],
+          "0x01->0x06": [
+            "InvalidLength",
+            "InvalidLength"
+          ],
+          "0x06->0x01": [
+            "InvalidLength",
+            "InvalidLength"
+          ],
+          "0x02->0x01": [
+            "BadKey",
+            "DecryptionError"
+          ]
+        },
+        "suite_key_mismatch": "BadKey"
+      },
+      "expected": "rewritten suite byte never decrypts",
+      "evidence": "seal_suite_rewrite",
+      "notes": "A rewritten suite byte never decrypts (BadKey / InvalidLength / DecryptionError)."
+    },
+    {
+      "id": "C-SEAL-012",
+      "verdict": "confirmed",
+      "measured": {
+        "commit_recomputed_records": 17,
+        "commit_mismatches": 0,
+        "commit_byte_flips": [
+          "DecryptionError"
+        ],
+        "unrelated_key": {
+          "1": "DecryptionError",
+          "2": "DecryptionError",
+          "6": "DecryptionError"
+        },
+        "commitment.json_mismatches": 0
+      },
+      "expected": "COMMIT recomputed exactly; all tamper cases DecryptionError",
+      "evidence": "seal_commitment",
+      "notes": "Shows COMMIT = HMAC-SHA3-256(K_commit, header||KEM_CT||AD||AEAD_CT) and tamper rejection. 'Cannot open to two plaintexts under two keys' is the UtC argument, not tested (key-multi-collision out of scope)."
+    },
+    {
+      "id": "C-SEAL-015",
+      "verdict": "confirmed",
+      "measured": {
+        "nonce_recomputed": 17,
+        "nonce_mismatch": 0,
+        "encrypt_kat_replayed": 6,
+        "kat_mismatch": 0,
+        "os_urandom_calls_during_encrypt": 0
+      },
+      "expected": "nonce recomputed exactly; encrypt reproducible from Encaps randomness alone",
+      "evidence": "seal_nonce",
+      "notes": "NONCE = HKDF-Expand(PRK, 'pqcrypt v1 aead n', 12) from the decapsulated secret. With only the ML-KEM encapsulation randomness m (kyber-py Encaps_internal) and, for 0x06, the X25519 ephemeral fixed, every encrypt KAT is reproduced byte for byte with os.urandom disabled: no other randomness reaches the output."
+    },
+    {
+      "id": "C-SEAL-016",
+      "verdict": "confirmed",
+      "measured": {
+        "auth_failures": {
+          "wrong_key": "DecryptionError",
+          "kem_ct": "DecryptionError",
+          "ad_mismatch": "DecryptionError",
+          "ad_len_mismatch": "DecryptionError",
+          "nonce": "DecryptionError",
+          "aead_ct": "DecryptionError",
+          "tag": "DecryptionError",
+          "commit": "DecryptionError",
+          "hybrid_low_order_eph": "DecryptionError"
+        },
+        "auth_messages": [
+          "envelope failed authentication"
+        ],
+        "structural": {
+          "truncation": "InvalidLength",
+          "unknown_variant": "UnknownVariant",
+          "unknown_suite": "UnknownSuite",
+          "suite_key_mismatch": "BadKey"
+        }
+      },
+      "expected": "one auth error class; distinct structural classes",
+      "evidence": "seal_single_error",
+      "notes": "Every authentication-class failure is DecryptionError with one message text; structural errors are four distinct classes."
+    },
+    {
+      "id": "C-SEAL-017",
+      "verdict": "confirmed",
+      "measured": {
+        "fresh": {
+          "0x01": {
+            "kem_ct_differs": true,
+            "nonce_differs": true,
+            "commit_differs": true
+          },
+          "0x02": {
+            "kem_ct_differs": true,
+            "nonce_differs": true,
+            "commit_differs": true
+          },
+          "0x06": {
+            "kem_ct_differs": true,
+            "nonce_differs": true,
+            "commit_differs": true,
+            "x25519_eph_differs": true
+          }
+        },
+        "fixed_randomness_reproduces_kat": true
+      },
+      "expected": "fresh randomness -> distinct envelopes; fixed randomness -> identical",
+      "evidence": "seal_determinism",
+      "notes": ""
+    },
+    {
+      "id": "C-SEAL-018",
+      "verdict": "confirmed",
+      "measured": {
+        "ad_verbatim_at_16+KEM_CT_LEN": true,
+        "65536_ok": true,
+        "65537": "InvalidLength"
+      },
+      "expected": "AD in clear; cap 65,536 exactly",
+      "evidence": "seal_ad_clear",
+      "notes": "peek_ad needs no key; the OstrakonID (and its timestamp) is readable by every observer."
+    },
+    {
+      "id": "C-SEAL-019",
+      "verdict": "confirmed",
+      "measured": {
+        "public_key_holder_produces_accepted_envelope": true,
+        "one_key_opens_100_envelopes_over_time": true
+      },
+      "expected": "both non-properties demonstrated",
+      "evidence": "seal_non_properties",
+      "notes": "Both non-properties demonstrated (ERRATA #16 corrected form). The HNDL condition is an argument, not tested."
+    },
+    {
+      "id": "C-SEAL-020",
+      "verdict": "confirmed",
+      "measured": {
+        "correct": true,
+        "raising": "CustodyError",
+        "wrong_secret": "DecryptionError",
+        "suite_0x06": "BadKey",
+        "kms_examples_fake": "13 passed in 4.27s"
+      },
+      "expected": "distinct custody error; wrong secret is DecryptionError; 0x06 BadKey",
+      "evidence": "seal_decapsulator",
+      "notes": "TLS-group fail-closed exercised by ostrakon-seal/examples/kms/test_kms_examples.py against its local fake."
+    },
+    {
+      "id": "C-SEAL-021",
+      "verdict": "confirmed",
+      "measured": {
+        "positive_records": 17,
+        "failures": 0,
+        "negative_records_wrongly_accepted": 0
+      },
+      "expected": "all four interoperate on 0x01/0x02; 0x06 in three; Java rejects 0x06",
+      "evidence": "seal_polyglot_python_row",
+      "notes": "Python row only (0x01, 0x02, 0x06). Cross-production with Rust/Go/Java and Java's UNKNOWN_SUITE row are in the other legs; 'all eight ports' is outside this leg."
+    },
+    {
+      "id": "C-SEAL-022",
+      "verdict": "confirmed",
+      "measured": {
+        "0x01": {
+          "seed_len": 64,
+          "roundtrip": true
+        },
+        "0x02": {
+          "seed_len": 64,
+          "roundtrip": true
+        },
+        "0x06": {
+          "seed_len": 96,
+          "roundtrip": true
+        },
+        "96_on_0x01": "BadKey",
+        "64_on_0x06": "BadKey"
+      },
+      "expected": "64 B and 96 B seeds",
+      "evidence": "seal_seed_sizes",
+      "notes": ""
+    },
+    {
+      "id": "C-SEAL-023",
+      "verdict": "confirmed",
+      "measured": {
+        "512": {
+          "kyberpy_pk": 800,
+          "kyberpy_sk": 1632,
+          "kyberpy_ct": 768
+        },
+        "768": {
+          "kyberpy_pk": 1184,
+          "kyberpy_sk": 2400,
+          "kyberpy_ct": 1088,
+          "cryptography_pk": 1184,
+          "cryptography_ct": 1088
+        },
+        "1024": {
+          "kyberpy_pk": 1568,
+          "kyberpy_sk": 3168,
+          "kyberpy_ct": 1568,
+          "cryptography_pk": 1568,
+          "cryptography_ct": 1568
+        }
+      },
+      "expected": "sizes as tabulated",
+      "evidence": "seal_mlkem_sizes",
+      "notes": "cryptography 51 has no ML-KEM-512 and exposes only the 64-byte seed, so ML-KEM-512 and the expanded decapsulation-key sizes come from kyber-py (generator-only pin, in the CI lock). NIST categories 1/3/5 are a FIPS 203 citation, not measured."
+    },
+    {
+      "id": "C-SEAL-024",
+      "verdict": "confirmed",
+      "measured": {
+        "ratio_1024_over_768": {
+          "kg": 1.36,
+          "enc": 1.34,
+          "dec": 1.3
+        },
+        "table_ratio": [
+          1.53,
+          1.53,
+          1.54
+        ],
+        "calls": 2000,
+        "loadavg_1m": 57.7,
+        "cpus": 16
+      },
+      "expected": "1024/768 cost ratio ~1.5",
+      "evidence": "seal_kem_ratio",
+      "notes": "CPU-time ratios with the pinned cryptography (OpenSSL) ML-KEM, which includes Python call overhead that compresses ratios toward 1. Absolute cycle counts are not tested."
+    },
+    {
+      "id": "C-SEAL-026",
+      "verdict": "confirmed",
+      "measured": {
+        "cpu": "AMD EPYC 7R13 Processor",
+        "aes_flag": true,
+        "chacha_over_aes_cpu_ratio": 1.58,
+        "GBps_per_cpu_s": {
+          "aes256gcm": 3.17,
+          "chacha20poly1305": 2.0
+        },
+        "loadavg_1m": 57.7,
+        "cpus": 16
+      },
+      "expected": "AES-256-GCM faster by ~1.8-2.9x with AES hardware",
+      "evidence": "seal_aead_speed",
+      "notes": "Pinned cryptography (OpenSSL) AEADs, 1 MiB x 200. Only the ratio is tested (plan: >= 1.2 with AES instructions); here AES-256-GCM is 1.58x faster, on a CPU (Zen 3) not in the table, which states 1.8-2.9x. The absolute GB/s rows are CPU-specific and not tested."
+    },
+    {
+      "id": "C-MARK-001",
+      "verdict": "confirmed",
+      "measured": "random records: 0 mismatches vs independent ATAG/offsets; allocate.json 15 records: 0 mismatches",
+      "expected": "16 bytes; ATAG recomputed",
+      "evidence": "mark_record",
+      "notes": "ATAG recomputed with pycryptodome SHAKE-256 and an own SP 800-185 encode_string."
+    },
+    {
+      "id": "C-MARK-002",
+      "verdict": "confirmed",
+      "measured": {
+        "roundtrip_failures": 0,
+        "NONCANONICAL": 18000,
+        "pad_variants": 18000
+      },
+      "expected": "22 / 26 chars; NONCANONICAL on non-zero pad",
+      "evidence": "mark_record_strings",
+      "notes": "Base64URL: 128 = 21*6 + 2 (4 pad bits, 15 variants); Crockford: 130 - 128 = 2 pad bits (3 variants)."
+    },
+    {
+      "id": "C-MARK-003",
+      "verdict": "confirmed",
+      "measured": {
+        "to_text": "MS40-040024HMASW9M-3",
+        "independent": "MS40-040024HMASW9M-3",
+        "errors": {
+          "bad_check": "BAD_CHECK",
+          "nonzero_pad": "NONCANONICAL"
+        },
+        "aliases_decode": true
+      },
+      "expected": "MS40-040024HMASW9M-3",
+      "evidence": "mark_text",
+      "notes": ""
+    },
+    {
+      "id": "C-MARK-004",
+      "verdict": "confirmed",
+      "measured": {
+        "roundtrip_failures": {
+          "1": 0,
+          "2": 0
+        },
+        "distinct_codes_kmac": "32768/32768",
+        "distinct_codes_ff1": "32768/32768",
+        "errors": {
+          "allocate(2^40)": "INDEX_RANGE",
+          "allocate(-1)": "INDEX_RANGE",
+          "index_of(2^40)": "CODE_RANGE",
+          "index_of(-1)": "CODE_RANGE"
+        },
+        "capacity_2^40": "1.0995e+12"
+      },
+      "expected": "bijection on sampled domain; no collisions",
+      "evidence": "mark_bijection",
+      "notes": "Sample sizes reduced for Python's pure-Python Keccak (claim plan: 1e6 round trips, 2^20 indices): MODE 0x01 round trips through the port 300, distinctness over 2^15 indices via an independent Feistel; a Feistel network and FF1 are permutations by construction, so collisions are 0."
+    },
+    {
+      "id": "C-MARK-005",
+      "verdict": "confirmed",
+      "measured": {
+        "kmac_nist_mismatch": 0,
+        "subkey_mismatch": 0,
+        "allocate.json_kmac_records": 10,
+        "mismatch": 0,
+        "port_mismatch": 0
+      },
+      "expected": "independent implementation matches allocate.json",
+      "evidence": "mark_feistel_indep",
+      "notes": "Feistel (n = 40, R = 12, h = 20, B = 3, round input left_encode(r) || I2OSP(R, 3), KMAC L = 24 then masked) reimplemented over pycryptodome cSHAKE256, checked against NIST KMAC256 samples first."
+    },
+    {
+      "id": "C-MARK-006",
+      "verdict": "confirmed",
+      "measured": {
+        "limits": {
+          "radix1": "INDEX_RANGE",
+          "radix2^16+1": "INDEX_RANGE",
+          "len19": "INDEX_RANGE",
+          "len20": "accepted",
+          "radix2^16_len2": "accepted"
+        },
+        "ff1.json_records": 6,
+        "mismatch": 0
+      },
+      "expected": "limits enforced; NIST samples pass",
+      "evidence": "mark_ff1_limits",
+      "notes": "2^40 >= 1e6 holds. NIST SP 800-38G samples 7-9 and the radix-2 MODE 0x02 records pass."
+    },
+    {
+      "id": "C-MARK-007",
+      "verdict": "confirmed",
+      "measured": {
+        "kmac_calls": {
+          "one_block": 3,
+          "two_blocks": 6
+        },
+        "pattern_block_bytes": 512
+      },
+      "expected": "calls = candidates x blocks touched",
+      "evidence": "mark_kmac_count",
+      "notes": "KMAC calls = candidates x blocks touched; 1e6 candidates over a 50-segment window inside one block = 1e6 calls."
+    },
+    {
+      "id": "C-MARK-008",
+      "verdict": "confirmed",
+      "measured": {
+        "grid_points": 81204,
+        "mismatch": 0,
+        "errors": {
+          "j=L+1": "BAD_COUNT",
+          "L=-1": "BAD_COUNT",
+          "N=0": "BAD_COUNT"
+        },
+        "L_range": [
+          0,
+          200
+        ]
+      },
+      "expected": "exact equality on the whole grid",
+      "evidence": "mark_fm_grid",
+      "notes": "Independent tails from math.comb suffix sums; floor N/2^L at j = L."
+    },
+    {
+      "id": "C-MARK-009",
+      "verdict": "partial",
+      "measured": {
+        "fm_16384_j1_cpu_s": 0.0545,
+        "thr_16384_cpu_s": 0.0333,
+        "rejects": {
+          "fm_16385": [
+            "BAD_COUNT",
+            6e-05
+          ],
+          "fm_1e9": [
+            "BAD_COUNT",
+            1.2e-05
+          ],
+          "thr_16385": [
+            "BAD_COUNT",
+            9e-06
+          ],
+          "thr_1e9": [
+            "BAD_COUNT",
+            6e-06
+          ]
+        },
+        "score_16384_cpu_s": 0.135,
+        "score_16385": [
+          "BAD_COUNT",
+          0.0167
+        ],
+        "score_reject_over_ok": 0.124
+      },
+      "expected": "BAD_COUNT above 2^14, raised early",
+      "evidence": "mark_limit",
+      "notes": "false_match_* and accusation_threshold reject L > 2^14 as BAD_COUNT before any L-dependent work (the 1e9 call costs < 1% of the limit call). Mark.score, however, first builds the deduplicated, sorted observation set (O(L log L) time, O(L) memory) and only then checks L_cov; its rejection costs 12% of a full score at the limit. Truthful rewrite: '... are BAD_COUNT, raised before any binomial-tail or pattern (KMAC) work; Mark.score first deduplicates the observations, which is linear in the input.'"
+    },
+    {
+      "id": "C-MARK-010",
+      "verdict": "confirmed",
+      "measured": {
+        "L_N1": 1074,
+        "L_N1e7": 1098,
+        "float_at_1074_is_2^-1074": true,
+        "hours_2^14_x_2s": 9.1
+      },
+      "expected": "L = 1074..1098; 9.1 h",
+      "evidence": "mark_subnormal",
+      "notes": "N/2^L = 2^-1074 gives L = 1074 (N = 1) .. 1098 (N = 1e7), '~1 100'. 16 384 x 2 s = 9.1 h. (50 and 348 checked in C-MARK-013.)"
+    },
+    {
+      "id": "C-MARK-011",
+      "verdict": "confirmed",
+      "measured": {
+        "python_cpu_s": {
+          "fm_j1": 0.052,
+          "fm_jL/2": 0.0262,
+          "threshold": 0.0333,
+          "score_3cands": 0.1242
+        },
+        "claimed_python": {
+          "fm_j1": 0.05,
+          "fm_jL/2": 0.05,
+          "threshold": 0.03,
+          "score_3cands": 0.13
+        },
+        "within_4x": {
+          "fm_j1": true,
+          "fm_jL/2": true,
+          "threshold": true,
+          "score_3cands": true
+        }
+      },
+      "expected": "Python ~2x Go on the bound; ~6-13x on score",
+      "evidence": "mark_limit_timings",
+      "notes": "Python figures only; the Go/Rust/TypeScript figures and the Python/Go ratios are for the Go leg."
+    },
+    {
+      "id": "C-MARK-012",
+      "verdict": "confirmed",
+      "measured": {
+        "threshold_cases": 1200,
+        "mismatch": 0,
+        "case_exact_below_float_equal": {
+          "N": "1606938044258990275541962092341162602522202993782792",
+          "L": 200,
+          "float": 1e-09,
+          "accusable": true
+        },
+        "case_exact_above": {
+          "N": "1606938044258990275541962092341162602522202993782793",
+          "accusable": false
+        }
+      },
+      "expected": "threshold exact; no float-rounding decisions",
+      "evidence": "mark_threshold_exact",
+      "notes": "Exhibits N/2^200 just below 1e-9 whose float is exactly 1e-9 (a float compare would say 'not below'): the port marks it accusable, decided on the exact rational."
+    },
+    {
+      "id": "C-MARK-013",
+      "verdict": "confirmed",
+      "measured": {
+        "cells": {
+          "1e+04": [
+            [
+              44,
+              44
+            ],
+            [
+              82,
+              73
+            ],
+            [
+              118,
+              98
+            ],
+            [
+              288,
+              206
+            ]
+          ],
+          "1e+06": [
+            [
+              50,
+              50
+            ],
+            [
+              93,
+              83
+            ],
+            [
+              130,
+              109
+            ],
+            [
+              329,
+              236
+            ]
+          ],
+          "1e+07": [
+            [
+              54,
+              54
+            ],
+            [
+              97,
+              87
+            ],
+            [
+              141,
+              118
+            ],
+            [
+              348,
+              250
+            ]
+          ]
+        },
+        "mismatches": [],
+        "times": {
+          "44@2s": 88,
+          "44@6s_min": 4.4,
+          "50@2s": 100,
+          "50@6s_min": 5.0
+        }
+      },
+      "expected": "every cell as tabulated",
+      "evidence": "mark_coverage",
+      "notes": "Recomputed with exact binomials (Fractions), including the error-rate power figures that analysis.py computes in floating point; each port threshold equals the independent one."
+    },
+    {
+      "id": "C-MARK-014",
+      "verdict": "confirmed",
+      "measured": {
+        "L49": "1.776e-09",
+        "L50": "8.882e-10",
+        "port_L49": 1.7763568394002505e-09,
+        "port_L50": 8.881784197001252e-10
+      },
+      "expected": "1.78e-9 and 8.88e-10",
+      "evidence": "mark_49_50",
+      "notes": "1.78e-9 (not accusable) and 8.88e-10 (accusable)."
+    },
+    {
+      "id": "C-MARK-015",
+      "verdict": "confirmed",
+      "measured": {
+        "trials": 10000,
+        "j*": 236,
+        "identity_violations": 0,
+        "traced_rate": 0.9971,
+        "bound": 0.9924,
+        "bound_minus_3sigma": 0.9898,
+        "|A|_chi2": 58.7,
+        "dof": 57,
+        "chi2_p": 0.4114,
+        "innocents_scored": 10000,
+        "innocents_at_j*": 0
+      },
+      "expected": "identity exact; tracing rate >= bound; no innocent accused",
+      "evidence": "mark_two_colluders",
+      "notes": "Full-window capture (L = 329, N = 1e6), five mixing strategies obeying the marking assumption; pattern bits via pycryptodome KMAC, checked equal to the port, and the port's Mark.score agreements checked on 20 trials."
+    },
+    {
+      "id": "C-MARK-016",
+      "verdict": "confirmed",
+      "measured": {
+        "mean_agreement": [
+          0.5001,
+          0.5003,
+          0.5003
+        ],
+        "exact": "1/2"
+      },
+      "expected": "mean agreement 0.5",
+      "evidence": "mark_three_colluders",
+      "notes": ""
+    },
+    {
+      "id": "C-MARK-017",
+      "verdict": "confirmed",
+      "measured": {
+        "k": 35,
+        "m_c3": 31500,
+        "m_c4": 56000,
+        "h_c3": 17.5,
+        "h_c4": 31.11
+      },
+      "expected": "k = 35; m = 31,500 / 56,000; 17.5 h / 31.1 h",
+      "evidence": "mark_tardos",
+      "notes": "Constants m = 100 c0^2 k, Z = 20 c0 k, t = 1/(300 c0) are Tardos (J. ACM 2008); that is a citation, not checked here."
+    },
+    {
+      "id": "C-MARK-018",
+      "verdict": "confirmed",
+      "measured": {
+        "v0_one_cycle": "4.18e-06",
+        "v0_ten_cycles": "3.88e-104",
+        "v0.2_observations_after_10_reps": 48,
+        "v0.2_floor_N/2^48": "3.55e-09",
+        "miscalibrated_innocents_v0.2": 0
+      },
+      "expected": "v0: 4.2e-6 -> 1e-104; v0.2 floor N/2^48",
+      "evidence": "mark_v0_inflation",
+      "notes": "v0 bound recomputed exactly (46/48 agreeing per cycle); v0.2 collapses the ten repetitions to 48 observations. The Go reproduction is the Go leg's."
+    },
+    {
+      "id": "C-MARK-019",
+      "verdict": "partial",
+      "measured": {
+        "v0.2_restamp_framed": "0/40",
+        "v0.2_colluder_trials_innocents_accused": 0,
+        "colluder_traced": "5/5"
+      },
+      "expected": "v0 40/40, v0.2 0/40; v0 44 innocent accusations / 5 trials",
+      "evidence": "mark_restamp",
+      "notes": "v0.2 halves confirmed (0/40 re-stamps, no innocent accused, a colluder traced in every trial). The v0 figures (40/40, 44 innocents over 5 trials) cannot be reproduced: the v0 codec was deleted in TMARK-00009 and the harness says so. Truthful rewrite: 'Against v0.2 the one-cycle re-stamp frames the victim in 0/40 trials and the two-colluder trials accuse no innocent (test_v0_flaws.py); the v0 figures are historical.'"
+    },
+    {
+      "id": "C-MARK-020",
+      "verdict": "confirmed",
+      "measured": {
+        "v0_TM32_N1e6": "3.55e-09",
+        "clean_s": 100,
+        "5pct_s": 186,
+        "5pct_min": 3.1
+      },
+      "expected": "3.6e-9; 100 s; 186 s = 3.1 min",
+      "evidence": "mark_v0_tm32",
+      "notes": "v0 TM32 bound 2^-16 * N / 2^32 = 3.6e-9 (> 1e-9, so 'meets < 1e-9' was false); v0.2: 100 s clean, 186 s = 3.1 min at 5% errors."
+    },
+    {
+      "id": "C-MARK-022",
+      "verdict": "confirmed",
+      "measured": {
+        "len": 32,
+        "independent_kmac_equal": true,
+        "bit_flips_accepted": 0,
+        "other_tuple_accepted": {
+          "session": false,
+          "epoch": false,
+          "mode": false,
+          "code": false
+        },
+        "uses_hmac.compare_digest": true
+      },
+      "expected": "32 B tag; only the exact tuple verifies; CT comparison used",
+      "evidence": "mark_binding",
+      "notes": ""
+    },
+    {
+      "id": "C-MARK-023",
+      "verdict": "confirmed",
+      "measured": {
+        "cases": {
+          "derive_31": "SHORT_KEY",
+          "derive_32": "accepted",
+          "mark_31": "SHORT_KEY",
+          "mark_32": "accepted",
+          "epoch_65535": "accepted",
+          "epoch_65536": "ValueError(epoch must be in [0, 2^16))"
+        },
+        "subkeys_all_distinct": true,
+        "ctx_4_bytes": true
+      },
+      "expected": "SHORT_KEY below 32 B; epoch 16-bit",
+      "evidence": "mark_keys",
+      "notes": "An epoch >= 2^16 is rejected with a plain ValueError (no SPEC section 10 code), not one of the 13 codes."
+    },
+    {
+      "id": "C-MARK-024",
+      "verdict": "confirmed",
+      "measured": {
+        "python_codes": 13,
+        "invalid.json_codes_covered": 13
+      },
+      "expected": "13 codes in every port",
+      "evidence": "mark_error_codes",
+      "notes": "Python's MarkError admits exactly the 13 SPEC section 10 codes; invalid.json has a record for each."
+    },
+    {
+      "id": "C-MARK-025",
+      "verdict": "confirmed",
+      "measured": {
+        "sweep": {
+          "variant": {
+            "accepted": [
+              5
+            ],
+            "reject_codes": [
+              "UNKNOWN_VARIANT"
+            ]
+          },
+          "profile": {
+            "accepted": [
+              6
+            ],
+            "reject_codes": [
+              "UNKNOWN_PROFILE"
+            ]
+          },
+          "mode": {
+            "accepted": [
+              1,
+              2
+            ],
+            "reject_codes": [
+              "UNKNOWN_MODE"
+            ]
+          }
+        },
+        "check_order": {
+          "len+variant": "INVALID_LEN",
+          "variant+profile": "UNKNOWN_VARIANT",
+          "profile+mode": "UNKNOWN_PROFILE"
+        }
+      },
+      "expected": "only VARIANT 0x05, PROFILE 0x06, MODE 0x01/0x02 accepted; order as stated",
+      "evidence": "mark_byte_sweep",
+      "notes": ""
+    },
+    {
+      "id": "C-MARK-026",
+      "verdict": "confirmed",
+      "measured": {
+        "codes": 1000,
+        "segments": 100000,
+        "max_freq_z": 3.38,
+        "max_pair_agreement_z": 3.21,
+        "repeat_block_predictor_acc": 0.50044,
+        "xor_own_code_predictor_acc": 0.49966,
+        "4sigma_acc": 0.00099
+      },
+      "expected": "fair-coin statistics",
+      "evidence": "mark_unpredictable",
+      "notes": "Fair-coin statistics fail to refute; 'learns nothing' is a PRF assumption on KMAC256, which statistics cannot prove."
+    },
+    {
+      "id": "C-MARK-027",
+      "verdict": "confirmed",
+      "measured": {
+        "innocents": 100000,
+        "L": 60,
+        "j*": 58,
+        "innocents_at_or_above_j*": 0,
+        "chi2": 33.6,
+        "dof": 30,
+        "chi2_p": 0.2954,
+        "port_score_agrees_on_300": true
+      },
+      "expected": "histogram ~ Bin(L, 1/2); no innocent >= j*",
+      "evidence": "mark_innocent_hist",
+      "notes": "Innocent agreement histogram is consistent with Bin(60, 1/2); expected count at j* is < 1e-4."
+    },
+    {
+      "id": "C-MARK-028",
+      "verdict": "confirmed",
+      "measured": {
+        "grid_points": 81204,
+        "mismatch_vs_integer_RNE": 0,
+        "false_match.json": 25,
+        "vector_mismatch": 0
+      },
+      "expected": "bit-identical correctly-rounded floats",
+      "evidence": "mark_float_rounding",
+      "notes": "Port floats equal an integer-only round-half-even of the exact rational; bit-identity with Rust/Go is via false_match.json (the other legs compare to the same strings)."
+    },
+    {
+      "id": "C-UMB-001",
+      "verdict": "partial",
+      "measured": {
+        "OstrakonID": {
+          "binary": [
+            1,
+            2
+          ],
+          "b64": [
+            1,
+            2
+          ],
+          "crockford": [
+            1,
+            2
+          ]
+        },
+        "OstrakonHash": {
+          "binary": [
+            3
+          ],
+          "b64": [
+            3
+          ],
+          "crockford": [
+            3
+          ],
+          "verify": [
+            3
+          ]
+        },
+        "OstrakonSeal": {
+          "peek_header": [
+            4
+          ],
+          "peek_ad": [
+            4
+          ],
+          "validate": [
+            4
+          ],
+          "decrypt": [
+            4
+          ]
+        },
+        "OstrakonMark": {
+          "record": [
+            5
+          ],
+          "b64": [
+            5
+          ],
+          "crockford": [
+            5
+          ]
+        }
+      },
+      "expected": "each decoder accepts exactly its own bytes per REGISTRY.md",
+      "evidence": "umb_variant_registry",
+      "notes": "Every Python decode entry point accepts exactly its own bytes per REGISTRY.md and rejects 0x06 (v2 draft). The quoted text is stale: it names 'three projects' and '0x05-0xFE reserved-future', but 0x05 is OstrakonMark and 0x06 the OstrakonSeal v2 draft. Truthful rewrite: 'The variant byte at offset 6 names one of the four formats in REGISTRY.md (0x06 draft); every decoder rejects every byte it does not own.'"
+    },
+    {
+      "id": "C-UMB-002",
+      "verdict": "confirmed",
+      "measured": {
+        "accepted": [],
+        "buffers": 8
+      },
+      "expected": "all rejected",
+      "evidence": "umb_zero_ones",
+      "notes": "All-0x00 and all-0xFF buffers of 16/41/73/1700 bytes, binary and text forms, rejected by every decoder."
+    },
+    {
+      "id": "C-UMB-003",
+      "verdict": "refuted",
+      "measured": {
+        "seal_byte7_is_suite": true,
+        "seal_bytes_8_9_are_counter": true,
+        "mark_bytes_0_5_are_atag": true,
+        "mark_bytes_0_5_as_timestamp_ms": 112613456204924,
+        "id_hash_same_ts": true
+      },
+      "expected": "false for Seal and Mark; true for ID and Hash",
+      "evidence": "umb_shared_prefix",
+      "notes": "False as worded: OstrakonSeal's byte 7 is SUITE (counter at 8-9), and OstrakonMark's bytes 0-5 are the ATAG, not a timestamp. Only OstrakonID and OstrakonHash share TS(6)|VARIANT|COUNTER(2). Truthful rewrite: the claims.json rewrite."
+    },
+    {
+      "id": "C-UMB-004",
+      "verdict": "refuted",
+      "measured": {
+        "OstrakonID": 1700000000000,
+        "OstrakonHash": 1700000000000,
+        "OstrakonSeal": null,
+        "seal_validate_min_timestamp_signature": "(envelope: 'bytes', min_ms: 'int') -> 'bool'",
+        "OstrakonMark": null
+      },
+      "expected": "1,700,000,000,000 in ID, Hash, Seal; n/a for Mark",
+      "evidence": "umb_min_ts",
+      "notes": "OstrakonID and OstrakonHash define MIN_TIMESTAMP_MS = 1 700 000 000 000; the Python OstrakonSeal reference has no such constant (validate_min_timestamp takes the bound as an argument, and min_timestamp.json passes it per record); OstrakonMark has no timestamp. The claims.json rewrite is also wrong for Seal. Truthful rewrite: 'OstrakonID and OstrakonHash define MIN_TIMESTAMP_MS = 1_700_000_000_000 as a non-normative sanity bound; OstrakonSeal's validate_min_timestamp takes the bound from the caller.'"
+    },
+    {
+      "id": "C-UMB-005",
+      "verdict": "confirmed",
+      "measured": {
+        "pyproject_dependencies": [],
+        "imports": [
+          "__future__",
+          "argparse",
+          "base64",
+          "dataclasses",
+          "datetime",
+          "os",
+          "ostrakon_id",
+          "pathlib",
+          "struct",
+          "sys",
+          "threading",
+          "time",
+          "typing"
+        ],
+        "other_ostrakon_imports": [],
+        "hash_or_kem_imports": [],
+        "modules_loaded_after_import": "[]"
+      },
+      "expected": "OstrakonID closure free of SHAKE and ML-KEM",
+      "evidence": "umb_independent",
+      "notes": "Python package only (stdlib, no SHAKE/ML-KEM, no other ostrakon module, even transitively at import). The OstrakonID CPython extension (bundles OstrakonHash bindings over common/c Keccak) is another leg's concern."
+    },
+    {
+      "id": "C-UMB-006",
+      "verdict": "confirmed",
+      "measured": {
+        "000102..2728": "UnknownVariant",
+        "010102..2728": "UnknownVariant",
+        "010203..2829": "UnknownVariant"
+      },
+      "expected": "both rejected as OstrakonIDs",
+      "evidence": "umb_ad_placeholders",
+      "notes": "3 distinct 41-byte AD values in ad_binding.json (00..28, 01..29 and a one-byte variant of 00..28); byte 6 is 0x06/0x07, so none decodes as an OstrakonID. 'No gated test exercises a composition' is not program-checked here."
+    },
+    {
+      "id": "C-UMB-007",
+      "verdict": "confirmed",
+      "measured": {
+        "re-point": "DecryptionError",
+        "mint_with_public_key_accepted": true
+      },
+      "expected": "re-pointing fails; minting succeeds",
+      "evidence": "umb_id_as_ad",
+      "notes": "ERRATA #2 corrected form."
+    },
+    {
+      "id": "C-UMB-008",
+      "verdict": "confirmed",
+      "measured": {
+        "pin_recovered_from_clear_ad": true,
+        "envelopes_linkable": true,
+        "substitution_accepted_via_peek_ad": true
+      },
+      "expected": "PIN recovered; envelopes linked; substitution accepted",
+      "evidence": "umb_hash_as_ad",
+      "notes": ""
+    },
+    {
+      "id": "C-UMB-009",
+      "verdict": "confirmed",
+      "measured": {
+        "tail_equal_across_headers": true,
+        "tamper_detected": true,
+        "form_b_envelope_tail": true
+      },
+      "expected": "tail comparison succeeds across headers; tamper detected",
+      "evidence": "umb_pin_tail",
+      "notes": ""
+    },
+    {
+      "id": "C-UMB-011",
+      "verdict": "confirmed",
+      "measured": {
+        "id_on_41_with_0x03": "UnknownVariant",
+        "hash_on_41": "InvalidEncoding",
+        "id_40": "InvalidEncoding",
+        "id_42": "InvalidEncoding",
+        "hash_72": "InvalidEncoding",
+        "hash_74": "InvalidEncoding",
+        "seal_peek_15": "InvalidLength"
+      },
+      "expected": "all rejected with the stated classes",
+      "evidence": "umb_lengths",
+      "notes": "Length errors are InvalidEncoding (ID/Hash) and InvalidLength (Seal)."
+    },
+    {
+      "id": "C-UMB-012",
+      "verdict": "refuted",
+      "measured": {
+        "language_dirs": {
+          "ostrakon-id": [
+            "c",
+            "cpp",
+            "cpython",
+            "go",
+            "java",
+            "python",
+            "rust",
+            "typescript"
+          ],
+          "ostrakon-hash": [
+            "c",
+            "cpp",
+            "cpython",
+            "go",
+            "java",
+            "python",
+            "rust",
+            "typescript"
+          ],
+          "ostrakon-seal": [
+            "c",
+            "cpp",
+            "cpython",
+            "go",
+            "java",
+            "python",
+            "rust",
+            "typescript"
+          ],
+          "ostrakon-mark": [
+            "go",
+            "python",
+            "rust",
+            "typescript"
+          ]
+        },
+        "has_eight": {
+          "ostrakon-id": true,
+          "ostrakon-hash": true,
+          "ostrakon-seal": true,
+          "ostrakon-mark": false
+        },
+        "python_self_roundtrip": true
+      },
+      "expected": "byte-identical across all pairs",
+      "evidence": "umb_eight_langs",
+      "notes": "False for OstrakonMark (4 ports: Python, Go, Rust, TypeScript), and OstrakonSeal suite 0x06 is not in Java; cross-language byte identity is the harness's job (and the other legs). Truthful rewrite: 'OstrakonID, OstrakonHash and OstrakonSeal ship eight ports and OstrakonMark four, all consuming the same KAT vectors in the cross-language harness.'"
+    },
+    {
+      "id": "C-UMB-016",
+      "verdict": "partial",
+      "measured": {
+        "check_csprng_apis": 0,
+        "id_tail_via_os.urandom": true,
+        "id_failure_no_output": true,
+        "seal_os.urandom_draws_keygen_plus_encrypt": [
+          96
+        ]
+      },
+      "expected": "all randomness from the OS source; failure -> error, no output",
+      "evidence": "umb_csprng",
+      "notes": "OstrakonID: every tail byte comes from os.urandom and a failing source raises with no output. OstrakonSeal (Python): only key generation uses os.urandom; ML-KEM encapsulation randomness and the 0x06 X25519 ephemeral come from OpenSSL's OS-seeded DRBG inside `cryptography` (no seam reaches them), not directly from the OS CSPRNG, the same position CLAUDE.md records for the C family. Truthful rewrite: 'Randomness comes from the OS CSPRNG or an OS-seeded DRBG inside the pinned crypto library (OpenSSL via cryptography in Python, C); no project-written PRNG, no fallback.'"
+    }
+  ]
+}

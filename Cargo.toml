@@ -17,6 +17,7 @@ members = [
     "ostrakon-hash/rust",
     "ostrakon-mark/rust",
     "tools/conformance/rust",
+    "tools/claims/rust",
 ]
 
 [profile.release]

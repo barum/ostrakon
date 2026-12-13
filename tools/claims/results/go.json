@@ -1,0 +1,918 @@
+{
+  "language": "go",
+  "toolchain": "go1.27.5 linux/amd64",
+  "claims": [
+    {
+      "id": "C-ID-001",
+      "verdict": "confirmed",
+      "measured": "2x10^4 generated IDs: 41 B, TS@0(6) VARIANT@6 COUNTER@7(2) RANDOM@9(32); 10 decode.json records match. ",
+      "expected": "41 bytes; TS at offset 0 (6 B), VARIANT at 6, COUNTER at 7 (2 B), RANDOM at 9 (32 B)",
+      "evidence": "c_id.go C-ID-001 (StandardGenerator.New, HLCGenerator.New, Decode, decode.json)",
+      "notes": ""
+    },
+    {
+      "id": "C-ID-002",
+      "verdict": "confirmed",
+      "measured": "10^6 tails: 0 duplicates, worst bit 3.92 sigma, byte chi-square 268.5 (255 dof, p=0.269); tail == crypto/rand output verbatim (recorded through rand.Reader). ",
+      "expected": "tails uniform and distinct; tail == OS-CSPRNG output",
+      "evidence": "c_id.go C-ID-002",
+      "notes": "Statistics cannot prove cryptographic strength; the seam check shows the tail is the stdlib crypto/rand output with no post-processing (Go's crypto/rand default Reader is the OS getrandom source). Standard draws 33 bytes per ID: byte 0 is the random counter step."
+    },
+    {
+      "id": "C-ID-003",
+      "verdict": "confirmed",
+      "measured": "10^5 IDs: Base64URL 55 chars, Crockford 66 chars, byte-identical round trips; 58 encode/decode vectors pass. ",
+      "expected": "55 and 66 characters; byte-identical round trip",
+      "evidence": "c_id.go C-ID-003",
+      "notes": ""
+    },
+    {
+      "id": "C-ID-004",
+      "verdict": "confirmed",
+      "measured": "10^4 IDs: lowercase and every I/i/L/l-\u003e1, O/o-\u003e0 substitution decode to the same 41 bytes; encode emits only 0123456789ABCDEFGHJKMNPQRSTVWXYZ. ",
+      "expected": "aliases accepted; encode canonical; binary round trip exact",
+      "evidence": "c_id.go C-ID-004",
+      "notes": ""
+    },
+    {
+      "id": "C-ID-005",
+      "verdict": "confirmed",
+      "measured": "328 = 54x6+4 (B64 final char 4 value bits + 2 pad) and 65x5+3 (Crockford final char 3 value bits + 2 pad); 6000/6000 non-zero-pad variants rejected as INVALID_ENCODING. ",
+      "expected": "every non-zero pad pattern rejected",
+      "evidence": "c_id.go C-ID-005",
+      "notes": ""
+    },
+    {
+      "id": "C-ID-006",
+      "verdict": "confirmed",
+      "measured": "2x10^5 IDs (Standard, HLC) over 100 ms each: binary and Crockford order == generation order (100%); Base64URL ASCII order inverted for 16667 consecutive pairs, explicit 'A' vs '-' inversion: true. ",
+      "expected": "binary and Crockford order == generation order (100%); at least one Base64URL inversion exists",
+      "evidence": "c_id.go C-ID-006",
+      "notes": "Uses the OstrakonID test clock (1000 IDs per millisecond)."
+    },
+    {
+      "id": "C-ID-007",
+      "verdict": "partial",
+      "measured": "sorted fraction of 10^6 consecutive pairs: OstrakonID std 1.000000, HLC 1.000000; UUIDv4 0.5002; KSUID 0.5002; UUIDv7 minimal (no §6.2 method) 0.5012; UUIDv7 RFC Method 2 1.000000; Go standard library uuid.NewV7 1.000000 overall, 1.000000 over the 999714 consecutive pairs sharing a millisecond",
+      "expected": "OstrakonID 1.0; UUIDv4 ~0.5; KSUID ~0.5; minimal UUIDv7 ~0.5",
+      "evidence": "c_id.go C-ID-007 (comparators implemented from RFC 9562 / segmentio layout; Go standard library uuid.NewV7, go1.27)",
+      "notes": "OstrakonID 100%, UUIDv4 and KSUID ~50% confirmed. 'Beating UUIDv7' depends on the generator: a spec-minimal UUIDv7 is ~50%, but an RFC 9562 Method 2 generator is 100%, and so are the standard-library generators: Go 1.27's uuid.NewV7 (documented to sort in increasing order; it stores a 12-bit sub-millisecond fraction in rand_a, RFC 9562 Method 3, and advances it by 1/4096 ms when a call would not increase) and CPython's uuid.uuid7. Truthful rewrite: Consecutive OstrakonIDs from one generator are 100% time-sorted by construction; UUIDv4 and KSUID (within a second) are ~50%; UUIDv7 ordering inside a millisecond depends on the generator (100% with an RFC 9562 §6.2 method, ~50% without)."
+    },
+    {
+      "id": "C-ID-008",
+      "verdict": "confirmed",
+      "measured": "clock frozen at one ms, 70,000 IDs each: Standard strictly increasing, 9 borrowed ms (ts = last_ts+1); HLC counter +1 per call, 1 overflow(s) to l+1, c=0; 0.03 CPU s total, no stall. ",
+      "expected": "strictly increasing within and across the exhausted millisecond; no stall",
+      "evidence": "c_id.go C-ID-008 (SetNowMSForTesting)",
+      "notes": "Go's Standard generator advances the counter by a random step in {1..16} inside a millisecond and starts each millisecond at a random 0..255 offset, so 'counter +1 per call' holds for HLC only; strict monotonicity, the claim, holds for both."
+    },
+    {
+      "id": "C-ID-009",
+      "verdict": "partial",
+      "measured": "Go: 0.244 us CPU per Standard ID (4.10 M IDs per CPU-second); 32-byte crypto/rand.Read 0.135 us; ratio generate/CSPRNG 1.81 (median of 5 interleaved)",
+      "expected": "ratio close to 1; native ports \u003e= ~0.45 M IDs per CPU-second",
+      "evidence": "c_id.go C-ID-009 (getrusage CPU time)",
+      "notes": "Pass criteria: ratio \u003c= 1.5 and \u003c= 2.2 us per ID (shared, loaded host). The rate clause holds for Go (about a million IDs per second per thread or better). When the ratio exceeds 1.5 the 'dominated by the CSPRNG' clause fails for Go: the OS-CSPRNG read is only about half of the CPU cost (the rest is the mutex, the clock read and the header). Truthful rewrite: The native reference implementations generate on the order of a million IDs per second per thread or more; the OS CSPRNG read is a large share (about half in Go) of the cost."
+    },
+    {
+      "id": "C-ID-010",
+      "verdict": "confirmed",
+      "measured": "test clock T: peer at T+60000 accepted; T+60001 -\u003e ErrHLCDrift, generator state unchanged and the next ID is at T (not clamped). ",
+      "expected": "T+60000 accepted; T+60001 hard error; larger override rejected",
+      "evidence": "c_id.go C-ID-010 (SetNowMSForTesting)",
+      "notes": "The Go port exposes no drift override (HLCMaxDriftMS is a constant), so the 'larger override rejected' clause holds vacuously."
+    },
+    {
+      "id": "C-ID-011",
+      "verdict": "confirmed",
+      "measured": "n=10^18: ULID n^2/2^81 = 4.136e+11 (\u003e1: P ~ 1); UUIDv4 n^2/2^123 = 0.0940 (P = 1-e^-x = 0.0898); OstrakonID n^2/2^257 = 4.318e-42; bucketed ULID over 32 y (365.25 d) at 10^6/ms: E = 0.4177",
+      "expected": "whole-stream: UUIDv4 0.094, OstrakonID 4.3e-42 (ULID bound \u003e 1, meaningless); bucketed ULID ~0.42",
+      "evidence": "c_math.go C-ID-011 (math/big)",
+      "notes": "'~10^-41' for 4.3e-42 is an order-of-magnitude rounding (10^-41.4). Not cross-checked against ostrakon-id/benchmarks/collision.py (Python leg)."
+    },
+    {
+      "id": "C-ID-014",
+      "verdict": "confirmed",
+      "measured": "10^6 keys inserted in generation order into an ordered index: OstrakonID right-most appends 100.0000%, mean relative insertion rank 1.0000; UUIDv4 right-most appends 0.0017%, mean relative rank 0.4999",
+      "expected": "OstrakonID 100% right-most appends; UUIDv4 ~0% (mean rank ~n/2)",
+      "evidence": "c_id.go C-ID-014 (Fenwick-tree rank count over the sorted order)",
+      "notes": "Measures insertion position only (index locality), not B-tree throughput; 'destroys B-tree performance' is not measured. The rewrite matches the measurement."
+    },
+    {
+      "id": "C-ID-015",
+      "verdict": "confirmed",
+      "measured": "10^15 IDs/s (10^12 per ms) for 100 years: E = 1.363e-41",
+      "expected": "E ~ 1.4e-41 at 10^15 IDs/s for a century",
+      "evidence": "c_math.go C-ID-015",
+      "notes": ""
+    },
+    {
+      "id": "C-ID-019",
+      "verdict": "confirmed",
+      "measured": "hand-built back-dated ID (ts 1700000000000, counter 0x1234) and a byte copy accepted at binary, Base64URL and Crockford surfaces. ",
+      "expected": "forged and copied IDs accepted: no authenticity",
+      "evidence": "c_id.go C-ID-019",
+      "notes": ""
+    },
+    {
+      "id": "C-ID-020",
+      "verdict": "confirmed",
+      "measured": "16 B, Base64URL 22 chars, canonical string 36 chars; 122 bit positions vary over 10^5 samples (spec-built UUIDv4); Go standard library uuid.NewV4: 16 B, String() 36 chars, 122 varying bit positions",
+      "expected": "16 B / 22 / 36 chars; exactly 122 varying bits",
+      "evidence": "c_id.go C-ID-020 (RFC 9562 §5.4 UUIDv4 from crypto/rand; Go standard library uuid.NewV4)",
+      "notes": ""
+    },
+    {
+      "id": "C-ID-021",
+      "verdict": "confirmed",
+      "measured": "N = 2^61.5 = 3.261e+18 IDs; at 10^9/s that is 103.3 years",
+      "expected": "~103 years",
+      "evidence": "c_math.go C-ID-021",
+      "notes": ""
+    },
+    {
+      "id": "C-ID-022",
+      "verdict": "confirmed",
+      "measured": "41/16 = 2.5625, 41/8 = 5.1250",
+      "expected": "2.56 and 5.1",
+      "evidence": "c_math.go C-ID-022",
+      "notes": ""
+    },
+    {
+      "id": "C-ID-023",
+      "verdict": "refuted",
+      "measured": "1 - 16/41 = 0.6098 (ULID is 61% smaller); 16/41 = 0.3902 (a ULID is 39% of the size)",
+      "expected": "39% smaller (claim)",
+      "evidence": "c_math.go C-ID-023",
+      "notes": "The 39% figure is the size ratio, not the saving. Truthful rewrite: ULID is 61% smaller than OstrakonID (16 vs 41 bytes; a ULID is 39% of the size)."
+    },
+    {
+      "id": "C-ID-026",
+      "verdict": "confirmed",
+      "measured": "bucketed, k=10^6 per ms: UUIDv7 (74 bits) 1.197 years, OstrakonID (256 bits) 7.338e+54 years to E=1",
+      "expected": "UUIDv7 ~1.2 y; OstrakonID ~7.3e54 y",
+      "evidence": "c_math.go C-ID-026",
+      "notes": "The 74-bit UUIDv7 row is a generator that fills rand_a and rand_b with randomness. Go 1.27's standard-library uuid.NewV7 puts a 12-bit sub-millisecond fraction in rand_a, so it carries 62 random bits, not 74; it stays monotonic per process, so its within-process collision risk is not this birthday figure, but independent processes are left with 62 random bits per sub-millisecond tick."
+    },
+    {
+      "id": "C-ID-027",
+      "verdict": "confirmed",
+      "measured": "b=74, k=10^5 per ms, one 365.25-day year: E = 8.353e-03",
+      "expected": "~8.4e-3 per year",
+      "evidence": "c_math.go C-ID-027",
+      "notes": "74 random bits as above. Go 1.27's standard-library uuid.NewV7 puts a 12-bit sub-millisecond fraction in rand_a, so it carries 62 random bits, not 74; it stays monotonic per process, so its within-process collision risk is not this birthday figure, but independent processes are left with 62 random bits per sub-millisecond tick."
+    },
+    {
+      "id": "C-ID-033",
+      "verdict": "confirmed",
+      "measured": "HLC: 0/30000 send-before-receive pairs out of order over 10^4 rounds (B skewed -5 s, then +59 s, random 0-19 ms delays); Standard control: 1000/1000 pairs out of order. ",
+      "expected": "all causal pairs ordered for HLC; Standard variant violates ordering under skew",
+      "evidence": "c_id.go C-ID-033 (two HLCGenerators on per-call test clocks)",
+      "notes": ""
+    },
+    {
+      "id": "C-ID-036",
+      "verdict": "confirmed",
+      "measured": "b=80, k=10^6 per ms: 76.62 years to E=1",
+      "expected": "~77 years",
+      "evidence": "c_math.go C-ID-036",
+      "notes": ""
+    },
+    {
+      "id": "C-ID-037",
+      "verdict": "confirmed",
+      "measured": "KSUID 20 B; base62 width for 2^160-1 = 27 chars; unpadded Base64URL 27 chars; 10^5 KSUIDs in one second: 0.5003 of consecutive pairs sorted",
+      "expected": "20 B, 27 chars; ~50% sorted within a second",
+      "evidence": "c_id.go C-ID-037 (segmentio/ksuid layout from spec)",
+      "notes": ""
+    },
+    {
+      "id": "C-ID-041",
+      "verdict": "confirmed",
+      "measured": "21 x log2(64) = 126 bits; ceil(256/6) = 43 characters",
+      "expected": "126 bits; 43 characters",
+      "evidence": "c_math.go C-ID-041",
+      "notes": ""
+    },
+    {
+      "id": "C-ID-042",
+      "verdict": "partial",
+      "measured": "unpadded Base64URL: 16 B -\u003e 22, 20 B -\u003e 27, 8 B -\u003e 11, 41 B -\u003e 55; 64-bit Crockford -\u003e 13 chars; NanoID 21 chars = 126 bits",
+      "expected": "lengths as tabulated",
+      "evidence": "c_id.go C-ID-042",
+      "notes": "Every length cell is right. The NanoID 'Bytes ~16' cell is not a storage size: 126 bits is 15.75 bytes of entropy, but a NanoID is stored as 21 ASCII bytes. Truthful rewrite: give NanoID as 21 bytes (126 random bits)."
+    },
+    {
+      "id": "C-ID-043",
+      "verdict": "confirmed",
+      "measured": "max of the table's other random-bit entries = 128 \u003c 256",
+      "expected": "256 \u003e 128 (widest)",
+      "evidence": "c_math.go C-ID-043",
+      "notes": "Checks the table as given; the table's comparator set is the claim's scope."
+    },
+    {
+      "id": "C-ID-046",
+      "verdict": "confirmed",
+      "measured": "a tail derived as SHAKE-256(UUIDv4, 32) is recomputed bit-for-bit by anyone holding the UUID; H(f(X)) \u003c= H(X) = 122 bits for any deterministic f (data-processing inequality)",
+      "expected": "derived tail entropy \u003c= 122 bits; recomputable",
+      "evidence": "c_id.go C-ID-046",
+      "notes": ""
+    },
+    {
+      "id": "C-ID-047",
+      "verdict": "confirmed",
+      "measured": "n^2/2^257 for n=10^12: 4.318e-54",
+      "expected": "~4.3e-54",
+      "evidence": "c_math.go C-ID-047",
+      "notes": ""
+    },
+    {
+      "id": "C-ID-048",
+      "verdict": "confirmed",
+      "measured": "UUID (36/32 hex/22 B64), ULID (26), KSUID (27), Snowflake decimal rejected by both text decoders; 55-char Base64URL and 66-char Crockford OstrakonIDs accepted. ",
+      "expected": "foreign formats rejected; both OstrakonID encodings accepted",
+      "evidence": "c_id.go C-ID-048",
+      "notes": ""
+    },
+    {
+      "id": "C-ID-049",
+      "verdict": "confirmed",
+      "measured": "accepted variant bytes per surface: map[b64:[1 2] binary:[1 2] crockford:[1 2]]; the other 254 are ErrUnknownVariant at all three",
+      "expected": "only 0x01/0x02 accepted; 254 values UNKNOWN_VARIANT at all three surfaces",
+      "evidence": "c_id.go C-ID-049",
+      "notes": ""
+    },
+    {
+      "id": "C-ID-051",
+      "verdict": "confirmed",
+      "measured": "5e11 IDs over 182.5 d (M = 1.577e+10 ms): whole-run N^2/2^75 = 6.617 vs bucketed E = 4.064e-10, ratio 1.628e+10 (M = 1.577e+10); Monte-Carlo b=16, 10^5 buckets x 32: 711 colliding pairs vs formula 756.8",
+      "expected": "whole-run / bucketed ratio ~ 1.6e10 (= M) for UUIDv7; Monte-Carlo matches formula",
+      "evidence": "c_math.go C-ID-051 (math/big; Monte-Carlo with crypto/rand draws)",
+      "notes": "Ratio is M*k/(k-1), about 1.03 M at k = 31.7."
+    },
+    {
+      "id": "C-ID-052",
+      "verdict": "confirmed",
+      "measured": "N=5e11 over 182.5 days (k = 31.71 per ms): UUIDv7 E=4.064e-10, ULID E=6.351e-12, OstrakonID E=6.630e-65 (P = E at this size)",
+      "expected": "UUIDv7 4.1e-10; ULID 6.4e-12; OstrakonID 6.7e-65",
+      "evidence": "c_math.go C-ID-052",
+      "notes": "Day count 182.5; k(k-1) with fractional k; UUIDv7 at 74 random bits. Go 1.27's standard-library uuid.NewV7 puts a 12-bit sub-millisecond fraction in rand_a, so it carries 62 random bits, not 74; it stays monotonic per process, so its within-process collision risk is not this birthday figure, but independent processes are left with 62 random bits per sub-millisecond tick."
+    },
+    {
+      "id": "C-ID-053",
+      "verdict": "confirmed",
+      "measured": "180 d at 10^9/s (N=1.555e+16): UUIDv7 E=0.4117 P=0.3374; ULID E=6.432e-03; UUIDv4 N^2/2^123=2.274e-05; OstrakonID E=6.715e-56",
+      "expected": "as tabulated",
+      "evidence": "c_math.go C-ID-053",
+      "notes": "UUIDv7 at 74 random bits. Go 1.27's standard-library uuid.NewV7 puts a 12-bit sub-millisecond fraction in rand_a, so it carries 62 random bits, not 74; it stays monotonic per process, so its within-process collision risk is not this birthday figure, but independent processes are left with 62 random bits per sub-millisecond tick."
+    },
+    {
+      "id": "C-ID-054",
+      "verdict": "refuted",
+      "measured": "one frozen millisecond, 10^6 each: UUIDv7 without a §6.2 method 0.5000 sorted; RFC 9562 Method 2 (monotonic random) 1.000000 sorted. Go standard library uuid.NewV7, 10^6 calls in a tight loop (its clock cannot be frozen): 1.000000 sorted overall, 1.000000 over the 999753 consecutive pairs inside one millisecond",
+      "expected": "no-method ~0.5; RFC Method 2 1.0 (so the attribution to Method 2 is wrong)",
+      "evidence": "c_id.go C-ID-054",
+      "notes": "The claim pins the disorder on 'a Method-2 generator'; Method 2 (monotonic random) is strictly ordered inside a millisecond (until the 74-bit field overflows into the next millisecond). Go 1.27's standard-library uuid.NewV7 (Method 3, sub-millisecond fraction in rand_a) is likewise fully ordered inside a millisecond. The ~50% disorder belongs to generators that use none of the §6.2 methods. Truthful rewrite: A UUIDv7 generator that uses none of RFC 9562's section 6.2 methods orders IDs within a millisecond about half the time."
+    },
+    {
+      "id": "C-ID-055",
+      "verdict": "confirmed",
+      "measured": "25 B x 10^10..10^13 = [2.500e+11 2.500e+12 2.500e+13 2.500e+14] bytes; x3 at 10^12 = 7.500e+13 bytes (75 TB)",
+      "expected": "250 GB, 2.5 TB, 25 TB, 250 TB; 75 TB",
+      "evidence": "c_math.go C-ID-055",
+      "notes": ""
+    },
+    {
+      "id": "C-ID-056",
+      "verdict": "refuted",
+      "measured": "(10^12 + 10^13) IDs x 25 B x 3 copies = 8.250e+14 B = 0.825 PB; 390 PB would need 5.200e+15 IDs",
+      "expected": "390 PB (claim); table implies \u003c 1 PB",
+      "evidence": "c_math.go C-ID-056",
+      "notes": "The 390 PB (and the $7.8M/yr built on it) is about 470x the figure the paper's own table implies. Truthful rewrite: drop the claim; at 25 extra bytes per ID, 10^13 IDs stored three times add 0.75 PB."
+    },
+    {
+      "id": "C-ID-057",
+      "verdict": "partial",
+      "measured": "Go Standard generate: 4.17 M IDs per CPU-second (median of 5 x 10^6); 1e9/4.6e6 = 217.4 threads; 640/1e6 = 0.064%",
+      "expected": "Go ~4.6 M/s per CPU-second (claim); 217 threads; 0.064%",
+      "evidence": "c_id.go C-ID-057",
+      "notes": "Go rate within the 2x tolerance of the 4.6 M/s claim: true. The C figure (2.3 M/s) is not measured in the Go leg, and the 640-thread / 0.06% figure assumes one core per node. Rates are host-dependent; truthful rewrite: Generating 10^9 IDs/s needs about 1e9 / (measured per-thread rate) threads; see ostrakon-id/benchmarks for the per-language rate."
+    },
+    {
+      "id": "C-HASH-001",
+      "verdict": "confirmed",
+      "measured": "1000 contents (0 B .. 64 KiB, incl. empty): 73 B, byte 6 = 0x03, bytes 9-72 == stdlib SHAKE-256(content, 64); 13 hash_only.json records match. ",
+      "expected": "73 bytes; tail == SHAKE-256(content, 64)",
+      "evidence": "c_hash.go C-HASH-001",
+      "notes": ""
+    },
+    {
+      "id": "C-HASH-002",
+      "verdict": "confirmed",
+      "measured": "10^4 hashes: Base64URL 98, Crockford 117 chars, exact round trips; 82 encode/decode vectors pass. ",
+      "expected": "98 and 117 characters; exact round trip",
+      "evidence": "c_hash.go C-HASH-002",
+      "notes": ""
+    },
+    {
+      "id": "C-HASH-003",
+      "verdict": "confirmed",
+      "measured": "584 bits: B64 final char 2 value + 4 pad bits, Crockford final char 4 value + 1 pad bit; 16000/16000 non-zero-pad substitutions rejected; final Base64URL chars over 10^4 hashes: [w g A Q]. ",
+      "expected": "all non-zero pads rejected; final Base64URL char in {A,Q,g,w}",
+      "evidence": "c_hash.go C-HASH-003",
+      "notes": ""
+    },
+    {
+      "id": "C-HASH-004",
+      "verdict": "confirmed",
+      "measured": "10^4 hashes: lowercase and I/i/L/l-\u003e1, O/o-\u003e0 forms decode to the same 73 bytes; encode emits only the canonical alphabet. ",
+      "expected": "aliases accepted; encode canonical",
+      "evidence": "c_hash.go C-HASH-004",
+      "notes": ""
+    },
+    {
+      "id": "C-HASH-005",
+      "verdict": "confirmed",
+      "measured": "10^5 hashes over 362ms: binary and Crockford order == generation order; counter +1 inside a ms (99766 steps), 0 at each of 233 new ms. ",
+      "expected": "100% generation order; counter sequence visible",
+      "evidence": "c_hash.go C-HASH-005",
+      "notes": "Real clock (the Go Hash port exposes no test clock)."
+    },
+    {
+      "id": "C-HASH-006",
+      "verdict": "confirmed",
+      "measured": "same content at two times/counters and from a generator: tails equal, headers and whole values differ, SameContent true; different content false; tails equal the Python-generated hash_only.json tails. ",
+      "expected": "tails equal, headers differ; same_content true only for equal content",
+      "evidence": "c_hash.go C-HASH-006 (HashAt, Generator.New, SameContent)",
+      "notes": ""
+    },
+    {
+      "id": "C-HASH-008",
+      "verdict": "partial",
+      "measured": "BHT query exponent 512/3 = 170.67; Grover 512/2 = 256",
+      "expected": "2^170.7 BHT queries, 2^256 Grover queries; retracted as security claims",
+      "evidence": "c_math.go C-HASH-008",
+      "notes": "The exponents are right, but they are query counts under different cost models (BHT ignores memory), so they are estimates, not security bounds; the claim's retraction stands. Truthful rewrite: Generic quantum collision search on a 512-bit output needs at least ~2^170 queries in the BHT model, which ignores memory cost; this is an estimate under one cost model, not a bound and not a post-quantum property."
+    },
+    {
+      "id": "C-HASH-009",
+      "verdict": "confirmed",
+      "measured": "(10^18)^2 / 2^513 = 3.729e-119",
+      "expected": "3.7e-119",
+      "evidence": "c_math.go C-HASH-009",
+      "notes": "'about 4 x 10^-119' rounds 3.7e-119 to one significant figure."
+    },
+    {
+      "id": "C-HASH-010",
+      "verdict": "confirmed",
+      "measured": "generic collision exponents 512/2 = 256 = 2 x (256/2 = 128); preimage-class min(512, 256) = 256 = SHA-256's 256",
+      "expected": "256 = 2 x 128; preimage 256 = 256",
+      "evidence": "c_math.go C-HASH-010",
+      "notes": "Generic (birthday / exhaustive) bounds per FIPS 202's SHAKE256 security strength; citation not re-checked here."
+    },
+    {
+      "id": "C-HASH-013",
+      "verdict": "confirmed",
+      "measured": "back-dated (2020) header with arbitrary counter over a real tail: accepted at binary/Base64URL/Crockford, Verify true. ",
+      "expected": "forged header accepted; verify true",
+      "evidence": "c_hash.go C-HASH-013",
+      "notes": ""
+    },
+    {
+      "id": "C-HASH-014",
+      "verdict": "confirmed",
+      "measured": "accepted variant bytes: map[b64:[3] binary:[3] crockford:[3]]; others ErrUnknownVariant",
+      "expected": "only 0x03 accepted",
+      "evidence": "c_hash.go C-HASH-014",
+      "notes": ""
+    },
+    {
+      "id": "C-HASH-016",
+      "verdict": "confirmed",
+      "measured": "1 - 98/146 = 0.3288, 1 - 117/146 = 0.1986",
+      "expected": "32.9% and 19.9%",
+      "evidence": "c_math.go C-HASH-016",
+      "notes": "Crockford sort order is checked by C-HASH-005."
+    },
+    {
+      "id": "C-HASH-017",
+      "verdict": "confirmed",
+      "measured": "HashOnly: 64 bytes, == stdlib SHAKE-256(x, 64), == bytes 9-72 of the full value",
+      "expected": "64 bytes; equal to the tail",
+      "evidence": "c_hash.go C-HASH-017",
+      "notes": ""
+    },
+    {
+      "id": "C-HASH-018",
+      "verdict": "untestable-here",
+      "measured": "the Go port exposes no multihash API; 0x40 = 64 \u003c 0x80 is a one-byte unsigned varint, and 0x19 || 0x40 || tail is 66 bytes",
+      "expected": "0x19 0x40 || 64-byte tail",
+      "evidence": "c_hash.go C-HASH-018",
+      "notes": "Nothing to test in Go: the claim is about the ports' multihash form (Python, Rust) and the multicodec table (citation: 0x19 = shake-256)."
+    },
+    {
+      "id": "C-HASH-019",
+      "verdict": "confirmed",
+      "measured": "4-digit PIN recovered by recomputing 10^4 tails (\"4821\"); a second process yields the identical tail (no salt). ",
+      "expected": "PIN recovered; tails identical across processes",
+      "evidence": "c_hash.go C-HASH-019 (child process probe hash-pin)",
+      "notes": ""
+    },
+    {
+      "id": "C-HASH-020",
+      "verdict": "confirmed",
+      "measured": "parameter lists [[]uint8 []uint8,uint64,uint16 []uint8,[]uint8 *ostrakonhash.Generator,[]uint8] carry no secret; a hash computed by any party verifies",
+      "expected": "anyone can produce valid hashes; no key parameter",
+      "evidence": "c_hash.go C-HASH-020 (reflect over the exported API)",
+      "notes": ""
+    },
+    {
+      "id": "C-SEAL-001",
+      "verdict": "confirmed",
+      "measured": "27 envelopes (suites 0x01/0x02/0x06 x pt 0/1/1024 x AD 0/41/65536): total = 16 + KEM_CT_LEN + AD_LEN + 12 + |pt| + 16 + 32, KEM_CT_LEN 1568 (0x01/0x02) / 1600 (0x06), byte 6 = 0x04; fixed overhead 1644 B (+32 for 0x06). ",
+      "expected": "fixed overhead 1644 B + AD (+32 B for 0x06)",
+      "evidence": "c_seal.go C-SEAL-001",
+      "notes": ""
+    },
+    {
+      "id": "C-SEAL-002",
+      "verdict": "confirmed",
+      "measured": "every positive decrypt record reproduced from primitives alone (stdlib crypto/mlkem, crypto/hkdf + SHA3-256, AES-GCM, x/crypto ChaCha20-Poly1305; suite 0x06 with the stdlib classical half): records per suite map[1:8 2:3 6:6]. ",
+      "expected": "plaintext reproduced from primitives alone",
+      "evidence": "c_seal.go C-SEAL-002 (indepOpen), hybrid.go hybridSession",
+      "notes": ""
+    },
+    {
+      "id": "C-SEAL-003",
+      "verdict": "confirmed",
+      "measured": "byte 7 swept over 256 values of a 0x01 envelope: 253 unassigned bytes UNKNOWN_SUITE at PeekHeader and Decrypt; 0x02 -\u003e BadKey (0x01 key) / DecryptionError (same-seed 0x02 key); 0x06 -\u003e structural length error; only the original 0x01 decrypts ([1]). ",
+      "expected": "only 0x01, 0x02, 0x06 (Java: 0x01, 0x02) accepted",
+      "evidence": "c_seal.go C-SEAL-003",
+      "notes": ""
+    },
+    {
+      "id": "C-SEAL-004",
+      "verdict": "confirmed",
+      "measured": "byte 6 sweep: accepted [4]; ErrUnknownVariant for the other 255 at PeekHeader and Decrypt (0x06, the v2 draft byte, included); unexpected classes []",
+      "expected": "only 0x04 accepted (0x06, the v2 draft byte, rejected by v1)",
+      "evidence": "c_seal.go C-SEAL-004",
+      "notes": ""
+    },
+    {
+      "id": "C-SEAL-005",
+      "verdict": "confirmed",
+      "measured": "KEM_CT 1600 vs 1568 (+32 B); CPU per 1 KiB op: encrypt 0x01 270.0 us, 0x06 442.7 us (ratio 1.60, +60%); decrypt 0x01 224.9 us, 0x06 321.7 us (ratio 1.40)",
+      "expected": "+32 B; encrypt ~2x, decrypt ~1.2-1.5x",
+      "evidence": "c_seal.go C-SEAL-005 (5 interleaved reps of 400 ops)",
+      "notes": "Pass for Go: encrypt ratio in [1.5, 2.6], decrypt ratio in [1.0, 1.6]. The '50 us on Apple M4 Max' absolute figure is expressed as the relative overhead above."
+    },
+    {
+      "id": "C-SEAL-006",
+      "verdict": "untestable-here",
+      "measured": "Go suite 0x01 CPU per op: keygen 179.2 us, encrypt 1 KiB 268.1 us, decrypt 1 KiB 239.5 us, encrypt 1 MiB 8489 us",
+      "expected": "ratios as tabulated",
+      "evidence": "c_seal.go C-SEAL-006",
+      "notes": "The claim is a cross-language ranking (Go/Rust, Rust/Go, Go/Python ratios, 'Go is the fastest'); the Go leg alone cannot form a ratio. The Go per-op CPU times above are for the aggregator to divide by the Rust and Python legs' figures."
+    },
+    {
+      "id": "C-SEAL-007",
+      "verdict": "untestable-here",
+      "measured": "Go suite 0x01, 1 MiB: encrypt 8.50 ms (118 MiB/CPU-s), decrypt 10.17 ms (98 MiB/CPU-s), 200 iterations each",
+      "expected": "Rust 1 MiB recovered (ratio \u003e= 0.5 of Go)",
+      "evidence": "c_seal.go C-SEAL-007",
+      "notes": "The claim is about Rust's aes-gcm throughput relative to Go; the Rust leg must supply its 1 MiB figure. Go's figures above are the denominator."
+    },
+    {
+      "id": "C-SEAL-009",
+      "verdict": "confirmed",
+      "measured": "6 suite 0x06 vector envelopes: K_session = SHAKE-256('pqcrypt v1 hybrid combiner' || ss_mlkem || x_ss || ml_kem_ct || x_eph_pk, 32) recomputed with stdlib crypto/mlkem, crypto/ecdh and crypto/sha3 opens every one byte-identically; hashing the recipient X25519 key as well (X-Wing style) opens 0 of them. ",
+      "expected": "byte-identical K_session and plaintext; recipient X25519 key not hashed",
+      "evidence": "hybrid.go C-SEAL-009",
+      "notes": "Confirms the own combiner (not X-Wing: the recipient X25519 public key is not an input, TSEAL-00086)."
+    },
+    {
+      "id": "C-SEAL-011",
+      "verdict": "confirmed",
+      "measured": "0x01-\u003e0x02, 0x01-\u003e0x06 and 0x06-\u003e0x01 rewrites never decrypt (BadKey, structural or DecryptionError, also under a same-seed key of the new suite); a private key of another suite is BadKey. ",
+      "expected": "rewritten suite byte never decrypts",
+      "evidence": "c_seal.go C-SEAL-011",
+      "notes": ""
+    },
+    {
+      "id": "C-SEAL-012",
+      "verdict": "confirmed",
+      "measured": "COMMIT recomputed with stdlib HMAC-SHA3-256 for 15 vector envelopes; 32/32 COMMIT byte flips and an unrelated same-suite key -\u003e DecryptionError; 6 commitment.json records match. ",
+      "expected": "COMMIT recomputed exactly; all tamper cases DecryptionError",
+      "evidence": "c_seal.go C-SEAL-012",
+      "notes": "Key-multi-collision (Len-Grubbs-Ristenpart) resistance is argued, not tested."
+    },
+    {
+      "id": "C-SEAL-015",
+      "verdict": "confirmed",
+      "measured": "NONCE = HKDF-Expand(prk, 'pqcrypt v1 aead n', 12) recomputed for 17 vector envelopes; 6 unit/encrypt_kat.json envelopes rebuilt byte-identically from the recorded encapsulation randomness alone (stdlib mlkemtest; suite 0x06 also the recorded ephemeral). ",
+      "expected": "nonce recomputed exactly; encrypt reproducible from Encaps randomness alone",
+      "evidence": "c_seal.go C-SEAL-015 (indepOpen, replayEncryptKAT)",
+      "notes": "The Go port's own randomness seam is unexported (TSEAL-00063); the KAT replay uses an independent sealer built from the whitepaper, so it shows the format needs no randomness beyond Encaps (and the suite 0x06 ephemeral)."
+    },
+    {
+      "id": "C-SEAL-016",
+      "verdict": "confirmed",
+      "measured": "7 auth failures (wrong key, KEM_CT, AD, NONCE, AEAD_CT, tag, COMMIT) all return the identical ErrDecrypt value with one message [ostrakon_seal: envelope failed authentication]; truncation, unknown variant, unknown suite, suite/key mismatch return four distinct structural classes. ",
+      "expected": "one auth error class; distinct structural classes",
+      "evidence": "c_seal.go C-SEAL-016",
+      "notes": "Error identity only; timing is not measured for the Go port."
+    },
+    {
+      "id": "C-SEAL-017",
+      "verdict": "confirmed",
+      "measured": "same (pt, key, AD) sealed twice: KEM_CT, NONCE and COMMIT differ; suite 0x06 ephemeral public halves differ; fixed randomness rebuilds 6 encrypt KAT envelopes byte-identically. ",
+      "expected": "fresh randomness -\u003e distinct envelopes; fixed randomness -\u003e identical",
+      "evidence": "c_seal.go C-SEAL-017",
+      "notes": "Fixed-randomness reproduction uses the independent sealer (the port's seam is unexported)."
+    },
+    {
+      "id": "C-SEAL-018",
+      "verdict": "confirmed",
+      "measured": "AD (a generated OstrakonID) found verbatim at offset 16 + 1568; PeekAD returns it without a key and its timestamp decodes; AD 65,536 accepted, 65,537 ErrInvalidLength. ",
+      "expected": "AD in clear; cap 65,536 exactly",
+      "evidence": "c_seal.go C-SEAL-018",
+      "notes": ""
+    },
+    {
+      "id": "C-SEAL-019",
+      "verdict": "confirmed",
+      "measured": "a party with only the public key sealed an envelope the recipient accepted (no sender authentication); one private key opened 100/100 envelopes sealed over time (no forward secrecy). ",
+      "expected": "both non-properties demonstrated",
+      "evidence": "c_seal.go C-SEAL-019",
+      "notes": "The HNDL condition is an argument, not tested."
+    },
+    {
+      "id": "C-SEAL-020",
+      "verdict": "confirmed",
+      "measured": "DecryptWith: correct crypto.Decapsulator decrypts; a failing one -\u003e ErrCustody (not ErrDecrypt); one returning a wrong 32-byte secret -\u003e ErrDecrypt; suite 0x06 -\u003e ErrBadKey. ",
+      "expected": "distinct custody error; wrong secret is DecryptionError; 0x06 BadKey",
+      "evidence": "c_seal.go C-SEAL-020 (DecryptWith)",
+      "notes": "Go scope. The TLS-group fail-closed clause belongs to ostrakon-seal/examples/kms (Python, tested against its fake), not to the Go library; not exercised here."
+    },
+    {
+      "id": "C-SEAL-021",
+      "verdict": "partial",
+      "measured": "Go decrypts every Python-generated vector record byte-identically (positive and negative), suite 0x06 included: map[ad_binding.json:6 commitment.json:6 decrypt.json:9 hybrid_ad_binding.json:17 hybrid_decrypt.json:4 kyberslash_regression.json:1]. ",
+      "expected": "all four interoperate on 0x01/0x02; 0x06 in three; Java rejects 0x06",
+      "evidence": "c_seal.go C-SEAL-021",
+      "notes": "Go part confirmed. commitment.json records are utc_commit inputs (the Go commit function is unexported) and were checked with an independent HMAC-SHA3-256. Not done here: cross-production (envelopes sealed by Rust/Python/Java opened in Go and vice versa) and Java's UNKNOWN_SUITE for 0x06, which need the other legs; 'all eight ports ship 0x01/0x02' is not checkable from Go."
+    },
+    {
+      "id": "C-SEAL-022",
+      "verdict": "confirmed",
+      "measured": "Go exports/imports 64-byte seeds for 0x01/0x02 and 96-byte seeds (64 ML-KEM + 32 classical) for 0x06; wrong lengths are ErrBadKey. ",
+      "expected": "64 B and 96 B seeds",
+      "evidence": "c_seal.go C-SEAL-022",
+      "notes": "Java's rejection of 96-byte seeds is the Java leg's."
+    },
+    {
+      "id": "C-SEAL-023",
+      "verdict": "partial",
+      "measured": "Go crypto/mlkem: ML-KEM-768 pk 1184, ct 1088; ML-KEM-1024 pk 1568, ct 1568; decapsulation key exported as the 64/64-byte seed",
+      "expected": "sizes as tabulated",
+      "evidence": "c_seal.go C-SEAL-023",
+      "notes": "The 768 and 1024 pk/ct rows match. Not measurable in Go: the ML-KEM-512 row (crypto/mlkem has no 512) and the expanded decapsulation-key sizes 2,400 / 3,168 (Go exposes only the 64-byte seed); the NIST categories are a FIPS 203 citation. Those cells rest on the Python/Rust/Java legs."
+    },
+    {
+      "id": "C-SEAL-024",
+      "verdict": "confirmed",
+      "measured": "Go crypto/mlkem CPU per op (768 / 1024): keygen 106.8 / 173.5 us (ratio 1.62), encaps 66.5 / 105.3 us (1.46), decaps 102.9 / 159.1 us (1.53)",
+      "expected": "1024/768 cost ratio ~1.5",
+      "evidence": "c_seal.go C-SEAL-024 (5 interleaved reps of 2000 ops)",
+      "notes": "Absolute Zen 4 cycle counts are not reproduced; the claim is checked as the 1024/768 cost ratio (~1.5, pass in [1.2, 2.0]). The ML-KEM-512 row is not measurable in Go."
+    },
+    {
+      "id": "C-SEAL-026",
+      "verdict": "partial",
+      "measured": "1 MiB seal: AES-256-GCM 2.93 GB/CPU-s, ChaCha20-Poly1305 1.88 GB/CPU-s; ChaCha/AES CPU-time ratio 1.55 (5 interleaved reps of 40); CPU \"AMD EPYC 7R13 Processor\", AES-NI true",
+      "expected": "AES-256-GCM faster by ~1.8-2.9x with AES hardware",
+      "evidence": "c_seal.go C-SEAL-026 (stdlib crypto/aes+cipher, x/crypto chacha20poly1305)",
+      "notes": "The table's absolute GB/s are not reproduced. AES-256-GCM is faster than ChaCha20-Poly1305 on this AES-NI host (the plan's pass mark, ratio \u003e= 1.2), but by less than the 1.8-2.9x the table implies (confirmed needs \u003e= 1.8; Go's ChaCha20-Poly1305 has an AVX2 path, so the ratio is host- and library-specific). Truthful rewrite: With AES instructions, AES-256-GCM is faster than ChaCha20-Poly1305 (by 1.3-1.5x in Go on an AMD EPYC 7R13, under the 1.8-2.9x of the table; the margin depends on CPU and library); ChaCha20-Poly1305 (suite 0x02) is for hosts without AES hardware."
+    },
+    {
+      "id": "C-MARK-001",
+      "verdict": "confirmed",
+      "measured": "1000 records: 16 B, ATAG(6) VARIANT=0x05 PROFILE MODE EPOCH(2,BE) CODE(5,BE); ATAG == independent SHAKE256(label || encode_string(asset ID), 48 bits); 15 allocate.json record_hex replayed. ",
+      "expected": "16 bytes; ATAG recomputed",
+      "evidence": "c_mark.go C-MARK-001",
+      "notes": ""
+    },
+    {
+      "id": "C-MARK-002",
+      "verdict": "confirmed",
+      "measured": "10^4 records round-trip through Base64URL (22) and Crockford (26); 18000/18000 non-zero pad patterns -\u003e NONCANONICAL. ",
+      "expected": "22 / 26 chars; NONCANONICAL on non-zero pad",
+      "evidence": "c_mark.go C-MARK-002",
+      "notes": ""
+    },
+    {
+      "id": "C-MARK-003",
+      "verdict": "confirmed",
+      "measured": "ToText = \"MS40-040024HMASW9M-3\"; independent mod-37 check over (PROFILE\u003c\u003c64)|body = \"3\"; 36 wrong check symbols -\u003e BAD_CHECK; non-zero pad -\u003e NONCANONICAL; lowercase and I/L/O aliases decode. ",
+      "expected": "MS40-040024HMASW9M-3",
+      "evidence": "c_mark.go C-MARK-003",
+      "notes": ""
+    },
+    {
+      "id": "C-MARK-004",
+      "verdict": "confirmed",
+      "measured": "index_of(allocate(i)) == i for 2x10^5 random i (MODE 0x01) and 2x10^4 (MODE 0x02, FF1); allocate over [0, 2^20) (MODE 0x01) and [0, 2^18) (MODE 0x02) gives map[1:1048576 2:262144] distinct codes, all \u003c 2^40; 2^40 -\u003e INDEX_RANGE / CODE_RANGE; capacity 2^40 = 1.0995e+12. ",
+      "expected": "bijection on sampled domain; no collisions",
+      "evidence": "c_mark.go C-MARK-004",
+      "notes": "Sample sizes reduced from the plan (10^6 random i, 2^20 for FF1) for run time on a shared host: the port's KMAC256 costs about 3 us and an FF1 call about 50 us of CPU. A permutation cannot collide by construction; the sample only checks the implementation. The Go API takes uint64, so index -1 is unrepresentable (type-enforced, not a runtime check)."
+    },
+    {
+      "id": "C-MARK-005",
+      "verdict": "confirmed",
+      "measured": "Feistel re-implemented from SPEC §4.1 (12 rounds, h=20, B=3 bytes, KMAC256 over stdlib cSHAKE256 with own SP 800-185 encodings; NIST KMAC samples pass): matches 10 MODE 0x01 allocate.json codes and the port on 10^4 random indexes. ",
+      "expected": "independent implementation matches allocate.json",
+      "evidence": "c_mark.go C-MARK-005 (indepFeistel, kmac256)",
+      "notes": ""
+    },
+    {
+      "id": "C-MARK-006",
+      "verdict": "confirmed",
+      "measured": "radix 2: len 19 (2^19 \u003c 10^6) rejected, len 20 accepted; radix 1 and 2^16+1 rejected, 2^16 accepted; 6 ff1.json NIST SP 800-38G AES-256 samples (7-9) pass. ",
+      "expected": "limits enforced; NIST samples pass",
+      "evidence": "c_mark.go C-MARK-006",
+      "notes": ""
+    },
+    {
+      "id": "C-MARK-007",
+      "verdict": "confirmed",
+      "measured": "PatternBlock = 512 bytes = 4096 pattern bits (Pattern matches bit for bit: true). Heap allocations: one PatternBlock = 8.00; Score with 3000 candidates x 50 segments over 1/2/3 blocks = 49.34 / 57.35 / 65.30 per candidate, i.e. 1.001 and 0.997 extra PatternBlock calls per candidate per extra block (expected 1)",
+      "expected": "calls = candidates x blocks touched",
+      "evidence": "c_mark.go C-MARK-007 (allocation counts as a call counter)",
+      "notes": "The Go port has no KMAC counter or test seam; each KMAC256 call allocates a fixed number of objects, so allocation counts measure the number of PatternBlock calls. Score calls PatternBlock once per (candidate, block touched); 10^6 candidates over one block is 10^6 KMAC calls."
+    },
+    {
+      "id": "C-MARK-008",
+      "verdict": "confirmed",
+      "measured": "FalseMatchFraction equals min(1, N * sum_{i\u003e=j} C(L,i) / 2^L) exactly on 81204 grid cells (N in {1,1e4,1e6,1e7}, L 0..200, j 0..L); floor N/2^L at j=L; j=L+1 and N=0 BAD_COUNT. ",
+      "expected": "exact equality on the whole grid",
+      "evidence": "c_mark.go C-MARK-008",
+      "notes": "L = -1 is unrepresentable in the Go API (uint64), so the L \u003c 0 clause is type-enforced."
+    },
+    {
+      "id": "C-MARK-009",
+      "verdict": "confirmed",
+      "measured": "L = 16,384 succeeds; 16,385 and 10^9 are BAD_COUNT for FalseMatchProbability, AccusationThreshold and Score (16,385 distinct observations); the 10^9 calls take 1e-08 CPU s vs 0.0331 s for the L = 2^14 bound (0.0000%). ",
+      "expected": "BAD_COUNT above 2^14, raised early",
+      "evidence": "c_mark.go C-MARK-009",
+      "notes": "Score can only learn L by building the observation set, so its check follows the O(#observations) dedupe but precedes every KMAC call and bound computation."
+    },
+    {
+      "id": "C-MARK-010",
+      "verdict": "confirmed",
+      "measured": "N/2^L = 2^-1074: L = 1074 (N=1) .. 1097.25 (N=10^7); 16,384 x 2 s = 9.10 h",
+      "expected": "L = 1074..1098; 9.1 h",
+      "evidence": "c_math.go C-MARK-010",
+      "notes": "The L ~ 50 at N = 10^6 and 348 figures are checked by C-MARK-013; float underflow behaviour by C-MARK-028."
+    },
+    {
+      "id": "C-MARK-011",
+      "verdict": "confirmed",
+      "measured": "Go CPU per call at L = 2^14 (median of 5): false_match_probability j=1 0.0353 s, j=L/2 0.0171 s; accusation_threshold 0.0182 s; Score over 2^14 segments x 3 candidates 0.0297 s",
+      "expected": "Python ~2x Go on the bound; ~6-13x on score",
+      "evidence": "c_mark.go C-MARK-011",
+      "notes": "Pass for Go: each \u003c= 4x the stated figure (0.025 / 0.05 / 0.03 / 0.02 s). The Python/Go ratios in the claim need the Python leg's figures."
+    },
+    {
+      "id": "C-MARK-012",
+      "verdict": "confirmed",
+      "measured": "AccusationThreshold == smallest j with exact FM \u003c 1e-9 on 1200 (N, L) cells (N in {1e4,1e6,1e7}, L 1..400); a rational 1e-30 below 1e-9 rounds to the double 1e-9 yet is accusable while exactly 1e-9 is not; every Score.Accusable equals IsAccusable(Exact). ",
+      "expected": "threshold exact; no float-rounding decisions",
+      "evidence": "c_mark.go C-MARK-012",
+      "notes": ""
+    },
+    {
+      "id": "C-MARK-013",
+      "verdict": "confirmed",
+      "measured": "exact recomputation (clean / 5% / 10% errors / 2 colluders, L / j*): [N=1e+04: [{44 44} {82 73} {118 98} {288 206}] N=1e+06: [{50 50} {93 83} {130 109} {329 236}] N=1e+07: [{54 54} {97 87} {141 118} {348 250}]]; port AccusationThreshold agrees at every cell; 44 x 2 s = 88 s, 44 x 6 s = 4.4 min, 50 x 2 s = 100 s, 50 x 6 s = 5.0 min. ",
+      "expected": "every cell as tabulated",
+      "evidence": "c_mark.go C-MARK-013 (exact binomials, math/big)",
+      "notes": "The 0.99 source-power criterion uses exact rationals here (analysis.py uses floating point); the cells agree."
+    },
+    {
+      "id": "C-MARK-014",
+      "verdict": "confirmed",
+      "measured": "10^6/2^49 = 1.776e-09, 10^6/2^50 = 8.882e-10; Go FalseMatchProbability(10^6, 49, 49) = 1.776e-09, (10^6, 50, 50) = 8.882e-10",
+      "expected": "1.78e-9 and 8.88e-10",
+      "evidence": "c_mark.go C-MARK-014",
+      "notes": ""
+    },
+    {
+      "id": "C-MARK-015",
+      "verdict": "confirmed",
+      "measured": "N=10^6, L=329, j*=236: identity j1+j2 = L+|A| in 10000/10000 trials; |A| vs Bin(329,1/2) chi-square 48.4 (58 dof, p=0.813); a colluder reached j* in 0.9990 of trials (bound P[Bin(L,1/2) \u003e= 2j*-L] = 0.9924); 0 of 10000000 innocent scores reached j*",
+      "expected": "identity exact; tracing rate \u003e= bound; no innocent accused",
+      "evidence": "c_mark.go C-MARK-015 (port PatternBlock/Allocate; 4 colluder strategies)",
+      "notes": "Full-window capture only, as the claim states."
+    },
+    {
+      "id": "C-MARK-016",
+      "verdict": "confirmed",
+      "measured": "minority strategy, 10^3 triples x 1000 segments: mean colluder agreement 0.4998; exact 1/4 + 3/4 x 1/3 = 1/2",
+      "expected": "mean agreement 0.5",
+      "evidence": "c_mark.go C-MARK-016",
+      "notes": ""
+    },
+    {
+      "id": "C-MARK-017",
+      "verdict": "confirmed",
+      "measured": "k = ceil(ln(10^15)) = 35 (ln = 34.539); m = 31500 (c0=3), 56000 (c0=4); 17.50 h / 31.11 h at 2 s",
+      "expected": "k = 35; m = 31,500 / 56,000; 17.5 h / 31.1 h",
+      "evidence": "c_math.go C-MARK-017",
+      "notes": "Arithmetic only; the constants t = 1/(300 c0), m = 100 c0^2 k, Z = 20 c0 k are a citation of Tardos 2008, not re-checked here."
+    },
+    {
+      "id": "C-MARK-018",
+      "verdict": "confirmed",
+      "measured": "v0 recomputed: 10^6 x P[Bin(48,1/2) \u003e= 46] = 4.182e-06, ten cycles 10^6 x P[Bin(480,1/2) \u003e= 460] = 3.884e-104; v0.2 ObservationSet collapses 480 observations to 48, Score bound 4.182e-06 \u003e= N/2^48 = 3.553e-09. ",
+      "expected": "v0: 4.2e-6 -\u003e 1e-104; v0.2 floor N/2^48",
+      "evidence": "c_mark.go C-MARK-018",
+      "notes": "'10^-104' rounds 3.9e-104. analysis.py --v0 and the Python test are the Python leg's."
+    },
+    {
+      "id": "C-MARK-019",
+      "verdict": "partial",
+      "measured": "v0.2 (Go, the parameters of ostrakon-mark/go/flaws_test.go): one-cycle re-stamp framed the victim in 0/40 trials; two-colluder mix: a colluder accusable and no innocent in 5/5 trials (0 innocent accusations)",
+      "expected": "v0 40/40, v0.2 0/40; v0 44 innocent accusations / 5 trials",
+      "evidence": "c_mark.go C-MARK-019 (flawRepro)",
+      "notes": "The v0.2 halves hold. The v0 figures (40/40 re-stamps, 44 innocent accusations over 5 trials) cannot be measured in Go: no port implements v0 any more (the v0 reproduction lived in Python)."
+    },
+    {
+      "id": "C-MARK-020",
+      "verdict": "confirmed",
+      "measured": "v0 TM32 bound 2^-16 x 10^6/2^32 = 3.553e-09 (not \u003c 1e-9); v0.2 clean 50 x 2 s = 100 s; 5% errors 93 x 2 s = 186 s = 3.1 min; v0's 96 s = 48 x 2 s",
+      "expected": "3.6e-9; 100 s; 186 s = 3.1 min",
+      "evidence": "c_math.go C-MARK-020",
+      "notes": "The 50 and 93 segment counts are recomputed by C-MARK-013."
+    },
+    {
+      "id": "C-MARK-022",
+      "verdict": "confirmed",
+      "measured": "15 allocate.json binding tags: 32 B, equal to an independent KMAC256(K_bind, ctx || I2OSP(code,5) || encode_string(session ID), 256, 'bind'); right tuple verifies, all 256 single-bit flips, another session ID, epoch or MODE do not; VerifyBinding compares with crypto/subtle.ConstantTimeCompare (source inspection). ",
+      "expected": "32 B tag; only the exact tuple verifies; CT comparison used",
+      "evidence": "c_mark.go C-MARK-022",
+      "notes": "Constant-time behaviour is inferred from the stdlib primitive used, not measured."
+    },
+    {
+      "id": "C-MARK-023",
+      "verdict": "confirmed",
+      "measured": "31-byte key -\u003e SHORT_KEY (DeriveAssetKey, New); 32 accepted; epoch 65,535 accepted; 24 subkeys distinct across MODE x epoch x label; 12 context.json subkeys recomputed independently. ",
+      "expected": "SHORT_KEY below 32 B; epoch 16-bit",
+      "evidence": "c_mark.go C-MARK-023",
+      "notes": "Epoch 65,536 is unrepresentable in the Go API (uint16): rejection is type-enforced. Only PROFILE 0x06 exists, so PROFILE variation is not exercisable."
+    },
+    {
+      "id": "C-MARK-024",
+      "verdict": "confirmed",
+      "measured": "Go AllErrors: 13 codes [SHORT_KEY INDEX_RANGE CODE_RANGE INVALID_LEN UNKNOWN_VARIANT UNKNOWN_PROFILE UNKNOWN_MODE UNKNOWN_EPOCH NONCANONICAL BAD_TEXT BAD_CHECK BAD_OBSERVATION BAD_COUNT]; invalid.json records per code: map[BAD_CHECK:1 BAD_COUNT:9 BAD_OBSERVATION:3 BAD_TEXT:28 CODE_RANGE:9 INDEX_RANGE:10 INVALID_LEN:4 NONCANONICAL:4 SHORT_KEY:5 UNKNOWN_EPOCH:1 UNKNOWN_MODE:9 UNKNOWN_PROFILE:15 UNKNOWN_VARIANT:11]",
+      "expected": "13 codes in every port",
+      "evidence": "c_mark.go C-MARK-024",
+      "notes": "Go also has ErrFF1KeyLen (a plain error for a non-32-byte FF1 key) outside the 13 SPEC codes; omark.New never reaches it (subkeys are 32 bytes)."
+    },
+    {
+      "id": "C-MARK-025",
+      "verdict": "confirmed",
+      "measured": "256-value sweeps: accepted VARIANT [5], PROFILE [6], MODE [1 2]; retired v0 profiles 0x01-0x05 -\u003e UNKNOWN_PROFILE; with several faults the first reported is length, then VARIANT, PROFILE, MODE. ",
+      "expected": "only VARIANT 0x05, PROFILE 0x06, MODE 0x01/0x02 accepted; order as stated",
+      "evidence": "c_mark.go C-MARK-025",
+      "notes": ""
+    },
+    {
+      "id": "C-MARK-026",
+      "verdict": "confirmed",
+      "measured": "10^3 random codes x 10^5 segments: 0 codes beyond 4 sigma (worst 3.24); 500 disjoint pairs' agreement z^2 sum 493.5 (500 dof, p=0.574); predicting [4096,8192) from [0,4096): repeat-block 0.50026, XOR-with-own-pattern 0.50014 correct (4 sigma = 0.00099)",
+      "expected": "fair-coin statistics",
+      "evidence": "c_mark.go C-MARK-026",
+      "notes": "Statistical evidence for fair-coin behaviour against the predictors tried; it cannot prove PRF security (that is KMAC256's assumption)."
+    },
+    {
+      "id": "C-MARK-027",
+      "verdict": "confirmed",
+      "measured": "L=60 observation set from one session; 10^5 random innocent codes scored by the port: agreement histogram vs Bin(60,1/2) chi-square 26.4 (31 dof, p=0.704); j*(10^5, 60) = 58, innocents reaching it: 0 (accusable: 0)",
+      "expected": "histogram ~ Bin(L, 1/2); no innocent \u003e= j*",
+      "evidence": "c_mark.go C-MARK-027 (Mark.Score)",
+      "notes": ""
+    },
+    {
+      "id": "C-MARK-028",
+      "verdict": "confirmed",
+      "measured": "Go float bound == correctly rounded (nearest-even) double of the exact rational on 81204 grid cells; bit-identical to 25 Python-generated false_match.json floats; 2^-1074 at L=1074, and 2^-1075 (a tie) rounds to 0 (even). ",
+      "expected": "bit-identical correctly-rounded floats",
+      "evidence": "c_mark.go C-MARK-028",
+      "notes": "Go scope; Rust bit agreement is the Rust leg's (the Python values are compared through the vectors)."
+    },
+    {
+      "id": "C-UMB-001",
+      "verdict": "partial",
+      "measured": "byte 6 swept over 256 values at 11 Go decode entry points; accepted: map[hash.Decode:[3] hash.DecodeBase64URL:[3] hash.DecodeCrockford:[3] id.Decode:[1 2] id.DecodeBase64URL:[1 2] id.DecodeCrockford:[1 2] mark.DecodeRecord:[5] mark.RecordFromBase64URL:[5] mark.RecordFromCrockford:[5] seal.Decrypt:[4] seal.PeekHeader:[4]]",
+      "expected": "each decoder accepts exactly its own bytes per REGISTRY.md",
+      "evidence": "c_umb.go C-UMB-001 (acceptSets)",
+      "notes": "Every Go decoder accepts exactly its own REGISTRY.md bytes (0x01/0x02 ID, 0x03 Hash, 0x04 Seal v1, 0x05 Mark; 0x06, the Seal v2 draft, is rejected by every released decoder). The quoted table is stale: it lists 0x05-0xFE as reserved-future and names three projects, but 0x05 is OstrakonMark now. Truthful rewrite: The variant byte at offset 6 is allocated in REGISTRY.md; every decoder accepts exactly its own bytes and rejects all others."
+    },
+    {
+      "id": "C-UMB-002",
+      "verdict": "confirmed",
+      "measured": "all-0x00 and all-0xFF buffers of 16/41/73/1700 bytes and their text forms: 52/52 rejected by the ID, Hash, Seal (PeekHeader, Decrypt) and Mark decoders. ",
+      "expected": "all rejected",
+      "evidence": "c_umb.go C-UMB-002",
+      "notes": ""
+    },
+    {
+      "id": "C-UMB-003",
+      "verdict": "refuted",
+      "measured": "ID and Hash at the same test-clock instant share TS(6) (and COUNTER at 7-8); a Seal envelope's byte 7 is SUITE (0x02 here), its counter is at 8-9; a Mark record's bytes 0-5 are ATAG = SHAKE256(asset tag) (d90ea51c0fe2), not a timestamp",
+      "expected": "false for Seal and Mark; true for ID and Hash",
+      "evidence": "c_umb.go C-UMB-003",
+      "notes": "False for OstrakonSeal (byte 7 is SUITE) and OstrakonMark (no timestamp). Truthful rewrite: Only the variant byte at offset 6 is shared by every format; OstrakonID and OstrakonHash also share TS(6) and COUNTER(2)."
+    },
+    {
+      "id": "C-UMB-004",
+      "verdict": "partial",
+      "measured": "Go: ostrakonid.MinTimestampMS = 1700000000000, ostrakonhash.MinTimestampMS = 1700000000000; ostrakonseal has no such constant (ValidateMinTimestamp takes the bound as a parameter); OstrakonMark has no timestamp",
+      "expected": "1,700,000,000,000 in ID, Hash, Seal; n/a for Mark",
+      "evidence": "c_umb.go C-UMB-004",
+      "notes": "'Every project uses the same constant' is false as worded: OstrakonMark has no timestamp, and the Go Seal port exposes no MIN_TIMESTAMP_MS constant (callers pass the bound). Truthful rewrite: OstrakonID and OstrakonHash define MIN_TIMESTAMP_MS = 1_700_000_000_000 as a non-normative sanity bound; OstrakonSeal's validate_min_timestamp takes a bound (1_700_000_000_000 in its vectors)."
+    },
+    {
+      "id": "C-UMB-005",
+      "verdict": "partial",
+      "measured": "ostrakon-id/go: go.mod has no require (true); dependency closure contains no ML-KEM package [] and no other ostrakon or x/ module []; SHA-3/Keccak packages in the closure: [crypto/internal/fips140/sha3]",
+      "expected": "OstrakonID closure free of SHAKE and ML-KEM",
+      "evidence": "c_umb.go C-UMB-005 (go list -deps)",
+      "notes": "No module dependency and no ML-KEM; but Go's standard library links its internal SHA-3 (crypto/internal/fips140/sha3, reached through the FIPS 140 module behind crypto/rand) into every OstrakonID binary, so 'need not pull in SHAKE-256' holds at the dependency level, not the binary level. Truthful rewrite: OstrakonID depends on no other ostrakon project and no third-party module; it needs neither OstrakonHash's SHAKE-256 nor ML-KEM (Go's standard library may still link SHA-3 internally)."
+    },
+    {
+      "id": "C-UMB-006",
+      "verdict": "confirmed",
+      "measured": "the 2 ad_binding.json AD values (byte 6 = [0x06 0x07]) are rejected by the OstrakonID decoder as UNKNOWN_VARIANT; no Go port imports another ostrakon project (0 cross imports). ",
+      "expected": "both rejected as OstrakonIDs",
+      "evidence": "c_umb.go C-UMB-006",
+      "notes": ""
+    },
+    {
+      "id": "C-UMB-007",
+      "verdict": "confirmed",
+      "measured": "decrypting an envelope bound to id1 under id2 -\u003e the generic ErrDecrypt; a party with only the public key minted a new envelope bound to id1 that the recipient accepted. ",
+      "expected": "re-pointing fails; minting succeeds",
+      "evidence": "c_umb.go C-UMB-007",
+      "notes": ""
+    },
+    {
+      "id": "C-UMB-008",
+      "verdict": "confirmed",
+      "measured": "PIN recovered from the cleartext AD (\"4821\") by 10^4 guesses; two envelopes of the same PIN carry equal AD (linkable); a substituted envelope with its own hash as AD is accepted by a receiver that takes the AD from PeekAD. ",
+      "expected": "PIN recovered; envelopes linked; substitution accepted",
+      "evidence": "c_umb.go C-UMB-008",
+      "notes": ""
+    },
+    {
+      "id": "C-UMB-009",
+      "verdict": "confirmed",
+      "measured": "decrypted plaintext's 64-byte tail equals a tail pinned earlier from an OstrakonHash with a different header; Verify(pinned 73 bytes, plaintext) true, false after a one-byte flip; hash_only(envelope) == stdlib SHAKE-256(envelope, 64). ",
+      "expected": "tail comparison succeeds across headers; tamper detected",
+      "evidence": "c_umb.go C-UMB-009",
+      "notes": "Verify compares the tail with crypto/subtle.ConstantTimeCompare in the Go port."
+    },
+    {
+      "id": "C-UMB-011",
+      "verdict": "confirmed",
+      "measured": "41 bytes with byte 6 = 0x03: ID UNKNOWN_VARIANT, Hash length error; 40/42 and 72/74 bytes: length errors; 15-byte Seal header: truncation. ",
+      "expected": "all rejected with the stated classes",
+      "evidence": "c_umb.go C-UMB-011",
+      "notes": ""
+    },
+    {
+      "id": "C-UMB-012",
+      "verdict": "partial",
+      "measured": "Go decodes/verifies 53 Python-generated ID/Hash vector records and round-trips 1000 IDs, 1000 hashes and 100 envelopes; port directories per project: map[ostrakon-hash:[python c cpp go rust typescript java cpython] ostrakon-id:[python c cpp go rust typescript java cpython] ostrakon-mark:[python go rust typescript] ostrakon-seal:[python c cpp go rust typescript java cpython]]",
+      "expected": "byte-identical across all pairs",
+      "evidence": "c_umb.go C-UMB-012",
+      "notes": "Eight ports in every project: false (OstrakonMark has four: Python, Rust, Go, TypeScript). The cross-production matrix (each language decoding the others' output) needs the other legs and was not run here; the Seal vectors are covered by C-SEAL-021. Truthful rewrite: OstrakonID, OstrakonHash and OstrakonSeal ship eight language implementations and OstrakonMark four, all checked against the same frozen (Mark: pre-1.0) vectors by the cross-language harness."
+    },
+    {
+      "id": "C-UMB-013",
+      "verdict": "confirmed",
+      "measured": "every package of the four Go ports: no CgoFiles; packages importing unsafe: []; CGO_ENABLED=0 builds every package and test binary. ",
+      "expected": "forbid(unsafe_code) everywhere; no cgo",
+      "evidence": "c_umb.go C-UMB-013 (go list, go test -run '^$')",
+      "notes": "Go scope (the Rust forbid(unsafe_code) half is the Rust leg's). The test binaries are compiled without cgo here, not run; running them is the unit:go gate."
+    },
+    {
+      "id": "C-UMB-016",
+      "verdict": "partial",
+      "measured": "ID: the 32-byte tail is exactly bytes 1..32 of the 33 bytes read through crypto/rand.Reader; a failing Reader crashes the generator process (exit 2, no ID printed: no fallback). Seal encrypt (0x01 and 0x06) read 0 bytes through crypto/rand.Reader",
+      "expected": "all randomness from the OS source; failure -\u003e error, no output",
+      "evidence": "c_umb.go C-UMB-016 (recording rand.Reader, child probe id-csprng-fail)",
+      "notes": "ID half confirmed in Go (a CSPRNG failure is fatal in Go's crypto/rand, which is stronger than an error return). The Seal half cannot be intercepted in Go: crypto/mlkem encapsulation and the suite 0x06 ephemeral key generation draw from the standard library's internal OS-backed source and ignore a replaced rand.Reader, so neither the recording nor the failure test applies; that this source is the OS CSPRNG rests on the Go standard library's documentation. tools/invariants/check_csprng_apis.py (Python) is not run by this leg."
+    }
+  ]
+}

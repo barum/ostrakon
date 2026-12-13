@@ -158,6 +158,7 @@ validators - validator:pins python3 -B tools/scripts/check_latest.py --check-pin
 validators - validator:release-metadata python3 -B tools/release/versions.py --check
 validators - validator:spdx-headers python3 -B tools/scripts/check_spdx_headers.py --self-test && python3 -B tools/scripts/check_spdx_headers.py
 validators - validator:latex-refs python3 -B tools/scripts/check-latex-refs.py
+validators - validator:claims python3 -B tools/claims/summarize.py --check
 validators - validator:id-ordering python3 -B tools/scripts/check_id_ordering.py
 unit python unit:python:ostrakon-id cd ostrakon-id/python && python3 -m pytest -q -p no:cacheprovider test_ostrakon_id.py test_properties.py
 unit python unit:python:ostrakon-hash cd ostrakon-hash/python && python3 -m pytest -q -p no:cacheprovider test_ostrakon_hash.py test_properties.py
