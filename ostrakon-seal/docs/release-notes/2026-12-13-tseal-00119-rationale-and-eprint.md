@@ -92,7 +92,7 @@ ML-KEM TLS in KMS. Signal's later announcement that every device must support PQ
 URL and is cited by claim ID only (C-SEAL-044). Every existing entry already had an author.
 
 **Rebuilt PDF.** `ostrakon-seal/latex/OstrakonSeal_Whitepaper.pdf`, built by the `latex.yml`
-workflow (run RUN_ID) from commit `BUILD_COMMIT` of this branch, PAGES pages, SHA-256 `PDF_SHA256`. Checked with pypdf: page 1
+workflow (run 49067149443) from commit `3f0d52523c20` of this branch, 49 pages, SHA-256 `7501671e7d6c9f42c087163569ae73ec34b3ebe64a4870997346dcbec6916cac`. Checked with pypdf: page 1
 has the title, author, affiliation, contact URL and abstract; `/Title` and `/Author` set; no
 "Tessera"; US Letter; every font embedded; no natbib key-fragment citation such as "(fip,". The
 submission copy must be rebuilt from the merged commit (GUIDE step 13), so its hash will differ.
@@ -121,7 +121,7 @@ page 1.
   rewrite.
 - `bash tools/scripts/check-pq-invariant.sh` — OK.
 - `bash tools/scripts/check-md-links.sh` — OK.
-- `latex.yml` dispatched on the branch (run RUN_ID): build green; the final pass of the log has no
+- `latex.yml` dispatched on the branch (run 49067149443): build green; the final pass of the log has no
   undefined reference or citation and no rerun request.
 - pypdf checks on the built PDF as listed under Summary.
 
