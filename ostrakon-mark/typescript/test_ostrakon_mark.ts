@@ -310,6 +310,33 @@ test("SPEC §5.3 implementation limit: L_cov <= 2^14, BAD_COUNT above before any
   throwsCode(() => m.score([...clean, ...clean, [BigInt(L), 0] as const], [src], 1n), "BAD_COUNT");
 });
 
+test("TMARK-00019: the L_cov limit is checked before the set is sorted or any pattern is computed", () => {
+  // SPEC §5.3 applies the limit after the one validating pass of §5.1 and before anything else that
+  // depends on L_cov: an over-limit capture is BAD_COUNT with no sort and no pattern block.
+  const m = Mark.create(key, MS40, MODE_KMAC, 1);
+  const src = m.allocate(1n);
+  const over = Array.from({ length: MAX_L_COV + 1 }, (_, i) => [BigInt(i) * 4096n, i & 1] as const);
+  const proto = Array.prototype as { sort: (...a: unknown[]) => unknown };
+  const sort = proto.sort;
+  const block = Mark.prototype.patternBlock;
+  let touched = 0;
+  proto.sort = function (this: unknown[], ...a: unknown[]) {
+    touched++;
+    return sort.apply(this, a);
+  };
+  Mark.prototype.patternBlock = function (this: Mark, ...a: Parameters<Mark["patternBlock"]>) {
+    touched++;
+    return block.apply(this, a);
+  };
+  try {
+    throwsCode(() => m.score(over, [src], 1n), "BAD_COUNT");
+  } finally {
+    proto.sort = sort;
+    Mark.prototype.patternBlock = block;
+  }
+  assert.equal(touched, 0, "L_cov-dependent work before the §5.3 limit check");
+});
+
 test("false-match bound: SPEC §9 boundary, threshold, argument checks", () => {
   assert.equal(accusationThreshold(1_000_000n, 49), null);
   assert.equal(accusationThreshold(1_000_000n, 50), 50);

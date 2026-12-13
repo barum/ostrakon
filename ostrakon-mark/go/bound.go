@@ -13,9 +13,10 @@ var alphaDen = big.NewInt(1_000_000_000)
 
 // MaxLCov is the SPEC §5.3 implementation limit L_cov ≤ 2^14 (distinct covered segments), the same
 // in every port. Above it FalseMatchFraction, FalseMatchProbability, AccusationThreshold and
-// Mark.Score return ErrBadCount before any work or allocation that depends on L_cov: the exact bound
-// needs binomial sums of L_cov-bit integers, whose cost grows as L_cov². SPEC §9 needs L_cov ≈ 50 at
-// N = 10^6, so the limit is far above any capture the bound is meant for.
+// Mark.Score return ErrBadCount (Score right after the one validating pass of §5.1 that counts the
+// distinct covered segments, TMARK-00019; the others before any work or allocation that depends on
+// L_cov): the exact bound needs binomial sums of L_cov-bit integers, whose cost grows as L_cov².
+// SPEC §9 needs L_cov ≈ 50 at N = 10^6, so the limit is far above any capture the bound is meant for.
 const MaxLCov = 1 << 14
 
 // Alpha returns the exact SPEC §5.5 threshold 1/10^9 (a fresh value on every call).

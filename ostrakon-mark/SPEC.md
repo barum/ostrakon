@@ -271,13 +271,20 @@ the same segments can push it lower. Arguments with `j > L_cov`, `L_cov < 0` or 
 **Implementation limit: `L_cov ≤ 2^14` (16 384).** Every implementation evaluates the bound only
 for `L_cov ≤ L_max = 2^14`. `false_match_probability` (and `false_match_fraction`) and
 `accusation_threshold` with `L_cov > L_max`, and `Mark.score` when the §5.1 observation set has more
-than `L_max` distinct covered segments, are `BAD_COUNT`, raised before any work or allocation that
-depends on `L_cov`. Rationale: the exact bound needs integers of about `L_cov` bits and binomial
-sums whose cost grows with `L_cov²`, so an unbounded `L_cov` is a denial-of-service lever on the
-scoring service; and the bound's numeric range is exhausted long before the limit (the float form
-reaches the smallest subnormal, `2^-1074`, at `L_cov` ≈ 1 100 for a clean capture, so a larger
-capture adds nothing a report can show). A clean capture needs `L_cov` ≈ 50 at `N = 10⁶`, and the
-largest figure in §9 is 348; `2^14` segments at 2 s per segment is about 9 hours of content.
+than `L_max` distinct covered segments, are `BAD_COUNT`. `false_match_*` and `accusation_threshold`
+raise it before any work or allocation that depends on `L_cov`. In `Mark.score`, `L_cov` exists only
+once the §5.1 set does: the raw number of readings is not `L_cov` (repeated and conflicting readings
+are legal, so a capture with more than `L_max` readings may have `L_cov ≤ L_max`), and an
+implementation MUST NOT reject on it. `Mark.score` makes the one linear pass of §5.1 that validates
+every reading (`BAD_OBSERVATION`) and counts the distinct covered segments (memory proportional to
+the distinct segments read), and raises `BAD_COUNT` immediately after it: before the set is sorted
+or grouped, and before any pattern block or binomial tail is computed (TMARK-00019). Rationale:
+the exact bound needs integers of about `L_cov` bits and binomial sums whose cost grows with
+`L_cov²`, so an unbounded `L_cov` is a denial-of-service lever on the scoring service; and the
+bound's numeric range is exhausted long before the limit (the float form reaches the smallest
+subnormal, `2^-1074`, at `L_cov` ≈ 1 100 for a clean capture, so a larger capture adds nothing a
+report can show). A clean capture needs `L_cov` ≈ 50 at `N = 10⁶`, and the largest figure in §9 is
+348; `2^14` segments at 2 s per segment is about 9 hours of content.
 Implementations compute only the tails `Σ_{k ≥ j} C(L_cov, k)` for the agreement counts actually
 needed, in one descending pass with a running binomial (`T(0) = 2^L_cov` needs none), never a table
 of every tail. Measured worst case at the limit (TMARK-00017, one shared x86-64 machine, CPU time of
@@ -457,8 +464,8 @@ allocation capacity `2^40 ≈ 1.1 × 10¹²` sessions.
 `UNKNOWN_MODE`, `UNKNOWN_EPOCH`, `NONCANONICAL`, `BAD_TEXT`, `BAD_CHECK`, `BAD_OBSERVATION`,
 `BAD_COUNT` (13). v0's `BAD_PROFILE`, `TOO_MANY_ERASURES`, `CHECK_FAILED` and `AMBIGUOUS` are
 removed with the direct decode. `BAD_COUNT` also covers the §5.3 implementation limit
-`L_cov ≤ 2^14` (argument or distinct covered segments). Errors MUST NOT reveal which check failed
-beyond these codes.
+`L_cov ≤ 2^14` (argument, or distinct covered segments after the §5.1 pass). Errors MUST NOT
+reveal which check failed beyond these codes.
 
 ## 11. API (Python reference names; ports mirror them)
 

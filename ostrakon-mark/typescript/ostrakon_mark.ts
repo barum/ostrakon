@@ -53,7 +53,10 @@ const PATTERN_BLOCK_BYTES = PATTERN_BLOCK_BITS / 8;
 /** SPEC §5.5 accusation threshold `ALPHA = ALPHA_NUM / ALPHA_DEN` (exact). */
 export const ALPHA_NUM = 1n;
 export const ALPHA_DEN = 10n ** 9n;
-/** SPEC §5.3 implementation limit on L_cov (2^14): above it `BAD_COUNT`, before any work. */
+/**
+ * SPEC §5.3 implementation limit on L_cov (2^14): above it `BAD_COUNT`, before any work in the bound
+ * functions, and in `Mark.score` right after the one validating pass of §5.1 (TMARK-00019).
+ */
 export const MAX_L_COV = 1 << 14;
 /** SPEC §6 record strings: Base64URL without padding, Crockford Base32 (2 zero pad bits). */
 export const RECORD_B64_LEN = 22 as const;
@@ -208,16 +211,37 @@ export type Observation = readonly [bigint, number];
  * other than 0/1 or a segment outside [0, 2^64). The set is a function of the capture alone.
  */
 export function observationSet(observations: ReadonlyArray<Observation>): Array<[bigint, number]> {
+  return sortedObservations(collectObservations(observations).seen);
+}
+
+/**
+ * The one linear pass of SPEC §5.1: every observation validated, one entry per distinct segment
+ * (`null` marks a conflicting segment, dropped), and L_cov kept as a running count, so that
+ * `Mark.score` applies the §5.3 limit before it sorts, groups or scores anything. The raw number of
+ * readings is not L_cov (repeated and conflicting readings are legal), so nothing here may reject on it.
+ */
+function collectObservations(observations: ReadonlyArray<Observation>): { seen: Map<bigint, number | null>; lCov: number } {
   if (!Array.isArray(observations)) throw new TypeError("observations must be an array");
   const seen = new Map<bigint, number | null>();
+  let lCov = 0;
   for (const o of observations) {
     if (!Array.isArray(o) || o.length !== 2) throw new TypeError("observation must be a [segment, variant] pair");
     const s = needBigint(o[0], "segment");
     const v = needInt(o[1], "variant");
     if (s < 0n || s > SEGMENT_MAX || (v !== 0 && v !== 1)) throw new MarkError("BAD_OBSERVATION");
     const prev = seen.get(s);
-    seen.set(s, prev === undefined || prev === v ? v : null);
+    if (prev === undefined) {
+      seen.set(s, v);
+      lCov++;
+    } else if (prev !== null && prev !== v) {
+      seen.set(s, null);
+      lCov--;
+    }
   }
+  return { seen, lCov };
+}
+
+function sortedObservations(seen: Map<bigint, number | null>): Array<[bigint, number]> {
   const out: Array<[bigint, number]> = [];
   for (const [s, v] of seen) if (v !== null) out.push([s, v]);
   return out.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
@@ -471,15 +495,17 @@ export class Mark {
    * code. Nothing returned is an accusation (§5.5).
    */
   score(observations: ReadonlyArray<Observation>, candidates: ReadonlyArray<bigint>, nTotal: bigint): Score[] {
-    const obs = observationSet(observations);
+    const { seen, lCov } = collectObservations(observations);
     if (!Array.isArray(candidates)) throw new TypeError("candidates must be an array");
     const codes = candidates.map((c) => checkCode(c));
     needBigint(nTotal, "nTotal");
     if (codes.length === 0 || new Set(codes).size !== codes.length || nTotal < BigInt(codes.length)) {
       throw new MarkError("BAD_COUNT");
     }
-    const lCov = obs.length;
-    if (lCov > MAX_L_COV) throw new MarkError("BAD_COUNT"); // SPEC §5.3 implementation limit
+    // SPEC §5.3 implementation limit, checked right after the one validating pass: before the set
+    // is sorted or grouped and before any pattern block or binomial tail is computed.
+    if (lCov > MAX_L_COV) throw new MarkError("BAD_COUNT");
+    const obs = sortedObservations(seen);
     const byBlock = new Map<bigint, Array<[bigint, number]>>();
     for (const o of obs) {
       const b = o[0] >> 12n;

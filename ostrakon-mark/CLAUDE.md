@@ -104,7 +104,9 @@ outlier.
   (`MAX_L_COV` in Python, Rust and TypeScript, `MaxLCov` in Go) refuses `L_cov > 2^14` in
   `false_match_probability` / `false_match_fraction` / `accusation_threshold`, and more than `2^14`
   distinct covered segments in `Mark.score`, as `BAD_COUNT` before any work or allocation that
-  depends on `L_cov`. Every port computes only the tails of the agreement counts it needs, in one
+  depends on `L_cov` (in `Mark.score`: right after the one validating pass of §5.1 that counts the
+  distinct covered segments, before sorting, grouping, any pattern block or tail; the raw number
+  of readings is never the check, TMARK-00019). Every port computes only the tails of the agreement counts it needs, in one
   descending pass with a running binomial (`T(0) = 2^L_cov` without a pass; Python `_tails`, used by
   `Mark.score` and `false_match_fraction`, and an incremental `accusation_threshold`); no table of
   every tail. Worst case at the limit is under 0.15 s per call in every port (SPEC §5.3 gives

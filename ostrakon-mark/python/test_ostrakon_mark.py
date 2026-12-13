@@ -302,6 +302,30 @@ class Scoring(unittest.TestCase):
         # One more distinct segment crosses it.
         code_of(self, "BAD_COUNT", self.m.score, clean * 2 + [(L, 0)], [self.src], 1)
 
+    def test_l_cov_limit_before_l_dependent_work(self):
+        # TMARK-00019: SPEC §5.3 says the limit is applied after the one validating pass of §5.1
+        # and before anything else that depends on L_cov. Every step after that pass (sorting the
+        # set, any pattern block, any binomial tail) is made to fail; the over-limit capture must
+        # still be BAD_COUNT, and the pass reads each reading exactly once.
+        L = tm.MAX_L_COV
+        readings = [(s, s & 1) for s in range(0, (L + 1) * 4096, 4096)]  # one block per segment
+        consumed = []
+
+        def capture():
+            for o in readings:
+                consumed.append(o)
+                yield o
+
+        def touched(*_a, **_k):
+            raise AssertionError("L_cov-dependent work before the §5.3 limit check")
+
+        from unittest import mock
+        with mock.patch.object(tm, "sorted", touched, create=True), \
+                mock.patch.object(tm.Mark, "pattern_block", touched), \
+                mock.patch.object(tm, "_tails", touched):
+            code_of(self, "BAD_COUNT", self.m.score, capture(), [self.src], 1)
+        self.assertEqual(len(consumed), L + 1)
+
     def test_empty_observation_set_never_accusable(self):
         s = self.m.score([], [self.src], 1)[0]
         self.assertEqual((s.agreements, s.l_cov, s.bound, s.accusable), (0, 0, 1.0, False))

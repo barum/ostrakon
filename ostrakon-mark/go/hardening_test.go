@@ -678,3 +678,33 @@ func TestRecordBytesValidates(t *testing.T) {
 		}
 	}
 }
+
+// TMARK-00019: SPEC §5.3 applies the limit after the one validating pass of §5.1 and before
+// anything else that depends on L_cov: an over-limit capture is ErrBadCount without the set ever
+// being sorted (and so without any grouping, pattern block or tail). Not parallel: it swaps the
+// package's sortObservations.
+func TestLCovCapBeforeSorting(t *testing.T) {
+	m := ms40(t, ModeKMAC, 1)
+	src, _ := m.Allocate(1)
+	over := make([]Observation, 0, MaxLCov+1)
+	for s := uint64(0); s <= MaxLCov; s++ {
+		over = append(over, Observation{s * 4096, int(s & 1)})
+	}
+	orig := sortObservations
+	defer func() { sortObservations = orig }()
+	sorts := 0
+	sortObservations = func(seen map[uint64]int, lCov uint64) []Observation {
+		sorts++
+		return orig(seen, lCov)
+	}
+	if _, err := m.Score(over, []uint64{src}, 1); err != ErrBadCount {
+		t.Fatalf("over the limit: %v", err)
+	}
+	if sorts != 0 {
+		t.Fatalf("sorted %d time(s) before the §5.3 limit check", sorts)
+	}
+	at, err := m.Score(over[:MaxLCov], []uint64{src}, 1)
+	if err != nil || at[0].LCov != MaxLCov || sorts != 1 {
+		t.Fatalf("at the limit: %v, sorts = %d", err, sorts)
+	}
+}

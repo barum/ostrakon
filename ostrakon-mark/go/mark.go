@@ -170,25 +170,49 @@ type Observation struct {
 // ErrBadObservation for a variant other than 0 or 1 (a segment outside [0, 2^64) cannot be
 // represented). The set is a function of the capture alone; nothing here looks at a candidate.
 func ObservationSet(observations []Observation) ([]Observation, error) {
-	seen := make(map[uint64]int, len(observations)) // -1 = conflict
+	seen, lCov, err := collectObservations(observations)
+	if err != nil {
+		return nil, err
+	}
+	return sortObservations(seen, lCov), nil
+}
+
+// collectObservations is the one linear pass of SPEC §5.1: every observation validated, one entry
+// per distinct segment (-1 marks a conflicting segment, dropped), and L_cov kept as a running count,
+// so that Score applies the §5.3 limit before it sorts, groups or scores anything. The raw number of
+// readings is not L_cov (repeated and conflicting readings are legal), so nothing here may reject
+// on it.
+func collectObservations(observations []Observation) (map[uint64]int, uint64, error) {
+	seen := map[uint64]int{}
+	var lCov uint64
 	for _, o := range observations {
 		if o.Variant != 0 && o.Variant != 1 {
-			return nil, ErrBadObservation
+			return nil, 0, ErrBadObservation
 		}
-		if prev, ok := seen[o.Segment]; ok && prev != o.Variant {
-			seen[o.Segment] = -1
-		} else if !ok {
+		prev, ok := seen[o.Segment]
+		switch {
+		case !ok:
 			seen[o.Segment] = o.Variant
+			lCov++
+		case prev >= 0 && prev != o.Variant:
+			seen[o.Segment] = -1
+			lCov--
 		}
 	}
-	out := make([]Observation, 0, len(seen))
+	return seen, lCov, nil
+}
+
+// sortObservations returns the lCov live entries of seen sorted by segment. It is a variable only so
+// that an in-package test can prove Score never reaches it above the §5.3 limit (TMARK-00019).
+var sortObservations = func(seen map[uint64]int, lCov uint64) []Observation {
+	out := make([]Observation, 0, lCov)
 	for s, v := range seen {
 		if v >= 0 {
 			out = append(out, Observation{s, v})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Segment < out[j].Segment })
-	return out, nil
+	return out
 }
 
 // Mark is the codec of one asset key, PROFILE, MODE and epoch, holding the SPEC §3 subkeys.
@@ -411,7 +435,7 @@ func (m *Mark) VerifyBinding(code uint64, sessionID, tag []byte) (bool, error) {
 // (L_cov above the cap of the exact bound). Returns scores sorted by bound (ascending),
 // then agreements (descending), then code. Nothing returned is an accusation (§5.5).
 func (m *Mark) Score(observations []Observation, candidates []uint64, nTotal uint64) ([]Score, error) {
-	obs, err := ObservationSet(observations)
+	seen, lCov, err := collectObservations(observations)
 	if err != nil {
 		return nil, err
 	}
@@ -424,11 +448,13 @@ func (m *Mark) Score(observations []Observation, candidates []uint64, nTotal uin
 	for _, c := range candidates {
 		distinct[c] = struct{}{}
 	}
-	lCov := uint64(len(obs))
+	// The §5.3 limit is checked right after the one validating pass, before the set is sorted or
+	// grouped and before any pattern block or binomial tail is computed.
 	if len(candidates) == 0 || len(distinct) != len(candidates) || nTotal < uint64(len(candidates)) ||
 		lCov > MaxLCov {
 		return nil, ErrBadCount
 	}
+	obs := sortObservations(seen, lCov)
 	type group struct {
 		block uint64
 		items []Observation
