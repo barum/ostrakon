@@ -274,7 +274,7 @@ PQCK-00001 (the project CLAUDE.md) originally named `mlkem-native` as the C sour
 
 1. **Audit surface** — one library (OpenSSL) covers ML-KEM-1024, AES-256-GCM, ChaCha20-Poly1305, and SHAKE-256. Vendoring `mlkem-native` would have added ~5000 lines of C just for ML-KEM, with AEAD still coming from OpenSSL anyway.
 2. **Deployment reality** — OpenSSL 3.5 LTS (Apr 2025) shipped ML-KEM as a first-class EVP primitive. Every modern Linux distro, macOS Homebrew, and Windows OpenSSL builds get it without vendoring.
-3. **FIPS posture** — OpenSSL's FIPS module (when enabled) covers ML-KEM-1024 directly, so callers in FIPS environments don't need a second story.
+3. **FIPS posture** — the validated OpenSSL FIPS Provider 3.5.9 (CMVP #5586) covers ML-KEM-1024 when loaded. That does not make the C port FIPS-compliant: HKDF-SHA3-256 and HMAC-SHA3-256 come from `common/c/hkdf_sha3.c`, outside the module, and encryption imports a derived GCM IV, which the provider's security policy makes non-approved. See [../docs/fips-deployment.md](../docs/fips-deployment.md).
 
 `mlkem-native` remains the fallback for niche targets (embedded, no-OpenSSL builds). A future PR can offer a `MLKEM_BACKEND=mlkem-native` switch in the Makefile if demand materialises.
 
