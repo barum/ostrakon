@@ -24,6 +24,10 @@ $(PDF): buildinfo $(NAME).tex references.bib $(wildcard sec*.tex)
 	$(BIBTEX) $(NAME)
 	$(LATEX)  -interaction=nonstopmode -halt-on-error $(NAME).tex
 	$(LATEX)  -interaction=nonstopmode -halt-on-error $(NAME).tex
+	@# Longtable widths and page labels can need further passes (TSEAL-00119).
+	@for i in 1 2; do grep -q 'Rerun to get' $(NAME).log || break; \
+	  $(LATEX) -interaction=nonstopmode -halt-on-error $(NAME).tex; done
+	@if grep -q 'Rerun to get' $(NAME).log; then echo 'warning: LaTeX still asks for a rerun'; fi
 	cp $(NAME).pdf $(PDF)
 
 clean:
