@@ -1,6 +1,7 @@
 % ============================================================================
-%  OstrakonSeal — A Post-Quantum Encryption Envelope
-%  Whitepaper, version 1.3 (2026-05-21)
+%  OstrakonSeal: A Key-Committing ML-KEM-1024 Encryption Envelope
+%  with a Cross-Language Known-Answer Contract
+%  Spec v1.3 (wire format frozen), document revision 2026-12-13 (TSEAL-00119)
 %
 %  Author: Bahram Samani
 %
@@ -37,6 +38,12 @@
 % ---- Hyperlinks ----
 \usepackage[colorlinks=true,linkcolor=blue!50!black,citecolor=blue!50!black,urlcolor=blue!50!black,bookmarksopen=true]{hyperref}
 \usepackage[nameinlink]{cleveref}
+\hypersetup{
+  pdftitle={OstrakonSeal: A Key-Committing ML-KEM-1024 Encryption Envelope with a Cross-Language Known-Answer Contract},
+  pdfauthor={Bahram Samani},
+  pdfsubject={Specification and security argument of a single-recipient post-quantum public-key encryption envelope (ML-KEM-1024, AES-256-GCM or ChaCha20-Poly1305, key-commitment tag)},
+  pdfkeywords={ML-KEM-1024, post-quantum encryption, key commitment, committing AEAD, hybrid KEM combiner, envelope encryption, known-answer tests, constant-time decryption, implicit rejection, key custody}
+}
 
 % ---- Headers / footers ----
 \usepackage{fancyhdr}
@@ -114,39 +121,40 @@
 \begin{document}
 
 \input{_buildinfo.tex}
-\begin{titlepage}
-  \centering
-  \vspace*{2.0cm}
-  \includegraphics[width=2.6cm]{../../assets/logo/png/ostrakon-seal-512.png}\par
-  \vspace{0.55cm}
-  {\Huge\bfseries OstrakonSeal\par}
-  \vspace{0.6cm}
-  {\Large A Post-Quantum Encryption Envelope\par}
-  \vspace{0.3cm}
-  {\large\itshape with optional X25519 hybrid (suite \texttt{0x06})\par}
-  \vspace{1.6cm}
-  {\large\bfseries Bahram Samani\par}
-  \vspace{0.4em}
-  {\small\itshape \texttt{ostrakon} monorepo maintainer\par}
-  \vspace{1.6cm}
-  {\large\itshape Whitepaper, Version 1.3\par}
-  \vspace{0.3em}
-  {\small Released 2026-05-21 $\cdot$ revised 2026-06-10 (truthfulness errata, TSEAL-00045)\par}
-  \vspace{1.6cm}
-  \begin{tcolorbox}[colback=gray!5,colframe=black!30,width=0.78\textwidth]
-    \centering\small
-    \textbf{Build date:} \buildDate \quad\textbf{Build time:} \buildTime\\[0.4em]
-    \textbf{Source:} \texttt{ostrakon-seal/latex/main.tex}\\[0.4em]
-    \textbf{Spec version:} v1.3 \quad\textbf{Wire variant:} \texttt{0x04} \quad\textbf{Suites:} \texttt{0x01}, \texttt{0x02}, \texttt{0x06}
-  \end{tcolorbox}
-  \vfill
-  {\small This document is the canonical reference for OstrakonSeal v1.x. It supersedes the v1 (2026-05-20) and v1.2 (2026-05-21 Python-only hybrid) drafts. See \cref{sec:appendices}, Appendix F, for the v1.0--v1.3 release timeline.\par}
-  \vspace{0.5cm}
-\end{titlepage}
+% Older _buildinfo.tex files (and a build outside a git checkout) carry no commit.
+\providecommand{\buildCommit}{unknown}
 
+\title{\textbf{OstrakonSeal: A Key-Committing ML-KEM-1024 Encryption Envelope\\with a Cross-Language Known-Answer Contract}}
+% owner decision pending: contact email (GUIDE step 5)
+\author{Bahram Samani\\[0.2em]
+  {\normalsize Independent researcher}\\[0.2em]
+  {\normalsize Contact: \url{https://github.com/barum/ostrakon}}}
+\date{Spec v1.3 (wire format frozen) $\cdot$ document revision 2026-12-13}
+
+\maketitle
+\thispagestyle{plain}
+
+\begin{abstract}
+\noindent OstrakonSeal v1 is a single-recipient public-key encryption envelope for data at rest, with a fixed 16-byte header and no negotiation. Suites \texttt{0x01} and \texttt{0x02} combine ML-KEM-1024 (FIPS 203) with AES-256-GCM or ChaCha20-Poly1305. The AEAD key, a deterministic 96-bit nonce and a commitment key are derived with HKDF over HMAC-SHA3-256 from the KEM shared secret, salted with SHAKE-256 of the full header, so every key is used for exactly one message. Every envelope carries a 32-byte key-commitment tag, HMAC-SHA3-256 over the header, KEM ciphertext, associated data and AEAD ciphertext. This is encrypt-then-MAC, not the Bellare--Hoang UtC transform; its committing strength is the 128-bit collision resistance of the tag (NIST category 2), below the category 5 of the KEM. A legacy hybrid suite \texttt{0x06} adds X25519 through a SHAKE-256 combiner over both shared secrets and both ciphertext halves but not the recipient's X25519 public key; we give only a heuristic argument for it, list its differences from X-Wing, and freeze it. We specify a decryption rule in which every authentication check feeds one constant-time verdict with one error class, an interface that delegates decapsulation to a KMS or HSM, and a key identifier for routing. Implementations in eight languages are each tested against one frozen set of known-answer vectors, four of them through a cross-language harness. We compare the design with age, HPKE with post-quantum KEMs, CMS with ML-KEM and MLS, using only statements checked against primary sources or measured.
+
+Stated non-properties: no sender authentication, no forward secrecy, no replay protection. Resistance to harvest-now-decrypt-later holds only while ML-KEM-1024 is unbroken and the recipient's static key is never exposed. No suite is CNSA 2.0-compliant, no code is a FIPS-validated module, and constant-time evidence exists only for the C decryption path. The design has not been externally reviewed; we post it to invite review. A successor format (HPKE with ML-KEM-1024 or MLKEM1024-P384, multiple recipients, an encrypted ML-DSA-87 signer trailer) is a draft and is only summarised.
+\end{abstract}
+
+\vspace{0.6em}
+\begin{center}
+\begin{tcolorbox}[colback=gray!5,colframe=black!30,width=0.9\textwidth]
+  \centering\footnotesize
+  \textbf{Source:} \url{https://github.com/barum/ostrakon}, commit \texttt{\buildCommit}, file \texttt{ostrakon-seal/latex/main.tex}\\[0.3em]
+  \textbf{Built:} \buildDate, \buildTime \quad\textbf{Wire variant:} \texttt{0x04} \quad\textbf{Suites:} \texttt{0x01}, \texttt{0x02}, \texttt{0x06}
+\end{tcolorbox}
+\end{center}
+
+\newpage
 \setcounter{tocdepth}{2}
 \tableofcontents
 \newpage
+
+\input{sec00_introduction.tex}
 
 \section*{Conventions}
 \addcontentsline{toc}{section}{Conventions}
@@ -165,6 +173,7 @@ The key words ``MUST'', ``MUST NOT'', ``REQUIRED'', ``SHALL'', ``SHALL NOT'', ``
 \input{sec10_side_channels.tex}
 \input{sec11_key_custody.tex}
 \input{sec12_conformance.tex}
+\input{sec13_rationale.tex}
 \input{sec15_v2_draft.tex}
 \input{sec14_appendices.tex}
 

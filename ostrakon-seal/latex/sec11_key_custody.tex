@@ -32,7 +32,7 @@ KMS and HSM back ends are not part of the library. \texttt{ostrakon-seal/docs/km
 
 \subsection{Key storage}
 
-The private key's interchange form is the seed (64 bytes for \code{0x01}/\code{0x02}, 96 bytes for \code{0x06}). Storage guidance for v1: keep the seed in a KMS, an HSM or a secret manager, and give applications only a decapsulator (\texttt{ostrakon-seal/docs/kms-decapsulator.md}); a deployment that must hold the seed in process loads it from that store and decrypts with the local key. \pqcrypt{} ships no keyfile format, no passphrase-based key wrap and no command-line tool: the earlier plugin frames (withdrawn by TSEAL-00059), the reference plugin, its \texttt{.tseal-key-v1.1} keyfile and the reference CLI were deleted by TSEAL-00062. Nothing in the wire format depended on them.
+The private key's interchange form is the seed (64 bytes for \code{0x01}/\code{0x02}, 96 bytes for \code{0x06}). Storage guidance for v1: keep the seed in a KMS, an HSM or a secret manager, and give applications only a decapsulator (\texttt{ostrakon-seal/docs/kms-decapsulator.md}); a deployment that must hold the seed in process loads it from that store and decrypts with the local key. \pqcrypt{} ships no keyfile format, no passphrase-based key wrap and no command-line tool: the plugin frames, reference plugin, \texttt{.tseal-key-v1.1} keyfile and reference CLI of earlier releases were withdrawn and deleted. Nothing in the wire format depended on them.
 
 \subsection{Key rotation: limiting what one key compromise exposes}
 \label{sec:decapsulator:rotation}

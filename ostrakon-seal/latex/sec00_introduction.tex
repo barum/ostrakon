@@ -1,0 +1,56 @@
+\section{Introduction}
+\label{sec:introduction}
+
+\pqcrypt{} v1 is a public-key encryption envelope for data at rest: one recipient, one ML-KEM-1024 \citep{fips203} encapsulation, one AEAD pass, and a 32-byte key-commitment tag, under a fixed 16-byte header with no negotiation. It composes standard primitives and proposes no new one. This paper specifies the wire format, the key schedule and the decryption rule, states which security properties the format claims and on what argument each rests, and lists the properties it does not provide. It is posted to invite review before the successor format (\cref{sec:v2-draft}) is frozen; it has not been externally reviewed.
+
+\paragraph{Repository, commit and references.} The specification, the reference implementations and the known-answer vectors are published at \url{https://github.com/barum/ostrakon} (Apache-2.0). This document is built from the commit named on its first page; every bare path in the text (for example \texttt{tools/ct/memcheck.sh} or \texttt{REGISTRY.md}) is relative to the repository root at that commit. Identifiers of the form \texttt{TSEAL-}\emph{NNNNN} (historically \texttt{PQCK-}\emph{NNNNN}) are entries in the project's change log; the running text avoids them where they carry no meaning for a reader, and Appendix~F lists the release history.
+
+\subsection{Contribution}
+
+\begin{itemize}
+\item \textbf{A fixed-layout single-recipient envelope over ML-KEM-1024} (\cref{sec:wire-format,sec:suites,sec:mlkem}): a 16-byte header in which one suite byte names a complete algorithm bundle, with no agility inside a suite. Suites \code{0x01} and \code{0x02} are pure ML-KEM-1024 with AES-256-GCM or ChaCha20-Poly1305; suite \code{0x06} is a frozen hybrid with X25519 (\cref{sec:hybrid}).
+\item \textbf{A key-commitment tag on every suite} (\cref{sec:aead-commitment}): HMAC-SHA3-256 over the whole envelope under a key derived beside the AEAD key, with its strength stated (128-bit collision resistance, NIST category 2).
+\item \textbf{A constant-time single-verdict decryption rule} (\cref{sec:failure-modes}): every authentication-class check runs on every call that reaches decapsulation and feeds one verdict, the only secret-derived value the code branches on, and every authentication failure is the same error class.
+\item \textbf{A decapsulator interface for remote key custody} (\cref{sec:decapsulator}): the only operation a key store must offer is ML-KEM-1024 decapsulation, with a separate error class for custodian failures that opens no oracle for a custodian that implements FIPS~203 implicit rejection.
+\item \textbf{One known-answer vector set reproduced by eight implementations} (\cref{sec:conformance}): Python, Go and Rust (the ports that receive new behaviour), and C, C++, TypeScript, Java and a CPython extension, each tested against the same frozen vectors.
+\item \textbf{A design rationale and comparison in which every factual sentence is checked} (\cref{sec:rationale}): each statement about another format, a deployment or a measured cost is traced to a claim checked by program or against its primary source.
+\end{itemize}
+
+\subsection{Security claims and their status}
+\label{sec:introduction:claims}
+
+\Cref{tab:claims} lists every security property the paper claims, the argument for it, and the status of that argument. \emph{Reduction cited}: the property follows from published reductions for the components, applied as black boxes; no proof for the composed envelope is written out in this paper. \emph{Heuristic}: an argument, no reduction. \emph{Measured}: evidence produced by a tool that can fail. \emph{Specification rule}: a behaviour the format requires and the known-answer vectors check in every port; it is not a cryptographic reduction. A claim is only as strong as its status.
+
+{\footnotesize
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{3.6cm}>{\raggedright\arraybackslash}p{6.4cm}>{\raggedright\arraybackslash}p{2.4cm}>{\raggedright\arraybackslash}p{1.6cm}@{}}
+\caption{Security claims of \pqcrypt{} v1, their arguments and their status.}\label{tab:claims}\\
+\toprule
+\textbf{Claim} & \textbf{Argument} & \textbf{Status} & \textbf{Section} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Claim} & \textbf{Argument} & \textbf{Status} & \textbf{Section} \\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+Confidentiality of suites \code{0x01}/\code{0x02} (IND-CCA2) & KEM/DEM composition: ML-KEM-1024 is believed IND-CCA2 under Module-LWE (FIPS 203; Fujisaki--Okamoto reductions); HKDF-SHA3-256 as a PRF gives a fresh AEAD key and nonce per envelope; AES-256-GCM / ChaCha20-Poly1305 under their standard assumptions. & Reduction cited (components only; no composed proof) & \cref{sec:mlkem,sec:kdf-nonce} \\
+Confidentiality of hybrid suite \code{0x06} if \emph{either} ML-KEM-1024 or X25519 holds & SHAKE-256 combiner modelled as a random oracle over both shared secrets and both ciphertext halves. The combiner omits the recipient X25519 key, so X-Wing's proof does not apply. Frozen legacy. & Heuristic & \cref{sec:hybrid} \\
+Ciphertext integrity against anyone without the session key & AEAD tag over header, KEM ciphertext and AD, plus the commitment tag under a sibling key; the header also enters the HKDF salt. & Reduction cited (AEAD integrity) & \cref{sec:aead-commitment,sec:kdf-nonce} \\
+Key commitment against a malicious sender & Two keys giving one tag on one input is an HMAC-SHA3-256 collision under attacker-chosen keys: about $2^{128}$ generic work, NIST category 2. No reduction to SHA3-256 collision resistance is claimed. & Heuristic (assumption on HMAC-SHA3-256) & \cref{sec:aead-commitment:strength} \\
+No nonce reuse & The nonce is derived from a key used for exactly one message; fresh KEM randomness per envelope. & Specification rule (by construction) & \cref{sec:kdf-nonce} \\
+No suite downgrade or re-tagging & The suite byte is in the header, which salts the key schedule and is authenticated by the AEAD and the commitment; a re-tagged envelope gets unrelated keys. & Heuristic (relies on the HKDF PRF assumption) & \cref{sec:kdf-nonce,sec:suites} \\
+No error oracle & One \texttt{DecryptionError} class for every authentication failure; structural errors depend only on public bytes. & Specification rule (vectors in every port) & \cref{sec:failure-modes} \\
+No secret-dependent timing in decryption & Constant-time comparisons and one combined verdict. Checked by Valgrind Memcheck and instruction counts for the C decryption path (and the C++ and CPython wrappers over it) only; Rust and Go follow the rule unmeasured; Python, TypeScript and Java are not verified constant-time. & Measured (C only) & \cref{sec:failure-modes,sec:side-channels} \\
+Remote custody opens no oracle & FIPS~203 decapsulation of a correct-length ciphertext is total, and lengths are checked before the custodian is called, so a conforming custodian's failure cannot depend on the secret key or the ciphertext's validity. & Heuristic & \cref{sec:decapsulator} \\
+Harvest-now, decrypt-later resistance & Holds only while ML-KEM-1024 is unbroken, the recipient's static key is never exposed, and (with a remote custodian) the custody channel uses a post-quantum key exchange. & Conditional; inherits the rows above & \cref{sec:threat-model:not-provided,sec:decapsulator} \\
+\midrule
+\multicolumn{4}{@{}l}{\emph{Not provided (stated non-properties):}} \\
+Sender authentication & None: anyone holding the recipient's public key can seal a valid envelope under any associated data. & Not claimed & \cref{sec:threat-model:not-provided} \\
+Forward secrecy & None: one compromise of the static recipient key opens every envelope sealed to it. & Not claimed & \cref{sec:threat-model:not-provided} \\
+Replay protection & None; an application concern. & Not claimed & \cref{sec:threat-model:not-provided} \\
+Side channels beyond software timing & Power, EM, frequency scaling and prefetchers are out of scope. & Not claimed & \cref{sec:side-channels} \\
+CNSA 2.0 and FIPS 140-3 & No suite is CNSA 2.0-compliant (SHA3-256 KDF and commitment). No v1 deployment is FIPS-compliant: encryption imports a GCM nonce derived outside any validated module, and in C the key schedule and commitment run outside it (\texttt{ostrakon-seal/docs/fips-deployment.md}). & Not claimed & \cref{sec:mlkem} \\
+\end{longtable}}
+
+\paragraph{Organisation.} The summary that follows gives the format at a glance and when to use something else. \Cref{sec:threat-model} states the threat model, \cref{sec:wire-format,sec:suites,sec:mlkem,sec:hybrid,sec:aead-commitment,sec:kdf-nonce} the construction, \cref{sec:ad-binding} associated data and key identifiers, \cref{sec:failure-modes,sec:side-channels} errors and side channels, \cref{sec:decapsulator} key custody, \cref{sec:conformance} the known-answer vectors, \cref{sec:rationale} the design rationale and the comparison with other formats, and \cref{sec:v2-draft} the draft successor format.

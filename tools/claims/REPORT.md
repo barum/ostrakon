@@ -20,9 +20,9 @@ Results are committed snapshots: `validator:claims` checks that they are complet
 | Publishable | Claims |
 |---|---|
 | as worded | 98 |
-| rewrite | 50 |
+| rewrite | 51 |
 | drop | 16 |
-| drop (no rewrite) | 15 |
+| drop (no rewrite) | 14 |
 
 Claims where the languages disagree: 19 (C-ID-002, C-ID-009, C-ID-011, C-ID-014, C-ID-015, C-ID-042, C-ID-047, C-ID-054, C-SEAL-021, C-SEAL-023, C-SEAL-026, C-MARK-009, C-MARK-011, C-MARK-017, C-UMB-001, C-UMB-004, C-UMB-005, C-UMB-012, C-UMB-013).
 
@@ -147,7 +147,7 @@ Claims where the languages disagree: 19 (C-ID-002, C-ID-009, C-ID-011, C-ID-014,
 | C-SEAL-023 | partial | drop (no rewrite) | rust confirmed, go partial, python confirmed, java confirmed | ML-KEM-512 NIST 1, pk 800, sk 1,632, ct 768; ML-KEM-768 3, 1,184, 2,400, 1,088; ML-KEM-1024 (OstrakonSeal v1) 5, 1,568, 3,168, 1,568. |
 | C-SEAL-024 | partial | rewrite | rust confirmed, go confirmed, python confirmed, java confirmed | KEM cost (Zen 4, cycles): ML-KEM-512 18,800 / 22,400 / 18,200; ML-KEM-768 30,100 / 35,900 / 29,400; ML-KEM-1024 46,200 / 54,800 / 45,300 (keygen / encaps / d... |
 | C-SEAL-025 | partial | rewrite | https://nvlpubs.nist.gov/nistpubs/ir/2025/NIST.IR.8545.pdf | HQC-128 NIST 1: 142,000 / 256,000 / 384,000 cycles, pk 2,249, sk 2,305, ct 4,433. Classic McEliece 348864: 1.4 x 10^8 / 73,000 / 132,000, pk 261,120, sk 6,49... |
-| C-SEAL-026 | refuted | drop (no rewrite) | rust refuted, go partial, python confirmed, java confirmed | AEAD throughput (1 MiB, single thread, GB/s): AES-256-GCM 10.3 / 9.7 / 6.8 (Sapphire Rapids / Zen 4 / Apple M3); ChaCha20-Poly1305 5.8 / 3.4 / 3.1. ... 0x02 ... |
+| C-SEAL-026 | refuted | rewrite | rust refuted, go partial, python confirmed, java confirmed | AEAD throughput (1 MiB, single thread, GB/s): AES-256-GCM 10.3 / 9.7 / 6.8 (Sapphire Rapids / Zen 4 / Apple M3); ChaCha20-Poly1305 5.8 / 3.4 / 3.1. ... 0x02 ... |
 | C-SEAL-027 | refuted | rewrite | https://www.rfc-editor.org/rfc/rfc10032.txt | AES-256-GCM-SIV 6.1 / 5.4 / 3.9 (Extra GHASH pass); AEGIS-128L 28.4 / 26.1 / 14.7 (RFC 9678 Sep 2025); AEGIS-256 18.9 / 17.2 / 10.4; Ascon-128a (FIPS 232 fin... |
 | C-SEAL-028 | confirmed | as worded | https://github.com/pyca/cryptography/blob/main/CHANGELOG.rst | It was evaluated for v1.2 at suite 0x03 (PQCK-00020) and deferred: as of the v1.2 evaluation (2026-05-21) verified AEGIS implementations are not yet polyglot... |
 | C-SEAL-029 | confirmed | as worded | https://github.com/FiloSottile/age/releases/tag/v1.4.0 | age v1.4.0: X25519 + ML-KEM-768 hybrid recipients, the default since v1.4.0 (2026-12-01); native since v1.3.0. Stable file format, widely packaged; C2SP spec... |

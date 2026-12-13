@@ -1,23 +1,21 @@
-\section{OstrakonSeal v2 (draft, non-normative pointer)}
+\section{OstrakonSeal v2 (draft, non-normative summary)}
 \label{sec:v2-draft}
 
-This section is informative. It records that a second envelope format exists in draft and
-where its normative text lives; nothing in it changes v1.
+This section is informative. It summarises a second envelope format that exists in draft; nothing in it changes v1, and v2 is \emph{not} final: its wire format, labels and vectors may still change until the project's freeze gate (remediation task V2.12), which includes an external review.
 
-\pqcrypt{} v2 is specified in \texttt{ostrakon-seal/SPEC-v2.md} (draft-00, TSEAL-00061; decision
-record \texttt{docs/decisions/2026-12-04-ostrakon-seal-v2.md}). It uses variant byte
-\code{0x06}, which the shared registry (\texttt{REGISTRY.md}) holds with status \emph{draft}.
-Every v1 decoder MUST keep rejecting \code{0x06} (\cref{sec:failure-modes}); the v2 variant byte is
-unrelated to the v1 hybrid \emph{suite} byte \code{0x06}.
+\pqcrypt{} v2 is specified in \texttt{ostrakon-seal/SPEC-v2.md} (draft-00), with decision record \texttt{docs/decisions/2026-12-04-ostrakon-seal-v2.md}. It uses variant byte \code{0x06}, which the shared registry (\texttt{REGISTRY.md}) holds with status \emph{draft}. Every v1 decoder MUST keep rejecting \code{0x06} (\cref{sec:failure-modes}); the v2 variant byte is unrelated to the v1 hybrid \emph{suite} byte \code{0x06}.
 
-v2 wraps a random 32-byte file key to between 1 and 1\,024 recipients with HPKE (RFC~9180, \citealp{rfc9180})
-under KEM \code{0x0042} (ML-KEM-1024, profile \code{0x01}) or \code{0x0051} (MLKEM1024-P384,
-profile \code{0x02}), commits the envelope with a 64-byte HMAC-SHA-512 header MAC, and encrypts
-the payload with c2sp.org/chunked-encryption (Cobblestone-256). It adds per-envelope recipient
-tags, header-only re-wrap, optional Padm\'e padding, an encrypted ML-DSA-87 signer trailer, signed
-expiring epoch recipient keys and decapsulator (KMS/HSM) recipients.
+\paragraph{Construction.} v2 wraps a random 32-byte file key to between 1 and 1\,024 recipients with HPKE (RFC~9180, \citealp{rfc9180}) under KEM \code{0x0042} (ML-KEM-1024, profile \code{0x01}) or \code{0x0051} (MLKEM1024-P384, profile \code{0x02}) of draft-ietf-hpke-pq \citep{hpke-pq}, commits the envelope with a 64-byte HMAC-SHA-512 header MAC keyed from the file key and checked before any payload byte, and encrypts the payload with c2sp.org/chunked-encryption (Cobblestone-256). It adds per-envelope recipient tags, header-only re-wrap, optional Padm\'e padding, an ML-DSA-87 signer trailer carried inside the encrypted payload, signed expiring epoch recipient keys, and decapsulator (KMS/HSM) recipients.
 
-The v2 format is not frozen. This section is replaced by a chapter generated from
-\texttt{SPEC-v2.md} when the freeze gates of remediation task V2.12 are met; until then
-\texttt{SPEC-v2.md} is the only normative v2 text, and its draft vectors are outside the frozen
-vector set.
+\paragraph{Composition argument.} \texttt{ostrakon-seal/docs/v2-security-argument.md} argues v2's properties for an external reviewer. It is not a proof: every step carries a marker --- \textsf{PROOF} (complete at the level given), \textsf{SKETCH} (game hops described, simulation not written out, no concrete bound), \textsf{CITED} (a published result applied as a black box) or \textsf{HEURISTIC} (no reduction) --- and a claim is only as strong as its weakest marked step. In summary:
+\begin{itemize}
+\item \emph{Multi-recipient IND-CCA confidentiality} (C1) under ML-KEM-1024 IND-CCA2 (or, for profile \code{0x02}, the hybrid KEM if either component holds), HPKE base mode, the HKDF and HMAC PRF assumptions, AES-256-GCM and chunked-encryption: \textsf{SKETCH}. The payload's distinguishing advantage is data-limited (upstream estimates about $2^{-33}$ at the 4\,PiB limit): \textsf{HEURISTIC}, flagged.
+\item \emph{Header commitment} (C3): two file keys giving one header MAC yield a SHA-512 collision, a tight standard-model reduction: \textsf{PROOF}. Its strength, about $2^{256}$ generic classical work, is stated as ``at least NIST category 4'': \textsf{HEURISTIC}. Full commitment and recipient consistency (C4, C5) follow: \textsf{PROOF} given C3.
+\item \emph{Payload integrity and header binding} against outsiders (C6, C7): \textsf{CITED} to AES-GCM and chunked-encryption, and \textsf{PROOF}/\textsf{SKETCH} for the header fields.
+\item \emph{Error classes and timing} (C2): the failing step is a function of public data: \textsf{SKETCH}.
+\item \emph{Sender authentication for signed envelopes} (C9): \textsf{PROOF} given ML-DSA-87 EUF-CMA and SHA-512 collision resistance; \emph{recipient binding} (C10) only where the recipient key identifier is derived, not supplied.
+\item \emph{Forward secrecy in a deletion model with epoch keys} (C12): \textsf{SKETCH}, with two stated provisos (archived copies not obtained; the epoch secret independent of every later-compromised secret).
+\end{itemize}
+Not claimed: confidentiality against insiders, sender authentication for unsigned envelopes, deniability, agreement on acceptance among recipients, forward secrecy without epoch keys, side channels beyond software timing, CNSA 2.0 compliance or FIPS validation.
+
+\paragraph{Request for review.} We ask reviewers in particular to check (i) the use of the KEM/DEM composition and RFC 9180's analysis, written for DHKEM, with a post-quantum KEM (assumption A3 of the argument); (ii) whether the header-MAC strength may be called category 5; (iii) the data limit of the payload layer; and (iv) the deletion model of the forward-secrecy claim. Open questions are listed in \texttt{SPEC-v2.md}. Until the freeze, \texttt{SPEC-v2.md} is the only normative v2 text and its draft vectors are outside the frozen vector set.
