@@ -1,0 +1,94 @@
+\section{Design Rationale and Comparison}
+\label{sec:rationale}
+
+This section explains why \ostrakonhash{} is built the way it is and places it beside adjacent hash functions and digest formats. It replaces the ``why'', comparison and monorepo chapters that TESS-00045 removed (see \texttt{ERRATA.md}). Every statement here is either a claim that the repository's claim validation (TESS-00091, \texttt{tools/claims/}) confirmed as worded, or the rewritten form that the validation recorded for a claim it found only partly true, refuted or stale; each paragraph names the claim identifiers it rests on, and external facts cite their primary source. Claims the validation classed as opinion, unverifiable or retracted are left out. The section is informative: the normative text is \cref{sec:wire-format,sec:shake256,sec:encodings,sec:generator,sec:security}.
+
+\subsection{Why SHAKE-256 with a 512-bit output}
+\label{sec:rationale-why}
+
+\textbf{One hash, one header.} An \ostrakonhash{} is a 73-byte content identifier with the layout \code{TS(6) || VARIANT(1) || COUNTER(2) || TAIL(64)}, big-endian, where the tail is SHAKE-256 of the content with a 64-byte output \claimref{C-HASH-001}. The format fixes one hash (SHAKE-256, 64-byte output) and one 9-byte unauthenticated header; it has no codec table \claimref{C-HASH-021, rewritten form}.
+
+\textbf{What FIPS 202 claims.} For SHAKE256 with output length $d$, FIPS 202 (Table~4) claims collision strength $\min(d/2, 256)$ bits and preimage and second-preimage strength $\min(d, 256)$ bits \citep{fips202}. At $d = 512$ that is 256 bits of collision strength and 256 bits of preimage-class strength; SHA3-512 is listed in the same table at 256 bits of collision and 512 bits of preimage strength \claimref{C-HASH-007, rewritten form}. The 512-bit sponge capacity, not the output length, sets the preimage-class figure (\cref{sec:security-estimates}).
+
+\textbf{What the width buys.} The 512-bit tail width is classical safety margin, not a post-quantum property. The 256-bit collision claim of SHAKE-256 at 512-bit output doubles the exponent of what SHA-256-based formats claim (128 bits); the preimage-class claim stays at 256 bits, the same as SHA-256's preimage claim \claimref{C-HASH-010}. With the birthday estimate $P \approx n^{2}/2^{\,b+1}$, even $10^{18}$ distinct contents give a collision probability of about $4 \times 10^{-119}$ \claimref{C-HASH-009}.
+
+\textbf{Quantum figures are estimates.} Generic quantum collision search on a 512-bit output needs at least $\sim 2^{170}$ queries in the BHT model \citep{bht1998}, which ignores memory cost; this is an estimate under one cost model, not a bound and not a post-quantum property \claimref{C-HASH-008, rewritten form}. The NIST post-quantum call uses the collision resistance of a 256-bit hash as the reference for its security Category~2 \citep{nistpqc2016}, so a comparison of hash widths compares classical margin, not post-quantum readiness \claimref{C-HASH-011}. Within the \ostrakon{} family only \ostrakonseal{} answers a quantum threat (ML-KEM-1024 key transport, conditionally); \ostrakonid{} and \ostrakonhash{} are wider classical constructions, and \ostrakonseal{} is the only project that makes a confidentiality claim \claimref{C-UMB-015, rewritten form}.
+
+\subsection{Comparison with hash functions}
+\label{sec:rationale-hashes}
+
+\Cref{tab:rationale-hashes} lists the classical generic security levels that each primitive's standard or designers state. It is the table recorded in the rewritten form of claim C-HASH-007; the removed chapter's BLAKE3 and BLAKE2b-512 preimage entries were not supported by the primary sources and are corrected here.
+
+\begin{table}[ht]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}lllX@{}}
+\toprule
+\textbf{Construct} & \textbf{Output bits} & \textbf{Collision / preimage (bits)} & \textbf{Source of the claim} \\
+\midrule
+SHA-256                          & 256 & 128 / 256 & FIPS 202, Table~4 \citep{fips202} \\
+SHA3-512                         & 512 & 256 / 512 & FIPS 202, Table~4 \citep{fips202} \\
+SHAKE256, $d = 512$              & 512 & 256 / 256 & FIPS 202, Table~4 \citep{fips202} \\
+BLAKE3 (default output)          & 256 & 128 / 128 & designers' target \citep{blake3} \\
+BLAKE2b-512                      & 512 & 256 / not stated & RFC 7693 \citep{rfc7693} \\
+\textbf{\ostrakonhash{} v1 tail} & \textbf{512} & \textbf{256 / 256} & SHAKE256 at $d = 512$ \\
+\bottomrule
+\end{tabularx}
+\caption{Claimed classical security of the tail and of adjacent hash functions \claimref{C-HASH-007, rewritten form}.}
+\label{tab:rationale-hashes}
+\end{table}
+
+The BLAKE3 designers state that BLAKE3 targets 128-bit security for all of its security goals, including (second-)preimage and collision resistance, and that its default output is 256 bits \citep{blake3}. RFC 7693 lists a collision security of $2^{256}$ for BLAKE2b-512 and makes no independent assertion of its preimage strength \citep{rfc7693}. None of these primitives carries metadata: the 9-byte \ostrakonhash{} header makes an identifier sortable by generation time, traceable to a single generator's counter sequence, and decode-rejectable from cross-project siblings, which bare hash digests do not; the header is an unauthenticated receipt, not evidence \claimref{C-HASH-013}.
+
+\subsection{Comparison with digest-carrying formats}
+\label{sec:rationale-formats}
+
+\Cref{tab:rationale-formats} compares the size and contents of formats that carry a digest. Its rows are those of claim C-HASH-012 in the rewritten form the validation recorded.
+
+\begin{table}[ht]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}llX@{}}
+\toprule
+\textbf{Format} & \textbf{Binary size} & \textbf{Contents and notes} \\
+\midrule
+Git object name, SHA-1     & 20 bytes & SHA-1; a practical collision was demonstrated on 23 February 2017 (SHAttered) \citep{gittransition} \\
+Git object name, SHA-256   & 32 bytes & SHA-256, the successor hash of the Git transition \citep{gittransition} \\
+IPFS CIDv0                 & 34 bytes & bare sha2-256 multihash \citep{cidspec} \\
+IPFS CIDv1, sha2-256       & 36 bytes & version, one-byte content-type codec, sha2-256 multihash \citep{cidspec} \\
+OCI (Docker) image digest  & 32 bytes & \texttt{sha256}, the common algorithm (\texttt{sha512} is also registered) \\
+Subresource Integrity      & 64 bytes (SHA-512) & base64 SHA-512, SHA-384 or SHA-256 digest in an HTML \texttt{integrity} attribute \citep{sri} \\
+\ostrakonid{}              & 41 bytes & random identifier, not content-bound \\
+\textbf{\ostrakonhash{} v1} & \textbf{73 bytes} & 9-byte header + 64-byte SHAKE-256 tail \\
+\bottomrule
+\end{tabularx}
+\caption{Digest-carrying formats \claimref{C-HASH-012, rewritten form}; \ostrakonhash{} size from \claimref{C-HASH-001}.}
+\label{tab:rationale-formats}
+\end{table}
+
+\textbf{Multihash and CID.} The tail has a fixed multihash form, \code{0x19 0x40 || TAIL} (\cref{sec:wire-multihash}; \citealp{multicodec}), for interoperating with multihash and CID systems \claimref{C-HASH-018}.
+
+\textbf{Text forms.} The 73 bytes encode to 98 characters of canonical Base64URL (no padding) or 117 characters of Crockford Base32, and both round-trip to identical binary \claimref{C-HASH-002}. The same 73 bytes in bare hex would be 146 characters; the Base64URL form is about 33\% shorter and the Crockford form about 20\% shorter, and the Crockford form sorts by generation time \claimref{C-HASH-016}. Binary sort and Crockford ASCII sort both reflect generation time \claimref{C-HASH-005}.
+
+\textbf{Identity.} Two \ostrakonhash{}es name the same content if and only if their 64-byte tails are equal, and only the tail may be used to deduplicate: two callers hashing the same content produce identifiers that share the tail and differ only in the 9-byte header \claimref{C-HASH-006}. A pin is therefore the 64-byte tail, not the 73-byte value \claimref{C-UMB-009}.
+
+\textbf{Performance.} This section makes no performance comparison: the claim validation recorded no OstrakonHash performance claim. The committed Python capture and its methodology are described in \cref{sec:conformance:bench}.
+
+\subsection{When not to use \texorpdfstring{\ostrakonhash{}}{OstrakonHash}}
+\label{sec:rationale-not}
+
+The cases are listed in \cref{sec:appendix-monorepo} and are not repeated here; their claims are checked: \ostrakonhash{} is keyless and provides no authentication, no confidentiality and no producer non-repudiation \claimref{C-HASH-020}; it has no work factor and no salt, so anyone who can guess low-entropy content can confirm the guess by recomputing the tail \claimref{C-HASH-019}; and the hash of a plaintext must not be carried as an \ostrakonseal{} envelope's associated data \claimref{C-UMB-008}. One further case: a protocol that expects a 32-byte digest cannot take the 73-byte value; \code{hash\_only(content)} returns only the 64-byte tail and drops the provenance \claimref{C-HASH-017}.
+
+\subsection{Relationship to the other \texorpdfstring{\ostrakon{}}{Ostrakon} formats}
+\label{sec:rationale-family}
+
+\textbf{Shared layout.} Only the variant byte at offset 6 is shared by every format; \ostrakonid{} and \ostrakonhash{} also share \code{TS(6)} and \code{COUNTER(2)} \claimref{C-UMB-003, rewritten form}. The variant bytes are allocated in \texttt{REGISTRY.md} at the repository root. \ostrakonhash{} decoders accept \code{0x03} only; \code{0x01}, \code{0x02}, \code{0x04} and reserved bytes produce \code{OSTRAKON\_HASH\_E\_UNKNOWN\_VAR} \claimref{C-HASH-014}. The reservation of \code{0x00} and \code{0xFF} is defensive: zero-filled or all-ones buffers cannot pass validation as any project's wire form \claimref{C-UMB-002}. \ostrakonid{} is exactly 41 bytes and \ostrakonhash{} exactly 73, so a 41-byte buffer whose variant byte is \code{0x03} is rejected by the \ostrakonid{} decoder and, because the length is wrong, by the \ostrakonhash{} decoder \claimref{C-UMB-011}.
+
+\textbf{Shared Keccak.} The C, C++ and Java ports share one Keccak-f[1600] permutation under \texttt{common/} (THASH-00017); Python, Go and Rust use their pinned SHAKE-256 sources. None has been externally audited \claimref{C-HASH-015, rewritten form}. In \texttt{common/c}, \texttt{keccak.c} serves \ostrakonhash{}, \texttt{random.c} \ostrakonid{} and \texttt{hkdf\_sha3.c} \ostrakonseal{}, with one Keccak-f[1600] permutation in \texttt{keccak\_f1600.h} shared by \texttt{keccak.c} and \texttt{hkdf\_sha3.c} \claimref{C-UMB-019, rewritten form}. \ostrakonseal{}'s KDF (HKDF-SHA3-256) and \ostrakonhash{} (SHAKE-256) share the Keccak-f[1600] permutation; a break of the permutation would affect both \claimref{C-UMB-018, rewritten form}.
+
+\textbf{No composition library.} No library in this repository composes the formats, and no gated test or conformance vector exercises a composition \claimref{C-UMB-006}; the prose patterns are in \cref{sec:appendix-monorepo}.
+
+\subsection{Where the checks live}
+\label{sec:rationale-checks}
+
+The claim inventory is \texttt{tools/claims/claims.json}; the Rust, Go, Python and Java checks and the primary-source record (\texttt{results/citations.json}) are under \texttt{tools/claims/}, and \texttt{tools/claims/REPORT.md} gives the verdict for every claim and the form, if any, in which it may be published. \texttt{python3 tools/claims/summarize.py --check} (the \texttt{validator:claims} check of \texttt{tools/check/all.sh}) fails when a listed claim has no result or the report is stale. A sentence added to this section later must meet the same rule: a confirmed claim as worded, or the rewritten form recorded in \texttt{REPORT.md}, citing its check.

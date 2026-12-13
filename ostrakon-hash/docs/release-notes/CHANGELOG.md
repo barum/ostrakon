@@ -2,6 +2,7 @@
 
 Reverse-chronological. One entry per PR (or per logical change shipped together).
 
+- 2026-12-13 — [THASH-00019 — Whitepaper section "Design Rationale and Comparison" (`sec09_rationale.tex`) rebuilt from claims `tools/claims/` confirmed or rewrote, each paragraph citing its claim IDs; five bibliography entries checked against primary sources; PDF metadata; title-page affiliation "Independent researcher" (docs)](2026-12-13-thash-00019-rationale-chapter.md)
 - 2026-12-05 — [TID-00037 — `ostrakon-hash/go` no longer requires `ostrakon-id/go v0.0.0` (its tests resolve without `go.work`; a consumer's `go mod tidy` resolves); Go consumption checked from a clean directory (cross-project entry with OstrakonID) (sec)](../../../ostrakon-id/docs/release-notes/2026-12-05-tid-00037-deps-storage-consumption.md)
 - 2026-12-05 — [TID-00036 — Benchmark captures: the Python harness follows the methodology shared with OstrakonID, `python.txt` re-captured with host, toolchain and CPU time, the M4 Max capture archived, whitepaper sec08 points at captures only (cross-project entry with OstrakonID) (fix)](../../../ostrakon-id/docs/release-notes/2026-12-05-tid-00036-bench-captures.md)
 - 2026-12-05 — [TID-00035 — Documentation drift sweep and citations: CPython bindings exist, Keccak is not shared with OstrakonSeal's C port, Go `x/crypto/sha3` is not stdlib, bench section, TypeScript snippet; bibliography checked against primary sources (cross-project entry with OstrakonID) (docs)](../../../ostrakon-id/docs/release-notes/2026-12-05-tid-00035-drift-and-citations.md)

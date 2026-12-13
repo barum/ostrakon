@@ -34,6 +34,12 @@
 
 % ---- Hyperlinks ----
 \usepackage[colorlinks=true,linkcolor=blue!50!black,citecolor=blue!50!black,urlcolor=blue!50!black,bookmarksopen=true]{hyperref}
+\hypersetup{
+  pdftitle={OstrakonHash: A SHAKE-256 Content Identifier with a Provenance Header},
+  pdfauthor={Bahram Samani},
+  pdfsubject={Whitepaper: 73-byte SHAKE-256 content identifier (variant 0x03) with a 9-byte provenance header},
+  pdfkeywords={OstrakonHash, Ostrakon, SHAKE-256, FIPS 202, content identifier, content addressing, Base64URL, Crockford Base32, multihash}
+}
 \usepackage[nameinlink]{cleveref}
 
 % ---- Headers / footers ----
@@ -104,6 +110,8 @@
 \newcommand{\ostrakonseal}{\textsf{OstrakonSeal}}
 \newcommand{\ostrakon}{\textsf{Ostrakon}}
 \newcommand{\code}[1]{\texttt{#1}}
+% Cites a claim checked by the claim validation (TESS-00091, tools/claims/).
+\DeclareRobustCommand{\claimref}[1]{(claim~#1, \texttt{tools/claims/})}
 
 % ============================================================================
 %  Document
@@ -127,7 +135,9 @@
   \vspace{1.4cm}
   {\large\bfseries Bahram Samani\par}
   \vspace{0.4em}
-  {\small\itshape \ostrakon{} monorepo maintainer\par}
+  {\small\itshape Independent researcher\par}
+  \vspace{0.2em}
+  {\small \url{https://github.com/barum/ostrakon}\par}
   \vspace{1.4cm}
   {\large\itshape Whitepaper, Version 1.0\par}
   \vspace{0.3em}
@@ -160,6 +170,7 @@ The key words ``MUST'', ``MUST NOT'', ``REQUIRED'', ``SHALL'', ``SHALL NOT'', ``
 \input{sec06_generator_and_provenance.tex}
 \input{sec07_security_and_collisions.tex}
 \input{sec08_conformance_and_implementations.tex}
+\input{sec09_rationale.tex}
 \input{sec11_appendices.tex}
 
 \bibliography{references}
