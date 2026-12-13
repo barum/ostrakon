@@ -11,7 +11,9 @@ unverified in the current papers and docs:
   - "UUIDv7 … supported by every major database and language" was false (MySQL 9.5 generates only
     version 1). It now says which databases and standard libraries generate UUIDv7 natively.
   - "beating … UUIDv7" depends on the generator: a UUIDv7 generator using an RFC 9562 §6.2 method
-    (CPython's `uuid.uuid7`) is 100 % time-sorted, one using none about 50 %. Measured in Go, Python and Java; the sentence now says so, and that plain ULID and KSUID are about 50 % within one time
+    (CPython's `uuid.uuid7`) is 100 % time-sorted, one using none about 50 %. Measured in Rust, Go,
+    Python and Java (monotonic ULID in Python); the sentence now says so, and that plain ULID and
+    KSUID are about 50 % within one time
     step, while monotonic ULID is 100 %.
   - "the cost is dominated by the path to the OS CSPRNG" failed for Go, where the CSPRNG read is about
     half the cost. Reworded.
@@ -21,7 +23,8 @@ unverified in the current papers and docs:
 - **OstrakonSeal whitepaper:** the TL;DR "Polyglot status (2026-06-13)" line was re-checked and
   re-dated; the ML-KEM source table called OpenSSL a "FIPS 140-3 candidate" (ePrint readiness item
   R6) and the no-compliance paragraph said only C can run on a validated module. Both now name the
-  validated modules and state that approved-service coverage is not assessed.
+  validated modules and state that no OstrakonSeal v1 deployment is FIPS-compliant (v1 encryption
+  imports the GCM IV; C's HKDF/HMAC run outside OpenSSL).
 - **`ostrakon-seal/docs/fips-deployment.md`** said OpenSSL's FIPS validation was pending, Go's module
   "submitted", and that the C port inherits a validated module by loading the provider. Checked on the
   CMVP certificate pages and security policies on 2026-12-13:
@@ -48,7 +51,8 @@ unverified in the current papers and docs:
   figures (one-cycle re-stamp frames the victim 40/40; 44 innocent accusations over 5 trials) could
   not be measured by any current port because v0 was removed. They were reproduced on 2026-12-13 by
   running `ostrakon-mark/python/test_v0_flaws.py` at commit `a3352dd`, the last commit with the Python v0
-  reference (40/40, 29/150 miscalibrated innocents, 44; Rust and TypeScript dropped v0 later), and the texts now say so. Spec and whitepaper
+  reference (40/40, 29/150 miscalibrated innocents, 44; Rust and TypeScript dropped v0 later), and
+  the texts now say so. Spec and whitepaper
   change together, as the project requires.
 - **ePrint readiness checklist:** item R6 ticked.
 
