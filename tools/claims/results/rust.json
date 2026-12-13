@@ -1,0 +1,727 @@
+{
+  "language": "rust",
+  "toolchain": "rustc 1.100.1 (20ddd0171 2026-11-25) (Homebrew)",
+  "cpu_clock": "thread CPU time (/proc/thread-self/schedstat)",
+  "claims": [
+    {
+      "id": "C-ID-001",
+      "verdict": "confirmed",
+      "measured": "2x10^4 generated IDs + 10 decode.json records: 120040 checks passed",
+      "expected": "41 bytes; TS at offset 0 (6 B), VARIANT at 6, COUNTER at 7 (2 B), RANDOM at 9 (32 B)",
+      "evidence": "tools/claims/rust/src/c_id.rs::c_id_001",
+      "notes": "layout TS(6)|VARIANT(1)|COUNTER(2)|RANDOM(32) holds for both generators and every decode record"
+    },
+    {
+      "id": "C-ID-002",
+      "verdict": "partial",
+      "measured": "10^6 tails: duplicates 0; max per-bit |z| 2.93 (limit 5); byte chi-square 221.1 (255 dof, p=1e-4 critical 347.7)",
+      "expected": "tails uniform and distinct; tail == OS-CSPRNG output",
+      "evidence": "tools/claims/rust/src/c_id.rs::c_id_002",
+      "notes": "Statistics pass. The second half of the test plan (inject bytes through a CSPRNG test seam and see them verbatim in the tail) cannot run: the Rust port has no CSPRNG seam (only a clock hook). Source reading shows StandardGenerator::new_id copies getrandom::fill output to bytes 9..41 unchanged, but no program checks that here. Rewrite: 'Each OstrakonID carries 256 bits drawn from the OS CSPRNG; 10^6 tails showed no duplicate and no per-bit or per-byte bias.'"
+    },
+    {
+      "id": "C-ID-003",
+      "verdict": "confirmed",
+      "measured": "10^5 IDs + 58 encode/decode vectors: 500058 checks passed",
+      "expected": "55 and 66 characters; byte-identical round trip",
+      "evidence": "tools/claims/rust/src/c_id.rs::c_id_003",
+      "notes": ""
+    },
+    {
+      "id": "C-ID-004",
+      "verdict": "confirmed",
+      "measured": "10^4 IDs x 9 alias/lowercase forms: 100000 checks passed",
+      "expected": "aliases accepted; encode canonical; binary round trip exact",
+      "evidence": "tools/claims/rust/src/c_id.rs::c_id_004",
+      "notes": ""
+    },
+    {
+      "id": "C-ID-005",
+      "verdict": "confirmed",
+      "measured": "6000 non-zero pad substitutions over 1000 IDs x 2 alphabets: 8000 checks passed",
+      "expected": "every non-zero pad pattern rejected",
+      "evidence": "tools/claims/rust/src/c_id.rs::c_id_005",
+      "notes": ""
+    },
+    {
+      "id": "C-ID-006",
+      "verdict": "confirmed",
+      "measured": "variant 0x01: span 210 ms, binary true crockford true; variant 0x02: span 208 ms, binary true crockford true; inversion: bytes(A-variant) < bytes('-'-variant) = true, string order reversed = true; 7 checks passed",
+      "expected": "binary and Crockford order == generation order (100%); at least one Base64URL inversion exists",
+      "evidence": "tools/claims/rust/src/c_id.rs::c_id_006",
+      "notes": ""
+    },
+    {
+      "id": "C-ID-007",
+      "verdict": "partial",
+      "measured": "consecutive a<b over 10^6: OstrakonID std 1.0000 hlc 1.0000; UUIDv4 0.5001; KSUID 0.5002; UUIDv7 minimal 0.5005; UUIDv7 RFC 9562 Method 2 1.0000; ULID non-monotonic 0.5005",
+      "expected": "OstrakonID 1.0; UUIDv4 ~0.5; KSUID ~0.5; minimal UUIDv7 ~0.5",
+      "evidence": "tools/claims/rust/src/c_id.rs::c_id_007",
+      "notes": "The plan's pass criterion holds (OstrakonID 1.0; UUIDv4, KSUID, minimal UUIDv7 ~0.5). As worded the claim over-reaches: 'beating UUIDv7' is false for an RFC 9562 section 6.2 Method 2 generator, which measured 1.0, and 'matching ULID' holds only for a monotonic ULID factory (a plain ULID measured ~0.5). Rewrite: the claims.json rewrite."
+    },
+    {
+      "id": "C-ID-008",
+      "verdict": "confirmed",
+      "measured": "standard: 70000 IDs strictly increasing; counter step min 1 max 16 (random 1..16, not +1); 9 borrowed ms (ts 1800000000000..1800000000009); CPU 56.0 ms total; hlc: 70000 IDs strictly increasing, counter +1, 1 rollover to l+1/c=0; CPU 47.0 ms total; 210007 checks passed",
+      "expected": "strictly increasing within and across the exhausted millisecond; no stall",
+      "evidence": "tools/claims/rust/src/c_id.rs::c_id_008",
+      "notes": "Clock frozen at one millisecond with the test hook. Note for the test plan: the Rust Standard generator steps its counter by a random 1..16 (by design, to keep counter values opaque), so it exhausts after ~7,700 IDs, not 65,536; the HLC generator steps +1."
+    },
+    {
+      "id": "C-ID-009",
+      "verdict": "confirmed",
+      "measured": "thread CPU time (/proc/thread-self/schedstat): generate 843 ns/ID (1.19 M IDs per CPU-second); getrandom 32 B 633 ns/call; ratio 1.332 (limit 1.5); per-ID limit 2200 ns",
+      "expected": "ratio close to 1; native ports >= ~0.45 M IDs per CPU-second",
+      "evidence": "tools/claims/rust/src/c_id.rs::c_id_009",
+      "notes": "5 interleaved repetitions of 10^6 calls, median. The Rust port reads 34 bytes per ID (2 counter bytes + 32 tail) in one getrandom call."
+    },
+    {
+      "id": "C-ID-010",
+      "verdict": "confirmed",
+      "measured": "T+60000 accepted, T+60001 HlcDrift, state unchanged, no clamp; 2 hlc_drift.json records; 9 checks passed",
+      "expected": "T+60000 accepted; T+60001 hard error; larger override rejected",
+      "evidence": "tools/claims/rust/src/c_id.rs::c_id_010",
+      "notes": "The Rust port exposes no drift override (the spec makes a stricter override optional), so the override half of the plan does not apply."
+    },
+    {
+      "id": "C-ID-014",
+      "verdict": "partial",
+      "measured": "10^6 keys in generation order: OstrakonID right-most appends 1.0000, mean relative insertion rank 1.0000; UUIDv4 right-most 0.000014, mean relative rank 0.5002; in-memory BTreeMap insert CPU 236 ms (OstrakonID, 41 B keys) vs 290 ms (UUIDv4, 16 B keys), UUIDv4/OstrakonID 1.23",
+      "expected": "OstrakonID 100% right-most appends; UUIDv4 ~0% (mean rank ~n/2)",
+      "evidence": "tools/claims/rust/src/c_id.rs::c_id_014",
+      "notes": "Locality as planned is confirmed: every OstrakonID appends at the right-most key, UUIDv4 keys land at uniform positions (mean relative rank 0.5). 'Destroys B-tree performance' is not measured by this program: an in-memory BTreeMap is not a database B-tree, and its cost ratio above is reported for information only. Use the claims.json rewrite."
+    },
+    {
+      "id": "C-ID-019",
+      "verdict": "confirmed",
+      "measured": "hand-built back-dated ID (ts 1700000000000, counter 0x1234) and a byte copy accepted at binary, Base64URL and Crockford: 3 checks passed",
+      "expected": "forged and copied IDs accepted: no authenticity",
+      "evidence": "tools/claims/rust/src/c_id.rs::c_id_019",
+      "notes": "No authenticity: any 41 bytes with a valid variant decode."
+    },
+    {
+      "id": "C-ID-020",
+      "verdict": "confirmed",
+      "measured": "16 B, Base64URL 22, string 36; 122 bit positions varied over 10^5 samples",
+      "expected": "16 B / 22 / 36 chars; exactly 122 varying bits",
+      "evidence": "tools/claims/rust/src/c_id.rs::c_id_020",
+      "notes": "UUIDv4 built from 16 OS-CSPRNG bytes with the RFC 9562 version and variant bits (Rust std has no UUID type)."
+    },
+    {
+      "id": "C-ID-033",
+      "verdict": "confirmed",
+      "measured": "10000 rounds (B skewed -5000 ms, then +59000 ms; random delays): HLC causal pairs ordered 40000/40000 checked; Standard-variant control violations 10000; 40001 checks passed",
+      "expected": "all causal pairs ordered for HLC; Standard variant violates ordering under skew",
+      "evidence": "tools/claims/rust/src/c_id.rs::c_id_033",
+      "notes": "Both nodes share the process test clock, set to each node's skewed reading before each call."
+    },
+    {
+      "id": "C-ID-037",
+      "verdict": "confirmed",
+      "measured": "20 B, base62 27 (max value aWgEPTl1tmebfsQzFP4bxwgy80V), Base64URL 27; 10^5 KSUIDs in one second consecutive-sorted fraction 0.4995",
+      "expected": "20 B, 27 chars; ~50% sorted within a second",
+      "evidence": "tools/claims/rust/src/c_id.rs::c_id_037",
+      "notes": "KSUID built per segmentio/ksuid layout from the OS CSPRNG."
+    },
+    {
+      "id": "C-ID-042",
+      "verdict": "confirmed",
+      "measured": "Base64URL 16B->22, 20B->27, 8B->11, 41B->55; 64-bit Crockford 13; NanoID 21 x 6 = 126 bits (15.75 bytes of entropy, 21 ASCII bytes)",
+      "expected": "lengths as tabulated",
+      "evidence": "tools/claims/rust/src/c_id.rs::c_id_042",
+      "notes": "Every tabulated length reproduces. The 'Bytes ~16' NanoID cell is entropy, not storage: the string form is 21 bytes. UUIDv4/UUIDv7 'Total bits 128' counts version/variant bits (122/74 random)."
+    },
+    {
+      "id": "C-ID-048",
+      "verdict": "confirmed",
+      "measured": "UUID (36/32/22), ULID (26), KSUID (27), Snowflake decimal rejected by both text decoders; 55/66-char OstrakonIDs accepted: 14 checks passed",
+      "expected": "foreign formats rejected; both OstrakonID encodings accepted",
+      "evidence": "tools/claims/rust/src/c_id.rs::c_id_048",
+      "notes": ""
+    },
+    {
+      "id": "C-ID-049",
+      "verdict": "confirmed",
+      "measured": "accepted at all 3 surfaces: 0x01,0x02; the other 254 values UnknownVariant at binary, Base64URL and Crockford",
+      "expected": "only 0x01/0x02 accepted; 254 values UNKNOWN_VARIANT at all three surfaces",
+      "evidence": "tools/claims/rust/src/c_id.rs::c_id_049",
+      "notes": "768 checks passed"
+    },
+    {
+      "id": "C-ID-054",
+      "verdict": "refuted",
+      "measured": "frozen ms, 10^6 each: UUIDv7 with no 6.2 method sorted 0.5002; RFC 9562 Method 2 (monotonic random) sorted 1.0000. At 10^9 IDs/s: 1.000e9 consecutive pairs/s share a millisecond, 5.000e14 unordered pairs/s",
+      "expected": "no-method ~0.5; RFC Method 2 1.0 (so the attribution to Method 2 is wrong)",
+      "evidence": "tools/claims/rust/src/c_id.rs::c_id_054",
+      "notes": "As worded the claim is false: a Method-2 generator is 100% ordered within a millisecond; the ~50% figure belongs to a generator that uses no section 6.2 method. 'Hundreds of millions of pairs' is also off by orders of magnitude (~10^9 consecutive pairs, ~5x10^14 pairs). Rewrite: the claims.json rewrite."
+    },
+    {
+      "id": "C-ID-057",
+      "verdict": "partial",
+      "measured": "Rust Standard generate: 820 ns/ID = 1.22 M IDs per CPU-second (capture ostrakon-id/benchmarks/rust.txt: 1.19 M/s, ratio 1.02); 1e9/4.6e6 = 217.4 threads; 640/1e6 = 0.064%",
+      "expected": "Go ~4.6 M/s per CPU-second (claim); 217 threads; 0.064%",
+      "evidence": "tools/claims/rust/src/c_id.rs::c_id_057",
+      "notes": "The arithmetic reproduces (217 threads; 0.064%, which assumes one core per node). The quoted rates are C (2.3M/s) and Go (4.6M/s); this leg can only measure Rust, which runs at about a quarter of the Go figure (its cost is one getrandom syscall per ID), so the thread count depends on the port. Use the claims.json rewrite."
+    },
+    {
+      "id": "C-HASH-001",
+      "verdict": "confirmed",
+      "measured": "1000 contents (0 B..64 KiB, incl. empty) + 13 hash_only vectors: 2026 checks passed",
+      "expected": "73 bytes; tail == SHAKE-256(content, 64)",
+      "evidence": "tools/claims/rust/src/c_hash.rs::c_hash_001",
+      "notes": "Independent SHAKE-256 from the pinned RustCrypto sha3 0.11."
+    },
+    {
+      "id": "C-HASH-002",
+      "verdict": "confirmed",
+      "measured": "10^4 hashes + 82 encode/decode vectors: 40082 checks passed",
+      "expected": "98 and 117 characters; exact round trip",
+      "evidence": "tools/claims/rust/src/c_hash.rs::c_hash_002",
+      "notes": ""
+    },
+    {
+      "id": "C-HASH-003",
+      "verdict": "confirmed",
+      "measured": "16000 non-zero pad substitutions (15 per Base64URL, 1 per Crockford, 1000 hashes); final Base64URL characters over 10^4 hashes: {AQgw}",
+      "expected": "all non-zero pads rejected; final Base64URL char in {A,Q,g,w}",
+      "evidence": "tools/claims/rust/src/c_hash.rs::c_hash_003",
+      "notes": "16001 checks passed"
+    },
+    {
+      "id": "C-HASH-004",
+      "verdict": "confirmed",
+      "measured": "10^4 hashes x 9 forms: 100000 checks passed",
+      "expected": "aliases accepted; encode canonical",
+      "evidence": "tools/claims/rust/src/c_hash.rs::c_hash_004",
+      "notes": ""
+    },
+    {
+      "id": "C-HASH-005",
+      "verdict": "confirmed",
+      "measured": "10^5 hashes over 220 ms: binary and Crockford order = generation order; 99810 same-ms steps all +1, 189 new-ms steps all reset to 0",
+      "expected": "100% generation order; counter sequence visible",
+      "evidence": "tools/claims/rust/src/c_hash.rs::c_hash_005",
+      "notes": "100002 checks passed"
+    },
+    {
+      "id": "C-HASH-006",
+      "verdict": "confirmed",
+      "measured": "two generators 3 ms apart: tails equal, headers differ, values differ, same_content true; different content false; 13 Python-produced tails reproduced",
+      "expected": "tails equal, headers differ; same_content true only for equal content",
+      "evidence": "tools/claims/rust/src/c_hash.rs::c_hash_006",
+      "notes": "18 checks passed"
+    },
+    {
+      "id": "C-HASH-013",
+      "verdict": "confirmed",
+      "measured": "hand-built header (ts 1000000000000, counter 0xBEEF) over a real tail: accepted by binary, Base64URL and Crockford decoders; verify true",
+      "expected": "forged header accepted; verify true",
+      "evidence": "tools/claims/rust/src/c_hash.rs::c_hash_013",
+      "notes": "2 checks passed"
+    },
+    {
+      "id": "C-HASH-014",
+      "verdict": "confirmed",
+      "measured": "accepted: 0x03; 255 others UnknownVariant at binary, Base64URL, Crockford (verify false)",
+      "expected": "only 0x03 accepted",
+      "evidence": "tools/claims/rust/src/c_hash.rs::c_hash_014",
+      "notes": "1024 checks passed"
+    },
+    {
+      "id": "C-HASH-017",
+      "verdict": "confirmed",
+      "measured": "1000 contents: hash_only 64 B == SHAKE-256(x,64) == bytes 9..72: 2000 checks passed",
+      "expected": "64 bytes; equal to the tail",
+      "evidence": "tools/claims/rust/src/c_hash.rs::c_hash_017",
+      "notes": ""
+    },
+    {
+      "id": "C-HASH-018",
+      "verdict": "untestable-here",
+      "measured": "Rust port multihash API present: false; a hand-built 0x19 0x40 || tail is 66 bytes; 64 < 128 so its unsigned varint is the single byte 0x40",
+      "expected": "0x19 0x40 || 64-byte tail",
+      "evidence": "tools/claims/rust/src/c_hash.rs::c_hash_018",
+      "notes": "The Rust port exposes no multihash form, so there is no port output to check; that 0x19 is shake-256 in the multicodec table is a citation, not a program check."
+    },
+    {
+      "id": "C-HASH-019",
+      "verdict": "confirmed",
+      "measured": "PIN Some(\"4271\") recovered from its tail in 5.08 ms CPU over <= 10^4 candidates; a second process produced the identical tail",
+      "expected": "PIN recovered; tails identical across processes",
+      "evidence": "tools/claims/rust/src/c_hash.rs::c_hash_019",
+      "notes": "2 checks passed"
+    },
+    {
+      "id": "C-HASH-020",
+      "verdict": "confirmed",
+      "measured": "hash_at / new_id / verify take no secret input; a third party's hash of chosen content verifies; no public fn names a key",
+      "expected": "anyone can produce valid hashes; no key parameter",
+      "evidence": "tools/claims/rust/src/c_hash.rs::c_hash_020",
+      "notes": "3 checks passed"
+    },
+    {
+      "id": "C-SEAL-001",
+      "verdict": "confirmed",
+      "measured": "27 envelopes (3 suites x pt 0/1/1024 x AD 0/41/65536): suite 0x01: overhead 1644, suite 0x02: overhead 1644, suite 0x06: overhead 1676; 81 checks passed",
+      "expected": "fixed overhead 1644 B + AD (+32 B for 0x06)",
+      "evidence": "tools/claims/rust/src/c_seal.rs::c_seal_001",
+      "notes": "Fixed overhead 1644 B (+32 B for 0x06) plus AD."
+    },
+    {
+      "id": "C-SEAL-002",
+      "verdict": "confirmed",
+      "measured": "17 positive decrypt records (0x01, 0x02, 0x06) opened from primitives alone (ml-kem decaps, x25519-dalek, SHAKE-256 combiner, hkdf HKDF-SHA3-256, aes-gcm / chacha20poly1305): 34 checks passed",
+      "expected": "plaintext reproduced from primitives alone",
+      "evidence": "tools/claims/rust/src/c_seal.rs::c_seal_002",
+      "notes": "Labels taken from ostrakon-seal/latex, not from the port."
+    },
+    {
+      "id": "C-SEAL-003",
+      "verdict": "confirmed",
+      "measured": "suite byte sweep: known 0x01,0x02,0x06; 253 others UnknownSuite at peek_header and decrypt (0x07 included); only the envelope's own suite decrypts",
+      "expected": "only 0x01, 0x02, 0x06 (Java: 0x01, 0x02) accepted",
+      "evidence": "tools/claims/rust/src/c_seal.rs::c_seal_003",
+      "notes": "511 checks passed"
+    },
+    {
+      "id": "C-SEAL-004",
+      "verdict": "confirmed",
+      "measured": "variant byte sweep: only 0x04 accepted; 255 others (0x06 v2 draft included) UnknownVariant at peek_header and decrypt",
+      "expected": "only 0x04 accepted (0x06, the v2 draft byte, rejected by v1)",
+      "evidence": "tools/claims/rust/src/c_seal.rs::c_seal_004",
+      "notes": "511 checks passed"
+    },
+    {
+      "id": "C-SEAL-005",
+      "verdict": "confirmed",
+      "measured": "1 KiB, CPU us/op: encrypt 0x01 197.2, 0x06 323.7 (ratio 1.64, band 1.5-2.6); decrypt 0x01 248.4, 0x06 336.5 (ratio 1.35, band 1.0-1.6); hybrid extra encrypt cost (t6-t1)/t1 = 0.64; KEM_CT +32 B",
+      "expected": "+32 B; encrypt ~2x, decrypt ~1.2-1.5x",
+      "evidence": "tools/claims/rust/src/c_seal.rs::c_seal_005",
+      "notes": "Ratios, not the Apple M4 Max absolute 50 us. 'Roughly 2x' holds within the plan's band; the measured encrypt ratio is the number to publish."
+    },
+    {
+      "id": "C-SEAL-006",
+      "verdict": "refuted",
+      "measured": "Rust live CPU: encrypt 1 KiB 191.0 us, decrypt 1 KiB 238.1 us. Against the committed same-host Go capture (encrypt 163.6 us, decrypt 159.4 us CPU): Go/Rust encrypt throughput 1.17 (claim 2.2, band 1.1-4.4: true); Rust/Go decrypt throughput 0.67 (claim 0.87, band 0.435-1.74: true); Python capture encrypt_1KB ops/s Some(7254.0)",
+      "expected": "ratios as tabulated",
+      "evidence": "tools/claims/rust/src/c_seal.rs::c_seal_006",
+      "notes": "Only the Rust side is measured live; Go and Python come from the committed captures in ostrakon-seal/benchmarks/ (same host class). On this host Rust and Go encrypt 1 KiB at about the same rate, so the tabulated Go/Rust 2.2x (Apple M4 Max, v1.3, aes-gcm 0.10) does not reproduce, and 'Go's port is the fastest' is false as a blanket statement (the table itself has C ahead on keygen and encrypt 1 KiB). Rewrite: the claims.json rewrite (per-operation CPU-time ratios on a named host)."
+    },
+    {
+      "id": "C-SEAL-007",
+      "verdict": "partial",
+      "measured": "x86-64 (x86_64): Rust 1 MiB encrypt 5.50 ms, decrypt 5.71 ms CPU (aes-gcm 0.11); Rust/Go throughput vs committed Go capture: encrypt 0.89, decrypt 0.87 (pass >= 0.5)",
+      "expected": "Rust 1 MiB recovered (ratio >= 0.5 of Go)",
+      "evidence": "tools/claims/rust/src/c_seal.rs::c_seal_007",
+      "notes": "On x86-64 Rust 1 MiB throughput is within the plan's bound of Go. The claim is about ARMv8 AES intrinsics; no arm64 host is available here, so the recovery on Apple silicon is not measured. Rewrite: report the measured Rust 1 MiB CPU time with aes-gcm 0.11 per architecture."
+    },
+    {
+      "id": "C-SEAL-009",
+      "verdict": "confirmed",
+      "measured": "6 hybrid records: K_session = SHAKE-256('pqcrypt v1 hybrid combiner' || ss_mlkem || x_ss || ml_kem_ct || x_eph_pk, 32) reproduces nonce, commit and plaintext; adding the recipient X25519 key does not: 12 checks passed",
+      "expected": "byte-identical K_session and plaintext; recipient X25519 key not hashed",
+      "evidence": "tools/claims/rust/src/c_seal.rs::c_seal_009",
+      "notes": "The combiner omits the recipient X25519 public key, so it is not X-Wing (which hashes it); 'own combiner, not X-Wing' is the accurate wording."
+    },
+    {
+      "id": "C-SEAL-011",
+      "verdict": "confirmed",
+      "measured": "0x01->0x02 (same ML-KEM seed): DecryptFailed; 0x01->0x06: InvalidLength; 0x06->0x01 (its own ML-KEM half): InvalidLength; 0x02 key on 0x01 envelope: BadKey",
+      "expected": "rewritten suite byte never decrypts",
+      "evidence": "tools/claims/rust/src/c_seal.rs::c_seal_011",
+      "notes": "4 checks passed"
+    },
+    {
+      "id": "C-SEAL-012",
+      "verdict": "confirmed",
+      "measured": "COMMIT recomputed (HMAC-SHA3-256 under HKDF 'pqcrypt v1 commit') for 17 records; 6 commitment.json records; 96 single-byte COMMIT flips and 3 unrelated-key opens all DecryptFailed: 122 checks passed",
+      "expected": "COMMIT recomputed exactly; all tamper cases DecryptionError",
+      "evidence": "tools/claims/rust/src/c_seal.rs::c_seal_012",
+      "notes": "Tamper and wrong-key tests only; the 'cannot open to two plaintexts under two keys' property rests on HMAC-SHA3-256 collision resistance and is not exercised by a multi-collision search (out of scope per the plan)."
+    },
+    {
+      "id": "C-SEAL-015",
+      "verdict": "confirmed",
+      "measured": "NONCE = HKDF-Expand(PRK, 'pqcrypt v1 aead n', 12) recomputed for 17 records; 6 encrypt_kat envelopes rebuilt byte-identically from (inputs, ML-KEM m, X25519 ephemeral) alone",
+      "expected": "nonce recomputed exactly; encrypt reproducible from Encaps randomness alone",
+      "evidence": "tools/claims/rust/src/c_seal.rs::c_seal_015",
+      "notes": "The Rust port keeps its encapsulation-randomness seam private (TSEAL-00063, replayed by its own #[cfg(test)] KAT test), so the byte-identical rebuild here uses an independent implementation from the pinned primitives. 23 checks passed"
+    },
+    {
+      "id": "C-SEAL-016",
+      "verdict": "confirmed",
+      "measured": "7 auth failures -> DecryptFailed, one message \"ostrakon_seal: envelope failed authentication\"; structural: truncation=InvalidLength, unknown variant=UnknownVariant, unknown suite=UnknownSuite, suite/key mismatch=BadKey",
+      "expected": "one auth error class; distinct structural classes",
+      "evidence": "tools/claims/rust/src/c_seal.rs::c_seal_016",
+      "notes": "9 checks passed"
+    },
+    {
+      "id": "C-SEAL-017",
+      "verdict": "confirmed",
+      "measured": "same (pt, key, AD, ts, counter) twice per suite: KEM_CT, NONCE, COMMIT (and the 0x06 X25519 ephemeral) all differ; fixed randomness: 6 encrypt_kat envelopes reproduced",
+      "expected": "fresh randomness -> distinct envelopes; fixed randomness -> identical",
+      "evidence": "tools/claims/rust/src/c_seal.rs::c_seal_017",
+      "notes": "Fixed-randomness half via an independent implementation (the Rust port has no public randomness seam). 10 checks passed"
+    },
+    {
+      "id": "C-SEAL-018",
+      "verdict": "confirmed",
+      "measured": "41-byte OstrakonID AD found verbatim at offset 1584; peek_ad returns it without a key; AD 65,536 accepted, 65,537 InvalidLength",
+      "expected": "AD in clear; cap 65,536 exactly",
+      "evidence": "tools/claims/rust/src/c_seal.rs::c_seal_018",
+      "notes": "5 checks passed"
+    },
+    {
+      "id": "C-SEAL-019",
+      "verdict": "confirmed",
+      "measured": "(a) public-key-only sender's envelope decrypts (no sender authentication); (b) one private key opened 100/100 envelopes sealed over 100 days (no forward secrecy)",
+      "expected": "both non-properties demonstrated",
+      "evidence": "tools/claims/rust/src/c_seal.rs::c_seal_019",
+      "notes": "The HNDL condition is an argument, not tested."
+    },
+    {
+      "id": "C-SEAL-020",
+      "verdict": "confirmed",
+      "measured": "correct -> plaintext; raising -> CustodyFailed; wrong 32 B -> DecryptFailed; 31 B -> CustodyFailed; 0x06 envelope -> BadKey / BadKey",
+      "expected": "distinct custody error; wrong secret is DecryptionError; 0x06 BadKey",
+      "evidence": "tools/claims/rust/src/c_seal.rs::c_seal_020",
+      "notes": "The PQ-TLS fail-closed part of the quote is not exercised by the Rust port (the plan assigns it to ostrakon-seal/examples/kms and its fake)."
+    },
+    {
+      "id": "C-SEAL-021",
+      "verdict": "partial",
+      "measured": "Rust decrypts or rejects every one of 36 decrypt/ad_binding/hybrid records as the Python-produced vectors say",
+      "expected": "all four interoperate on 0x01/0x02; 0x06 in three; Java rejects 0x06",
+      "evidence": "tools/claims/rust/src/c_seal.rs::c_seal_021",
+      "notes": "36 checks passed Only the Python -> Rust direction is shown here; envelopes sealed by Rust and opened by Go, Python and Java (and Java's UNKNOWN_SUITE for 0x06) are outside a single-language run. Rewrite after the merge: list the measured directions."
+    },
+    {
+      "id": "C-SEAL-022",
+      "verdict": "confirmed",
+      "measured": "seed() is 64 B for 0x01/0x02 and 96 B for 0x06; seed -> keypair reproduces the public key; the other length is BadKey",
+      "expected": "64 B and 96 B seeds",
+      "evidence": "tools/claims/rust/src/c_seal.rs::c_seal_022",
+      "notes": "9 checks passed"
+    },
+    {
+      "id": "C-SEAL-023",
+      "verdict": "confirmed",
+      "measured": "(pk, expanded sk, ct) bytes: 512 (800, 1632, 768), 768 (1184, 2400, 1088), 1024 (1568, 3168, 1568)",
+      "expected": "sizes as tabulated",
+      "evidence": "tools/claims/rust/src/c_seal.rs::c_seal_023",
+      "notes": "Sizes from the pinned RustCrypto ml-kem 0.3; the NIST categories (1/3/5) are a FIPS 203 section 8 citation, not checked by code."
+    },
+    {
+      "id": "C-SEAL-024",
+      "verdict": "confirmed",
+      "measured": "RustCrypto ml-kem 0.3, CPU us/op 768 vs 1024: keygen 110.4/167.6, encaps 114.4/164.0, decaps 151.3/216.7; 1024/768 ratios 1.52/1.43/1.43 (table 1.53/1.53/1.54, band 1.2-2.0)",
+      "expected": "1024/768 cost ratio ~1.5",
+      "evidence": "tools/claims/rust/src/c_seal.rs::c_seal_024",
+      "notes": "Ratios only; the Zen 4 cycle counts are not reproducible as absolute figures. Keygen here is FIPS 203 expansion from a 64-byte seed."
+    },
+    {
+      "id": "C-SEAL-026",
+      "verdict": "refuted",
+      "measured": "AMD EPYC 7R13 Processor [pclmulqdq aes avx2 vaes vpclmulqdq]: 1 MiB seal, AES-256-GCM 1.28 GB/s, ChaCha20-Poly1305 1.12 GB/s (CPU); ChaCha/AES CPU-time ratio 1.14 (claim 1.8-2.9; verdict bar 1.5, plan bar 1.2)",
+      "expected": "AES-256-GCM faster by ~1.8-2.9x with AES hardware",
+      "evidence": "tools/claims/rust/src/c_seal.rs::c_seal_026",
+      "notes": "With the pinned RustCrypto aes-gcm 0.11 and chacha20poly1305 0.11 on this AES-NI/VAES host, AES-256-GCM is only ~1.05-1.10x faster than ChaCha20-Poly1305 (repeated runs), well short of the claimed 1.8-2.9x (single runs on this loaded host have ranged 1.0-1.35, so the plan's 1.2 bar is not met reliably either); the tabulated GB/s figures (OpenSSL-class implementations on other hosts) are not reproduced. Rewrite: give the measured ratio per implementation and host, and drop the 'AES ~2x faster' generalisation for the Rust port."
+    },
+    {
+      "id": "C-MARK-001",
+      "verdict": "confirmed",
+      "measured": "1000 random records: 16 B, offsets as stated, ATAG = independent SHAKE256(label || encode_string(id), 48 bits); 15 allocate.json records reproduced",
+      "expected": "16 bytes; ATAG recomputed",
+      "evidence": "tools/claims/rust/src/c_mark.rs::c_mark_001",
+      "notes": "5031 checks passed"
+    },
+    {
+      "id": "C-MARK-002",
+      "verdict": "confirmed",
+      "measured": "10^4 records round-trip at 22 / 26 chars; 18000 non-zero pad substitutions all NONCANONICAL",
+      "expected": "22 / 26 chars; NONCANONICAL on non-zero pad",
+      "evidence": "tools/claims/rust/src/c_mark.rs::c_mark_002",
+      "notes": "40000 checks passed"
+    },
+    {
+      "id": "C-MARK-003",
+      "verdict": "confirmed",
+      "measured": "to_text example = MS40-040024HMASW9M-3; independent mod-37 check '3'; wrong check BAD_CHECK; pad bit NONCANONICAL; lowercase/O/L aliases decode; 19 text.json records",
+      "expected": "MS40-040024HMASW9M-3",
+      "evidence": "tools/claims/rust/src/c_mark.rs::c_mark_003",
+      "notes": "25 checks passed"
+    },
+    {
+      "id": "C-MARK-004",
+      "verdict": "confirmed",
+      "measured": "kmac: index_of(allocate(i)) != i in 0/10^6; 1048576 distinct codes of 2^20, all < 2^40: true; allocate(2^40) Some(IndexRange), index_of(2^40) Some(CodeRange); ff1: index_of(allocate(i)) != i in 0/10^6; 1048576 distinct codes of 2^20, all < 2^40: true; allocate(2^40) Some(IndexRange), index_of(2^40) Some(CodeRange); 2^40 = 1.0995e12",
+      "expected": "bijection on sampled domain; no collisions",
+      "evidence": "tools/claims/rust/src/c_mark.rs::c_mark_004",
+      "notes": "Negative inputs (-1) are unrepresentable in the Rust API (u64), so only the 2^40 bound is exercised."
+    },
+    {
+      "id": "C-MARK-005",
+      "verdict": "confirmed",
+      "measured": "independent 12-round KMAC256 Feistel (h = 20, B = 3) matches 10 KMAC-mode allocate.json codes and 2000 random (key, epoch, index); independent KMAC256 matches 4 kmac.json records; 5 FF1-mode records checked via the port only",
+      "expected": "independent implementation matches allocate.json",
+      "evidence": "tools/claims/rust/src/c_mark.rs::c_mark_005",
+      "notes": "2029 checks passed"
+    },
+    {
+      "id": "C-MARK-006",
+      "verdict": "confirmed",
+      "measured": "radix 1 and 2^16+1 rejected, 2 and 2^16 accepted; radix 2: len 19 rejected (2^19 < 10^6), len 20 accepted; 6 ff1.json records (NIST samples 7-9 + MS40) encrypt and decrypt",
+      "expected": "limits enforced; NIST samples pass",
+      "evidence": "tools/claims/rust/src/c_mark.rs::c_mark_006",
+      "notes": "19 checks passed"
+    },
+    {
+      "id": "C-MARK-007",
+      "verdict": "confirmed",
+      "measured": "pattern_block 512 B = 4096 segments, = independent KMAC256 output; score CPU: 3 cand x 1 block 20.2 us, 3 x 2 blocks 32.6 us (x1.61), 6 x 1 block 38.1 us (x1.88)",
+      "expected": "calls = candidates x blocks touched",
+      "evidence": "tools/claims/rust/src/c_mark.rs::c_mark_007",
+      "notes": "The Rust port has no KMAC call counter; the count is inferred from CPU-time proportionality (doubling blocks or candidates doubles the cost) and from the source (Mark::score computes one block per candidate per touched block). 4 checks passed"
+    },
+    {
+      "id": "C-MARK-008",
+      "verdict": "confirmed",
+      "measured": "81204 (N, L, j) cells, N in {1, 1e4, 1e6, 1e7}, L 0..200, j 0..L: port numerator/denominator == independent exact value; floor at j = L; j = L+1 and N = 0 BAD_COUNT",
+      "expected": "exact equality on the whole grid",
+      "evidence": "tools/claims/rust/src/c_mark.rs::c_mark_008",
+      "notes": "L = -1 is unrepresentable in the Rust API (u64). 82813 checks passed"
+    },
+    {
+      "id": "C-MARK-009",
+      "verdict": "partial",
+      "measured": "bound functions: L = 2^14 ok, 2^14+1 and 10^9 BAD_COUNT; 10^9 error path 0 ns vs 14.70 ms for the L = 2^14 call (0.0000%). Mark.score: 2^14 ok (17.15 ms), 2^14+1 observations BAD_COUNT after 1.77 ms (10% of the success call), 2^20 observations BAD_COUNT after 151.68 ms",
+      "expected": "BAD_COUNT above 2^14, raised early",
+      "evidence": "tools/claims/rust/src/c_mark.rs::c_mark_009",
+      "notes": "false_match_probability and accusation_threshold reject L > 2^14 before any work. Mark.score can only learn L_cov after de-duplicating the observations (SPEC 5.1), so its BAD_COUNT costs O(n log n) in the number of observations passed in (allocation of the de-duplicated set included); it does skip all KMAC and bound work. Rewrite: 'the bound functions reject L > 2^14 before any work; Mark.score rejects it before any keyed or bound computation, after de-duplicating the observations'."
+    },
+    {
+      "id": "C-MARK-010",
+      "verdict": "confirmed",
+      "measured": "largest L with float N/2^L >= 2^-1074: N=1 1074, N=1e7 1098 (float is 0 from L = 1075 / 1099); port fmp(1,1074,1074) = 2^-1074; clean capture at N=1e6 needs L = 50 (exact); 2^14 x 2 s = 9.10 h",
+      "expected": "L = 1074..1098; 9.1 h",
+      "evidence": "tools/claims/rust/src/c_mark.rs::c_mark_010",
+      "notes": "'L ~ 1100' covers 1074..1098. The 'largest figure 348' is checked by C-MARK-013. 4 checks passed"
+    },
+    {
+      "id": "C-MARK-011",
+      "verdict": "partial",
+      "measured": "Rust CPU (median of 5) at L = 2^14: false_match_probability j=1 0.0287 s (stated 0.025, limit 0.1); j=L/2 0.0144 s (stated 0.01-0.05); accusation_threshold 0.0169 s (stated 0.01-0.03); Mark.score 2^14 segments x 3 candidates 0.0163 s (stated 0.01-0.02 compiled)",
+      "expected": "Python ~2x Go on the bound; ~6-13x on score",
+      "evidence": "tools/claims/rust/src/c_mark.rs::c_mark_011",
+      "notes": "The Rust figures are within 4x of the stated ones. The Python/Go ratios the plan asks for need the other legs' measurements; Rust cannot measure them."
+    },
+    {
+      "id": "C-MARK-012",
+      "verdict": "confirmed",
+      "measured": "accusation_threshold == independent exact j* on 1200 (N, L) cells; 9 borderline cases where the float and the exact value fall on opposite sides of 1e-9, e.g. N=38685626227668133 L=85: float 1e-9 >= 1e-9 but exact < 1e-9, accusable=true; accusable followed the exact value in all",
+      "expected": "threshold exact; no float-rounding decisions",
+      "evidence": "tools/claims/rust/src/c_mark.rs::c_mark_012",
+      "notes": "1337 checks passed"
+    },
+    {
+      "id": "C-MARK-013",
+      "verdict": "confirmed",
+      "measured": "exact rationals (clean / 5% / 10% / 2 colluders, L/j*): N=10000: 44/44 82/73 118/98 288/206; N=1000000: 50/50 93/83 130/109 329/236; N=10000000: 54/54 97/87 141/118 348/250; 44 x 2 s = 88 s, x 6 s = 4.4 min; 50 -> 100 s, 5.0 min",
+      "expected": "every cell as tabulated",
+      "evidence": "tools/claims/rust/src/c_mark.rs::c_mark_013",
+      "notes": "Recomputed with exact binomials (analysis.py uses floats for the power term). 26 checks passed"
+    },
+    {
+      "id": "C-MARK-014",
+      "verdict": "confirmed",
+      "measured": "10^6/2^49 = 1.7764e-9 (port 1.7764e-9, accusable false); 10^6/2^50 = 8.8818e-10 (port 8.8818e-10, accusable true)",
+      "expected": "1.78e-9 and 8.88e-10",
+      "evidence": "tools/claims/rust/src/c_mark.rs::c_mark_014",
+      "notes": ""
+    },
+    {
+      "id": "C-MARK-015",
+      "verdict": "confirmed",
+      "measured": "N=1e6, L=329, j*=236: identity j1+j2 = L+|A| held in 10000/10000 trials (4 strategies); |A| chi-square 50.7 on 57 dof (crit 105.6); tracing rate 0.9981 vs bound P[Bin(329,1/2) >= 143] = 0.9924; 200 trials re-scored with Mark.score agree; 1000 innocents x 20 captures max agreement 201 < j*",
+      "expected": "identity exact; tracing rate >= bound; no innocent accused",
+      "evidence": "tools/claims/rust/src/c_mark.rs::c_mark_015",
+      "notes": "10204 checks passed"
+    },
+    {
+      "id": "C-MARK-016",
+      "verdict": "confirmed",
+      "measured": "minority strategy, 10^3 triples x 1000 segments: mean colluder agreement 0.4999; exact 1/4 + 3/4 x 1/3 = 6/12 = 1/2",
+      "expected": "mean agreement 0.5",
+      "evidence": "tools/claims/rust/src/c_mark.rs::c_mark_016",
+      "notes": ""
+    },
+    {
+      "id": "C-MARK-017",
+      "verdict": "partial",
+      "measured": "ln(10^15) = 34.5388, k = 35; m = 31500 (c0 = 3), 56000 (c0 = 4); 17.50 h / 31.11 h at 2 s; Z = 2100 / 2800",
+      "expected": "k = 35; m = 31,500 / 56,000; 17.5 h / 31.1 h",
+      "evidence": "tools/claims/rust/src/c_mark.rs::c_mark_017",
+      "notes": "The arithmetic is exact. That t = 1/(300 c0), m = 100 c0^2 k and Z = 20 c0 k are Tardos's (J. ACM 2008) constants is a citation this program cannot check; keep it as a cited statement, not a tested one."
+    },
+    {
+      "id": "C-MARK-022",
+      "verdict": "confirmed",
+      "measured": "15 allocate.json bindings = independent KMAC256(K_bind, ctx || I2OSP(code,5) || encode_string(sid), 256, 'bind'); 256 single-bit flips, another session, epoch and MODE all false; verify_binding compares with ct_eq (XOR fold + black_box)",
+      "expected": "32 B tag; only the exact tuple verifies; CT comparison used",
+      "evidence": "tools/claims/rust/src/c_mark.rs::c_mark_022",
+      "notes": "The constant-time property is checked by source inspection, not by timing. 291 checks passed"
+    },
+    {
+      "id": "C-MARK-023",
+      "verdict": "confirmed",
+      "measured": "31-byte keys SHORT_KEY at derive_asset_key and Mark; 32 accepted; epoch 65535 accepted; 3 context.json subkey records (port == independent KMAC256); 32 subkeys over 2 modes x 4 epochs x 4 labels all distinct",
+      "expected": "SHORT_KEY below 32 B; epoch 16-bit",
+      "evidence": "tools/claims/rust/src/c_mark.rs::c_mark_023",
+      "notes": "Epoch 65,536 cannot be passed: the Rust API types the epoch as u16, so the 16-bit limit is enforced at compile time, not by a runtime error. Only one PROFILE (0x06) exists to vary. 20 checks passed"
+    },
+    {
+      "id": "C-MARK-024",
+      "verdict": "confirmed",
+      "measured": "SPEC section 10 lists 13 codes; Rust MarkError::ALL has 13 and matches in order: true; invalid.json covers 13 of them (missing [])",
+      "expected": "13 codes in every port",
+      "evidence": "tools/claims/rust/src/c_mark.rs::c_mark_024",
+      "notes": ""
+    },
+    {
+      "id": "C-MARK-025",
+      "verdict": "confirmed",
+      "measured": "accepted VARIANT [\"0x05\"], PROFILE [\"0x06\"] (0x01-0x05 retired -> UNKNOWN_PROFILE), MODE [\"0x01\", \"0x02\"]; order length > VARIANT > PROFILE > MODE",
+      "expected": "only VARIANT 0x05, PROFILE 0x06, MODE 0x01/0x02 accepted; order as stated",
+      "evidence": "tools/claims/rust/src/c_mark.rs::c_mark_025",
+      "notes": "769 checks passed"
+    },
+    {
+      "id": "C-MARK-026",
+      "verdict": "confirmed",
+      "measured": "1000 codes x 10^5 segments: max |z| of bit frequency 3.23 (none > 4); pairwise agreement z mean 0.065, var 1.019; predictors on unseen block: repeat-block 0.4996, XOR-with-own-pattern 0.5002 (4 sigma = 0.0010)",
+      "expected": "fair-coin statistics",
+      "evidence": "tools/claims/rust/src/c_mark.rs::c_mark_026",
+      "notes": "Statistical evidence of a fair coin for the tested predictors only; the 'learns nothing' statement rests on KMAC256 as a PRF. 3 checks passed"
+    },
+    {
+      "id": "C-MARK-027",
+      "verdict": "confirmed",
+      "measured": "L = 60, 10^5 innocent codes: agreement histogram chi-square 24.3 on 30 dof vs Bin(60,1/2) (crit p=1e-4 67.9); j*(1e5, 60) = Some(58); innocents >= j*: 0; max agreement 47",
+      "expected": "histogram ~ Bin(L, 1/2); no innocent >= j*",
+      "evidence": "tools/claims/rust/src/c_mark.rs::c_mark_027",
+      "notes": "2 checks passed"
+    },
+    {
+      "id": "C-MARK-028",
+      "verdict": "confirmed",
+      "measured": "81209 cells: Rust float bound bit-identical to the round-half-even double of the exact rational (subnormal cases included); 25 Python-produced false_match.json floats reproduced bit for bit",
+      "expected": "bit-identical correctly-rounded floats",
+      "evidence": "tools/claims/rust/src/c_mark.rs::c_mark_028",
+      "notes": "Go agreement is the Go leg's to show; Rust agrees with the correctly rounded value and with Python's vectors. 81234 checks passed"
+    },
+    {
+      "id": "C-UMB-001",
+      "verdict": "partial",
+      "measured": "256 variant bytes through ID/Hash (binary, Base64URL, Crockford, verify), Seal (peek_header, peek_ad, validate), Mark record: accepted {\"hash\": [\"0x03\"], \"id\": [\"0x01\", \"0x02\"], \"mark\": [\"0x05\"], \"seal\": [\"0x04\"]}; every other byte rejected by every decoder; 0x06 (v2 draft) rejected by all",
+      "expected": "each decoder accepts exactly its own bytes per REGISTRY.md",
+      "evidence": "tools/claims/rust/src/c_umb.rs::c_umb_001",
+      "notes": "Every decoder accepts exactly its own bytes per REGISTRY.md. As worded the claim is stale: four projects own variant bytes (not three), 0x05 is OstrakonMark and 0x06 the OstrakonSeal v2 draft, so '0x05-0xFE reserved-future' is wrong. Rewrite: 'Each decoder accepts only the variant bytes REGISTRY.md assigns to it and rejects the other values.'"
+    },
+    {
+      "id": "C-UMB-002",
+      "verdict": "confirmed",
+      "measured": "all-0x00 and all-0xFF buffers of 16/41/73/1700 bytes (8 buffers) and their Base64URL/Crockford forms rejected by every ID, Hash, Seal (peek, decrypt) and Mark decoder",
+      "expected": "all rejected",
+      "evidence": "tools/claims/rust/src/c_umb.rs::c_umb_002",
+      "notes": "62 checks passed"
+    },
+    {
+      "id": "C-UMB-003",
+      "verdict": "refuted",
+      "measured": "OstrakonSeal byte 7 = SUITE 0x02, counter at bytes 8-9 = 0x0102; OstrakonMark bytes 0-5 = ATAG 5bb3fa4723c6 (not a timestamp); ID and Hash at the same (ts, counter) share bytes 0-5 and 7-8: true",
+      "expected": "false for Seal and Mark; true for ID and Hash",
+      "evidence": "tools/claims/rust/src/c_umb.rs::c_umb_003",
+      "notes": "As worded the claim is false for OstrakonSeal (offset 7 is the suite, the counter is at 8-9) and OstrakonMark (bytes 0-5 are an asset tag). Rewrite: 'Only the variant byte at offset 6 is shared by every format; OstrakonID and OstrakonHash also share TS(6) and COUNTER(2).'"
+    },
+    {
+      "id": "C-UMB-004",
+      "verdict": "partial",
+      "measured": "Rust: ostrakon_id::MIN_TIMESTAMP_MS = 1700000000000, ostrakon_hash::OSTRAKON_HASH_MIN_TIMESTAMP_MS = 1700000000000; ostrakon_seal defines a MIN_TIMESTAMP_MS constant: false (validate_min_timestamp(env, min_ms) takes the bound from the caller); min_timestamp vectors: 9 checks passed",
+      "expected": "1,700,000,000,000 in ID, Hash, Seal; n/a for Mark",
+      "evidence": "tools/claims/rust/src/c_umb.rs::c_umb_004",
+      "notes": "OstrakonMark has no timestamp (n/a). The Rust OstrakonSeal port has no such constant: the caller passes the bound. Rewrite: 'OstrakonID and OstrakonHash define MIN_TIMESTAMP_MS = 1_700_000_000_000 as a non-normative sanity bound; OstrakonSeal's validate_min_timestamp takes the bound as an argument.'"
+    },
+    {
+      "id": "C-UMB-005",
+      "verdict": "confirmed",
+      "measured": "ostrakon-id (Rust) dependency closure from Cargo.lock: 17 crates [base64, cfg-if, getrandom, itoa, libc, memchr, proc-macro2, quote, r-efi, rand_core, serde, serde_core, serde_derive, serde_json, syn, unicode-ident, zmij]; SHAKE/Keccak/ML-KEM/ostrakon crates in it: []",
+      "expected": "OstrakonID closure free of SHAKE and ML-KEM",
+      "evidence": "tools/claims/rust/src/c_umb.rs::c_umb_005",
+      "notes": "Read from the workspace Cargo.lock (dev and target-specific dependencies included, so the real closure is no larger)."
+    },
+    {
+      "id": "C-UMB-006",
+      "verdict": "confirmed",
+      "measured": "41-byte AD values in ad_binding.json carry byte 6 = {6, 7}; OstrakonId::from_bytes rejects all as UnknownVariant",
+      "expected": "both rejected as OstrakonIDs",
+      "evidence": "tools/claims/rust/src/c_umb.rs::c_umb_006",
+      "notes": "5 checks passed"
+    },
+    {
+      "id": "C-UMB-007",
+      "verdict": "confirmed",
+      "measured": "envelope bound to id1 opened with expected AD id2 -> DecryptFailed (the generic auth class); a public-key holder minted a new envelope bound to id1 and the recipient accepted it",
+      "expected": "re-pointing fails; minting succeeds",
+      "evidence": "tools/claims/rust/src/c_umb.rs::c_umb_007",
+      "notes": "2 checks passed"
+    },
+    {
+      "id": "C-UMB-008",
+      "verdict": "confirmed",
+      "measured": "PIN recovered from the cleartext AD: Some(\"4271\"); two envelopes of the same PIN carry equal AD (linkable); substituted envelope with its own hash as AD accepted by a receiver that reads the AD with peek_ad",
+      "expected": "PIN recovered; envelopes linked; substitution accepted",
+      "evidence": "tools/claims/rust/src/c_umb.rs::c_umb_008",
+      "notes": "3 checks passed"
+    },
+    {
+      "id": "C-UMB-009",
+      "verdict": "confirmed",
+      "measured": "decrypted plaintext's tail equals a tail pinned earlier by another generator (different 9-byte header); verify(pinned, pt) true; one flipped byte -> false; hash_only(envelope) == SHAKE-256(envelope, 64)",
+      "expected": "tail comparison succeeds across headers; tamper detected",
+      "evidence": "tools/claims/rust/src/c_umb.rs::c_umb_009",
+      "notes": "Rust same_content / verify compare the tail with an XOR fold, not ==. 5 checks passed"
+    },
+    {
+      "id": "C-UMB-011",
+      "verdict": "confirmed",
+      "measured": "41 B with byte 6 = 0x03: ID UnknownVariant, Hash InvalidLength; 40/42 B ID and 72/74 B Hash InvalidLength; 15 B Seal peek_header InvalidLength",
+      "expected": "all rejected with the stated classes",
+      "evidence": "tools/claims/rust/src/c_umb.rs::c_umb_011",
+      "notes": "7 checks passed"
+    },
+    {
+      "id": "C-UMB-012",
+      "verdict": "partial",
+      "measured": "Rust-produced 1000 IDs, 1000 hashes and 102 envelopes (0x01/0x02/0x06) decode/verify/decrypt in Rust; the Python-produced vectors decode in Rust (C-ID-003, C-HASH-002, C-SEAL-021)",
+      "expected": "byte-identical across all pairs",
+      "evidence": "tools/claims/rust/src/c_umb.rs::c_umb_012",
+      "notes": "A single-language run shows only Rust self-consistency and the Python -> Rust direction; 'byte-identical across all pairs' of the four languages needs the cross-production matrix after the merge. 'Eight languages' in the quote is wider than the plan's four. 2102 checks passed"
+    },
+    {
+      "id": "C-UMB-013",
+      "verdict": "partial",
+      "measured": "library crate roots with #![forbid(unsafe_code)]: [(\"ostrakon-id\", true), (\"ostrakon-hash\", true), (\"ostrakon-seal\", true), (\"ostrakon-mark\", true)]; 57 .rs files scanned, `unsafe` keyword occurrences: 0; binary crate roots without the attribute: 11",
+      "expected": "forbid(unsafe_code) everywhere; no cgo",
+      "evidence": "tools/claims/rust/src/c_umb.rs::c_umb_013",
+      "notes": "All four library crates forbid unsafe code and no Rust source uses `unsafe`, but the attribute is not 'everywhere': these binary roots lack it: ostrakon-id/rust/fuzz/src/lib.rs, ostrakon-id/rust/benches/bench_bin.rs, ostrakon-id/rust/src/bin/fuzz_decode.rs, ostrakon-hash/rust/fuzz/src/lib.rs, ostrakon-seal/rust/examples/v2_p384_interop.rs, ostrakon-seal/rust/examples/v2_interop.rs, ostrakon-seal/rust/fuzz/src/lib.rs, ostrakon-seal/rust/benches/bench_bin.rs, tools/conformance/rust/src/bin/conformance_runner.rs, tools/conformance/rust/src/bin/ostrakon_mark_runner.rs, tools/conformance/rust/src/bin/ostrakon_seal_runner.rs. Rewrite: 'Every Rust library crate is #![forbid(unsafe_code)] and no Rust source in the repository contains unsafe code.'"
+    },
+    {
+      "id": "C-UMB-016",
+      "verdict": "partial",
+      "measured": "check_csprng_apis.py exit Some(0) (check_csprng_apis: ok (4 allow-listed file pattern(s))); source: ID draws via getrandom::fill and propagates the error: true; Seal draws ML-KEM m and the X25519 ephemeral via getrandom::fill: true",
+      "expected": "all randomness from the OS source; failure -> error, no output",
+      "evidence": "tools/claims/rust/src/c_umb.rs::c_umb_016",
+      "notes": "The lexical scan passes and the Rust sources route every random byte through getrandom with errors propagated. The dynamic half (route the CSPRNG to a recorder, make it fail, assert no output) cannot run in Rust: neither the ID nor the Seal crate has a CSPRNG seam, by design (TSEAL-00063). Rewrite: state the lexical check and the source-level call path as the evidence."
+    }
+  ]
+}

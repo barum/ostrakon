@@ -1,0 +1,2991 @@
+{
+  "claims": [
+    {
+      "id": "C-ID-001",
+      "project": "id",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "OstrakonID is a 41-byte, lexicographically-sortable identifier. Layout: TS(6) || VARIANT(1) || COUNTER(2) || RANDOM(32), big-endian. ... The 16-bit per-millisecond counter and 48-bit timestamp make the format sortable and traceable without coordination.",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed",
+        "java": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-ID-002",
+      "project": "id",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "It pairs a 48-bit millisecond timestamp with 256 bits of cryptographically-strong randomness, which makes identifiers unguessable and puts collisions between independent generators out of reach at any plausible rate.",
+      "per_language": {
+        "rust": "partial",
+        "go": "confirmed",
+        "python": "confirmed",
+        "java": "partial"
+      },
+      "verdict": "partial",
+      "languages_disagree": true,
+      "notes": [
+        "rust: Statistics pass. The second half of the test plan (inject bytes through a CSPRNG test seam and see them verbatim in the tail) cannot run: the Rust port has no CSPRNG seam (only a clock hook). Source reading shows StandardGenerator::new_id copies getrandom::fill output to bytes 9..41 unchanged, but no program checks that here. Rewrite: 'Each OstrakonID carries 256 bits drawn from the OS CSPRNG; 10^6 tails showed no duplicate and no per-bit or per-byte bias.'",
+        "java: Unguessable and collision-free as worded (256-bit tails, statistics pass). But the 'tail == OS-CSPRNG output, no userspace PRNG' part does not hold for Java: StandardGenerator and HLCGenerator call `new SecureRandom()`, i.e. the JCA default, which is SUN NativePRNG (/dev/urandom XORed with a SHA1PRNG mixing stream) and which any provider inserted first replaces: the injected provider's bytes appeared verbatim in the tails. OstrakonSeal Java pins NativePRNGNonBlocking from SUN; OstrakonID Java does not. Truthful Java wording: 'the 32-byte tail is copied verbatim from java.security.SecureRandom (JCA default, NativePRNG on Linux); the provider is not pinned.'"
+      ],
+      "rewrite": null,
+      "publish": "drop (no rewrite)"
+    },
+    {
+      "id": "C-ID-003",
+      "project": "id",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "OstrakonID encodes to 55 characters of canonical Base64URL or 66 characters of human-typable Crockford Base32. Both encodings round-trip to identical 41-byte binary values.",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed",
+        "java": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-ID-004",
+      "project": "id",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "66-character Crockford Base32 (case-insensitive on decode, I/L -> 1 and O -> 0 confusables accepted). Both round-trip byte-identical with the binary.",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed",
+        "java": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-ID-005",
+      "project": "id",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "OstrakonID (41 bytes = 328 bits): the 55-character Base64URL form ends with a character carrying 4 bits of value plus 2 zero pad bits, and the 66-character Crockford form ends with 3 bits of value plus 2 zero pad bits --- in both encodings the final character's low 2 bits MUST be zero.",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed",
+        "java": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-ID-006",
+      "project": "id",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "Binary sort and Crockford ASCII sort both reflect generation time. (Canonical Base64URL preserves byte order only when compared as bytes --- its alphabet ordering does not match ASCII codepoint order, so consumers that need a textual column to sort by time should use Crockford or sort the underlying bytes.)",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed",
+        "java": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-ID-007",
+      "project": "id",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "Time-sortedness across consecutive IDs is 100% by construction, matching ULID and beating UUIDv4, UUIDv7, and KSUID.",
+      "per_language": {
+        "rust": "partial",
+        "go": "partial",
+        "python": "partial",
+        "java": "partial"
+      },
+      "verdict": "partial",
+      "languages_disagree": false,
+      "notes": [
+        "rust: The plan's pass criterion holds (OstrakonID 1.0; UUIDv4, KSUID, minimal UUIDv7 ~0.5). As worded the claim over-reaches: 'beating UUIDv7' is false for an RFC 9562 section 6.2 Method 2 generator, which measured 1.0, and 'matching ULID' holds only for a monotonic ULID factory (a plain ULID measured ~0.5). Rewrite: the claims.json rewrite.",
+        "go: OstrakonID 100%, UUIDv4 and KSUID ~50% confirmed. 'Beating UUIDv7' depends on the generator: a spec-minimal UUIDv7 is ~50%, but an RFC 9562 Method 2 generator is 100%, and so are the standard-library generators: Go 1.27's uuid.NewV7 (documented to sort in increasing order; it stores a 12-bit sub-millisecond fraction in rand_a, RFC 9562 Method 3, and advances it by 1/4096 ms when a call would not increase) and CPython's uuid.uuid7. Truthful rewrite: Consecutive OstrakonIDs from one generator are 100% time-sorted by construction; UUIDv4 and KSUID (within a second) are ~50%; UUIDv7 ordering inside a millisecond depends on the generator (100% with an RFC 9562 §6.2 method, ~50% without).",
+        "python: OstrakonID 1.0 exactly; UUIDv4/KSUID/minimal UUIDv7 ~0.5 as claimed. But the claim fails as worded: CPython's uuid.uuid7() (counter, RFC 9562 6.2 Method 1) measured 1.0, i.e. not beaten, and 'matching ULID' holds only for a monotonic ULID generator (spec-minimal ULID measured 0.50115). Truthful rewrite: 'Consecutive OstrakonIDs from one generator are 100% time-sorted by construction; UUIDv4 and KSUID (within a second) and any UUIDv7/ULID generator without a monotonic counter are ~50%; CPython's uuid.uuid7 and monotonic ULID generators are also 100%.'",
+        "java: OstrakonID is 100% sorted and UUIDv4/KSUID/spec-minimal UUIDv7 (and the JDK's UUID.ofEpochMillis) are ~50%, as the test plan requires. But 'beating UUIDv7' is generator-dependent: an RFC 9562 Method 2 UUIDv7 measured 100%; and 'matching ULID' holds only for ULID's optional monotonic mode (a plain ULID measured ~50%). Truthful: 'Consecutive OstrakonIDs from one generator are 100% time-sorted by construction; UUIDv4 and KSUID (within a second) are ~50%; UUIDv7 and ULID depend on whether the generator uses a monotonic method.'"
+      ],
+      "rewrite": "Consecutive OstrakonIDs from one generator are 100% time-sorted by construction; UUIDv4 and KSUID (within a second) are ~50%; UUIDv7 depends on the generator (CPython's uuid.uuid7, which uses a counter, measured 100% on 3.15).",
+      "publish": "rewrite"
+    },
+    {
+      "id": "C-ID-008",
+      "project": "id",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "Intra-ms monotonic order: UUIDv7 implementation-defined (RFC 6.2); OstrakonID guaranteed (counter). ... Any conformant OstrakonID generator produces strictly-monotonic IDs within a millisecond, by construction.",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed",
+        "java": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-ID-009",
+      "project": "id",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "The native reference implementations generate on the order of a million IDs per second per thread (0.9 to 5.6 million in the current captures); the cost is dominated by the path to the OS CSPRNG, not by OstrakonID's own logic.",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "partial",
+        "python": "untestable-here",
+        "java": "confirmed"
+      },
+      "verdict": "partial",
+      "languages_disagree": true,
+      "notes": [
+        "go: Pass criteria: ratio <= 1.5 and <= 2.2 us per ID (shared, loaded host). The rate clause holds for Go (about a million IDs per second per thread or better). When the ratio exceeds 1.5 the 'dominated by the CSPRNG' clause fails for Go: the OS-CSPRNG read is only about half of the CPU cost (the rest is the mutex, the clock read and the header). Truthful rewrite: The native reference implementations generate on the order of a million IDs per second per thread or more; the OS CSPRNG read is a large share (about half in Go) of the cost."
+      ],
+      "rewrite": null,
+      "publish": "drop (no rewrite)"
+    },
+    {
+      "id": "C-ID-010",
+      "project": "id",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "0x02 (HLC): ... 60-second drift bound: a peer HLC strictly more than 60000 ms ahead of local physical time is a hard error, never clamped. The bound is normative; an implementation MAY expose a stricter-only local override (smaller than 60000 ms) and MUST reject any attempt to configure a larger one.",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed",
+        "java": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-ID-011",
+      "project": "id",
+      "testable_by": "math",
+      "errata": "E8/seed_id-3",
+      "quote": "For b random bits, the probability that n identifiers drawn into one space contain at least one collision is P ~ n^2 / 2^(b+1). For a fleet that mints on the order of 10^18 identifiers over its lifetime: ULID 80 bits ~1 (effectively certain); UUIDv4 122 bits ~9%; OstrakonID 256 bits ~10^-41 (never). (the ULID row ignores ULID's millisecond buckets ...; spread over 32 years at 10^9 IDs/s its expected collision count is ~0.4)",
+      "per_language": {
+        "go": "confirmed",
+        "python": "partial"
+      },
+      "verdict": "partial",
+      "languages_disagree": true,
+      "notes": [
+        "python: UUIDv4 9.4% and OstrakonID 4.3e-42 confirmed exactly, bucketed ULID 0.42 confirmed (and matches collision.py). The ULID row '~1 (effectively certain)' is refuted: the whole-stream figure is 4.1e11, not a probability, and the bucketed model gives P = 0.34. Truthful rewrite: the claims.json rewrite ('ULID ~0.4 expected collisions over 32 years at 1e9/s; UUIDv4 ~9% at 1e18; OstrakonID ~4e-42')."
+      ],
+      "rewrite": "At 10^9 IDs/s sustained for 32 years (~10^18 IDs), ULID's expected collision count is ~0.4 (time-bucketed); UUIDv4 has ~9% at 10^18 IDs; OstrakonID ~4e-42. (collision.py)",
+      "publish": "rewrite"
+    },
+    {
+      "id": "C-ID-012",
+      "project": "id",
+      "testable_by": "citation",
+      "errata": null,
+      "quote": "A worker-ID scheme (Snowflake's 10-bit worker field tops out at 1,024 workers) cannot even enumerate such a fleet.",
+      "verdict": "confirmed",
+      "source_url": "https://github.com/twitter-archive/snowflake/blob/snowflake-2010/README.mkd",
+      "notes": [
+        "Archived Twitter Snowflake README states the 10-bit machine id and 1024 machines. 'cannot even enumerate such a fleet' depends on the (unsourced) fleet size in C-ID-013."
+      ],
+      "rewrite": "Twitter's original Snowflake layout has a 10-bit machine-id field, so one ID space holds at most 1,024 concurrent generators (twitter-archive/snowflake README).",
+      "publish": "as worded"
+    },
+    {
+      "id": "C-ID-013",
+      "project": "id",
+      "testable_by": "none",
+      "errata": null,
+      "quote": "Distributed systems --- and machine-learning training clusters in particular, now pushing past one million accelerators --- mint identifiers on every node with no central allocator in the hot path.",
+      "verdict": "unverifiable",
+      "source_url": null,
+      "notes": [
+        "Contains an unsourced quantitative fact ('pushing past one million accelerators'); no primary source was found that dates a single training cluster at >1M accelerators. The rest is framing."
+      ],
+      "rewrite": "Drop the cluster-size figure, or cite one dated primary deployment statement; keep only: 'Distributed systems mint identifiers on many nodes with no central allocator in the hot path.'",
+      "publish": "drop"
+    },
+    {
+      "id": "C-ID-014",
+      "project": "id",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "OstrakonID keeps a 48-bit millisecond prefix so identifiers remain time-sortable --- index locality on append-heavy checkpoint and sample stores, exactly what UUIDv4 destroys. ... UUIDv4 is randomly ordered, which destroys B-tree performance.",
+      "per_language": {
+        "rust": "partial",
+        "go": "confirmed",
+        "python": "partial",
+        "java": "partial"
+      },
+      "verdict": "partial",
+      "languages_disagree": true,
+      "notes": [
+        "rust: Locality as planned is confirmed: every OstrakonID appends at the right-most key, UUIDv4 keys land at uniform positions (mean relative rank 0.5). 'Destroys B-tree performance' is not measured by this program: an in-memory BTreeMap is not a database B-tree, and its cost ratio above is reported for information only. Use the claims.json rewrite.",
+        "python: 200000 keys in generation order into an ordered index (Fenwick-tree ranks). Locality confirmed: every OstrakonID appends at the right edge, UUIDv4 lands at uniformly random ranks (mean relative rank ~0.5). 'Destroys B-tree performance' is not measured (no B-tree benchmark). Truthful rewrite: the claims.json rewrite.",
+        "java: The key-placement part is confirmed. 'Destroys B-tree performance' is not measured by this test (a red-black TreeMap is not a B-tree page cache; the CPU ratio above is informational). Truthful: 'Inserted in generation order, OstrakonIDs from one generator always append at the right-most key; UUIDv4 keys land at uniformly random positions.'"
+      ],
+      "rewrite": "Inserted in generation order, OstrakonIDs from one generator always append at the right-most key; UUIDv4 keys land at uniformly random positions.",
+      "publish": "rewrite"
+    },
+    {
+      "id": "C-ID-015",
+      "project": "id",
+      "testable_by": "math",
+      "errata": null,
+      "quote": "... and spends a full 256 bits on the random tail, putting collisions permanently out of reach regardless of fleet size. ... OstrakonID's 256 bits remove the question at any rate.",
+      "per_language": {
+        "go": "confirmed",
+        "python": "partial"
+      },
+      "verdict": "partial",
+      "languages_disagree": true,
+      "notes": [
+        "python: E = 1.36e-41 confirmed exactly (< 1e-40). 'Regardless of fleet size' / 'at any rate' is not true as worded: the expectation grows with the square of the per-ms count and reaches 1 near 2^128 IDs per ms. Truthful rewrite: the claims.json rewrite (any aggregate rate up to 1e15 IDs/s for a century: E < 1e-40)."
+      ],
+      "rewrite": "At any aggregate rate up to 10^15 IDs/s sustained for a century, the expected number of OstrakonID collisions stays below 10^-40.",
+      "publish": "rewrite"
+    },
+    {
+      "id": "C-ID-016",
+      "project": "id",
+      "testable_by": "citation",
+      "errata": null,
+      "quote": "UUIDv7 and ULID already brought sortability to random identifiers; OstrakonID's difference is the field width plus a Hybrid-Logical-Clock variant for causal ordering across nodes.",
+      "verdict": "confirmed",
+      "source_url": "https://www.rfc-editor.org/rfc/rfc9562.txt",
+      "notes": [
+        "RFC 9562 s5.7: 74 bits (random or counter/sub-ms subfields), Unix-epoch ms timestamp, no logical-clock mode (s6.4 covers node IDs and central registry only). ULID spec (github.com/ulid/spec): 48-bit time + 80-bit randomness, wall clock only. 'OstrakonID's difference' is project-internal."
+      ],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-ID-017",
+      "project": "id",
+      "testable_by": "none",
+      "errata": "E9/pq-claims-3",
+      "quote": "A OstrakonID's random tail is not a key and not the output of any function, so quantum search has nothing to attack; its 256 bits buy unguessability and collision margin, not a post-quantum property, and an identifier proves nothing about when or by whom a record was made.",
+      "verdict": "opinion",
+      "source_url": null,
+      "notes": [
+        "An argument (the ERRATA #9 corrected form), not a citable fact. It is consistent with the cited facts: Grover/BHT need a function oracle, and a CSPRNG draw is not a function output. Keep the proposed rewrite."
+      ],
+      "rewrite": "OstrakonID makes no post-quantum claim: its tail is a random value, not a function output, so Grover and BHT do not apply.",
+      "publish": "drop"
+    },
+    {
+      "id": "C-ID-018",
+      "project": "id",
+      "testable_by": "none",
+      "errata": "E9/pq-claims-3",
+      "quote": "256 bits of CSPRNG-supplied randomness; the smallest random field that retains 128-bit second-preimage security against Grover's algorithm. ... The 32-byte random tail is the security claim: 2^128 second-preimage even against an attacker running Grover's algorithm --- the same security target NIST uses for ML-KEM-1024.",
+      "verdict": "refuted",
+      "source_url": "https://csrc.nist.gov/CSRC/media/Projects/Post-Quantum-Cryptography/documents/call-for-proposals-final-dec-2016.pdf",
+      "notes": [
+        "Retracted claim. A random 256-bit tail has no second-preimage notion (no function), and the NIST category for ML-KEM-1024 is 5 (AES-256 key search), not '128-bit second preimage'; the comparison to ML-KEM-1024's target is wrong."
+      ],
+      "rewrite": "OstrakonID's 256-bit tail is drawn from the OS CSPRNG; guessing a specific ID's tail succeeds with probability 2^-256 per guess. No post-quantum claim is made.",
+      "publish": "rewrite"
+    },
+    {
+      "id": "C-ID-019",
+      "project": "id",
+      "testable_by": "code",
+      "errata": "E5/pq-claims-1",
+      "quote": "An OstrakonID proves nothing about when, or by whom, a record was made. Anyone with a CSPRNG --- including the system operator --- can mint a fresh, valid OstrakonID carrying any timestamp, copy an existing one, or back-date a record ... (An earlier revision claimed that an audit log indexed by OstrakonIDs 'cannot be forged after the fact, even by the system operator'. That claim was false and is withdrawn.)",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed",
+        "java": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-ID-020",
+      "project": "id",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "UUIDv4 ... is 16 bytes, 22 characters Base64URL or 36 characters hyphenated. It has 122 random bits and no timestamp, so every UUIDv4 ever generated shares one collision space.",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed",
+        "java": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-ID-021",
+      "project": "id",
+      "testable_by": "math",
+      "errata": null,
+      "quote": "at a sustained 10^9 IDs/s UUIDv4 reaches an expected collision in about a century",
+      "per_language": {
+        "go": "confirmed",
+        "python": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-ID-022",
+      "project": "id",
+      "testable_by": "math",
+      "errata": null,
+      "quote": "UUIDv4 is 2.5x smaller ... bytes are at an absolute premium (8 vs 41 is 5x smaller) ... OstrakonID is roughly 2.5x the size of UUIDv4.",
+      "per_language": {
+        "go": "confirmed",
+        "python": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-ID-023",
+      "project": "id",
+      "testable_by": "math",
+      "errata": null,
+      "quote": "ULID wins when: byte cost matters (ULID is 39% smaller than OstrakonID)",
+      "per_language": {
+        "go": "refuted",
+        "python": "refuted"
+      },
+      "verdict": "refuted",
+      "languages_disagree": false,
+      "notes": [
+        "go: The 39% figure is the size ratio, not the saving. Truthful rewrite: ULID is 61% smaller than OstrakonID (16 vs 41 bytes; a ULID is 39% of the size).",
+        "python: ULID is 61% smaller than OstrakonID; 39% is ULID's size as a fraction of OstrakonID's. Truthful rewrite: 'ULID is 61% smaller than OstrakonID (16 vs 41 bytes; a ULID is 39% of the size).'"
+      ],
+      "rewrite": "ULID is 61% smaller than OstrakonID (16 vs 41 bytes; a ULID is 39% of the size).",
+      "publish": "rewrite"
+    },
+    {
+      "id": "C-ID-024",
+      "project": "id",
+      "testable_by": "citation",
+      "errata": null,
+      "quote": "UUIDv7 is the IETF's 2024 response to the demand for time-ordered UUIDs ... it is the only RFC-standardized time-sortable UUID variant and ... it is the format that ships in the language standard libraries published in 2024 and 2025.",
+      "verdict": "refuted",
+      "source_url": "https://www.rfc-editor.org/rfc/rfc9562.txt",
+      "notes": [
+        "'the only RFC-standardized time-sortable UUID variant' is false: RFC 9562 s6.11 makes UUIDv6 sortable too (s5.6: for UUIDv1 contexts). Standard-library half: CPython 3.14 uuid.uuid7 (2025) and .NET 9 Guid.CreateVersion7 (2024) confirmed; Go added uuid.NewV7 only in Go 1.27 (2026)."
+      ],
+      "rewrite": "UUIDv7 (RFC 9562, May 2024) is the time-ordered UUID version the RFC recommends for new systems ('Implementations SHOULD utilize UUIDv7 instead of UUIDv1 and UUIDv6 if possible'); UUIDv6 is also time-ordered but exists for UUIDv1 compatibility. Python 3.14 (uuid.uuid7), .NET 9 (Guid.CreateVersion7) and Go 1.27 (uuid.NewV7) generate it in their standard libraries.",
+      "publish": "rewrite"
+    },
+    {
+      "id": "C-ID-025",
+      "project": "id",
+      "testable_by": "citation",
+      "errata": null,
+      "quote": "UUIDv7 packs into 16 bytes: 48 bits of millisecond timestamp, 4 bits fixed to the value 7 (version), 12 bits of 'rand_a', 2 bits fixed to UUID's standard variant marker, and 62 bits of 'rand_b' --- 74 random bits total, distributed across two non-contiguous fields.",
+      "verdict": "confirmed",
+      "source_url": "https://www.rfc-editor.org/rfc/rfc9562.txt",
+      "notes": [
+        "Figure 11: unix_ts_ms 48, ver 4 (0b0111), rand_a 12, var 2 (0b10), rand_b 62; 74 bits in two non-contiguous fields. Note s5.7 lets implementations fill those 74 bits with sub-ms fraction/counter, so 'random' is the default, not a guarantee."
+      ],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-ID-026",
+      "project": "id",
+      "testable_by": "math",
+      "errata": "E7/seed_id-3",
+      "quote": "Years to E[coll.] = 1 @ 10^9/s: UUIDv7 1.2; OstrakonID 7.3 x 10^54. ... at a sustained 10^9 IDs/s it reaches 1 in about 1.2 years.",
+      "per_language": {
+        "go": "confirmed",
+        "python": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-ID-027",
+      "project": "id",
+      "testable_by": "math",
+      "errata": null,
+      "quote": "at 10^8 aggregate IDs/s the expected number of collisions over a year is about 8 x 10^-3 ... below ~10^8 IDs/s the expected count over a year stays below 10^-2. ... Its collision margin is ample below roughly 10^8 aggregate IDs/s.",
+      "per_language": {
+        "go": "confirmed",
+        "python": "confirmed"
+      },
+      "verdict": "partial",
+      "languages_disagree": false,
+      "notes": [
+        "review: The arithmetic assumes UUIDv7 with 74 random bits; Go 1.27's standard uuid.NewV7 uses rand_a for sub-millisecond time and has 62."
+      ],
+      "rewrite": "For a UUIDv7 generator that fills all 74 bits after the timestamp with randomness, the expected number of collisions over a year at 10^8 aggregate IDs/s is about 8 x 10^-3; generators that spend rand_a on time or a counter (Go 1.27's uuid.NewV7 keeps 62 random bits) have a smaller margin.",
+      "publish": "rewrite"
+    },
+    {
+      "id": "C-ID-028",
+      "project": "id",
+      "testable_by": "citation",
+      "errata": null,
+      "quote": "RFC 9562 6.2 lays out three permissible methods ... Method 1 (use the 12 rand_a bits as a counter) and Method 3 (use 12 bits of monotonic counter that re-randomizes per ms) ... Method 1 gives only 4,096 counter values per ms ... Method 2 (just use random bits with no counter) is permitted by the spec and produces UUIDs that are NOT monotonically ordered within a single millisecond. ... (RFC 9562 6.2 permits implementations that randomize within a ms)",
+      "verdict": "refuted",
+      "source_url": "https://www.rfc-editor.org/rfc/rfc9562.txt",
+      "notes": [
+        "The quote mis-describes s6.2: Method 1 is a 12-to-42-bit dedicated counter (not 'only 4,096 per ms'); Method 2 is a randomly seeded counter incremented per UUID, which IS monotonic (not 'random bits with no counter'); Method 3 is extra clock precision (not a re-randomizing counter). The rewrite in claims.json matches the RFC."
+      ],
+      "rewrite": "RFC 9562 section 6.2 describes three optional methods for monotonicity within a millisecond (a dedicated counter of 12-42 bits, a randomly seeded counter incremented per UUID, extra clock precision in rand_a); a generator that uses none of them orders IDs within a millisecond at random.",
+      "publish": "rewrite"
+    },
+    {
+      "id": "C-ID-029",
+      "project": "id",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "In benchmarks against the Python uuid stdlib (which uses a Method-1-like approach), UUIDv7 sortedness measured 50.18% --- statistically indistinguishable from random ordering of consecutive IDs.",
+      "per_language": {
+        "python": "refuted"
+      },
+      "verdict": "refuted",
+      "languages_disagree": false,
+      "notes": [
+        "python: CPython's uuid.uuid7 keeps a counter (RFC 9562 6.2 Method 1) and orders consecutive IDs 100% in one process; 50.18% is not reproducible. Truthful rewrite: the claims.json rewrite."
+      ],
+      "rewrite": "CPython's uuid.uuid7() (3.14+) uses a counter and orders consecutive IDs 100% in one process; a UUIDv7 generator that uses no section 6.2 method orders them ~50% within a millisecond.",
+      "publish": "rewrite"
+    },
+    {
+      "id": "C-ID-030",
+      "project": "id",
+      "testable_by": "citation",
+      "errata": null,
+      "quote": "PostgreSQL's uuidv7() function (added in v18) uses Method 3 and produces fully-sorted IDs. Java's java-uuid-generator library defaults closer to Method 1. Go's standard library does not have v7 at all (third-party only).",
+      "verdict": "refuted",
+      "source_url": "https://pkg.go.dev/uuid",
+      "notes": [
+        "PostgreSQL 18 uuidv7(): Method 3 confirmed by the source comment in src/backend/utils/adt/uuid.c ('we employ the method \"Replace Leftmost Random Bits with Increased Clock Precision (Method 3)\"'), monotonic per backend, not globally 'fully sorted'. java-uuid-generator's timeBasedEpochGenerator increments the stored random bytes by 1 within a millisecond (TimeBasedEpochGenerator.construct), i.e. RFC Method 2 with increment 1, not Method 1. Go: stale, Go 1.27 (2026) added the standard library 'uuid' package with NewV7 (api/go1.27.txt, go.dev/doc/go1.27 'New uuid package')."
+      ],
+      "rewrite": "PostgreSQL 18's uuidv7() fills rand_a with a sub-millisecond fraction (RFC 9562 Method 3) and is monotonic within one backend; java-uuid-generator's timeBasedEpochGenerator increments the random field within a millisecond (Method 2); Go's standard library generates UUIDv7 since Go 1.27 (uuid.NewV7).",
+      "publish": "rewrite"
+    },
+    {
+      "id": "C-ID-031",
+      "project": "id",
+      "testable_by": "none",
+      "errata": null,
+      "quote": "The implementation choice is invisible from the wire format: a UUIDv7 produced by Method 1 looks identical to one produced by Method 3, and a system that mixes generators across languages cannot recover the ordering guarantee from inspection alone.",
+      "verdict": "confirmed",
+      "source_url": "https://www.rfc-editor.org/rfc/rfc9562.txt",
+      "notes": [
+        "s5.7 defines no field that records which (if any) s6.2 method filled rand_a/rand_b, so the method cannot be read from the wire. Use the narrower rewrite."
+      ],
+      "rewrite": "A UUIDv7 carries no field that records which RFC 9562 section 6.2 method, if any, produced it.",
+      "publish": "as worded"
+    },
+    {
+      "id": "C-ID-032",
+      "project": "id",
+      "testable_by": "citation",
+      "errata": null,
+      "quote": "UUIDv7's timestamp is wall-clock milliseconds since the Unix epoch. There is no provision for logical-clock semantics, no field for capturing causal observations from peers, and no drift bound. Two UUIDv7s generated on different nodes whose clocks differ by 50 ms --- a routine cross-data-center NTP skew --- sort according to wall-clock time.",
+      "verdict": "partial",
+      "source_url": "https://www.rfc-editor.org/rfc/rfc9562.txt",
+      "notes": [
+        "No logical-clock mode, causal field or drift bound in RFC 9562 (s5.7, s6.1, s6.4): confirmed. '50 ms - a routine cross-data-center NTP skew' has no primary source; drop it."
+      ],
+      "rewrite": "RFC 9562 defines no logical-clock mode and no drift bound for UUIDv7; IDs from nodes with skewed clocks sort by each node's wall clock.",
+      "publish": "rewrite"
+    },
+    {
+      "id": "C-ID-033",
+      "project": "id",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "The HLC variant captures this causal sequence in the identifiers themselves --- step 5's identifier has an HLC value greater than step 4's, which is greater than step 3's, etc. --- regardless of wall-clock skew between A and B. ... The Hybrid Logical Clock preserves causal ordering across nodes that exchange clock values in their messages.",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed",
+        "java": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-ID-034",
+      "project": "id",
+      "testable_by": "none",
+      "errata": null,
+      "quote": "at million-node scale, every meaningful operation already involves message exchange, so the cost of carrying HLC observations is essentially zero. The 60-second drift bound is well-tuned for this regime: cross-region NTP skew is reliably under that.",
+      "verdict": "opinion",
+      "source_url": null,
+      "notes": [
+        "'essentially zero cost' and 'cross-region NTP skew is reliably under 60 s' are unmeasured deployment assumptions. The rewrite states only facts of the format."
+      ],
+      "rewrite": "Carrying an HLC observation costs 41 bytes per message; the 60 s drift bound rejects any peer more than 60,000 ms ahead.",
+      "publish": "drop"
+    },
+    {
+      "id": "C-ID-035",
+      "project": "id",
+      "testable_by": "citation",
+      "errata": null,
+      "quote": "ULID is a popular community standard: 48 bits of ms timestamp + 80 bits of randomness, 16 bytes total. ULID guarantees lexicographic time ordering and provides a Crockford Base32 encoding.",
+      "verdict": "partial",
+      "source_url": "https://github.com/ulid/spec",
+      "notes": [
+        "Layout (48-bit ms time + 80-bit randomness, 128 bits, Crockford Base32, 26 chars) confirmed. 'guarantees lexicographic time ordering' holds only to the millisecond; within a millisecond only in the monotonic mode (README 'Monotonicity'). 'popular community standard' is not citable."
+      ],
+      "rewrite": "ULID (community spec, github.com/ulid/spec) is 48-bit ms time + 80 random bits in 16 bytes, Crockford-encoded; it sorts by millisecond, and within a millisecond only when the monotonic mode is used.",
+      "publish": "rewrite"
+    },
+    {
+      "id": "C-ID-036",
+      "project": "id",
+      "testable_by": "math",
+      "errata": null,
+      "quote": "the collision margin must hold at the highest aggregate rates (ULID reaches an expected collision in about 77 years at a sustained 10^9 IDs/s)",
+      "per_language": {
+        "go": "confirmed",
+        "python": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-ID-037",
+      "project": "id",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "KSUID: 32-bit second timestamp + 128 random bits, 20 bytes total. Time-ordered, but only at second granularity, which means many KSUIDs generated within a single second are ordered randomly relative to each other.",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed",
+        "java": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-ID-038",
+      "project": "id",
+      "testable_by": "citation",
+      "errata": null,
+      "quote": "KSUID's 128-bit random field is the largest in the under-32-byte category",
+      "verdict": "partial",
+      "source_url": "https://github.com/segmentio/ksuid",
+      "notes": [
+        "KSUID: 20 bytes, 128 random bits (confirmed). 'largest in the under-32-byte category' holds only against the formats in the table (UUIDv7 74, ULID 80, UUIDv4 122, TSID/Snowflake 0-22); configurable formats (e.g. NanoID) can carry more random bits below 32 bytes."
+      ],
+      "rewrite": "Among the fixed-layout formats compared here, KSUID has the widest random field under 32 bytes (128 bits).",
+      "publish": "rewrite"
+    },
+    {
+      "id": "C-ID-039",
+      "project": "id",
+      "testable_by": "citation",
+      "errata": null,
+      "quote": "Twitter's Snowflake: 41-bit ms timestamp + 10-bit machine ID + 12-bit sequence, packed into a 64-bit integer. Eight bytes total ... Requires coordinated machine-ID assignment. ... Snowflake has zero random bits and zero collision resistance.",
+      "verdict": "confirmed",
+      "source_url": "https://github.com/twitter-archive/snowflake/blob/snowflake-2010/README.mkd",
+      "notes": [
+        "41+10+12 = 63 bits kept 'under 64bits' (README); no random field, so 0 random bits. The README does not mention the sign bit; 'packed into a 64-bit integer' is consistent. The machine id is configured per machine."
+      ],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-ID-040",
+      "project": "id",
+      "testable_by": "citation",
+      "errata": null,
+      "quote": "TSID (Time-Sorted ID) is a Snowflake-shape compact identifier with a configurable random portion: 42-bit ms timestamp + 22-bit random/sequence, packed into a 64-bit integer. Eight bytes total. ... time-sortable lexicographically when serialized as Crockford Base32 (13 chars).",
+      "verdict": "confirmed",
+      "source_url": "https://github.com/f4b6a3/tsid-creator",
+      "notes": [
+        "tsid-creator README: 64-bit integer, 13-char Crockford base32 string. Note the 22-bit 'random' component is node id (0-20 bits, default 10) + counter, so by default only the initial counter value is random."
+      ],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-ID-041",
+      "project": "id",
+      "testable_by": "math",
+      "errata": null,
+      "quote": "NanoID: ... Default 21 characters of a custom 64-character alphabet (URL-safe), which carries 126 bits of randomness. ... matching OstrakonID's 256 requires NanoID at 43 characters.",
+      "per_language": {
+        "go": "confirmed",
+        "python": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-ID-042",
+      "project": "id",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "Summary table: Total bits 128/128/128/160/64/64/126/328; Bytes 16/16/16/20/8/8/~16/41; B64 / encoded len 22/22/22/27/11/13/21/55 (UUIDv4, UUIDv7, ULID, KSUID, Snowflake, TSID, NanoID, OstrakonID).",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "partial",
+        "python": "confirmed",
+        "java": "partial"
+      },
+      "verdict": "partial",
+      "languages_disagree": true,
+      "notes": [
+        "go: Every length cell is right. The NanoID 'Bytes ~16' cell is not a storage size: 126 bits is 15.75 bytes of entropy, but a NanoID is stored as 21 ASCII bytes. Truthful rewrite: give NanoID as 21 bytes (126 random bits).",
+        "java: Every length and bit count in the table reproduces. The NanoID 'Bytes ~16' cell is not a byte size: NanoID has no binary form, its value is 21 ASCII bytes carrying 126 bits (15.75 bytes) of entropy. Truthful cell: 'NanoID: 126 bits, 21 B (ASCII), 21 chars'."
+      ],
+      "rewrite": null,
+      "publish": "drop (no rewrite)"
+    },
+    {
+      "id": "C-ID-043",
+      "project": "id",
+      "testable_by": "math",
+      "errata": null,
+      "quote": "OstrakonID's distinguishing properties are the 256-bit random field --- the widest of the formats compared here --- and the dual-variant design.",
+      "per_language": {
+        "go": "confirmed",
+        "python": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-ID-044",
+      "project": "id",
+      "testable_by": "none",
+      "errata": null,
+      "quote": "'X wins when' verdicts, e.g. 'OstrakonID's design is essentially ULID with more entropy and a distributed-systems variant; if you like ULID, OstrakonID is the natural upgrade path.' / 'For these cases, UUIDv7 is well-designed and OstrakonID is overkill.' / 'For purely intra-database identifiers in a coordinated cluster, Snowflake's compactness is unbeatable.'",
+      "verdict": "opinion",
+      "source_url": null,
+      "notes": [
+        "Positioning verdicts; not citable. Each reduces to measurable rows (size, random bits, sortedness, logical clock)."
+      ],
+      "rewrite": "Replace with the per-property table (bytes, random bits, consecutive sortedness, logical clock) whose cells are measured by the claims above; keep the 'use something else' guidance of sec05_part4_when.",
+      "publish": "drop"
+    },
+    {
+      "id": "C-ID-045",
+      "project": "id",
+      "testable_by": "none",
+      "errata": null,
+      "quote": "Standards compliance matters (UUIDv7 is an RFC, OstrakonID is not yet) ... Proposed.",
+      "verdict": "opinion",
+      "source_url": null,
+      "notes": [
+        "'not yet' / 'Proposed' implies a standardization effort that does not exist. UUIDv7 being an RFC is confirmed (RFC 9562)."
+      ],
+      "rewrite": "UUIDv7 is an IETF RFC (RFC 9562); OstrakonID is a project specification with no standardization effort.",
+      "publish": "drop"
+    },
+    {
+      "id": "C-ID-046",
+      "project": "id",
+      "testable_by": "math",
+      "errata": null,
+      "quote": "The OstrakonID's random tail must always be fresh from the CSPRNG --- deriving it from the old identifier preserves only the old identifier's entropy (e.g., 122 bits for UUIDv4), not 256. ... (and makes the new ID computable by anyone who knows the old one).",
+      "per_language": {
+        "go": "confirmed",
+        "python": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-ID-047",
+      "project": "id",
+      "testable_by": "math",
+      "errata": null,
+      "quote": "The random tail is fresh per row, so backfilled OstrakonIDs are guaranteed unique even when synthesized timestamps collide.",
+      "per_language": {
+        "go": "confirmed",
+        "python": "partial"
+      },
+      "verdict": "partial",
+      "languages_disagree": true,
+      "notes": [
+        "python: 4.3e-54 confirmed exactly. 'Guaranteed unique' is an overstatement: uniqueness is probabilistic. Truthful rewrite: the claims.json rewrite (collide with probability below 1e-53)."
+      ],
+      "rewrite": "With a fresh 256-bit tail per row, 10^12 backfilled IDs sharing one timestamp collide with probability below 10^-53.",
+      "publish": "rewrite"
+    },
+    {
+      "id": "C-ID-048",
+      "project": "id",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "Update read paths to accept either the old identifier or the OstrakonID (length and format disambiguate). ... Accept both encodings on input.",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed",
+        "java": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-ID-049",
+      "project": "id",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "OstrakonID decoders accept 0x01 and 0x02 only. Bytes 0x03 (OstrakonHash), 0x04 (OstrakonSeal), and every reserved-future byte produce UnknownVariant / OSTRAKON_ID_E_UNKNOWN_VARIANT. ... the Base64URL and Crockford text decoders MUST validate the variant byte at decode time.",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed",
+        "java": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-ID-050",
+      "project": "id",
+      "testable_by": "none",
+      "errata": "E21/pq-claims-2",
+      "quote": "A frontier model training run in late 2026 has the following operational characteristics: Training cluster size: 100,000 to 1,000,000 GPUs ... Identifier production rate: 10^9 to 10^12 identifiers per training run ... at least 3--5 data centers ... retained for at least 10 years.",
+      "verdict": "unverifiable",
+      "source_url": null,
+      "notes": [
+        "Uncited scale narrative (cluster size, IDs per run, data-center count, retention), retracted with the chapter; no primary source for any figure."
+      ],
+      "rewrite": "Drop; state workloads as parameters (rate, duration) and let collision.py compute the figures.",
+      "publish": "drop"
+    },
+    {
+      "id": "C-ID-051",
+      "project": "id",
+      "testable_by": "math",
+      "errata": null,
+      "quote": "E[collisions] = M * k(k-1)/(2 * 2^b), P(>=1) = 1 - e^(-E[collisions]). Applying the whole-run birthday bound N^2/2^(b+1) to a time-prefixed format ... ignores the timestamp and overstates the risk by many orders of magnitude.",
+      "per_language": {
+        "go": "confirmed",
+        "python": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-ID-052",
+      "project": "id",
+      "testable_by": "math",
+      "errata": "E6/pq-claims-2",
+      "quote": "A 6-month run producing 5 x 10^11 identifiers (~3.2 x 10^4 IDs/s, ~32 IDs per millisecond): UUIDv7 4.1 x 10^-10; ULID 6.4 x 10^-12; OstrakonID 6.7 x 10^-65. ... (An earlier revision stated a 33% probability, 'one in three frontier training runs'; that figure was wrong by about nine orders of magnitude and is withdrawn.)",
+      "per_language": {
+        "go": "confirmed",
+        "python": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-ID-053",
+      "project": "id",
+      "testable_by": "math",
+      "errata": null,
+      "quote": "A sustained 10^9 IDs/s for 180 days (~1.6 x 10^16 identifiers, 10^6 per millisecond): UUIDv7 E 4.1 x 10^-1, P 3.4 x 10^-1; ULID 6.4 x 10^-3; UUIDv4 2.3 x 10^-5; OstrakonID 6.7 x 10^-56.",
+      "per_language": {
+        "go": "confirmed",
+        "python": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-ID-054",
+      "project": "id",
+      "testable_by": "code",
+      "errata": "E21/pq-claims-2",
+      "quote": "A consumer that assumes UUIDv7s are sortable will be wrong roughly half the time within a millisecond on a Method-2 generator. At 10^9 IDs/sec across the cluster, hundreds of millions of pairs of IDs share a millisecond per second, and roughly half of them are out of order by spec.",
+      "per_language": {
+        "rust": "refuted",
+        "go": "refuted",
+        "python": "partial",
+        "java": "refuted"
+      },
+      "verdict": "refuted",
+      "languages_disagree": true,
+      "notes": [
+        "rust: As worded the claim is false: a Method-2 generator is 100% ordered within a millisecond; the ~50% figure belongs to a generator that uses no section 6.2 method. 'Hundreds of millions of pairs' is also off by orders of magnitude (~10^9 consecutive pairs, ~5x10^14 pairs). Rewrite: the claims.json rewrite.",
+        "go: The claim pins the disorder on 'a Method-2 generator'; Method 2 (monotonic random) is strictly ordered inside a millisecond (until the 74-bit field overflows into the next millisecond). Go 1.27's standard-library uuid.NewV7 (Method 3, sub-millisecond fraction in rand_a) is likewise fully ordered inside a millisecond. The ~50% disorder belongs to generators that use none of the §6.2 methods. Truthful rewrite: A UUIDv7 generator that uses none of RFC 9562's section 6.2 methods orders IDs within a millisecond about half the time.",
+        "python: Frozen millisecond. A generator with no RFC 9562 6.2 method is ~50% ordered, but RFC 6.2 Method 2 (monotonic random) is 100% ordered, so blaming 'a Method-2 generator' is wrong. Truthful rewrite: the claims.json rewrite.",
+        "java: The ~50% disorder is real for a UUIDv7 generator that uses none of the section 6.2 methods (and for the JDK's UUID.ofEpochMillis), but a Method-2 generator is 100% ordered within a millisecond, so attributing it to Method 2 is wrong. Truthful: 'A UUIDv7 generator that uses none of RFC 9562's section 6.2 methods orders IDs within a millisecond about half the time.'"
+      ],
+      "rewrite": "A UUIDv7 generator that uses none of RFC 9562's section 6.2 methods orders IDs within a millisecond about half the time.",
+      "publish": "rewrite"
+    },
+    {
+      "id": "C-ID-055",
+      "project": "id",
+      "testable_by": "math",
+      "errata": "E21/pq-claims-2",
+      "quote": "At 10^12 identifiers stored once, the difference is 25 TB ((41-16) x 10^12 bytes). A typical training run stores identifiers in roughly three places ..., so OstrakonID adds roughly 75 TB. Table: 10^10 -> 250 GB; 10^11 -> 2.5 TB; 10^12 -> 25 TB; 10^13 -> 250 TB.",
+      "per_language": {
+        "go": "confirmed",
+        "python": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-ID-056",
+      "project": "id",
+      "testable_by": "math",
+      "errata": "E21/pq-claims-2",
+      "quote": "For a moderate scenario (frontier pretraining run plus its inference deployment over a year), the storage delta is approximately 390 PB extra over the model lifetime, costing roughly $7.8M/yr at typical archival storage prices. Compared to total training infrastructure costs (typically $100M--$1B for frontier runs), this is a rounding error.",
+      "per_language": {
+        "go": "refuted",
+        "python": "refuted"
+      },
+      "verdict": "refuted",
+      "languages_disagree": false,
+      "notes": [
+        "go: The 390 PB (and the $7.8M/yr built on it) is about 470x the figure the paper's own table implies. Truthful rewrite: drop the claim; at 25 extra bytes per ID, 10^13 IDs stored three times add 0.75 PB.",
+        "python: The document's own table (1e12 + 1e13 IDs, 25 extra bytes, three copies) gives 0.83 PB; 390 PB would need 5.2e15 IDs, a scenario the text never states. The $7.8M/yr figure depends on an unstated price. Truthful rewrite: drop, or 'At 25 extra bytes per ID, 1e13 IDs stored three times add 0.75 PB.'"
+      ],
+      "rewrite": "Drop. At 25 extra bytes per ID, 10^13 IDs stored three times add 0.75 PB.",
+      "publish": "rewrite"
+    },
+    {
+      "id": "C-ID-057",
+      "project": "id",
+      "testable_by": "code",
+      "errata": "E21/pq-claims-2",
+      "quote": "OstrakonID generation runs at 2.3M ops/sec single-threaded in C and 4.6M ops/sec in Go. A million-node cluster generating 10^9 IDs/sec cluster-wide is producing 1,000 IDs/sec per node on average ... At 4.6M ops/sec/thread the cluster needs ~217 threads for raw generation; ... roughly 640 threads cluster-wide, or about 0.06% of a million-node cluster's CPU.",
+      "per_language": {
+        "rust": "partial",
+        "go": "partial",
+        "python": "partial",
+        "java": "partial"
+      },
+      "verdict": "partial",
+      "languages_disagree": false,
+      "notes": [
+        "rust: The arithmetic reproduces (217 threads; 0.064%, which assumes one core per node). The quoted rates are C (2.3M/s) and Go (4.6M/s); this leg can only measure Rust, which runs at about a quarter of the Go figure (its cost is one getrandom syscall per ID), so the thread count depends on the port. Use the claims.json rewrite.",
+        "go: Go rate within the 2x tolerance of the 4.6 M/s claim: true. The C figure (2.3 M/s) is not measured in the Go leg, and the 640-thread / 0.06% figure assumes one core per node. Rates are host-dependent; truthful rewrite: Generating 10^9 IDs/s needs about 1e9 / (measured per-thread rate) threads; see ostrakon-id/benchmarks for the per-language rate.",
+        "python: Arithmetic confirmed (217 threads; 640 of 1e6 cores = 0.064%, which assumes one core per node). The 2.3 M/s (C) and 4.6 M/s (Go) rates are not measurable in this leg (Go/Rust/Java legs). Truthful rewrite: the claims.json rewrite (threads = 1e9 / measured per-thread rate).",
+        "java: The Java leg cannot measure the C (2.3 M/s) or Go (4.6 M/s) rates; the Java rate matches its own capture within 2x. 217 threads recomputes; the 640-thread figure has no derivation in the quote, and 0.064% assumes one core per node. Truthful: 'Generating 10^9 IDs/s needs about 1e9 / (measured per-thread rate) threads; see ostrakon-id/benchmarks for the per-language rate.'"
+      ],
+      "rewrite": "Generating 10^9 IDs/s needs about 1e9 / (measured per-thread rate) threads; see ostrakon-id/benchmarks for the per-language rate.",
+      "publish": "rewrite"
+    },
+    {
+      "id": "C-ID-058",
+      "project": "id",
+      "testable_by": "citation",
+      "errata": null,
+      "quote": "The EU AI Act, NIST AI RMF, and various national frameworks are converging on requirements that AI training and inference systems maintain auditable logs of what data was used, what decisions were made, and when.",
+      "verdict": "partial",
+      "source_url": "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=OJ:L_202401689",
+      "notes": [
+        "Regulation (EU) 2024/1689 Art. 12 requires event logging for high-risk AI systems only, and Art. 53 requires general-purpose model providers to publish a 'sufficiently detailed summary about the content used for training'; neither is a general log of 'what data was used, what decisions were made, and when' for all training and inference. NIST AI RMF 1.0 is voluntary. 'converging' is opinion. Irrelevant to an identifier format."
+      ],
+      "rewrite": "Drop from an identifier paper; OstrakonID provides no audit property.",
+      "publish": "rewrite"
+    },
+    {
+      "id": "C-ID-059",
+      "project": "id",
+      "testable_by": "none",
+      "errata": "E21/pq-claims-2",
+      "quote": "The Common Crawl from 2014 is still in active use for some research; ... model weights and training-data lineage records may need to be retrieved for litigation or regulatory review through 2050 and beyond. ... GDPR and CCPA additionally require that identifiers used in personal-data records support deletion ... OstrakonID supports this trivially.",
+      "verdict": "unverifiable",
+      "source_url": null,
+      "notes": [
+        "Narrative with unsourced claims (2014 Common Crawl use, retrieval through 2050, 'supports this trivially' for GDPR/CCPA deletion)."
+      ],
+      "rewrite": "Drop.",
+      "publish": "drop"
+    },
+    {
+      "id": "C-ID-060",
+      "project": "id",
+      "testable_by": "none",
+      "errata": "E21/pq-claims-2",
+      "quote": "For the regime emerging in frontier-AI training and inference, OstrakonID combines ... Snowflake fails on coordination requirements. The cost of OstrakonID --- storage and CPU overhead well under 1% of total infrastructure cost --- is trivial compared to the cost of the failure modes the existing formats accept. / designed to be useful for the next thirty years of distributed systems.",
+      "verdict": "opinion",
+      "source_url": null,
+      "notes": [
+        "Retracted narrative ('<1% of infrastructure cost', 'next thirty years') with no source."
+      ],
+      "rewrite": "Use the current TL;DR callout: 'Most systems should use UUIDv7 ... Reach for OstrakonID only when you need one of its specific properties.'",
+      "publish": "drop"
+    },
+    {
+      "id": "C-ID-061",
+      "project": "id",
+      "testable_by": "citation",
+      "errata": null,
+      "quote": "UUIDv7 is standardized, 16 bytes, time-sortable and supported by every major database and language.",
+      "verdict": "refuted",
+      "source_url": "https://dev.mysql.com/doc/refman/9.5/en/miscellaneous-functions.html",
+      "notes": [
+        "'supported by every major database and language' is false: MySQL 9.5 has no UUIDv7 generator (only UUID(), version 1). Standardized (RFC 9562), 16 bytes and time-sortable are confirmed; PostgreSQL 18, CPython 3.14, .NET 9 and Go 1.27 generate it natively."
+      ],
+      "rewrite": "UUIDv7 is standardized (RFC 9562), 16 bytes and time-sortable, and can be stored in any database with a UUID or 16-byte binary column; native generators exist in some databases (PostgreSQL 18) and standard libraries (Python 3.14, .NET 9, Go 1.27) but not all (MySQL 9.5 generates only version 1).",
+      "publish": "rewrite"
+    },
+    {
+      "id": "C-HASH-001",
+      "project": "hash",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "OstrakonHash is a 73-byte content identifier. Layout: TS(6) || VARIANT(1) || COUNTER(2) || TAIL(64), big-endian. The 64-byte tail is SHAKE-256(content, 64 bytes).",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed",
+        "java": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-HASH-002",
+      "project": "hash",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "73 bytes encode to 98 characters of canonical Base64URL (no padding) or 117 characters of Crockford Base32. Both encodings round-trip to identical 73-byte binary.",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed",
+        "java": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-HASH-003",
+      "project": "hash",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "OstrakonHash (73 bytes = 584 bits): the 98-character Base64URL form ends with 2 bits of value plus 4 zero pad bits (the final character's low 4 bits MUST be zero, so it is always one of A/Q/g/w), and the 117-character Crockford form ends with 4 bits of value plus 1 zero pad bit (the final character's low bit MUST be zero).",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed",
+        "java": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-HASH-004",
+      "project": "hash",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "The Crockford form preserves case-insensitive transcription and accepts the standard I/L -> 1 and O -> 0 confusable foldings on decode; encode emits the canonical alphabet only.",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed",
+        "java": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-HASH-005",
+      "project": "hash",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "OstrakonHash is a 73-byte, lexicographically-sortable content identifier ... binary sort and Crockford ASCII sort both reflect generation time ... sortable by generation time, traceable to a single generator's counter sequence.",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed",
+        "java": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-HASH-006",
+      "project": "hash",
+      "testable_by": "code",
+      "errata": "E13/pq-claims-10",
+      "quote": "Identity is the tail: two OstrakonHashes name the same content iff their 64-byte tails are equal, and only the tail may be used to deduplicate. ... Two callers hashing the same content produce identifiers that share the 64-byte tail and differ only in the 9-byte header. ... Deduplicate with same_content(a, b), never with whole-value equality.",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed",
+        "java": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-HASH-007",
+      "project": "hash",
+      "testable_by": "citation",
+      "errata": null,
+      "quote": "the tail is SHAKE-256 with 512-bit output, for which FIPS 202 claims 256-bit collision and 256-bit preimage and second-preimage strength (the 512-bit sponge capacity caps the preimage-class claim; SHA3-512 would claim 512 bits there). Table: SHA-256 128/256; SHA3-512 256/512; SHAKE-256 min(d/2,256)/min(d,256); BLAKE3 128/256; BLAKE2b-512 256/512; Git SHA-256 128/256; OstrakonHash v1 256/256.",
+      "verdict": "partial",
+      "source_url": "https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.202.pdf",
+      "notes": [
+        "FIPS 202 Table 4 confirms SHA-256 128/256, SHA3-512 256/512, SHAKE256 min(d/2,256)/>=min(d,256) (so OstrakonHash's d=512 gives 256/256). BLAKE3 row is wrong: the BLAKE3 spec says 'BLAKE3 targets 128-bit security for all of its security goals. That is, 128-bit security against (second-)preimage, collision...' (github.com/BLAKE3-team/BLAKE3-specs, blake3.pdf), so preimage is 128, not 256. BLAKE2b-512: RFC 7693 lists collision security 2**256 but makes 'no independent assertion' of preimage strength, so the 512 preimage entry is not claimed by the primary source."
+      ],
+      "rewrite": "Table per FIPS 202 Table 4 and the designers' documents: SHA-256 128/256; SHA3-512 256/512; SHAKE256 (d=512) 256/256; BLAKE3 (256-bit output) 128/128 (designers' target); BLAKE2b-512 256 collision (RFC 7693; preimage not stated); OstrakonHash v1 256/256.",
+      "publish": "rewrite"
+    },
+    {
+      "id": "C-HASH-008",
+      "project": "hash",
+      "testable_by": "math",
+      "errata": "E12/seed_hash-1",
+      "quote": "2^256 classical collision, ~2^170 BHT quantum collision. ... 2^256 Grover second-preimage. ... The 512-bit SHAKE-256 tail retains 256-bit Grover second-preimage and ~170-bit BHT collision.",
+      "per_language": {
+        "go": "partial",
+        "python": "partial"
+      },
+      "verdict": "partial",
+      "languages_disagree": false,
+      "notes": [
+        "go: The exponents are right, but they are query counts under different cost models (BHT ignores memory), so they are estimates, not security bounds; the claim's retraction stands. Truthful rewrite: Generic quantum collision search on a 512-bit output needs at least ~2^170 queries in the BHT model, which ignores memory cost; this is an estimate under one cost model, not a bound and not a post-quantum property.",
+        "python: Arithmetic confirmed (2^170.7 BHT queries, 2^256 Grover queries), but as security claims these figures are retracted: BHT ignores memory cost and the numbers are query-count estimates under one cost model, not bounds. Truthful rewrite: the claims.json rewrite."
+      ],
+      "rewrite": "Generic quantum collision search on a 512-bit output needs at least ~2^170 queries in the BHT model, which ignores memory cost; this is an estimate under one cost model, not a bound and not a post-quantum property.",
+      "publish": "rewrite"
+    },
+    {
+      "id": "C-HASH-009",
+      "project": "hash",
+      "testable_by": "math",
+      "errata": null,
+      "quote": "with the birthday estimate P ~ n^2/2^(b+1), even 10^18 distinct contents give a collision probability of about 4 x 10^-119.",
+      "per_language": {
+        "go": "confirmed",
+        "python": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-HASH-010",
+      "project": "hash",
+      "testable_by": "math",
+      "errata": null,
+      "quote": "The 512-bit tail width is classical safety margin, not a post-quantum property. ... The 256-bit collision claim of SHAKE-256 at 512-bit output doubles the exponent of what SHA-256-based formats (Git, Docker, IPFS-default) claim (128 bits). ... the preimage-class claim stays at 256 bits, the same as SHA-256's preimage claim.",
+      "per_language": {
+        "go": "confirmed",
+        "python": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-HASH-011",
+      "project": "hash",
+      "testable_by": "citation",
+      "errata": null,
+      "quote": "None of these hashes has a quantum-specific weakness, and a 256-bit hash's collision resistance is NIST's reference for post-quantum security Category 2; the table compares classical margin, not post-quantum readiness.",
+      "verdict": "confirmed",
+      "source_url": "https://csrc.nist.gov/CSRC/media/Projects/Post-Quantum-Cryptography/documents/call-for-proposals-final-dec-2016.pdf",
+      "notes": [
+        "Category 2 reference confirmed in the 2016 NIST PQC Call for Proposals s4.A.5. 'None of these hashes has a quantum-specific weakness' is an assessment, not a NIST statement."
+      ],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-HASH-012",
+      "project": "hash",
+      "testable_by": "citation",
+      "errata": null,
+      "quote": "Git SHA-1 160 broken (practical collisions since 2017); Git commit hash (SHA-256) 32 bytes; IPFS CID (default) 36 bytes, SHA-256 + codec + version; Docker image digest 32; Subresource Integrity (SHA-512) 64 bytes, Inline data-URI; ULID 16 bytes; OstrakonID 41 bytes.",
+      "verdict": "partial",
+      "source_url": "https://www.w3.org/TR/SRI/",
+      "notes": [
+        "Git SHA-1 broken: SHAttered, 23 Feb 2017 (git hash-function-transition.adoc) confirmed; Git SHA-256 '32-byte SHA-256 hash' confirmed; OCI digest sha256 (32 B) is the common algorithm, sha512 also registered. IPFS: the CID spec defines CIDv0 (34-byte bare multihash) and CIDv1; 36 bytes is CIDv1 + sha2-256 + one-byte codec, but the spec does not make CIDv1 'the default'. SRI: an 'integrity' attribute carrying base64 digest(s), not an 'inline data-URI'."
+      ],
+      "rewrite": "SRI carries a base64 SHA-512 (or SHA-256/384) digest in an HTML 'integrity' attribute (64 raw bytes for SHA-512), not a data URI; an IPFS CIDv1 with sha2-256 and a one-byte codec is 36 bytes (CIDv0: 34); other rows as tabulated.",
+      "publish": "rewrite"
+    },
+    {
+      "id": "C-HASH-013",
+      "project": "hash",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "Provenance built in. The 9-byte header carries enough metadata to make an OstrakonHash sortable by generation time, traceable to a single generator's counter sequence, and decode-rejectable from cross-project siblings. Bare hash digests carry none of this. The header is an unauthenticated receipt, not evidence.",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed",
+        "java": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-HASH-014",
+      "project": "hash",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "OstrakonHash decoders accept 0x03 only. Bytes 0x01, 0x02, 0x04, and reserved-future bytes produce OSTRAKON_HASH_E_UNKNOWN_VAR.",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed",
+        "java": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-HASH-015",
+      "project": "hash",
+      "testable_by": "none",
+      "errata": "E14/seed_hash-3",
+      "quote": "One primitive across the monorepo. The same SHAKE-256 implementation that produces OstrakonHash tails is reused inside OstrakonSeal's HKDF schedule; two primitives audited, one used everywhere. / one Keccak/SHAKE-256 implementation under common/.",
+      "verdict": "refuted",
+      "source_url": null,
+      "notes": [
+        "Retracted (ERRATA E14/seed_hash-3). No external audit exists (CLAUDE.md, SECURITY.md); Python/Go/Rust use their own pinned SHAKE-256; OstrakonSeal's HKDF uses SHA3-256, not SHAKE-256 (FIPS 202 defines them as distinct functions). Repository-internal fact, checked against CLAUDE.md and common/README.md."
+      ],
+      "rewrite": "The C, C++ and Java ports share one Keccak-f[1600] permutation under common/ (THASH-00017); Python, Go and Rust use their pinned SHAKE-256 sources. None has been externally audited.",
+      "publish": "rewrite"
+    },
+    {
+      "id": "C-HASH-016",
+      "project": "hash",
+      "testable_by": "math",
+      "errata": null,
+      "quote": "The same 73 bytes in bare hex --- the default presentation for SHA-512-class digests in most ecosystems --- would be 146 characters; the Base64URL form is ~33% shorter and the Crockford form ~20% shorter, and the Crockford form sorts by generation time.",
+      "per_language": {
+        "go": "confirmed",
+        "python": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-HASH-017",
+      "project": "hash",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "The protocol expects 32 bytes; OstrakonHash emits 73. Use hash_only(content) (64-byte tail only) and drop the provenance.",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed",
+        "java": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-HASH-018",
+      "project": "hash",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "Its tail does have a fixed multihash form, 0x19 0x40 || TAIL, for interoperating with multihash and CID systems.",
+      "per_language": {
+        "rust": "untestable-here",
+        "go": "untestable-here",
+        "python": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-HASH-019",
+      "project": "hash",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "OstrakonHash reveals the content to anyone who can guess it. ... OstrakonHash has no work factor and no salt; it is a fast keyless hash. ... for low-entropy content, an attacker who can guess the input can verify it by recomputing the tail.",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed",
+        "java": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-HASH-020",
+      "project": "hash",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "OstrakonHash is keyless; it provides no authentication, no confidentiality, and no producer non-repudiation.",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed",
+        "java": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-HASH-021",
+      "project": "hash",
+      "testable_by": "none",
+      "errata": null,
+      "quote": "The right way to think about OstrakonHash is 'IPFS CIDv1 if CIDv1 had committed to one hash and one provenance shape and skipped the multihash codec table.' ... a hash strong enough to outlive deployments.",
+      "verdict": "opinion",
+      "source_url": null,
+      "notes": [
+        "Analogy to IPFS CIDv1; not citable. The rewrite states the format facts."
+      ],
+      "rewrite": "OstrakonHash fixes one hash (SHAKE-256, 64-byte output) and one 9-byte unauthenticated header; it has no codec table.",
+      "publish": "drop"
+    },
+    {
+      "id": "C-SEAL-001",
+      "project": "seal",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "OstrakonSeal is a 16-byte-header variable-body encryption envelope. Header layout: TS(6) || VARIANT(1) || SUITE(1) || COUNTER(2) || KEM_CT_LEN(2) || AD_LEN(4); body: KEM_CT || AD || NONCE(12) || AEAD_CT || AEAD_TAG(16) || COMMIT(32).",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed",
+        "java": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-SEAL-002",
+      "project": "seal",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "0x01 (mandatory, pure PQ): ML-KEM-1024 + AES-256-GCM + 32-byte UtC commitment tag + HKDF-SHA3-256. 0x02 (optional, pure PQ): ML-KEM-1024 + ChaCha20-Poly1305 + UtC + HKDF-SHA3-256. 0x06 (optional, hybrid): X25519 + ML-KEM-1024 + AES-256-GCM + UtC + HKDF-SHA3-256.",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed",
+        "java": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-SEAL-003",
+      "project": "seal",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "0x00, 0x03--0x05, 0x07--0xFF: Reserved-future, MUST reject. ... Suite 0x07 (HQC contingency) is reserved on the registry but not allocated; v1.x decoders MUST reject it. ... No agility within a suite, no negotiation, no downgrade.",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed",
+        "java": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-SEAL-004",
+      "project": "seal",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "OstrakonSeal decoders accept 0x04 only. Bytes 0x01, 0x02, 0x03, and reserved-future bytes produce UnknownVariant / OSTRAKON_SEAL_E_UNKNOWN_VARIANT.",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed",
+        "java": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-SEAL-005",
+      "project": "seal",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "One additional X25519 keygen plus one X25519 ECDH per envelope on encrypt; one X25519 ECDH per envelope on decrypt. On Apple M4 Max with the Go stdlib crypto/ecdh, the per-envelope amortized cost is approximately 50 us on top of the ML-KEM-1024 baseline. KEM_CT grows by 32 bytes per envelope. ... Hybrid encrypt is roughly 2x slower than the AES-only path ...; hybrid decrypt adds only one DH.",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed"
+      },
+      "verdict": "partial",
+      "languages_disagree": false,
+      "notes": [
+        "review: The added X25519 work and the 32-byte growth were checked; the absolute 50 us on an M4 Max was not, and the measured hybrid/pure ratio was 1.5-2.0, not uniformly 2x."
+      ],
+      "rewrite": "Hybrid suite 0x06 adds one X25519 key generation and one X25519 exchange on encrypt and one exchange on decrypt, and 32 bytes to the KEM ciphertext; measured hybrid encrypt costs 1.5 to 2 times the pure ML-KEM-1024 path (tools/claims/).",
+      "publish": "rewrite"
+    },
+    {
+      "id": "C-SEAL-006",
+      "project": "seal",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "Reference benchmarks (Apple M4 Max, ops/sec, v1.3): keygen 398 / 24,921 / 24,666 / 11,530; encrypt 1 KiB 342 / 20,966 / 20,788 / 9,372; decrypt 1 KiB 259 / 8,689 / 20,232 / 17,686; encrypt 1 MiB 232 / 447 / 685 / 131 (Python / C / Go / Rust). ... Go's OstrakonSeal port is the fastest.",
+      "per_language": {
+        "rust": "refuted",
+        "go": "untestable-here",
+        "python": "untestable-here"
+      },
+      "verdict": "refuted",
+      "languages_disagree": false,
+      "notes": [
+        "rust: Only the Rust side is measured live; Go and Python come from the committed captures in ostrakon-seal/benchmarks/ (same host class). On this host Rust and Go encrypt 1 KiB at about the same rate, so the tabulated Go/Rust 2.2x (Apple M4 Max, v1.3, aes-gcm 0.10) does not reproduce, and 'Go's port is the fastest' is false as a blanket statement (the table itself has C ahead on keygen and encrypt 1 KiB). Rewrite: the claims.json rewrite (per-operation CPU-time ratios on a named host)."
+      ],
+      "rewrite": "Per-operation CPU-time ratios between the ports (measured by the bench harness on a named host) replace the ops/s table; 'fastest' only per operation.",
+      "publish": "rewrite"
+    },
+    {
+      "id": "C-SEAL-007",
+      "project": "seal",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "Rust's 1 MiB throughput is regressed because aes-gcm 0.10 does not enable ARMv8 AES intrinsics on stable Rust without a nightly target_feature cfg; ... expected to recover to C-class throughput once aes-gcm 0.11 ships.",
+      "per_language": {
+        "rust": "partial",
+        "go": "untestable-here"
+      },
+      "verdict": "partial",
+      "languages_disagree": false,
+      "notes": [
+        "rust: On x86-64 Rust 1 MiB throughput is within the plan's bound of Go. The claim is about ARMv8 AES intrinsics; no arm64 host is available here, so the recovery on Apple silicon is not measured. Rewrite: report the measured Rust 1 MiB CPU time with aes-gcm 0.11 per architecture."
+      ],
+      "rewrite": "Report the measured Rust 1 MiB throughput with aes-gcm 0.11 instead of the forecast.",
+      "publish": "rewrite"
+    },
+    {
+      "id": "C-SEAL-008",
+      "project": "seal",
+      "testable_by": "none",
+      "errata": null,
+      "quote": "C trails Go on decrypt 1 KiB because the OpenSSL EVP_KEM Decaps path performs an additional dispatch step.",
+      "verdict": "opinion",
+      "source_url": null,
+      "notes": [
+        "Unprofiled causal explanation for a benchmark gap; no source and no profile."
+      ],
+      "rewrite": "Drop, or replace with a profile of the C decrypt path.",
+      "publish": "drop"
+    },
+    {
+      "id": "C-SEAL-009",
+      "project": "seal",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "uses an X-Wing--style SHAKE-256 combiner over both shared secrets ... X25519 + ML-KEM-1024 (own combiner, not X-Wing).",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-SEAL-010",
+      "project": "seal",
+      "testable_by": "citation",
+      "errata": null,
+      "quote": "Suite 0x06 makes a hybrid promise (an attacker must break both ML-KEM-1024 and X25519 to recover the session key). ... (or, for suite 0x06, at least one of ML-KEM-1024 and X25519)",
+      "verdict": "partial",
+      "source_url": "https://eprint.iacr.org/2024/039",
+      "notes": [
+        "The 'break both' property is a design goal of suite 0x06, not a proven result: X-Wing's classical IND-CCA proof (and the Giacon-Heuer-Poettering combiner results) hash the recipient public key, which the 0x06 combiner omits (frozen legacy, TSEAL-00086). The ML-KEM side is bound via the ML-KEM ciphertext in the hash."
+      ],
+      "rewrite": "Suite 0x06 is designed so that recovering the session key requires breaking both ML-KEM-1024 and X25519; its combiner omits the recipient X25519 key, so it lacks the proof that X-Wing has, is frozen legacy, and v2 profile 0x02 supersedes it.",
+      "publish": "rewrite"
+    },
+    {
+      "id": "C-SEAL-011",
+      "project": "seal",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "The wire byte at header offset 7 records which promise the envelope makes; a single envelope never makes both. ... Suite 0x06 ... is a separate suite-byte allocation, never an in-place modification of 0x01/0x02.",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed",
+        "java": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-SEAL-012",
+      "project": "seal",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "Every envelope carries a 32-byte UtC commitment tag (HMAC-SHA3-256) --- one envelope cannot open to two different plaintexts under two different keys. ... UtC closes multi-recipient key confusion.",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed",
+        "java": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-SEAL-013",
+      "project": "seal",
+      "testable_by": "citation",
+      "errata": null,
+      "quote": "Its strength is 128-bit collision resistance (NIST category 2), below ML-KEM-1024's category 5.",
+      "verdict": "confirmed",
+      "source_url": "https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.203.pdf",
+      "notes": [
+        "FIPS 203 s5 assigns ML-KEM-1024 category 5; the 2016 CfP defines category 2 as collision search on a 256-bit hash (SHA256/SHA3-256), the generic 128-bit collision bound of a 256-bit tag."
+      ],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-SEAL-014",
+      "project": "seal",
+      "testable_by": "citation",
+      "errata": null,
+      "quote": "AES-256-GCM and ChaCha20-Poly1305 are confidentiality-and-integrity AEADs but not key-committing: an attacker with two different keys can produce a single ciphertext that decrypts correctly under both. ... Formats that bind the content key some other way (for example, age binds the file key with its header HMAC) are not exposed in the same way.",
+      "verdict": "confirmed",
+      "source_url": "https://eprint.iacr.org/2020/1491",
+      "notes": [
+        "Len-Grubbs-Ristenpart (USENIX Security 2021) show AES-GCM and ChaCha20-Poly1305 are not key-committing. age (c2sp.org/age 'Header MAC') MACs the header with HMAC-SHA-256 keyed by HKDF(file key, 'header'), which binds the file key before payload decryption."
+      ],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-SEAL-015",
+      "project": "seal",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "Deterministic AEAD nonce derived from a per-envelope-fresh session key. No CSPRNG dependency on the encrypt path beyond ML-KEM's internal Encaps randomness (and the X25519 ephemeral keygen in hybrid).",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed",
+        "java": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-SEAL-016",
+      "project": "seal",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "Single DecryptionError for every authentication-class failure. No distinguishing oracle. Structural errors (truncation, unknown variant/suite, suite/key mismatch) are distinguishable safely.",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed",
+        "java": "confirmed"
+      },
+      "verdict": "partial",
+      "languages_disagree": false,
+      "notes": [
+        "review: Only the error class and message were checked, not timing; Python, TypeScript and Java are not verified constant-time."
+      ],
+      "rewrite": "Every authentication-class failure returns one DecryptionError class with one message in every port; structural errors (truncation, unknown variant or suite, suite/key mismatch) are distinguishable. Timing is covered by the side-channel disclaimer, not by this statement.",
+      "publish": "rewrite"
+    },
+    {
+      "id": "C-SEAL-017",
+      "project": "seal",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "OstrakonSeal envelopes are deterministic in their inputs (plaintext, recipient key, AD, sender randomness): two envelopes with the same input randomness are byte-identical ... With different sender randomness, two envelopes for the same plaintext differ. ... Hybrid 0x06: encryption draws fresh X25519 ephemerals from the OS CSPRNG.",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed",
+        "java": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-SEAL-018",
+      "project": "seal",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "The AD is carried in cleartext on the wire, so it also reveals the OstrakonID (and its timestamp) to every observer. ... the AEAD AD field has a 64 KiB cap (OstrakonSeal AD_LEN <= 65,536). ... peek_ad returns the AD the sender chose.",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed",
+        "java": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-SEAL-019",
+      "project": "seal",
+      "testable_by": "code",
+      "errata": "E16/pq-claims-4",
+      "quote": "OstrakonSeal v1 has no forward secrecy (one compromised recipient key opens every envelope ever sealed to it) and no sender authentication (anyone holding the recipient's public key can produce a valid envelope). ... harvest-now, decrypt-later fails against what is sealed today --- conditionally: only while ML-KEM-1024 (Module-LWE) stays unbroken and the recipient's static private key is never exposed.",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed",
+        "java": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-SEAL-020",
+      "project": "seal",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "One custody contract: the decapsulator. A KMS, HSM or local key opens suite 0x01/0x02 envelopes through one function, KEM ciphertext in, 32-byte secret out, with a distinct CUSTODY_FAILED error. A remote custodian caps harvest resistance at its channel, so back ends fail closed without a post-quantum TLS group.",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-SEAL-021",
+      "project": "seal",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "Polyglot status: all eight ports ship suites 0x01/0x02. Hybrid 0x06 is a 4-way harness-enforced byte-identical KAT contract across Python, Rust, Go, and C ... Java rejects 0x06; its hybrid port (TSEAL-00033) is not planned.",
+      "per_language": {
+        "rust": "partial",
+        "go": "partial",
+        "python": "confirmed",
+        "java": "partial"
+      },
+      "verdict": "partial",
+      "languages_disagree": true,
+      "notes": [
+        "rust: 36 checks passed Only the Python -> Rust direction is shown here; envelopes sealed by Rust and opened by Go, Python and Java (and Java's UNKNOWN_SUITE for 0x06) are outside a single-language run. Rewrite after the merge: list the measured directions.",
+        "go: Go part confirmed. commitment.json records are utc_commit inputs (the Go commit function is unexported) and were checked with an independent HMAC-SHA3-256. Not done here: cross-production (envelopes sealed by Rust/Python/Java opened in Go and vice versa) and Java's UNKNOWN_SUITE for 0x06, which need the other legs; 'all eight ports ship 0x01/0x02' is not checkable from Go.",
+        "java: The Java half holds (0x01/0x02 interoperate with the Python-produced vectors; Java rejects 0x06). The cross-production half (Java envelopes decrypted by Python, Go and Rust) and the 'all eight ports' census are not run by this leg; the other legs and tools/conformance/run.sh cover them. The Java leg alone supports: 'Java opens every 0x01/0x02 KAT byte-identically and rejects 0x06 as UNKNOWN_SUITE.'"
+      ],
+      "rewrite": null,
+      "publish": "drop (no rewrite)"
+    },
+    {
+      "id": "C-SEAL-022",
+      "project": "seal",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "update the language's conformance runner to accept 96-byte hybrid seeds (the standard runners hard-coded len(seed) != 64)",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed",
+        "java": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-SEAL-023",
+      "project": "seal",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "ML-KEM-512 NIST 1, pk 800, sk 1,632, ct 768; ML-KEM-768 3, 1,184, 2,400, 1,088; ML-KEM-1024 (OstrakonSeal v1) 5, 1,568, 3,168, 1,568.",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "partial",
+        "python": "confirmed",
+        "java": "confirmed"
+      },
+      "verdict": "partial",
+      "languages_disagree": true,
+      "notes": [
+        "go: The 768 and 1024 pk/ct rows match. Not measurable in Go: the ML-KEM-512 row (crypto/mlkem has no 512) and the expanded decapsulation-key sizes 2,400 / 3,168 (Go exposes only the 64-byte seed); the NIST categories are a FIPS 203 citation. Those cells rest on the Python/Rust/Java legs."
+      ],
+      "rewrite": null,
+      "publish": "drop (no rewrite)"
+    },
+    {
+      "id": "C-SEAL-024",
+      "project": "seal",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "KEM cost (Zen 4, cycles): ML-KEM-512 18,800 / 22,400 / 18,200; ML-KEM-768 30,100 / 35,900 / 29,400; ML-KEM-1024 46,200 / 54,800 / 45,300 (keygen / encaps / decaps).",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed",
+        "java": "confirmed"
+      },
+      "verdict": "partial",
+      "languages_disagree": false,
+      "notes": [
+        "review: Only the ML-KEM-1024/768 CPU-time ratio was measured (1.30-1.48 across legs); the absolute Zen 4 cycle counts and ML-KEM-512 were not."
+      ],
+      "rewrite": "ML-KEM-1024 costs about 1.3 to 1.5 times ML-KEM-768 per operation in the Rust, Go, Python and Java ports (CPU-time ratio, tools/claims/); absolute cycle counts depend on the CPU and library and are not claimed.",
+      "publish": "rewrite"
+    },
+    {
+      "id": "C-SEAL-025",
+      "project": "seal",
+      "testable_by": "citation",
+      "errata": null,
+      "quote": "HQC-128 NIST 1: 142,000 / 256,000 / 384,000 cycles, pk 2,249, sk 2,305, ct 4,433. Classic McEliece 348864: 1.4 x 10^8 / 73,000 / 132,000, pk 261,120, sk 6,492, ct 96.",
+      "verdict": "partial",
+      "source_url": "https://nvlpubs.nist.gov/nistpubs/ir/2025/NIST.IR.8545.pdf",
+      "notes": [
+        "NIST IR 8545 (March 2025; HQC selected) gives HQC-128 pk 2,249, sk 40 (seed form), ct 4,497 bytes and 105k/197k/360k cycles, not ct 4,433 / sk 2,305 / 142k/256k/384k. Classic McEliece 348864 sizes (261,120 / 6,492 / 96) and keygen ~1.4x10^8 cycles match; encaps/decaps are 49k/120k in IR 8545, not 73k/132k. HQC parameters may change again in the HQC FIPS."
+      ],
+      "rewrite": "Per NIST IR 8545 (March 2025): HQC-128 (category 1) pk 2,249 B, ct 4,497 B, 105k/197k/360k cycles (keygen/encaps/decaps); Classic McEliece 348864 pk 261,120 B, sk 6,492 B, ct 96 B, ~1.37x10^8/49k/120k cycles.",
+      "publish": "rewrite"
+    },
+    {
+      "id": "C-SEAL-026",
+      "project": "seal",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "AEAD throughput (1 MiB, single thread, GB/s): AES-256-GCM 10.3 / 9.7 / 6.8 (Sapphire Rapids / Zen 4 / Apple M3); ChaCha20-Poly1305 5.8 / 3.4 / 3.1. ... 0x02 ... For software-only callers without AES hardware.",
+      "per_language": {
+        "rust": "refuted",
+        "go": "partial",
+        "python": "confirmed",
+        "java": "confirmed"
+      },
+      "verdict": "refuted",
+      "languages_disagree": true,
+      "notes": [
+        "rust: With the pinned RustCrypto aes-gcm 0.11 and chacha20poly1305 0.11 on this AES-NI/VAES host, AES-256-GCM is only ~1.05-1.10x faster than ChaCha20-Poly1305 (repeated runs), well short of the claimed 1.8-2.9x (single runs on this loaded host have ranged 1.0-1.35, so the plan's 1.2 bar is not met reliably either); the tabulated GB/s figures (OpenSSL-class implementations on other hosts) are not reproduced. Rewrite: give the measured ratio per implementation and host, and drop the 'AES ~2x faster' generalisation for the Rust port.",
+        "go: The table's absolute GB/s are not reproduced. AES-256-GCM is faster than ChaCha20-Poly1305 on this AES-NI host (the plan's pass mark, ratio >= 1.2), but by less than the 1.8-2.9x the table implies (confirmed needs >= 1.8; Go's ChaCha20-Poly1305 has an AVX2 path, so the ratio is host- and library-specific). Truthful rewrite: With AES instructions, AES-256-GCM is faster than ChaCha20-Poly1305 (by 1.3-1.5x in Go on an AMD EPYC 7R13, under the 1.8-2.9x of the table; the margin depends on CPU and library); ChaCha20-Poly1305 (suite 0x02) is for hosts without AES hardware."
+      ],
+      "rewrite": null,
+      "publish": "drop (no rewrite)"
+    },
+    {
+      "id": "C-SEAL-027",
+      "project": "seal",
+      "testable_by": "citation",
+      "errata": null,
+      "quote": "AES-256-GCM-SIV 6.1 / 5.4 / 3.9 (Extra GHASH pass); AEGIS-128L 28.4 / 26.1 / 14.7 (RFC 9678 Sep 2025); AEGIS-256 18.9 / 17.2 / 10.4; Ascon-128a (FIPS 232 final, Aug 2025) 0.55 / 0.52 / 0.61. ... AEGIS is 2--3x faster than AES-256-GCM.",
+      "verdict": "refuted",
+      "source_url": "https://www.rfc-editor.org/rfc/rfc10032.txt",
+      "notes": [
+        "Status facts are wrong: RFC 9678 is 'Forward Secrecy Extension to ... EAP-AKA' FS' (March 2025), not AEGIS; AEGIS is RFC 10032 (IRTF, Informational, September 2026). Ascon is NIST SP 800-232 (August 2025), not 'FIPS 232', and its AEAD is named Ascon-AEAD128 (derived from Ascon-128a). The '2-3x' ratio holds only for AEGIS-128L per the claim's own table (AEGIS-256 ~1.8x). Cycle figures were not re-checked against eBACS."
+      ],
+      "rewrite": "AEGIS is specified in RFC 10032 (IRTF, Informational, September 2026); Ascon-AEAD128 is standardized in NIST SP 800-232 (August 2025); AEGIS-128L is ~2.5-2.8x and AEGIS-256 ~1.6-1.8x AES-256-GCM in the cited measurements.",
+      "publish": "rewrite"
+    },
+    {
+      "id": "C-SEAL-028",
+      "project": "seal",
+      "testable_by": "citation",
+      "errata": null,
+      "quote": "It was evaluated for v1.2 at suite 0x03 (PQCK-00020) and deferred: as of the v1.2 evaluation (2026-05-21) verified AEGIS implementations are not yet polyglot-ready across Python, Go, Java, and OpenSSL.",
+      "verdict": "confirmed",
+      "source_url": "https://github.com/pyca/cryptography/blob/main/CHANGELOG.rst",
+      "notes": [
+        "Absence checked today, which also covers 2026-05-21: no AEGIS in pyca/cryptography (CHANGELOG through 52.0.0-dev), Go 1.27 standard library (no crypto/aegis), JDK 27 providers (none list AEGIS), or OpenSSL master CHANGES.md. AEGIS has since become RFC 10032 (Sep 2026)."
+      ],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-SEAL-029",
+      "project": "seal",
+      "testable_by": "citation",
+      "errata": "E18/pq-claims-7",
+      "quote": "age v1.4.0: X25519 + ML-KEM-768 hybrid recipients, the default since v1.4.0 (2026-12-01); native since v1.3.0. Stable file format, widely packaged; C2SP spec. File key bound by the header HMAC; no separate payload commitment claim. Sender auth: None. Forward secrecy: None (static recipient keys).",
+      "verdict": "confirmed",
+      "source_url": "https://github.com/FiloSottile/age/releases/tag/v1.4.0",
+      "notes": [
+        "age v1.4.0 released 2026-12-01; v1.3.0 (2025-12-27): 'age now has native post-quantum recipients based on HPKE with a hybrid ML-KEM-768 KEM'. C2SP age.md: header MAC with HMAC-SHA-256 over the file key; no sender authentication or forward secrecy mechanism in the format. 'default' means age-keygen's default key type."
+      ],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-SEAL-030",
+      "project": "seal",
+      "testable_by": "citation",
+      "errata": null,
+      "quote": "HPKE-PQ, draft-ietf-hpke-pq-05: ML-KEM-512/768/1024 (0x0040--0x0042); hybrids MLKEM768-P256 (0x0050), MLKEM1024-P384 (0x0051), MLKEM768-X25519 / X-Wing (0x647A). IETF Internet-Draft (not yet an RFC) ... None (registered AEADs are non-committing). Not via the KEM: the PQ KEMs have no AuthEncap; use PSK mode or a signature. None for a static recipient key.",
+      "verdict": "confirmed",
+      "source_url": "https://www.ietf.org/archive/id/draft-ietf-hpke-pq-05.txt",
+      "notes": [
+        "IANA section: 0x0040/0x0041/0x0042 ML-KEM-512/768/1024; 0x0050 MLKEM768-P256, 0x0051 MLKEM1024-P384, 0x647a MLKEM768-X25519. -05 (6 July 2026) is still the latest revision per datatracker (no RFC yet)."
+      ],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-SEAL-031",
+      "project": "seal",
+      "testable_by": "citation",
+      "errata": null,
+      "quote": "CMS with ML-KEM, RFC 9936: ML-KEM-512/768/1024 via KEMRecipientInfo. IETF Standards Track RFC (March 2026) ... None (AES-GCM / AES-CBC content encryption). Yes, when wrapped in SignedData (e.g. with ML-DSA). None.",
+      "verdict": "confirmed",
+      "source_url": "https://www.rfc-editor.org/rfc/rfc9936.txt",
+      "notes": [
+        "RFC 9936, Standards Track, March 2026, via KEMRecipientInfo (RFC 9629). Content encryption is ordinary CMS (no key commitment); authenticity only via SignedData."
+      ],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-SEAL-032",
+      "project": "seal",
+      "testable_by": "citation",
+      "errata": null,
+      "quote": "MLS, RFC 9420 + draft-ietf-mls-pq-ciphersuites-06: ML-KEM-768/1024 and hybrid cipher suites in the draft; RFC 9420 itself defines none ... Not a design goal. Yes (member signatures). Yes, plus post-compromise security.",
+      "verdict": "stale",
+      "source_url": "https://www.ietf.org/archive/id/draft-ietf-mls-pq-ciphersuites-08.txt",
+      "notes": [
+        "Content is right, but the cited revision is stale: the current draft is -08 (2026-12-07), which now assigns code points 0x0010-0x0022 (ML-KEM-768/1024 pure and hybrid). RFC 9420 s17.1 defines no PQ cipher suite (0x0001-0x0007 are DHKEM)."
+      ],
+      "rewrite": "MLS (RFC 9420) defines no post-quantum cipher suites; draft-ietf-mls-pq-ciphersuites-08 (December 2026) adds pure ML-KEM-768/1024 and hybrid suites. MLS offers member signatures, forward secrecy and post-compromise security.",
+      "publish": "rewrite"
+    },
+    {
+      "id": "C-SEAL-033",
+      "project": "seal",
+      "testable_by": "citation",
+      "errata": "E18/pq-claims-7",
+      "quote": "What OstrakonSeal v1 actually adds. A fixed 16-byte header with one interpretation per suite byte, a 32-byte UtC key commitment on every suite, a single DecryptionError class as a spec rule, and a cross-language KAT contract. It lacks ... standardization, external review, multiple recipients per envelope, streaming, sender authentication, and forward secrecy. Pure ML-KEM is not unique to it ... and an application can layer key commitment onto HPKE or CMS.",
+      "verdict": "confirmed",
+      "source_url": "https://www.ietf.org/archive/id/draft-ietf-hpke-pq-05.txt",
+      "notes": [
+        "The external 'not unique' half is supported: pure ML-KEM-1024 is in draft-ietf-hpke-pq-05 (KEM 0x0042) and RFC 9936 (CMS). The 'lacks' list matches the repository's stated non-properties (CLAUDE.md invariant 8). 'adds' half is repo-internal, covered by code claims."
+      ],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-SEAL-034",
+      "project": "seal",
+      "testable_by": "none",
+      "errata": null,
+      "quote": "General-purpose file encryption: use age (v1.4.0 or later; post-quantum recipients by default). ... Protocol work and HPKE-consuming systems (TLS ECH, OHTTP, MLS): use HPKE-PQ once it is an RFC. Group messaging with forward secrecy: use MLS. OstrakonSeal v1: only where its specific conjunction ... is the requirement.",
+      "verdict": "opinion",
+      "source_url": null,
+      "notes": [
+        "Guidance; its premises are C-SEAL-029..032. Note HPKE-PQ is still a draft (-05) and the MLS PQ suites draft is at -08."
+      ],
+      "rewrite": "Keep as guidance (it is already in the current TL;DR), tied to the dated comparison table in ostrakon-seal/docs/hpke-pq-comparison.md.",
+      "publish": "drop"
+    },
+    {
+      "id": "C-SEAL-035",
+      "project": "seal",
+      "testable_by": "citation",
+      "errata": "E19/pq-claims-9",
+      "quote": "No OstrakonSeal v1 suite is CNSA 2.0-compliant: its HKDF and UtC commitment use SHA3-256, which is outside the CNSA 2.0 algorithm set.",
+      "verdict": "confirmed",
+      "source_url": "https://media.defense.gov/2022/Sep/07/2003071836/-1/-1/0/CSI_CNSA_2.0_FAQ_.PDF",
+      "notes": [
+        "NSA CNSA 2.0 lists SHA-384/SHA-512 only; SHA-3 is limited to internal hardware use, so SHA3-256 in HKDF/UtC is outside CNSA 2.0. The NSA PDF refused automated download (403); the quote is from the CNSA 2.0 FAQ as indexed, so re-check the PDF by hand before publishing."
+      ],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-SEAL-036",
+      "project": "seal",
+      "testable_by": "citation",
+      "errata": "E19/pq-claims-9",
+      "quote": "No OstrakonSeal implementation is a validated cryptographic module ... Only the OstrakonSeal C port (and its C++/CPython wrappers), linked against an OpenSSL build whose FIPS provider holds a FIPS 140-3 certificate and restricted to suite 0x01, can inherit validation; the Python reference (kyber-py) cannot.",
+      "verdict": "stale",
+      "source_url": "https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/5586",
+      "notes": [
+        "'the Python reference (kyber-py)' is stale: the reference uses cryptography >= 51; kyber-py is generator-only. CMVP certificate #5586 (OpenSSL FIPS Provider, initial validation 11/13/2026) now lists ML-KEM, HMAC-SHA3-256 and HKDF as approved; ostrakon-seal/docs/fips-deployment.md still says the 3.5.4 validation is pending (the version on cert #5586 was not confirmed here). The OstrakonSeal envelope itself is not a validated module either way."
+      ],
+      "rewrite": "No OstrakonSeal implementation is a FIPS 140-3 validated module; the C port can use the primitives of a validated OpenSSL FIPS provider (e.g. CMVP #5586, which lists ML-KEM, HMAC-SHA3-256 and HKDF) when that provider is configured; see ostrakon-seal/docs/fips-deployment.md.",
+      "publish": "rewrite"
+    },
+    {
+      "id": "C-SEAL-037",
+      "project": "seal",
+      "testable_by": "none",
+      "errata": "E20/seed_seal-3",
+      "quote": "OstrakonSeal mitigates software-timing side channels by pinning verified constant-time ML-KEM-1024 and X25519 implementations per language and by collapsing every authentication-class decrypt failure into a single DecryptionError. ... explicitly does not mitigate power, electromagnetic, frequency-scaling (Hertzbleed), or prefetcher (GoFetch) side channels.",
+      "verdict": "partial",
+      "source_url": null,
+      "notes": [
+        "Over-broad as worded (repo fact, checked against ostrakon-seal/docs/side-channel-disclaimer.md and CLAUDE.md invariant 8): only the C family has constant-time evidence that can fail (tools/ct/memcheck.sh); Rust and Go follow the rule unmeasured; Python, TypeScript and Java are not verified constant-time. The out-of-scope list (power, EM, DVFS, prefetcher) is correct."
+      ],
+      "rewrite": "The C family has constant-time evidence that can fail (tools/ct/memcheck.sh); Rust and Go follow the constant-time decrypt rule unmeasured; Python, TypeScript and Java are not verified constant-time. Power, EM, DVFS and prefetcher channels are out of scope.",
+      "publish": "rewrite"
+    },
+    {
+      "id": "C-SEAL-038",
+      "project": "seal",
+      "testable_by": "citation",
+      "errata": null,
+      "quote": "ML-KEM-1024 is IND-CCA2-secure under Module-LWE; AES-256-GCM and ChaCha20-Poly1305 are confidentiality-and-integrity-secure under their standard assumptions; UtC closes multi-recipient key confusion.",
+      "verdict": "partial",
+      "source_url": "https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.203.pdf",
+      "notes": [
+        "FIPS 203 states ML-KEM is 'believed to satisfy' IND-CCA2 based on MLWE, not that it 'is' secure. UtC: Bellare-Hoang, 'Efficient Schemes for Committing Authenticated Encryption' (EUROCRYPT 2022, eprint 2022/268) gives ciphertexts that commit to the key, which addresses key-confusion; 'closes multi-recipient key confusion' is a reasonable reading but not their wording."
+      ],
+      "rewrite": "ML-KEM-1024 is believed IND-CCA2-secure under Module-LWE (FIPS 203); AES-256-GCM and ChaCha20-Poly1305 give confidentiality and integrity under their standard assumptions but do not commit to the key; the UtC transform (Bellare-Hoang 2022) makes the ciphertext commit to the key.",
+      "publish": "rewrite"
+    },
+    {
+      "id": "C-SEAL-039",
+      "project": "seal",
+      "testable_by": "citation",
+      "errata": null,
+      "quote": "Signal PQXDH and its successor ratchet, Apple iMessage PQ3, TLS 1.3 X25519MLKEM768, and OpenSSH mlkem768x25519-sha256 all get forward secrecy from interactive or ratcheting key exchange, which a one-shot envelope to a static recipient key cannot provide. PASETO v4.local is symmetric only; it inspired OstrakonSeal's deterministic-nonce-plus-separate-MAC design.",
+      "verdict": "partial",
+      "source_url": "https://github.com/paseto-standard/paseto-spec/blob/master/docs/01-Protocol-Versions/Version4.md",
+      "notes": [
+        "Forward-secrecy half is consistent with the sources: PQXDH spec ('PQXDH provides post-quantum forward secrecy'), Apple PQ3 post (symmetric ratchet 'to achieve forward secrecy'), OpenSSH 10.0 mlkem768x25519-sha256, and TLS hybrid ECDHE-MLKEM (now RFC 10024, August 2026). PASETO v4.local is symmetric, but it uses a random 32-byte nonce from which Ek/Ak and the XChaCha20 nonce are derived via keyed BLAKE2b; 'inspired' is unverifiable history and the design is not 'deterministic nonce'."
+      ],
+      "rewrite": "PASETO v4.local (symmetric) derives per-message encryption and MAC keys and the cipher nonce from a random 32-byte nonce with keyed BLAKE2b, then encrypts-then-MACs; OstrakonSeal similarly derives its AEAD nonce from K_session instead of choosing it.",
+      "publish": "rewrite"
+    },
+    {
+      "id": "C-SEAL-040",
+      "project": "seal",
+      "testable_by": "citation",
+      "errata": null,
+      "quote": "Cloudflare Radar (Apr 2026): ~38% of outbound TLS 1.3 to origins uses X25519MLKEM768; ~32% of inbound from browsers.",
+      "verdict": "unverifiable",
+      "source_url": "https://radar.cloudflare.com/post-quantum",
+      "notes": [
+        "Cloudflare Radar is a live dashboard; no dated primary snapshot for April 2026 with ~38% origin / ~32% browser figures could be retrieved (API needs a token). Do not publish the figures without an archived Radar export."
+      ],
+      "rewrite": "Cite a dated Cloudflare Radar export (with its retrieval date) for the share of TLS 1.3 connections using X25519MLKEM768, or drop the figures.",
+      "publish": "drop"
+    },
+    {
+      "id": "C-SEAL-041",
+      "project": "seal",
+      "testable_by": "citation",
+      "errata": null,
+      "quote": "Chrome: X25519MLKEM768 default-on Chrome 131 (Nov 2024); X25519Kyber768 fully removed in Chrome 141.",
+      "verdict": "partial",
+      "source_url": "https://security.googleblog.com/2024/09/a-new-path-for-kyber-on-web.html",
+      "notes": [
+        "Chrome 131 (Nov 2024) switching to X25519MLKEM768 is confirmed (Chrome Enterprise release notes; Google security blog, 2024-09-13, which also says Chrome would not support Kyber and ML-KEM at once, i.e. X25519Kyber768 left in 131). No primary source found for 'fully removed in Chrome 141'; chromestatus 5257822742249472 instead says the PostQuantumKeyAgreementEnabled policy stays through Chrome 145 and is removed in 147. The Google blog and Chrome pages blocked automated fetch; quote from the Chrome Enterprise release notes as indexed."
+      ],
+      "rewrite": "Chrome 131 (November 2024) replaced X25519Kyber768 with X25519MLKEM768 on desktop; the PostQuantumKeyAgreementEnabled policy is available through Chrome 145 (chromestatus).",
+      "publish": "rewrite"
+    },
+    {
+      "id": "C-SEAL-042",
+      "project": "seal",
+      "testable_by": "citation",
+      "errata": null,
+      "quote": "OpenSSH 10.0 (Apr 2025): mlkem768x25519-sha256 default key exchange.",
+      "verdict": "confirmed",
+      "source_url": "https://www.openssh.com/releasenotes.html",
+      "notes": [
+        "OpenSSH 10.0, released 2025-04-09."
+      ],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-SEAL-043",
+      "project": "seal",
+      "testable_by": "citation",
+      "errata": null,
+      "quote": "Apple iMessage PQ3: iOS 17.4 (Mar 2024), ~1B devices.",
+      "verdict": "partial",
+      "source_url": "https://security.apple.com/blog/imessage-pq3/",
+      "notes": [
+        "iOS 17.4 (March 2024) confirmed by Apple's post of 2024-02-21. '~1B devices' does not appear in the Apple post; no primary source found."
+      ],
+      "rewrite": "Apple iMessage PQ3 rolled out from iOS 17.4, iPadOS 17.4, macOS 14.4 and watchOS 10.4 (March 2024).",
+      "publish": "rewrite"
+    },
+    {
+      "id": "C-SEAL-044",
+      "project": "seal",
+      "testable_by": "citation",
+      "errata": null,
+      "quote": "Signal PQXDH: mandatory client >= Sep 2023.",
+      "verdict": "refuted",
+      "source_url": "https://signal.org/blog/pqxdh/",
+      "notes": [
+        "Signal introduced PQXDH on 19 Sep 2023 but did not make it mandatory then; the post defers the requirement. A later Signal support article says Signal 'will soon begin requiring PQXDH support', but its date could not be retrieved (403). PQXDH was not 'mandatory from Sep 2023'."
+      ],
+      "rewrite": "Signal: PQXDH introduced September 2023 (clients from then on); Signal later announced it would require PQXDH support on every device (support.signal.org).",
+      "publish": "rewrite"
+    },
+    {
+      "id": "C-SEAL-045",
+      "project": "seal",
+      "testable_by": "citation",
+      "errata": null,
+      "quote": "AWS KMS PQ TLS to endpoints: GA Oct 2024.",
+      "verdict": "refuted",
+      "source_url": "https://aws.amazon.com/blogs/security/ml-kem-post-quantum-tls-now-supported-in-aws-kms-acm-and-secrets-manager/",
+      "notes": [
+        "No primary source for 'GA Oct 2024'. AWS announced ML-KEM hybrid PQ TLS for KMS, ACM and Secrets Manager on 2025-04-07 (the post's datetime), after earlier CRYSTALS-Kyber hybrid support; the KMS developer guide now says hybrid PQ TLS is supported 'in all AWS Regions where it is available, on all endpoints including FIPS 140-3 validated endpoints'."
+      ],
+      "rewrite": "AWS KMS endpoints support hybrid ML-KEM post-quantum TLS since April 2025 (AWS Security Blog, 2025-04-07), on all endpoints including FIPS endpoints (KMS developer guide); earlier deployments used CRYSTALS-Kyber.",
+      "publish": "rewrite"
+    },
+    {
+      "id": "C-SEAL-046",
+      "project": "seal",
+      "testable_by": "citation",
+      "errata": null,
+      "quote": "GCP Cloud KMS: PQ signing GA Feb 2026, PQ KEM preview.",
+      "verdict": "refuted",
+      "source_url": "https://docs.cloud.google.com/kms/docs/release-notes",
+      "notes": [
+        "Cloud KMS release notes: PQ signing Public Preview 2025-02-21, GA 2026-07-16 (not Feb 2026); KEMs (ML_KEM_768, ML_KEM_1024, KEM_XWING) Preview 2025-09-23. Google's 2026-08-11 PQC roadmap post says ML-KEM, ML-DSA and SLH-DSA in Cloud KMS 'are now generally available', so 'PQ KEM preview' is stale too. Quantum-safe key import is Preview (2026-08-06)."
+      ],
+      "rewrite": "Google Cloud KMS: post-quantum signing (ML-DSA, SLH-DSA) GA since 16 July 2026; ML-KEM generally available per Google's 11 August 2026 roadmap post; quantum-safe key import in Preview (August 2026).",
+      "publish": "rewrite"
+    },
+    {
+      "id": "C-SEAL-047",
+      "project": "seal",
+      "testable_by": "none",
+      "errata": null,
+      "quote": "The ecosystem reality: hybrid (X-Wing or TLS-style concat) has won the transport-protocol fight. OstrakonSeal is deliberately a counter-example for the envelope-format niche where unambiguous 'PQ-only' is a feature, not a bug.",
+      "verdict": "opinion",
+      "source_url": null,
+      "notes": [
+        "Positioning ('hybrid has won'); not citable as worded."
+      ],
+      "rewrite": "Suites 0x01/0x02 are pure ML-KEM-1024 by design; suite 0x06 offers the X25519 hybrid.",
+      "publish": "drop"
+    },
+    {
+      "id": "C-MARK-001",
+      "project": "mark",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "Record wire format (16 bytes): ATAG (6) | VARIANT | PROFILE | MODE | EPOCH (2, BE) | CODE (5, big-endian). ATAG = SHAKE256('TesseraMark v1 asset tag' || encode_string(asset_OstrakonID), 48 bits). VARIANT = 0x05.",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-MARK-002",
+      "project": "mark",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "Base64URL without padding (22 characters; the 4 trailing pad bits MUST be 0) or Crockford Base32 (26 characters; the 2 trailing pad bits MUST be 0). Non-zero pad bits are NONCANONICAL.",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-MARK-003",
+      "project": "mark",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "<PROFILE name>-<13 Crockford Base32 characters>-<check symbol>. The body encodes the 64 bits MODE (8) || EPOCH (16) || CODE (40), most significant bit first, followed by one zero pad bit. The check symbol is Crockford's mod-37 symbol ... Example: MODE 0x01, epoch 1, code 0x123456789A under MS40 is MS40-040024HMASW9M-3.",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-MARK-004",
+      "project": "mark",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "Each session is allocated a 40-bit code, a keyed permutation of a per-asset allocation index. Codes are unique per (asset, PROFILE, MODE, epoch) by construction ... Code collisions within an (asset, PROFILE, MODE, epoch): 0 (permutation); allocation capacity 2^40 ~ 1.1 x 10^12 sessions.",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-MARK-005",
+      "project": "mark",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "Balanced Feistel over n = 40 bits, R = 12 rounds, halves of h = 20 bits, B = 3 bytes ... The round output length is B = 3 bytes (L = 24 bits, the KMAC output-length input), then masked to h bits.",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-MARK-006",
+      "project": "mark",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "The domain 2^40 satisfies the SP 800-38G Rev. 1 draft minimum radix^len >= 10^6. Any exported FF1 function MUST enforce: 2 <= radix <= 2^16; radix^minlen >= 1,000,000; 2 <= minlen <= len <= maxlen < 2^32; ... inside OstrakonMark, exactly radix 2, len = 40 and a 4-byte tweak.",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-MARK-007",
+      "project": "mark",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "One KMAC call yields 4096 segments of a session's pattern. ... Scoring costs one KMAC call per candidate per 4096 segments, so 10^6 live candidates over a 50-segment window is about 10^6 KMAC calls.",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-MARK-008",
+      "project": "mark",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "FM(N, L, j) = min(1, N * P[Bin(L, 1/2) >= j]) = min(1, N/2^L * sum_{i=j}^{L} C(L, i)), computed exactly ... The bound is floored at N/2^L ... Arguments with j > L, L < 0 or N < 1 are BAD_COUNT.",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-MARK-009",
+      "project": "mark",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "Every implementation evaluates the bound only for L <= L_max = 2^14 (16,384). ... with L > L_max ... are BAD_COUNT, raised before any work or allocation that depends on L.",
+      "per_language": {
+        "rust": "partial",
+        "go": "confirmed",
+        "python": "partial"
+      },
+      "verdict": "partial",
+      "languages_disagree": true,
+      "notes": [
+        "rust: false_match_probability and accusation_threshold reject L > 2^14 before any work. Mark.score can only learn L_cov after de-duplicating the observations (SPEC 5.1), so its BAD_COUNT costs O(n log n) in the number of observations passed in (allocation of the de-duplicated set included); it does skip all KMAC and bound work. Rewrite: 'the bound functions reject L > 2^14 before any work; Mark.score rejects it before any keyed or bound computation, after de-duplicating the observations'.",
+        "python: false_match_* and accusation_threshold reject L > 2^14 as BAD_COUNT before any L-dependent work (the 1e9 call costs < 1% of the limit call). Mark.score, however, first builds the deduplicated, sorted observation set (O(L log L) time, O(L) memory) and only then checks L_cov; its rejection costs 12% of a full score at the limit. Truthful rewrite: '... are BAD_COUNT, raised before any binomial-tail or pattern (KMAC) work; Mark.score first deduplicates the observations, which is linear in the input.'"
+      ],
+      "rewrite": null,
+      "publish": "drop (no rewrite)"
+    },
+    {
+      "id": "C-MARK-010",
+      "project": "mark",
+      "testable_by": "math",
+      "errata": null,
+      "quote": "the float form reaches the smallest subnormal, 2^-1074, at L ~ 1100 for a clean capture ... A clean capture needs L ~ 50 at N = 10^6, the largest figure in the coverage table is 348, and 2^14 segments at 2 s per segment is about 9 hours of content.",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-MARK-011",
+      "project": "mark",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "Measured worst case at the limit (TMARK-00017, one shared x86-64 machine, CPU time of a single call): false_match_probability at j = 1 (the longest pass) 0.025 s in Go and Rust, 0.05 s in Python and TypeScript; at j = L/2 0.01--0.05 s; accusation_threshold 0.01--0.03 s; Mark.score over 2^14 distinct segments with 3 candidates 0.01--0.02 s compiled, 0.08 s TypeScript, 0.13 s Python.",
+      "per_language": {
+        "rust": "partial",
+        "go": "confirmed",
+        "python": "confirmed"
+      },
+      "verdict": "partial",
+      "languages_disagree": true,
+      "notes": [
+        "rust: The Rust figures are within 4x of the stated ones. The Python/Go ratios the plan asks for need the other legs' measurements; Rust cannot measure them."
+      ],
+      "rewrite": null,
+      "publish": "drop (no rewrite)"
+    },
+    {
+      "id": "C-MARK-012",
+      "project": "mark",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "A score is accusable only if its bound is below alpha = 10^-9. Equivalently there is a threshold j*(N, L), fixed before scoring, and a candidate is accusable if and only if j_u >= j*. Implementations decide accusable on the exact rational value, never on a rounded floating-point number.",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-MARK-013",
+      "project": "mark",
+      "testable_by": "math",
+      "errata": null,
+      "quote": "Coverage table (bound below 10^-9, source reaches j* with probability >= 0.99): N = 10^4: clean 44/44 (88 s @2 s, 4.4 min @6 s), 5% err 82/73, 10% err 118/98, 2 colluders 288/206; N = 10^6: 50/50 (100 s, 5.0 min), 93/83, 130/109, 329/236; N = 10^7: 54/54, 97/87, 141/118, 348/250.",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-MARK-014",
+      "project": "mark",
+      "testable_by": "math",
+      "errata": null,
+      "quote": "At N = 10^6 a clean capture of 49 segments bounds at 1.8 x 10^-9 (not accusable) and 50 segments at 8.9 x 10^-10.",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-MARK-015",
+      "project": "mark",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "j_1 + j_2 = L + |A|, max(j_1, j_2) >= (L + |A|)/2, |A| ~ Bin(L, 1/2), and at least one colluder reaches the threshold j* with probability at least P[Bin(L, 1/2) >= 2j* - L].",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-MARK-016",
+      "project": "mark",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "three colluders who, on every segment where they disagree, output the minority variant leave each colluder with expected agreement 1/4 + 3/4 * 1/3 = 1/2, indistinguishable from an innocent.",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-MARK-017",
+      "project": "mark",
+      "testable_by": "math",
+      "errata": null,
+      "quote": "t = 1/(300 c0) ... k = ceil(ln(N/alpha)), length m = 100 c0^2 k, threshold Z = 20 c0 k. ... Cost at one bit per segment, alpha = 10^-9, N = 10^6 (k = 35): m = 31,500 segments for c0 = 3 (17.5 h at 2 s segments) and 56,000 for c0 = 4 (31 h).",
+      "per_language": {
+        "rust": "partial",
+        "go": "confirmed",
+        "python": "confirmed"
+      },
+      "verdict": "partial",
+      "languages_disagree": true,
+      "notes": [
+        "rust: The arithmetic is exact. That t = 1/(300 c0), m = 100 c0^2 k and Z = 20 c0 k are Tardos's (J. ACM 2008) constants is a citation this program cannot check; keep it as a cited statement, not a tested one."
+      ],
+      "rewrite": null,
+      "publish": "drop (no rewrite)"
+    },
+    {
+      "id": "C-MARK-018",
+      "project": "mark",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "The v0 accusation bound counted repeated cycles of the same 48-bit word as independent evidence; observing one cycle ten times turned a 4.2 x 10^-6 bound into 10^-104. ... Under the innocent bound the ten repetitions are one observation per segment, L = 48, and the bound cannot fall below N/2^48.",
+      "per_language": {
+        "go": "confirmed",
+        "python": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-MARK-019",
+      "project": "mark",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "The v0 whitening was shared by every session of an asset, so anyone who observed one cycle of a victim's stream could stamp the victim's mark onto other content (40 of 40 trials). ... re-stamp succeeds 0/40 against v0.2 ... v0 failed it because its inflated bound made innocents accusable (44 innocent accusations over 5 trials in the harness).",
+      "per_language": {
+        "go": "partial",
+        "python": "partial"
+      },
+      "verdict": "partial",
+      "languages_disagree": false,
+      "notes": [
+        "go: The v0.2 halves hold. The v0 figures (40/40 re-stamps, 44 innocent accusations over 5 trials) cannot be measured in Go: no port implements v0 any more (the v0 reproduction lived in Python).",
+        "python: v0.2 halves confirmed (0/40 re-stamps, no innocent accused, a colluder traced in every trial). The v0 figures (40/40, 44 innocents over 5 trials) cannot be reproduced: the v0 codec was deleted in TMARK-00009 and the harness says so. Truthful rewrite: 'Against v0.2 the one-cycle re-stamp frames the victim in 0/40 trials and the two-colluder trials accuse no innocent (test_v0_flaws.py); the v0 figures are historical.'"
+      ],
+      "rewrite": null,
+      "publish": "drop (no rewrite)"
+    },
+    {
+      "id": "C-MARK-020",
+      "project": "mark",
+      "testable_by": "math",
+      "errata": null,
+      "quote": "TM32 default, 'meets < 10^-9' (it gave 3.6 x 10^-9 at N = 10^6) ... '96 s' clean identification: dropped; recomputed as 100 s clean at N = 10^6, 3.1 min with 5% errors.",
+      "per_language": {
+        "go": "confirmed",
+        "python": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-MARK-021",
+      "project": "mark",
+      "testable_by": "citation",
+      "errata": null,
+      "quote": "Its keyed check tag stayed at 12--16 bits, below the 32-bit minimum that NIST SP 800-185 8.4.2 sets for KMAC used as a MAC. Raising it to 32 bits would have lengthened every embedded cycle by 16--20 segments.",
+      "verdict": "confirmed",
+      "source_url": "https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-185.pdf",
+      "notes": [
+        "SP 800-185 s8.4.2 confirmed. The '+16..20 segments' figure assumes one tag bit per segment (project-internal arithmetic, 32-16 and 32-12)."
+      ],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-MARK-022",
+      "project": "mark",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "bind = KMAC256(K_bind, ctx || I2OSP(code, 5) || encode_string(session_OstrakonID), 256, 'bind'). ... Verification MUST recompute the tag and compare it in constant time (verify_binding). A tag computed under a different PROFILE, MODE or epoch never verifies.",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-MARK-023",
+      "project": "mark",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "K_master[e]: >= 32 bytes per tenant and key epoch e (0 <= e < 2^16) ... ctx = PROFILE || MODE || I2OSP(e, 2) (4 bytes) ... Keys shorter than 32 bytes MUST be rejected (SHORT_KEY).",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-MARK-024",
+      "project": "mark",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "The specification defines exactly 13 error codes.",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-MARK-025",
+      "project": "mark",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "0x06 MS40 ... 0x01--0x05 TM24, TM32, TM40, TM48, TM64 ... retired: never reissued, never reinterpreted; v0.2 decoders reject them (UNKNOWN_PROFILE). ... 0x00 and 0xFF are permanently reserved; 0x03--0xFE are reserved-future (UNKNOWN_MODE). Decoding checks, in this order: length, VARIANT, PROFILE, MODE.",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-MARK-026",
+      "project": "mark",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "An adversary without K_pattern who has seen any set of segments of any set of sessions learns nothing about a victim's variant on a segment it has not seen; predicting it is a fair coin. ... guessing a victim's pattern on L unseen segments succeeds with probability 2^-L.",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed"
+      },
+      "verdict": "partial",
+      "languages_disagree": false,
+      "notes": [
+        "review: A statistical test cannot prove 'learns nothing'; the property rests on KMAC256 being a PRF. The tested predictors stayed at chance."
+      ],
+      "rewrite": "Assuming KMAC256 is a pseudorandom function, an adversary without K_pattern who has seen any segments of any sessions predicts a victim's variant on an unseen segment no better than a fair coin; the predictors tested in tools/claims/ stayed at chance.",
+      "publish": "rewrite"
+    },
+    {
+      "id": "C-MARK-027",
+      "project": "mark",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "P[j_u >= j] = P[Bin(L, 1/2) >= j], and the probability that any of the N hypotheses built on innocent sessions reaches j is at most FM(N, L, j).",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-MARK-028",
+      "project": "mark",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "Every port computes the bound exactly (Python Fraction, Rust in-crate big integers, TypeScript bigint, Go math/big) and decides accusable on the exact value; the floating-point bound is rounded once, ties to even.",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-MARK-029",
+      "project": "mark",
+      "testable_by": "citation",
+      "errata": null,
+      "quote": "All keys are at least 256 bits; KMAC256 has 256-bit security classically and at least 128-bit security under Grover's algorithm. ... Key recovery from observed codes is a 256-bit key search (>= 2^128 quantum work).",
+      "verdict": "confirmed",
+      "source_url": "https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-185.pdf",
+      "notes": [
+        "Classical 256-bit strength confirmed by SP 800-185 s8.1 (keys >= required strength, s4). The quantum figure is the generic Grover square-root bound on 256-bit key search, matching NIST PQC category 5 (AES-256 key search); SP 800-185 itself says nothing about quantum attacks."
+      ],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-UMB-001",
+      "project": "umbrella",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "The variant byte at offset 6 of every wire format names one of the three projects (or a permanent-reserved sentinel). Cross-project decoders reject every byte they do not own. ... 0x05--0xFE Reserved-future MUST reject ... As of 2026-06-10 all eight language ports of both text-encoded projects enforce this.",
+      "per_language": {
+        "rust": "partial",
+        "go": "partial",
+        "python": "partial",
+        "java": "confirmed"
+      },
+      "verdict": "partial",
+      "languages_disagree": true,
+      "notes": [
+        "rust: Every decoder accepts exactly its own bytes per REGISTRY.md. As worded the claim is stale: four projects own variant bytes (not three), 0x05 is OstrakonMark and 0x06 the OstrakonSeal v2 draft, so '0x05-0xFE reserved-future' is wrong. Rewrite: 'Each decoder accepts only the variant bytes REGISTRY.md assigns to it and rejects the other values.'",
+        "go: Every Go decoder accepts exactly its own REGISTRY.md bytes (0x01/0x02 ID, 0x03 Hash, 0x04 Seal v1, 0x05 Mark; 0x06, the Seal v2 draft, is rejected by every released decoder). The quoted table is stale: it lists 0x05-0xFE as reserved-future and names three projects, but 0x05 is OstrakonMark now. Truthful rewrite: The variant byte at offset 6 is allocated in REGISTRY.md; every decoder accepts exactly its own bytes and rejects all others.",
+        "python: Every Python decode entry point accepts exactly its own bytes per REGISTRY.md and rejects 0x06 (v2 draft). The quoted text is stale: it names 'three projects' and '0x05-0xFE reserved-future', but 0x05 is OstrakonMark and 0x06 the OstrakonSeal v2 draft. Truthful rewrite: 'The variant byte at offset 6 names one of the four formats in REGISTRY.md (0x06 draft); every decoder rejects every byte it does not own.'"
+      ],
+      "rewrite": null,
+      "publish": "drop (no rewrite)"
+    },
+    {
+      "id": "C-UMB-002",
+      "project": "umbrella",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "The reservation of 0x00 and 0xFF is defensive: zero-filled or all-ones buffers cannot pass validation as any project's wire form.",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed",
+        "java": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-UMB-003",
+      "project": "umbrella",
+      "testable_by": "code",
+      "errata": "E15/namespace-architecture-0",
+      "quote": "The first 9 bytes of every project's wire format are layout-compatible: TS(6) || VARIANT(1) || COUNTER(2), big-endian. ... Code that just wants to read the timestamp from any ostrakon wire form parses the first 6 bytes without knowing or caring which project produced it.",
+      "per_language": {
+        "rust": "refuted",
+        "go": "refuted",
+        "python": "refuted",
+        "java": "refuted"
+      },
+      "verdict": "refuted",
+      "languages_disagree": false,
+      "notes": [
+        "rust: As worded the claim is false for OstrakonSeal (offset 7 is the suite, the counter is at 8-9) and OstrakonMark (bytes 0-5 are an asset tag). Rewrite: 'Only the variant byte at offset 6 is shared by every format; OstrakonID and OstrakonHash also share TS(6) and COUNTER(2).'",
+        "go: False for OstrakonSeal (byte 7 is SUITE) and OstrakonMark (no timestamp). Truthful rewrite: Only the variant byte at offset 6 is shared by every format; OstrakonID and OstrakonHash also share TS(6) and COUNTER(2).",
+        "python: False as worded: OstrakonSeal's byte 7 is SUITE (counter at 8-9), and OstrakonMark's bytes 0-5 are the ATAG, not a timestamp. Only OstrakonID and OstrakonHash share TS(6)|VARIANT|COUNTER(2). Truthful rewrite: the claims.json rewrite.",
+        "java: The first 9 bytes are not layout-compatible across every format: OstrakonSeal puts SUITE at offset 7 and COUNTER at 8-9, and an OstrakonMark record's bytes 0-5 are ATAG, not a timestamp (no Java Mark port to show it here). Truthful: 'Only the variant byte at offset 6 is shared by every format; OstrakonID and OstrakonHash also share TS(6) and COUNTER(2), and OstrakonSeal shares TS(6).'"
+      ],
+      "rewrite": "Only the variant byte at offset 6 is shared by every format; OstrakonID and OstrakonHash also share TS(6) and COUNTER(2).",
+      "publish": "rewrite"
+    },
+    {
+      "id": "C-UMB-004",
+      "project": "umbrella",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "TS(6): 48-bit Unix millisecond timestamp. Every project uses the same constant MIN_TIMESTAMP_MS = 1_700_000_000_000 as a sanity-check lower bound.",
+      "per_language": {
+        "rust": "partial",
+        "go": "partial",
+        "python": "refuted",
+        "java": "refuted"
+      },
+      "verdict": "refuted",
+      "languages_disagree": true,
+      "notes": [
+        "rust: OstrakonMark has no timestamp (n/a). The Rust OstrakonSeal port has no such constant: the caller passes the bound. Rewrite: 'OstrakonID and OstrakonHash define MIN_TIMESTAMP_MS = 1_700_000_000_000 as a non-normative sanity bound; OstrakonSeal's validate_min_timestamp takes the bound as an argument.'",
+        "go: 'Every project uses the same constant' is false as worded: OstrakonMark has no timestamp, and the Go Seal port exposes no MIN_TIMESTAMP_MS constant (callers pass the bound). Truthful rewrite: OstrakonID and OstrakonHash define MIN_TIMESTAMP_MS = 1_700_000_000_000 as a non-normative sanity bound; OstrakonSeal's validate_min_timestamp takes a bound (1_700_000_000_000 in its vectors).",
+        "python: OstrakonID and OstrakonHash define MIN_TIMESTAMP_MS = 1 700 000 000 000; the Python OstrakonSeal reference has no such constant (validate_min_timestamp takes the bound as an argument, and min_timestamp.json passes it per record); OstrakonMark has no timestamp. The claims.json rewrite is also wrong for Seal. Truthful rewrite: 'OstrakonID and OstrakonHash define MIN_TIMESTAMP_MS = 1_700_000_000_000 as a non-normative sanity bound; OstrakonSeal's validate_min_timestamp takes the bound from the caller.'",
+        "java: Two of four projects define the constant (the Python seal reference has none either). The claims.json rewrite, which lists Seal, is also wrong for Java. Truthful: 'OstrakonID and OstrakonHash define MIN_TIMESTAMP_MS = 1_700_000_000_000 as a non-normative sanity bound; OstrakonSeal's validate_min_timestamp takes the bound as an argument; OstrakonMark has no timestamp.'"
+      ],
+      "rewrite": "OstrakonID, OstrakonHash and OstrakonSeal use MIN_TIMESTAMP_MS = 1_700_000_000_000 as a non-normative sanity bound.",
+      "publish": "rewrite"
+    },
+    {
+      "id": "C-UMB-005",
+      "project": "umbrella",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "Each project under ostrakon is independent on the wire: a consumer can adopt one without adopting any other, and a downstream system that cares about only identifiers (OstrakonID) need not pull in SHAKE-256 (OstrakonHash) or ML-KEM-1024 (OstrakonSeal).",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "partial",
+        "python": "confirmed",
+        "java": "confirmed"
+      },
+      "verdict": "partial",
+      "languages_disagree": true,
+      "notes": [
+        "go: No module dependency and no ML-KEM; but Go's standard library links its internal SHA-3 (crypto/internal/fips140/sha3, reached through the FIPS 140 module behind crypto/rand) into every OstrakonID binary, so 'need not pull in SHAKE-256' holds at the dependency level, not the binary level. Truthful rewrite: OstrakonID depends on no other ostrakon project and no third-party module; it needs neither OstrakonHash's SHAKE-256 nor ML-KEM (Go's standard library may still link SHA-3 internally)."
+      ],
+      "rewrite": null,
+      "publish": "drop (no rewrite)"
+    },
+    {
+      "id": "C-UMB-006",
+      "project": "umbrella",
+      "testable_by": "code",
+      "errata": "E3/namespace-architecture-6",
+      "quote": "No library in this repository composes the formats, and no gated test or conformance vector exercises a composition. The OstrakonSeal vector file ad_binding.json tests generic AD binding with 41-byte placeholder values (the byte sequences 00..28 and 01..29); those placeholders are not valid OstrakonIDs.",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed",
+        "java": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-UMB-007",
+      "project": "umbrella",
+      "testable_by": "code",
+      "errata": "E2/pq-claims-0",
+      "quote": "binding a OstrakonID as the AEAD associated data stops an envelope from being re-pointed at another record (it does not stop anyone holding the recipient's public key from minting a new envelope). ... decrypting it under another identifier yields a generic DecryptionError.",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed",
+        "java": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-UMB-008",
+      "project": "umbrella",
+      "testable_by": "code",
+      "errata": "E1/pq-claims-0",
+      "quote": "Withdrawn: OstrakonHash-as-AD. ... the AD is carried in cleartext on the wire, so the envelope publishes an unkeyed fingerprint of its own plaintext: anyone can confirm a guess of low-entropy content and link envelopes that carry the same content ... Second, it does not stop substitution.",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed",
+        "java": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-UMB-009",
+      "project": "umbrella",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "Pin the 64-byte tail, not the 73-byte value. An OstrakonHash's first nine bytes (timestamp, variant, counter) are producer-local metadata ... Compare the 64-byte SHAKE-256 tail (hash_only, or verify, which compares only the tail).",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed",
+        "java": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-UMB-010",
+      "project": "umbrella",
+      "testable_by": "citation",
+      "errata": "E4/pq-claims-0",
+      "quote": "Sign with one of: SSHSIG (ssh-keygen -Y sign with a dedicated namespace), CMS (detached SignedData), or OpenPGP (detached signature). Each gives domain separation, key identification and existing verification tooling ... ML-DSA where a post-quantum signature is required and the signer implements it, Ed25519 otherwise.",
+      "verdict": "partial",
+      "source_url": "https://github.com/openssh/openssh-portable/blob/master/PROTOCOL.sshsig",
+      "notes": [
+        "SSHSIG has a mandatory namespace (domain separation) - confirmed. CMS SignedData (RFC 5652) and OpenPGP (RFC 9580) identify the signer but have no comparable built-in namespace; domain separation there needs signed attributes/notations. 'Ed25519 otherwise' conflicts with CLAUDE.md invariant 9 rule 2 (a classical signature only beside a post-quantum one)."
+      ],
+      "rewrite": "Sign provenance statements with an established signer (SSHSIG with a dedicated namespace, CMS or OpenPGP) using ML-DSA, or a hybrid that includes ML-DSA.",
+      "publish": "rewrite"
+    },
+    {
+      "id": "C-UMB-011",
+      "project": "umbrella",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "OstrakonID is exactly 41 bytes; OstrakonHash is exactly 73 bytes; OstrakonSeal's header is exactly 16 bytes. ... A 41-byte buffer whose variant byte is 0x03 is not a OstrakonID; it is a malformed input that the OstrakonID decoder rejects (and the OstrakonHash decoder also rejects, because the length is wrong).",
+      "per_language": {
+        "rust": "confirmed",
+        "go": "confirmed",
+        "python": "confirmed",
+        "java": "confirmed"
+      },
+      "verdict": "confirmed",
+      "languages_disagree": false,
+      "notes": [],
+      "rewrite": null,
+      "publish": "as worded"
+    },
+    {
+      "id": "C-UMB-012",
+      "project": "umbrella",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "Every ostrakon project ships byte-identical reference implementations in eight languages, all consumed by the same cross-language KAT harness.",
+      "per_language": {
+        "rust": "partial",
+        "go": "partial",
+        "python": "refuted",
+        "java": "refuted"
+      },
+      "verdict": "refuted",
+      "languages_disagree": true,
+      "notes": [
+        "rust: A single-language run shows only Rust self-consistency and the Python -> Rust direction; 'byte-identical across all pairs' of the four languages needs the cross-production matrix after the merge. 'Eight languages' in the quote is wider than the plan's four. 2102 checks passed",
+        "go: Eight ports in every project: false (OstrakonMark has four: Python, Rust, Go, TypeScript). The cross-production matrix (each language decoding the others' output) needs the other legs and was not run here; the Seal vectors are covered by C-SEAL-021. Truthful rewrite: OstrakonID, OstrakonHash and OstrakonSeal ship eight language implementations and OstrakonMark four, all checked against the same frozen (Mark: pre-1.0) vectors by the cross-language harness.",
+        "python: False for OstrakonMark (4 ports: Python, Go, Rust, TypeScript), and OstrakonSeal suite 0x06 is not in Java; cross-language byte identity is the harness's job (and the other legs). Truthful rewrite: 'OstrakonID, OstrakonHash and OstrakonSeal ship eight ports and OstrakonMark four, all consuming the same KAT vectors in the cross-language harness.'",
+        "java: Not every project ships eight languages: OstrakonMark has no Java, C, C++ or CPython port, and Java does not implement OstrakonSeal suite 0x06. Cross-language decoding of the Java artefacts by Python/Go/Rust is not run by this leg. Truthful: 'OstrakonID, OstrakonHash and OstrakonSeal v1 (suites 0x01/0x02) have eight ports that pass the same cross-language KAT harness; OstrakonMark has four (Python, Rust, Go, TypeScript); hybrid 0x06 is in seven (not Java).'"
+      ],
+      "rewrite": null,
+      "publish": "drop (no rewrite)"
+    },
+    {
+      "id": "C-UMB-013",
+      "project": "umbrella",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "Rust: #![forbid(unsafe_code)]; tests the safety story. ... No unsafe Rust, no cgo, no new FFI. Implementations are pure within their language.",
+      "per_language": {
+        "rust": "partial",
+        "go": "confirmed"
+      },
+      "verdict": "partial",
+      "languages_disagree": true,
+      "notes": [
+        "rust: All four library crates forbid unsafe code and no Rust source uses `unsafe`, but the attribute is not 'everywhere': these binary roots lack it: ostrakon-id/rust/fuzz/src/lib.rs, ostrakon-id/rust/benches/bench_bin.rs, ostrakon-id/rust/src/bin/fuzz_decode.rs, ostrakon-hash/rust/fuzz/src/lib.rs, ostrakon-seal/rust/examples/v2_p384_interop.rs, ostrakon-seal/rust/examples/v2_interop.rs, ostrakon-seal/rust/fuzz/src/lib.rs, ostrakon-seal/rust/benches/bench_bin.rs, tools/conformance/rust/src/bin/conformance_runner.rs, tools/conformance/rust/src/bin/ostrakon_mark_runner.rs, tools/conformance/rust/src/bin/ostrakon_seal_runner.rs. Rewrite: 'Every Rust library crate is #![forbid(unsafe_code)] and no Rust source in the repository contains unsafe code.'"
+      ],
+      "rewrite": null,
+      "publish": "drop (no rewrite)"
+    },
+    {
+      "id": "C-UMB-014",
+      "project": "umbrella",
+      "testable_by": "none",
+      "errata": null,
+      "quote": "Go: Stdlib-heavy port; tests that the spec is implementable using only stdlib + audited deps. Rust: Strongest constant-time toolchain.",
+      "verdict": "opinion",
+      "source_url": null,
+      "notes": [
+        "'audited deps' and 'strongest constant-time toolchain' are unsupported. Rewrite checked: every ostrakon-*/rust/src/lib.rs carries forbid(unsafe_code)."
+      ],
+      "rewrite": "Go uses the standard library plus golang.org/x/crypto (pinned); Rust forbids unsafe code in the ostrakon crates.",
+      "publish": "drop"
+    },
+    {
+      "id": "C-UMB-015",
+      "project": "umbrella",
+      "testable_by": "none",
+      "errata": "E11/pq-claims-13",
+      "quote": "OstrakonID (256-bit tail) and OstrakonHash (512-bit SHAKE-256 tail) are sized for the same post-quantum horizon, so the identifier, the content address, and the ciphertext all remain hard targets together. ... ostrakon sizes every field for that horizon.",
+      "verdict": "refuted",
+      "source_url": null,
+      "notes": [
+        "Retracted (ERRATA E11/pq-claims-13): only OstrakonSeal's ML-KEM key transport answers a quantum threat; ID and hash widths are not post-quantum properties."
+      ],
+      "rewrite": "Only OstrakonSeal answers a quantum threat (ML-KEM-1024 key transport, conditionally); OstrakonID and OstrakonHash are wider classical constructions, and OstrakonSeal is the only project that makes a confidentiality claim.",
+      "publish": "rewrite"
+    },
+    {
+      "id": "C-UMB-016",
+      "project": "umbrella",
+      "testable_by": "code",
+      "errata": null,
+      "quote": "OS CSPRNG only. Where randomness is needed (OstrakonID's 32-byte tail; OstrakonSeal's ML-KEM Encaps randomness and X25519 ephemeral keygen for hybrid), it comes from the OS CSPRNG ... No userspace PRNG, no fallback. OstrakonHash has no random field and is exempt.",
+      "per_language": {
+        "rust": "partial",
+        "go": "partial",
+        "python": "partial",
+        "java": "partial"
+      },
+      "verdict": "partial",
+      "languages_disagree": false,
+      "notes": [
+        "rust: The lexical scan passes and the Rust sources route every random byte through getrandom with errors propagated. The dynamic half (route the CSPRNG to a recorder, make it fail, assert no output) cannot run in Rust: neither the ID nor the Seal crate has a CSPRNG seam, by design (TSEAL-00063). Rewrite: state the lexical check and the source-level call path as the evidence.",
+        "go: ID half confirmed in Go (a CSPRNG failure is fatal in Go's crypto/rand, which is stronger than an error return). The Seal half cannot be intercepted in Go: crypto/mlkem encapsulation and the suite 0x06 ephemeral key generation draw from the standard library's internal OS-backed source and ignore a replaced rand.Reader, so neither the recording nor the failure test applies; that this source is the OS CSPRNG rests on the Go standard library's documentation. tools/invariants/check_csprng_apis.py (Python) is not run by this leg.",
+        "python: OstrakonID: every tail byte comes from os.urandom and a failing source raises with no output. OstrakonSeal (Python): only key generation uses os.urandom; ML-KEM encapsulation randomness and the 0x06 X25519 ephemeral come from OpenSSL's OS-seeded DRBG inside `cryptography` (no seam reaches them), not directly from the OS CSPRNG, the same position CLAUDE.md records for the C family. Truthful rewrite: 'Randomness comes from the OS CSPRNG or an OS-seeded DRBG inside the pinned crypto library (OpenSSL via cryptography in Python, C); no project-written PRNG, no fallback.'",
+        "java: No-fallback holds (a failing source raises and yields no ID), and OstrakonSeal Java pins SUN NativePRNGNonBlocking. But OstrakonID Java takes the JCA default SecureRandom: on Linux that is NativePRNG, which XORs /dev/urandom with a SHA1PRNG mixing stream (a userspace PRNG seeded from the OS), and any provider registered ahead of SUN silently supplies the tail (shown above). Truthful: 'Randomness comes from the OS CSPRNG via each language's standard API; in Java, OstrakonID uses the JCA default SecureRandom (unpinned) and OstrakonSeal the SUN NativePRNGNonBlocking source; no port has a non-OS fallback.'"
+      ],
+      "rewrite": null,
+      "publish": "drop (no rewrite)"
+    },
+    {
+      "id": "C-UMB-017",
+      "project": "umbrella",
+      "testable_by": "none",
+      "errata": null,
+      "quote": "OstrakonID and OstrakonHash are public artifacts with no secret-dependent control flow. Side-channel attacks on the generator recover, at most, content the attacker may already have submitted (OstrakonHash) or the rate of identifier generation (OstrakonID).",
+      "verdict": "opinion",
+      "source_url": null,
+      "notes": [
+        "Untested argument; the ID tail is secret until published, so generator timing is not obviously irrelevant."
+      ],
+      "rewrite": "OstrakonID and OstrakonHash hold no keys; their outputs are meant to be public.",
+      "publish": "drop"
+    },
+    {
+      "id": "C-UMB-018",
+      "project": "umbrella",
+      "testable_by": "citation",
+      "errata": null,
+      "quote": "OstrakonSeal's KDF schedule would also need revision because HKDF-SHA3-256 depends on SHAKE-256.",
+      "verdict": "refuted",
+      "source_url": "https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.202.pdf",
+      "notes": [
+        "FIPS 202 defines SHA3-256 and SHAKE256 as distinct functions (SHA3-256 = KECCAK[512](M||01, 256); SHAKE256 = KECCAK[512](M||1111, d): same capacity, different domain-separation suffix) built on the same Keccak-p[1600,24] permutation. HKDF-SHA3-256 uses SHA3-256, not SHAKE-256; only a break of the shared permutation would affect both."
+      ],
+      "rewrite": "OstrakonSeal's KDF (HKDF-SHA3-256) and OstrakonHash (SHAKE-256) share the Keccak-f[1600] permutation; a break of the permutation would affect both.",
+      "publish": "rewrite"
+    },
+    {
+      "id": "C-UMB-019",
+      "project": "umbrella",
+      "testable_by": "citation",
+      "errata": null,
+      "quote": "common/c/keccak.{h,c} ...: SHAKE-256/Keccak. Used by OstrakonHash (tail computation) and OstrakonSeal (HKDF salt derivation; hybrid suite combiner). ... common/c/random.{h,c}: OS CSPRNG wrapper. Used by OstrakonID (random tail) and OstrakonSeal (ML-KEM Encaps randomness, X25519 ephemeral keygen).",
+      "verdict": "stale",
+      "source_url": null,
+      "notes": [
+        "Repo-internal fact, checked against common/README.md: keccak.{h,c} is used by OstrakonHash alone; random.c by OstrakonID only (OstrakonSeal C moved to OpenSSL RAND, TSEAL-00093); hkdf_sha3.{h,c} serves OstrakonSeal; one permutation in keccak_f1600.h (THASH-00017)."
+      ],
+      "rewrite": "common/c: keccak.c (OstrakonHash), random.c (OstrakonID), hkdf_sha3.c (OstrakonSeal); one Keccak-f[1600] permutation in keccak_f1600.h shared by keccak.c and hkdf_sha3.c.",
+      "publish": "rewrite"
+    },
+    {
+      "id": "C-UMB-020",
+      "project": "umbrella",
+      "testable_by": "citation",
+      "errata": null,
+      "quote": "Dated release and document metadata: OstrakonID v1.1, OstrakonHash v1.0, OstrakonSeal v1.3 (+hybrid); six open audit items, four remaining; pqsign as variant byte 0x05?; OstrakonID 46-page, OstrakonHash 21-page, OstrakonSeal 26-page documents; 14-/10-/14-section specs.",
+      "verdict": "stale",
+      "source_url": null,
+      "notes": [
+        "Repo-internal metadata: packages are 0.9.1 (OstrakonMark 0.1.0) per tools/release/versions.toml and docs/versioning.md; 0x05 is OstrakonMark in REGISTRY.md; page counts changed with TESS-00045."
+      ],
+      "rewrite": "Drop version and page-count statements from prose; link docs/versioning.md and REGISTRY.md.",
+      "publish": "rewrite"
+    },
+    {
+      "id": "C-UMB-021",
+      "project": "umbrella",
+      "testable_by": "none",
+      "errata": null,
+      "quote": "Adopting all three is one mental model and one dependency surface --- not three disjoint libraries ... The three projects exist as siblings, not as a layered cake. ... ostrakon is intended to outlive any individual deployment.",
+      "verdict": "opinion",
+      "source_url": null,
+      "notes": [
+        "Positioning; 'one dependency surface' contradicts the projects being separate packages."
+      ],
+      "rewrite": "The formats are separate packages that share only the variant-byte registry and the conformance harness.",
+      "publish": "drop"
+    }
+  ]
+}

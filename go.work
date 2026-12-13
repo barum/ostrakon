@@ -8,6 +8,7 @@ use (
 	./ostrakon-mark/go
 	./ostrakon-seal/examples/go
 	./ostrakon-seal/go
+	./tools/claims/go
 	./tools/conformance/go
 	./tools/conformance/go/ostrakon_mark_runner
 	./tools/conformance/go/ostrakon_seal_runner

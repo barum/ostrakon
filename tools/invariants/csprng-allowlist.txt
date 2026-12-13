@@ -9,3 +9,4 @@ ostrakon-id/python/fuzz/fuzz_decode.py         seeded input mutation for the dec
 ostrakon-id/cpython/fuzz/fuzz_decode.py        seeded input mutation for the CPython-ext decode fuzzer
 ostrakon-mark/python/test_ostrakon_mark.py     seeded test inputs (indices, codes, KMAC cross-check data), not key or mark material
 tools/scripts/differential_fuzz_gen.py          seeded differential-fuzz input generation (seed = HEAD commit, reproducible across ports), not key material
+tools/claims/python/claims.py                    seeded test inputs for the TESS-00091 statistical claim checks (reproducible verdicts), not key or identifier material

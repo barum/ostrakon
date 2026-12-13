@@ -8,6 +8,7 @@ whitepaper, repo-wide doc/git hygiene. Per-project changes live in
 reference the former PQToolkit / PQID / PQHash / PQCrypt names are a historical
 ledger — kept verbatim; see TESS-00001 for the rename.)
 
+- 2026-12-13 — [TESS-00091 — Claim validation: the 179 claims of the retired chapters and current TL;DRs tested in Rust, Go, Python and Java or against primary sources; one verdict per claim in `tools/claims/REPORT.md`; `validator:claims` (sec)](2026-12-13-tess-00091-claims-validation.md)
 - 2026-12-12 — [TESS-00090 — Package version 0.9.1 for OstrakonID, OstrakonHash, OstrakonSeal and `common` (first draft that carries the OstrakonSeal v2 draft code) (chore)](2026-12-12-tess-00090-version-0.9.1.md)
 - 2026-12-12 — [TESS-00089 — Go 1.27.5 for GO-2026-7038 (`encoding/json`, reachable only from the conformance runners; no shipped package affected) (sec)](2026-12-12-tess-00089-go-1.27.5.md)
 - 2026-12-09 — [TESS-00087 — Rust lockfiles: `serde_json` 1.0.157 and `serde` 1.0.230 for RUSTSEC-2026-0649, -0650 and -0659 (dev-dependencies and the conformance runner only; no shipped crate affected) (sec)](2026-12-09-tess-00087-serde-json-advisories.md)
