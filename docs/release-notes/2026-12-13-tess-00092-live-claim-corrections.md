@@ -81,7 +81,7 @@ service on either, so v1 does not meet a FIPS 140-3 requirement.
 - The v0 reproduction: `git worktree add --detach /tmp/v0 a3352dd && cd /tmp/v0/ostrakon-mark/python &&
   python3 test_v0_flaws.py` (in a venv with `pytest`, `hypothesis` and `cryptography`) prints the
   figures above.
-- `latex.yml` run 49057251430 on the branch; the four rebuilt PDFs are committed verbatim.
+- `latex.yml` run 49058461253 on the branch; the four rebuilt PDFs are committed verbatim.
 - `verdict` gate dispatched on the branch.
 
 ## Rollback
