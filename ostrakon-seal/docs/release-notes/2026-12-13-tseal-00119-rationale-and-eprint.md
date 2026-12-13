@@ -22,6 +22,11 @@ except the optional R15 is done and ticked there:
 - `\hypersetup` sets `/Title`, `/Author`, `/Subject` and `/Keywords`.
 - The Makefile's `buildinfo` target also writes `\buildCommit` (`git rev-parse --short=12 HEAD`,
   `unknown` outside a checkout); `main.tex` falls back to `unknown` for an older `_buildinfo.tex`.
+  The Makefile also runs up to two more `pdflatex` passes while LaTeX asks for a rerun (the longtables
+  and page labels needed a fourth pass; every earlier build ended with "Label(s) may have changed").
+- Layout: the ML-KEM source and randomness tables in §5 ran up to 746 pt past the margin and are now
+  `tabularx`; repository paths are set with `\path` (breaks after `/ . _ -`), and `hyphenat`
+  (`htt`) lets inline code break. Seven boxes of at most 27 pt (long inline identifiers) remain.
 - New Section 1, Introduction (`sec00_introduction.tex`): the repository/commit sentence (bare paths
   are relative to that commit; ticket IDs are the project's change log), the contribution, and a table
   of every security claim with its argument, its status (reduction cited, heuristic, measured,
@@ -78,10 +83,15 @@ facts are cited by claim ID only: their pages blocked or truncated automated rea
 `tools/claims/results/citations.json` records the check. Every existing entry already had an author.
 
 **Rebuilt PDF.** `ostrakon-seal/latex/OstrakonSeal_Whitepaper.pdf`, built by the `latex.yml`
-workflow from commit `BUILD_COMMIT` of this branch, SHA-256 `PDF_SHA256`. Checked with pypdf: page 1
+workflow (run 49066177662) from commit `6a600297c22d` of this branch, 48 pages, SHA-256 `52137da7a37590a3d70a56fe496bb8f92dea133223216a487b52e24569a1ca6a`. Checked with pypdf: page 1
 has the title, author, affiliation, contact URL and abstract; `/Title` and `/Author` set; no
 "Tessera"; US Letter; every font embedded; no natbib key-fragment citation such as "(fip,". The
 submission copy must be rebuilt from the merged commit (GUIDE step 13), so its hash will differ.
+
+**Other documents.** `ostrakon-seal/CLAUDE.md` and the `ostrakon-seal-impl` skill no longer call the
+v2 section a pointer; `docs/hpke-pq-comparison.md` says the whitepaper carries the checked comparison
+again; the readiness checklist and the submission metadata are updated (affiliation filled in; the
+contact email stays an open owner decision).
 
 ## Wire/API changes
 
@@ -102,8 +112,8 @@ page 1.
   rewrite.
 - `bash tools/scripts/check-pq-invariant.sh` — OK.
 - `bash tools/scripts/check-md-links.sh` — OK.
-- `latex.yml` dispatched on the branch: build green; the log checked for undefined references and
-  citations (none).
+- `latex.yml` dispatched on the branch (run 49066177662): build green; the final pass of the log has no
+  undefined reference or citation and no rerun request.
 - pypdf checks on the built PDF as listed under Summary.
 
 ## Rollback
