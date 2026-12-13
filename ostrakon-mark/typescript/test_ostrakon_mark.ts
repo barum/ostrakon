@@ -335,6 +335,19 @@ test("TMARK-00019: the L_cov limit is checked before the set is sorted or any pa
     Mark.prototype.patternBlock = block;
   }
   assert.equal(touched, 0, "L_cov-dependent work before the §5.3 limit check");
+  // At the limit the set is sorted (once) and scoring proceeds, as in the Rust and Go tests.
+  const atLimit = over.slice(0, MAX_L_COV);
+  let sorts = 0;
+  proto.sort = function (this: unknown[], ...a: unknown[]) {
+    sorts++;
+    return sort.apply(this, a);
+  };
+  try {
+    m.score(atLimit, [src], 1n);
+  } finally {
+    proto.sort = sort;
+  }
+  assert.ok(sorts >= 1, "the set at the limit was not sorted");
 });
 
 test("false-match bound: SPEC §9 boundary, threshold, argument checks", () => {

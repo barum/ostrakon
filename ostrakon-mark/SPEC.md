@@ -277,8 +277,9 @@ once the §5.1 set does: the raw number of readings is not `L_cov` (repeated and
 are legal, so a capture with more than `L_max` readings may have `L_cov ≤ L_max`), and an
 implementation MUST NOT reject on it. `Mark.score` makes the one linear pass of §5.1 that validates
 every reading (`BAD_OBSERVATION`) and counts the distinct covered segments (memory proportional to
-the distinct segments read), and raises `BAD_COUNT` immediately after it: before the set is sorted
-or grouped, and before any pattern block or binomial tail is computed (TMARK-00019). Rationale:
+the distinct segments read), and raises `BAD_COUNT` after it and after the candidate checks (`CODE_RANGE`, then the candidate
+count), before the set is sorted or grouped and before any pattern block or binomial tail is
+computed; the order of errors is `BAD_OBSERVATION`, `CODE_RANGE`, then `BAD_COUNT` (TMARK-00019). Rationale:
 the exact bound needs integers of about `L_cov` bits and binomial sums whose cost grows with
 `L_cov²`, so an unbounded `L_cov` is a denial-of-service lever on the scoring service; and the
 bound's numeric range is exhausted long before the limit (the float form reaches the smallest

@@ -55,6 +55,15 @@ None for callers. Implementers of a new port must apply the `Mark.score` limit t
 of distinct covered segments, taken in the validating pass and before sorting. They must not apply it
 to the raw number of readings.
 
+## Security considerations
+
+- **Before:** a scoring service fed more than 2^14 distinct segments sorted and grouped the whole
+  capture (O(L log L) time) before rejecting it, contrary to SPEC §5.3: a cheap way to make the
+  service spend work on input it must refuse.
+- **After:** the limit is checked right after the one validating pass that §5.1 requires anyway;
+  memory before rejection is still proportional to the distinct segments read, so a service should
+  also cap the request size it accepts. No key, tag or constant-time comparison is touched.
+
 ## Test plan
 
 Each port has a new test that fails on the old ordering and passes with the fix. The old ordering
