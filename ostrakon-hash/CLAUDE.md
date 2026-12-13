@@ -80,7 +80,7 @@ If you add a new test, mirror it to the other languages.
 
 ## Whitepaper
 
-The LaTeX source under [latex/](latex/) is a complete whitepaper — `sec01_tldr` through `sec08_conformance_and_implementations` plus `sec11_appendices` (the `sec01b_why`, `sec09_comparison` and `sec10_monorepo` chapters were retired in TESS-00045; see [../ERRATA.md](../ERRATA.md)) built to `OstrakonHash_Whitepaper.pdf` (version 1.0, 2026-05-21), following the same structure as the OstrakonID and OstrakonSeal whitepapers. Build via `cd ostrakon-hash/latex && make`.
+The LaTeX source under [latex/](latex/) is a complete whitepaper — `sec01_tldr` through `sec08_conformance_and_implementations`, `sec09_rationale` and `sec11_appendices` (the `sec01b_why`, `sec09_comparison` and `sec10_monorepo` chapters were retired in TESS-00045, see [../ERRATA.md](../ERRATA.md); `sec09_rationale`, THASH-00019, brings back their design rationale and comparison only as claims [tools/claims/](../tools/claims/) confirmed or rewrote, each sentence citing its claim ID — keep it that way when editing it) built to `OstrakonHash_Whitepaper.pdf` (version 1.0, 2026-05-21), following the same structure as the OstrakonID and OstrakonSeal whitepapers. Build via `cd ostrakon-hash/latex && make`.
 
 ## Scope discipline
 

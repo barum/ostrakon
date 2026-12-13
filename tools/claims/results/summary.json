@@ -1150,7 +1150,7 @@
         "go: The exponents are right, but they are query counts under different cost models (BHT ignores memory), so they are estimates, not security bounds; the claim's retraction stands. Truthful rewrite: Generic quantum collision search on a 512-bit output needs at least ~2^170 queries in the BHT model, which ignores memory cost; this is an estimate under one cost model, not a bound and not a post-quantum property.",
         "python: Arithmetic confirmed (2^170.7 BHT queries, 2^256 Grover queries), but as security claims these figures are retracted: BHT ignores memory cost and the numbers are query-count estimates under one cost model, not bounds. Truthful rewrite: the claims.json rewrite."
       ],
-      "rewrite": "Generic quantum collision search on a 512-bit output needs at least ~2^170 queries in the BHT model, which ignores memory cost; this is an estimate under one cost model, not a bound and not a post-quantum property.",
+      "rewrite": "Generic quantum collision search on a 512-bit output takes about 2^171 queries with BHT, a model that ignores memory cost; this is an estimate under one cost model, not a bound and not a post-quantum property.",
       "publish": "rewrite"
     },
     {
@@ -1260,7 +1260,7 @@
       "notes": [
         "Retracted (ERRATA E14/seed_hash-3). No external audit exists (CLAUDE.md, SECURITY.md); Python/Go/Rust use their own pinned SHAKE-256; OstrakonSeal's HKDF uses SHA3-256, not SHAKE-256 (FIPS 202 defines them as distinct functions). Repository-internal fact, checked against CLAUDE.md and common/README.md."
       ],
-      "rewrite": "The C, C++ and Java ports share one Keccak-f[1600] permutation under common/ (THASH-00017); Python, Go and Rust use their pinned SHAKE-256 sources. None has been externally audited.",
+      "rewrite": "The C and C++ ports use the one C Keccak-f[1600] permutation in common/c (keccak_f1600.h, THASH-00017); the Java port uses the separate Keccak in common/java, which it shares with OstrakonSeal's Java port; Python, Go, Rust and TypeScript use their own SHAKE-256 sources. None has been externally audited.",
       "publish": "rewrite"
     },
     {
