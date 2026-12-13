@@ -21,7 +21,7 @@
 
 \Cref{tab:claims} lists every security property the paper claims, the argument for it, and the status of that argument. \emph{Reduction cited}: the property follows from published reductions for the components, applied as black boxes; no proof for the composed envelope is written out in this paper. \emph{Heuristic}: an argument, no reduction. \emph{Measured}: evidence produced by a tool that can fail. \emph{Specification rule}: a behaviour the format requires and the known-answer vectors check in every port; it is not a cryptographic reduction. A claim is only as strong as its status.
 
-{\footnotesize
+{\footnotesize\setlength{\parskip}{0pt}
 \begin{longtable}{@{}>{\raggedright\arraybackslash}p{3.6cm}>{\raggedright\arraybackslash}p{6.4cm}>{\raggedright\arraybackslash}p{2.4cm}>{\raggedright\arraybackslash}p{1.6cm}@{}}
 \caption{Security claims of \pqcrypt{} v1, their arguments and their status.}\label{tab:claims}\\
 \toprule
@@ -50,7 +50,7 @@ Sender authentication & None: anyone holding the recipient's public key can seal
 Forward secrecy & None: one compromise of the static recipient key opens every envelope sealed to it. & Not claimed & \cref{sec:threat-model:not-provided} \\
 Replay protection & None; an application concern. & Not claimed & \cref{sec:threat-model:not-provided} \\
 Side channels beyond software timing & Power, EM, frequency scaling and prefetchers are out of scope. & Not claimed & \cref{sec:side-channels} \\
-CNSA 2.0 and FIPS 140-3 & No suite is CNSA 2.0-compliant (SHA3-256 KDF and commitment). No v1 deployment is FIPS-compliant: encryption imports a GCM nonce derived outside any validated module, and in C the key schedule and commitment run outside it (\texttt{ostrakon-seal/docs/fips-deployment.md}). & Not claimed & \cref{sec:mlkem} \\
+CNSA 2.0 and FIPS 140-3 & No suite is CNSA 2.0-compliant (SHA3-256 KDF and commitment). No v1 deployment is FIPS-compliant: encryption imports a GCM nonce derived outside any validated module, and in C the key schedule and commitment run outside it (\path{ostrakon-seal/docs/fips-deployment.md}). & Not claimed & \cref{sec:mlkem} \\
 \end{longtable}}
 
 \paragraph{Organisation.} The summary that follows gives the format at a glance and when to use something else. \Cref{sec:threat-model} states the threat model, \cref{sec:wire-format,sec:suites,sec:mlkem,sec:hybrid,sec:aead-commitment,sec:kdf-nonce} the construction, \cref{sec:ad-binding} associated data and key identifiers, \cref{sec:failure-modes,sec:side-channels} errors and side channels, \cref{sec:decapsulator} key custody, \cref{sec:conformance} the known-answer vectors, \cref{sec:rationale} the design rationale and the comparison with other formats, and \cref{sec:v2-draft} the draft successor format.

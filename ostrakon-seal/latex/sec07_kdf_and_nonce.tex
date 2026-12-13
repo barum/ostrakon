@@ -27,7 +27,7 @@ The salt mixes the 17-byte label \texttt{``pqcrypt v1 header''} with the full en
 Each ML-KEM-1024 encapsulation produces a fresh ephemeral shared secret, so $K_{\mathrm{aead}}$ is unique per envelope. For hybrid suite \code{0x06} (\cref{sec:hybrid}), the X25519 ephemeral keypair is also freshly generated per envelope and the SHAKE-256 combiner produces a fresh $K_{\mathrm{session}}$ regardless of which component KEM is broken. Deterministic derivation of \code{NONCE} from \code{prk} therefore cannot cause nonce reuse under the same key on any suite. This:
 \begin{itemize}
 \item Removes the encrypt-side CSPRNG dependency beyond ML-KEM's internal \code{Encaps} randomness.
-\item Resembles PASETO v4.local \citep{paseto-v4}, a symmetric format, which derives its per-message encryption and MAC keys and its cipher nonce from a random 32-byte value with keyed BLAKE2b and then encrypts-then-MACs; \pqcrypt{} similarly derives its AEAD nonce from $K_{\mathrm{session}}$ instead of choosing it (claim C-SEAL-039, \texttt{tools/claims/}).
+\item Resembles PASETO v4.local \citep{paseto-v4}, a symmetric format, which derives its per-message encryption and MAC keys and its cipher nonce from a random 32-byte value with keyed BLAKE2b and then encrypts-then-MACs; \pqcrypt{} similarly derives its AEAD nonce from $K_{\mathrm{session}}$ instead of choosing it (claim C-SEAL-039, \path{tools/claims/}).
 \item Eliminates a class of misuse: an implementer who accidentally reuses a CSPRNG seed cannot create a nonce-collision oracle, because the seed cannot survive ML-KEM \code{Encaps} \citep{fips203}.
 \end{itemize}
 

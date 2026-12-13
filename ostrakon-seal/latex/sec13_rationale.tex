@@ -1,7 +1,7 @@
 \section{Design Rationale and Comparison}
 \label{sec:rationale}
 
-This chapter explains the main design choices of \pqcrypt{} v1 and compares it with other post-quantum encryption formats and deployments. Each sentence that states a fact about another format, a deployment or a measured cost is traced to a claim in the repository's claim inventory (\texttt{tools/claims/}), cited as ``claim C-SEAL-\emph{NNN}''. Each claim there was checked by programs in Rust, Go, Python and Java against this repository's ports, or by hand against its primary source, and a claim is used here only if it was confirmed, or in the rewritten form recorded for it. External facts were checked against their sources on 2026-12-12 and 2026-12-13; they are dated and may go stale. Performance figures are ratios of CPU time measured on one shared, heavily loaded virtual machine, or come from the captures committed under \texttt{ostrakon-seal/benchmarks/}. Re-measure on a quiet machine before relying on any of them.
+This chapter explains the main design choices of \pqcrypt{} v1 and compares it with other post-quantum encryption formats and deployments. Each sentence that states a fact about another format, a deployment or a measured cost is traced to a claim in the repository's claim inventory (\path{tools/claims/}), cited as ``claim C-SEAL-\emph{NNN}''. Each claim there was checked by programs in Rust, Go, Python and Java against this repository's ports, or by hand against its primary source, and a claim is used here only if it was confirmed, or in the rewritten form recorded for it. External facts were checked against their sources on 2026-12-12 and 2026-12-13; they are dated and may go stale. Performance figures are ratios of CPU time measured on one shared, heavily loaded virtual machine, or come from the captures committed under \path{ostrakon-seal/benchmarks/}. Re-measure on a quiet machine before relying on any of them.
 
 \subsection{Design choices}
 \label{sec:rationale:design}
@@ -31,7 +31,7 @@ This chapter explains the main design choices of \pqcrypt{} v1 and compares it w
 
 \Cref{tab:formats} compares \pqcrypt{} v1 with age, HPKE with the post-quantum KEMs of draft-ietf-hpke-pq (HPKE itself is RFC~9180, \citealp{rfc9180}), CMS with ML-KEM and MLS. ``Not assessed'' means the inventory has no checked statement for that cell.
 
-{\footnotesize
+{\footnotesize\setlength{\parskip}{0pt}
 \begin{longtable}{@{}>{\raggedright\arraybackslash}p{2.3cm}>{\raggedright\arraybackslash}p{3.2cm}>{\raggedright\arraybackslash}p{2.4cm}>{\raggedright\arraybackslash}p{2.4cm}>{\raggedright\arraybackslash}p{1.9cm}>{\raggedright\arraybackslash}p{1.9cm}@{}}
 \caption{Post-quantum public-key encryption formats (facts checked 2026-12-12; claim IDs in the first column).}\label{tab:formats}\\
 \toprule
@@ -64,7 +64,7 @@ The key services matter to \pqcrypt{} through the custody channel of \cref{sec:d
 \subsection{When to use which}
 \label{sec:rationale:guidance}
 
-This is guidance, not a measured claim; its premises are the rows of \cref{tab:formats}, and it matches the TL;DR and \texttt{ostrakon-seal/docs/hpke-pq-comparison.md}.
+This is guidance, not a measured claim; its premises are the rows of \cref{tab:formats}, and it matches the TL;DR and \path{ostrakon-seal/docs/hpke-pq-comparison.md}.
 \begin{itemize}
 \item \emph{General-purpose file encryption:} age, v1.4.0 or later.
 \item \emph{CNSA 2.0 required:} CMS with ML-KEM-1024 (RFC~9936) under the mandated profile, from a FIPS 140-3 validated module.
@@ -75,4 +75,4 @@ This is guidance, not a measured claim; its premises are the rows of \cref{tab:f
 
 \subsection{What this chapter leaves out}
 
-The chapter that the earlier revision carried made further statements that are not repeated here: an ops-per-second table across ports and the explanations attached to it (claims C-SEAL-006 to C-SEAL-008; per-operation ratios replace them where measured), a per-port census of hybrid support (C-SEAL-021; \cref{sec:conformance} describes what the harness checks), a table of absolute KEM sizes and cycle counts sourced elsewhere (C-SEAL-023, C-SEAL-024), traffic-share figures (C-SEAL-040) and positioning statements (C-SEAL-034, C-SEAL-047). Claims retracted in the repository's \texttt{ERRATA.md}, among them that \pqcrypt{} is the only format offering both a pure post-quantum option and key commitment, do not return. The verdict, the test or source and the recorded rewrite of every claim are in \texttt{tools/claims/REPORT.md}.
+The chapter that the earlier revision carried made further statements that are not repeated here: an ops-per-second table across ports and the explanations attached to it (claims C-SEAL-006 to C-SEAL-008; per-operation ratios replace them where measured), a per-port census of hybrid support (C-SEAL-021; \cref{sec:conformance} describes what the harness checks), a table of absolute KEM sizes and cycle counts sourced elsewhere (C-SEAL-023, C-SEAL-024), traffic-share figures (C-SEAL-040) and positioning statements (C-SEAL-034, C-SEAL-047). Claims retracted in the repository's \path{ERRATA.md}, among them that \pqcrypt{} is the only format offering both a pure post-quantum option and key commitment, do not return. The verdict, the test or source and the recorded rewrite of every claim are in \path{tools/claims/REPORT.md}.

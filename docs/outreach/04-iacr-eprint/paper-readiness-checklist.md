@@ -1,11 +1,13 @@
 # OstrakonSeal whitepaper: readiness checklist for IACR ePrint
 
 TESS-00086. The edits the OstrakonSeal paper needs before it goes to the Cryptology ePrint Archive.
-Nothing here has been applied: the LaTeX is unchanged. Make the edits in a separate PR (step 8 of
-[GUIDE.md](GUIDE.md)), then tick the boxes.
+TSEAL-00119 applied every item except the optional R15 (step 8 of [GUIDE.md](GUIDE.md)); each ticked
+box says what was done.
 
 Checked against the worktree at `main` commit `0e66b05` and against the PDFs of the draft release
-`release/v0.9.0` (built 2026-12-09 19:32 UTC from that commit) on 2026-12-09.
+`release/v0.9.0` (built 2026-12-09 19:32 UTC from that commit) on 2026-12-09. Re-checked and applied
+on 2026-12-13 by TSEAL-00119 against `main` commit `914776f` and the PDF built from its branch by
+`latex.yml` (the "what was checked" table below describes the state before TSEAL-00119).
 
 ## What was checked, and what is already fine
 
@@ -36,32 +38,37 @@ From the live ePrint pages, checked 2026-12-09 (sources in [GUIDE.md](GUIDE.md#1
 
 ### Must fix
 
-- [ ] **R1. Add an abstract.** File: [ostrakon-seal/latex/main.tex](../../../ostrakon-seal/latex/main.tex).
+- [x] **R1. Add an abstract.** File: [ostrakon-seal/latex/main.tex](../../../ostrakon-seal/latex/main.tex).
   Add `\begin{abstract}…\end{abstract}` after the title page (or on it). Use the text in
   [submission-metadata-ostrakon-seal.md](submission-metadata-ostrakon-seal.md#abstract), converted
   back to LaTeX, so the PDF and the form say the same thing.
-- [ ] **R2. First page: title, author, affiliation or contact.** File:
+  Done in TSEAL-00119: `\begin{abstract}` on page 1 under the title; the text is the abstract below word for word plus one sentence on the comparison chapter, and [submission-metadata-ostrakon-seal.md](submission-metadata-ostrakon-seal.md#abstract) was updated to the same text.
+- [x] **R2. First page: title, author, affiliation or contact.** File:
   [ostrakon-seal/latex/main.tex](../../../ostrakon-seal/latex/main.tex) (title page, lines 117 to
   145). Replace "`ostrakon` monorepo maintainer" with the affiliation chosen in guide step 6
   (for example "Independent researcher") and add the contact line chosen in guide step 5 and the
   repository URL `https://github.com/barum/ostrakon`. Consider dropping the large logo and the
   `titlepage` environment for a plain `\maketitle` first page with the abstract under it; that is
   what ePrint readers expect, and it keeps title, author, contact and abstract on page 1.
-- [ ] **R3. Date and version line.** File: [ostrakon-seal/latex/main.tex](../../../ostrakon-seal/latex/main.tex),
+  Done in TSEAL-00119: plain `\maketitle` page (logo and `titlepage` removed): title as in the metadata file, Bahram Samani, "Independent researcher" (owner decision D1), contact = `https://github.com/barum/ostrakon`; no email address, and `% owner decision pending: contact email (GUIDE step 5)` in `main.tex`.
+- [x] **R3. Date and version line.** File: [ostrakon-seal/latex/main.tex](../../../ostrakon-seal/latex/main.tex),
   line 134 says "Released 2026-05-21 · revised 2026-06-10 (truthfulness errata, TSEAL-00045)", and the
   header comment (line 3) says "version 1.3 (2026-05-21)". Many later changes landed (category-2
   commitment statement, frozen-legacy `0x06`, key identifier, decapsulator contract, randomness
   inventory, malformed-key rules). Add a document revision distinct from the spec version, for
   example "Spec v1.3 (wire format frozen) · document revision 2026-12-NN", and name the source
   commit in the build box.
-- [ ] **R4. Stale status line.** File: [ostrakon-seal/latex/sec01_tldr.tex](../../../ostrakon-seal/latex/sec01_tldr.tex),
+  Done in TSEAL-00119: date line "Spec v1.3 (wire format frozen) · document revision 2026-12-13"; the build box names the repository, the source commit (`\buildCommit`, written by the Makefile's `buildinfo` target from `git rev-parse`) and the build time.
+- [x] **R4. Stale status line.** File: [ostrakon-seal/latex/sec01_tldr.tex](../../../ostrakon-seal/latex/sec01_tldr.tex),
   line 30: "Polyglot status (2026-06-13)". Re-date it or drop the date; check each port claim against
   [SECURITY.md](../../../SECURITY.md#support-table).
-- [ ] **R5. False CI statement.** File: [ostrakon-seal/latex/sec14_appendices.tex](../../../ostrakon-seal/latex/sec14_appendices.tex),
+  Done in TSEAL-00119: the dated "Polyglot status" bullet is removed (it is claim C-SEAL-021, "drop (no rewrite)" in `tools/claims/REPORT.md`); the TL;DR now points to the conformance section, whose port statements match the SECURITY.md support table.
+- [x] **R5. False CI statement.** File: [ostrakon-seal/latex/sec14_appendices.tex](../../../ostrakon-seal/latex/sec14_appendices.tex),
   Appendix G "Conformance gate" (line 108) says `conformance.yml` "runs on every pull request
   and push to `main`". Since TESS-00081 every workflow is manual dispatch only. Rewrite: the
   `verdict` job is dispatched by hand on the branch before merging and writes the commit status
   branch protection reads.
+  Done in TSEAL-00119: Appendix G and the conformance section now say the merge gate is dispatched by hand on the branch before merging and writes the commit status branch protection reads.
 - [x] **R6. "FIPS 140-3 candidate".** File:
   [ostrakon-seal/latex/sec05_mlkem_binding.tex](../../../ostrakon-seal/latex/sec05_mlkem_binding.tex),
   line 19 (C row of the ML-KEM source table). In a cryptography venue this reads as a validation
@@ -70,11 +77,12 @@ From the live ePrint pages, checked 2026-12-09 (sources in [GUIDE.md](GUIDE.md#1
   CI builds OpenSSL before writing the second half).
   Done in TESS-00092: the row now names the validated OpenSSL FIPS Provider 3.5.9 (CMVP #5586) and
   says the project makes no FIPS claim.
-- [ ] **R7. PDF metadata.** Files: all four `main.tex`, at least
+- [x] **R7. PDF metadata.** Files: all four `main.tex`, at least
   [ostrakon-seal/latex/main.tex](../../../ostrakon-seal/latex/main.tex). Add
   `\hypersetup{pdftitle={…}, pdfauthor={<your name>}, pdfsubject={…}, pdfkeywords={…}}` after
   `\usepackage{hyperref}`. Indexers read these fields.
-- [ ] **R8. Self-contained references to the repository.** Files: every `sec*.tex` in
+  Done in TSEAL-00119: `\hypersetup{pdftitle, pdfauthor, pdfsubject, pdfkeywords}` in the OstrakonSeal `main.tex` (the other three papers are out of scope here).
+- [x] **R8. Self-contained references to the repository.** Files: every `sec*.tex` in
   `ostrakon-seal/latex/`. The paper points at repository paths (`docs/NOT-DOING.md`,
   `ostrakon-seal/docs/…`, `REGISTRY.md`, `tools/ct/memcheck.sh`) and at internal ticket IDs
   (TSEAL-NNNNN, PQCK-NNNNN, TESS-NNNNN) and owner decisions (D4) that an ePrint reader cannot
@@ -82,7 +90,8 @@ From the live ePrint pages, checked 2026-12-09 (sources in [GUIDE.md](GUIDE.md#1
   describes, says that bare paths are relative to it and that ticket IDs are the project's change
   log; then remove ticket IDs from the running text where they carry no meaning for a reader (keep
   them in Appendix F). A pinned commit makes every path resolvable forever.
-- [ ] **R9. State the contribution and the claims up front.** File:
+  Done in TSEAL-00119: the new Introduction (Section 1) names the repository, says bare paths are relative to the commit on page 1 and that ticket IDs are the change log; ticket IDs and owner-decision labels removed from the running text (Appendix F keeps them); paths are set with `\path` so they break.
+- [x] **R9. State the contribution and the claims up front.** File:
   [ostrakon-seal/latex/sec01_tldr.tex](../../../ostrakon-seal/latex/sec01_tldr.tex) (or a new
   `sec00_introduction.tex` included from `main.tex`). ePrint editors check that a paper "looks
   somewhat new and interesting" and has "proofs or convincing arguments for any claims". Add a
@@ -92,37 +101,43 @@ From the live ePrint pages, checked 2026-12-09 (sources in [GUIDE.md](GUIDE.md#1
   implementations; (b) a table of every security claim with its argument and its status
   (reduction cited, heuristic, or measured), pointing to the section that argues it. The hybrid
   section already labels its argument heuristic; keep that labelling for every claim.
+  Done in TSEAL-00119: new `sec00_introduction.tex`: contribution list and Table 1, every security claim with argument, status (reduction cited / heuristic / measured / specification rule) and section, plus the non-properties (no sender authentication, no forward secrecy, no replay protection, side channels beyond software timing, no CNSA 2.0 or FIPS compliance). The `0x06` combiner is heuristic; constant-time evidence is C only. The threat model's "`0x06` is IND-CCA2-secure as long as either" sentence was rewritten to match (claim C-SEAL-010).
 
 ### Should fix
 
-- [ ] **R10. TL;DR AD bullet.** File: [ostrakon-seal/latex/sec01_tldr.tex](../../../ostrakon-seal/latex/sec01_tldr.tex),
+- [x] **R10. TL;DR AD bullet.** File: [ostrakon-seal/latex/sec01_tldr.tex](../../../ostrakon-seal/latex/sec01_tldr.tex),
   line 26: "Binds OstrakonID as AD by convention. Envelope rebinding fails closed." Section 8 is
   correct ("stops re-pointing, not minting"), but the summary bullet alone reads like retracted
   claim 2 of [ERRATA.md](../../../ERRATA.md). Change to: "An identifier passed as AD stops an
   envelope being re-pointed at another record; it does not stop anyone holding the public key from
   minting one."
-- [ ] **R11. Section 8 framing.** File: [ostrakon-seal/latex/sec08_ad_binding.tex](../../../ostrakon-seal/latex/sec08_ad_binding.tex),
+  Done in TSEAL-00119: AD bullet replaced with the suggested wording.
+- [x] **R11. Section 8 framing.** File: [ostrakon-seal/latex/sec08_ad_binding.tex](../../../ostrakon-seal/latex/sec08_ad_binding.tex),
   title "The OstrakonID-as-AD Canonical Pattern" and the sentence "not aesthetic --- it is
   structural". For a cryptography audience this is positioning; retitle "Associated data and key
   identifiers" and drop the sentence. The technical content can stay.
-- [ ] **R12. v2 section.** File: [ostrakon-seal/latex/sec15_v2_draft.tex](../../../ostrakon-seal/latex/sec15_v2_draft.tex).
+  Done in TSEAL-00119: §8 retitled "Associated Data and Key Identifiers"; the "not aesthetic --- structural" sentence dropped.
+- [x] **R12. v2 section.** File: [ostrakon-seal/latex/sec15_v2_draft.tex](../../../ostrakon-seal/latex/sec15_v2_draft.tex).
   It is a one-paragraph pointer. Either keep it and say plainly in the abstract that v2 is only
   summarised (the draft abstract does), or extend it with a half-page summary of the composition
   argument ([ostrakon-seal/docs/v2-security-argument.md](../../../ostrakon-seal/docs/v2-security-argument.md),
   with its PROOF/SKETCH/CITED/HEURISTIC markers) and an explicit request for review. Do not present
   v2 as final: it is a draft until V2.12.
-- [ ] **R13. Wording that a referee would flag as unsupported.** File:
+  Done in TSEAL-00119: sec15 extended to a half-page summary of the v2 composition argument with its PROOF / SKETCH / CITED / HEURISTIC markers, what is not claimed, and an explicit request for review; v2 is stated to be a draft; the abstract's "only summarised" stays true.
+- [x] **R13. Wording that a referee would flag as unsupported.** File:
   [ostrakon-seal/latex/sec05_mlkem_binding.tex](../../../ostrakon-seal/latex/sec05_mlkem_binding.tex)
   (around line 39), "the strongest constant-time toolchain (Rust)"; and
   [sec02_threat_model.tex](../../../ostrakon-seal/latex/sec02_threat_model.tex) and
   [sec14_appendices.tex](../../../ostrakon-seal/latex/sec14_appendices.tex) Appendix A, "This
   30--50 year risk". Cite a source or soften ("a risk the design accepts").
-- [ ] **R14. Engineering detail that is not part of the construction.** Files:
+  Done in TSEAL-00119: "strongest constant-time toolchain (Rust)" replaced by a factual description (`#![forbid(unsafe_code)]`); "30--50 year risk" in §2 and Appendix A replaced by "a risk the design accepts". Also dropped: the unsourced CTX "gaining adoption" aside and the "~10 GB/s" AES figure (claim C-SEAL-026 refuted).
+- [x] **R14. Engineering detail that is not part of the construction.** Files:
   [sec12_conformance.tex](../../../ostrakon-seal/latex/sec12_conformance.tex),
   [sec14_appendices.tex](../../../ostrakon-seal/latex/sec14_appendices.tex) Appendices F and G.
   CI job names, harness skip rules and per-port ticket history are useful in the repository and
   noise in a preprint. Shorten to what a reader needs to reproduce the vectors; do not quote
   conformance totals (the harness and `expected.json` are the only source of truth).
+  Done in TSEAL-00119: the conformance section keeps the vector-file list and shrinks the runner, skip-rule and CI text to one paragraph on how to reproduce; no totals quoted; Appendix F's backlog paragraph is a short list of later releases; Appendix G rewritten.
 - [ ] **R15. Internal macro names.** File: [ostrakon-seal/latex/main.tex](../../../ostrakon-seal/latex/main.tex),
   lines 104 to 107 define `\pqcrypt`, `\pqid`, `\pqhash`, `\pqtoolkit` for the product names. Not
   visible in the PDF; rename only if the source files are uploaded anywhere (ePrint asks for the
@@ -130,14 +145,17 @@ From the live ePrint pages, checked 2026-12-09 (sources in [GUIDE.md](GUIDE.md#1
 
 ### Before the final build
 
-- [ ] **R16. Rebuild from the merged commit** with `make` (or CI `latex.yml`) so `_buildinfo.tex`
+- [x] **R16. Rebuild from the merged commit** with `make` (or CI `latex.yml`) so `_buildinfo.tex`
   carries the build date, and confirm the build log has no undefined references or citations.
-- [ ] **R17. Check the built PDF**: page 1 shows title, author, affiliation or contact and the
+  Done in TSEAL-00119: built by `latex.yml` on the PR branch (see the release note for the commit); the log has no undefined references or citations in the final pass. The submission copy must still be rebuilt from the merged commit (GUIDE step 13).
+- [x] **R17. Check the built PDF**: page 1 shows title, author, affiliation or contact and the
   abstract; fonts are embedded (`pdffonts` shows `emb yes` for every font); the page size is US
   Letter; the PDF text contains no "Tessera" (OstrakonSeal has no frozen label with that name; its
   frozen labels say `pqcrypt v1 …`); `/Title` and `/Author` are set.
-- [ ] **R18. Commit the rebuilt PDF** as `ostrakon-seal/latex/OstrakonSeal_Whitepaper.pdf` in the
+  Done in TSEAL-00119: checked with pypdf on the built PDF: page 1 has title, author, affiliation, contact URL and abstract; `/Title` and `/Author` set; US Letter (612 × 792 pt); every font has a `FontFile*` (embedded); no "Tessera"; no natbib key-fragment citation such as "(fip,".
+- [x] **R18. Commit the rebuilt PDF** as `ostrakon-seal/latex/OstrakonSeal_Whitepaper.pdf` in the
   same PR, as `CLAUDE.md` requires for whitepaper changes, and record its SHA-256.
+  Done in TSEAL-00119: committed as `ostrakon-seal/latex/OstrakonSeal_Whitepaper.pdf`; SHA-256 in [the release note](../../../ostrakon-seal/docs/release-notes/2026-12-13-tseal-00119-rationale-and-eprint.md).
 
 ## Papers not recommended now
 

@@ -38,6 +38,8 @@
 % ---- Hyperlinks ----
 \usepackage[colorlinks=true,linkcolor=blue!50!black,citecolor=blue!50!black,urlcolor=blue!50!black,bookmarksopen=true]{hyperref}
 \usepackage[nameinlink]{cleveref}
+% Long repository paths are set with \path, which may break after / . _ and - (TSEAL-00119).
+\expandafter\def\expandafter\UrlBreaks\expandafter{\UrlBreaks\do\-}
 \hypersetup{
   pdftitle={OstrakonSeal: A Key-Committing ML-KEM-1024 Encryption Envelope with a Cross-Language Known-Answer Contract},
   pdfauthor={Bahram Samani},
