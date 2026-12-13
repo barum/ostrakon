@@ -27,6 +27,12 @@ its rewrite still repeats the 10^18-ID scenario of ERRATA row 8. C-UMB-004 is le
 recorded rewrite is contradicted by every language note. TypeID is not compared, because no claim
 covers it.
 
+Older text is brought in line with the checked claims:
+- The TL;DR, Part 1, Part 3 (timestamp width), Part 4 (KSUID) and Part 7 now follow the claims.
+- Part 7 drops the retracted $1.35 \times 10^{22}$-year figure and the "unbeatable" Snowflake verdict.
+- The appendix gives the PDF's real path and the author line "independent researcher".
+- The title page carries a document revision date, 2026-12-13.
+
 The paper also gets PDF metadata (`\hypersetup` with title, author, subject and keywords). The
 title-page affiliation now reads "Independent researcher", followed by the repository URL (owner
 decision D1). The TL;DR and Part 1 cross-reference the new part. `references.bib` gains

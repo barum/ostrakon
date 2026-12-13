@@ -14,7 +14,7 @@ The cost is sixteen extra bytes per identifier --- the same level the cryptograp
 
 \subsection{Why a 48-bit millisecond timestamp?}
 
-Forty-eight bits of milliseconds gives roughly 8{,}919 years of forward range. We chose this over 32 bits (which gives 49 days from epoch and would have wrapped already) and 64 bits (which gives 584 million years and would be wasteful). Forty-eight bits is the same width Snowflake \citep{snowflake} uses for its timestamp, the same width UUIDv7 \citep{rfc9562} uses, and the same width ULID \citep{ulid} uses. The cross-format consistency is convenient.
+Forty-eight bits of milliseconds gives roughly 8{,}919 years of forward range. We chose this over 32 bits (which gives 49 days from epoch and would have wrapped already) and 64 bits (which gives 584 million years and would be wasteful). Forty-eight bits is the same width UUIDv7 \citep{rfc9562} and ULID \citep{ulid} use; Snowflake \citep{snowflake} uses 41 bits from a custom epoch (claim C-ID-039). The cross-format consistency is convenient.
 
 Millisecond granularity is a compromise. Microseconds (or nanoseconds) would let two consecutive IDs from a single generator fall into different timestamp buckets without needing a counter, but cross-machine clock skew is typically larger than a microsecond, so the apparent gain is illusory. Seconds would mean every server in a cluster could collide with every other server every second, and the counter would have to be much larger to recover order. Milliseconds split the difference: per-millisecond collisions across nodes are common but recoverable from the random tail; per-millisecond collisions within a single node are eliminated by the counter.
 
