@@ -33,6 +33,14 @@
     "C-HASH-008": {
       "rewrite": "Generic quantum collision search on a 512-bit output takes about 2^171 queries with BHT, a model that ignores memory cost; this is an estimate under one cost model, not a bound and not a post-quantum property.",
       "reason": "the recorded rewrite said 'at least ~2^170'; the exact BHT figure 2^(512/3) is 2^170.7, about 2^171 (as in the whitepaper's security section), and BHT gives no lower bound"
+    },
+    "C-SEAL-026": {
+      "reason": "Refuted as worded (no port reached the 1.8-2.9x of the removed table, and its absolute GB/s were not reproduced); the inventory gave no rewrite. This one states only the ratios the four legs recorded (TSEAL-00119).",
+      "rewrite": "With AES instructions, AES-256-GCM was at least as fast as ChaCha20-Poly1305 in every measured port on one shared, loaded AMD EPYC 7R13 host: the ChaCha20-Poly1305/AES-256-GCM CPU-time ratio was 1.0-1.35 across single runs in Rust (RustCrypto; about 1.05-1.10 over repeated runs), 1.55 in Go and 1.58 in Python (OpenSSL); Java's SunJCE ChaCha20-Poly1305 has no Poly1305 intrinsic on that CPU (ratio 6.3 for the bare AEAD, 1.43 for a whole 1 MiB encryption). The margin depends on CPU and library; no absolute throughput is claimed. ChaCha20-Poly1305 (suite 0x02) is for hosts without AES hardware."
+    },
+    "C-SEAL-032": {
+      "reason": "Date correction (TSEAL-00119 review): the draft-08 text is dated 18 November 2026; 2026-12-07 is only Datatracker's last-updated date, which the citation leg recorded.",
+      "rewrite": "MLS (RFC 9420) defines no post-quantum cipher suites; draft-ietf-mls-pq-ciphersuites-08 (dated 18 November 2026) adds pure ML-KEM-768/1024 and hybrid suites. MLS offers member signatures, forward secrecy and post-compromise security."
     }
   }
 }

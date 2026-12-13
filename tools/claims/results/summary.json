@@ -1822,8 +1822,8 @@
         "rust: With the pinned RustCrypto aes-gcm 0.11 and chacha20poly1305 0.11 on this AES-NI/VAES host, AES-256-GCM is only ~1.05-1.10x faster than ChaCha20-Poly1305 (repeated runs), well short of the claimed 1.8-2.9x (single runs on this loaded host have ranged 1.0-1.35, so the plan's 1.2 bar is not met reliably either); the tabulated GB/s figures (OpenSSL-class implementations on other hosts) are not reproduced. Rewrite: give the measured ratio per implementation and host, and drop the 'AES ~2x faster' generalisation for the Rust port.",
         "go: The table's absolute GB/s are not reproduced. AES-256-GCM is faster than ChaCha20-Poly1305 on this AES-NI host (the plan's pass mark, ratio >= 1.2), but by less than the 1.8-2.9x the table implies (confirmed needs >= 1.8; Go's ChaCha20-Poly1305 has an AVX2 path, so the ratio is host- and library-specific). Truthful rewrite: With AES instructions, AES-256-GCM is faster than ChaCha20-Poly1305 (by 1.3-1.5x in Go on an AMD EPYC 7R13, under the 1.8-2.9x of the table; the margin depends on CPU and library); ChaCha20-Poly1305 (suite 0x02) is for hosts without AES hardware."
       ],
-      "rewrite": null,
-      "publish": "drop (no rewrite)"
+      "rewrite": "With AES instructions, AES-256-GCM was at least as fast as ChaCha20-Poly1305 in every measured port on one shared, loaded AMD EPYC 7R13 host: the ChaCha20-Poly1305/AES-256-GCM CPU-time ratio was 1.0-1.35 across single runs in Rust (RustCrypto; about 1.05-1.10 over repeated runs), 1.55 in Go and 1.58 in Python (OpenSSL); Java's SunJCE ChaCha20-Poly1305 has no Poly1305 intrinsic on that CPU (ratio 6.3 for the bare AEAD, 1.43 for a whole 1 MiB encryption). The margin depends on CPU and library; no absolute throughput is claimed. ChaCha20-Poly1305 (suite 0x02) is for hosts without AES hardware.",
+      "publish": "rewrite"
     },
     {
       "id": "C-SEAL-027",
@@ -1906,7 +1906,7 @@
       "notes": [
         "Content is right, but the cited revision is stale: the current draft is -08 (2026-12-07), which now assigns code points 0x0010-0x0022 (ML-KEM-768/1024 pure and hybrid). RFC 9420 s17.1 defines no PQ cipher suite (0x0001-0x0007 are DHKEM)."
       ],
-      "rewrite": "MLS (RFC 9420) defines no post-quantum cipher suites; draft-ietf-mls-pq-ciphersuites-08 (December 2026) adds pure ML-KEM-768/1024 and hybrid suites. MLS offers member signatures, forward secrecy and post-compromise security.",
+      "rewrite": "MLS (RFC 9420) defines no post-quantum cipher suites; draft-ietf-mls-pq-ciphersuites-08 (dated 18 November 2026) adds pure ML-KEM-768/1024 and hybrid suites. MLS offers member signatures, forward secrecy and post-compromise security.",
       "publish": "rewrite"
     },
     {
