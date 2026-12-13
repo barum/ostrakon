@@ -1,0 +1,127 @@
+% ============================================================================
+%  Part VIII: Design Rationale and Comparison (TID-00039)
+%
+%  Every paragraph of this part restates a claim that tools/claims/ (TESS-00091)
+%  records as confirmed, or the rewritten form REPORT.md records for a partial,
+%  refuted or stale claim. Each paragraph names its claim IDs. Do not add a
+%  sentence here without a claim in tools/claims/claims.json that passes.
+% ============================================================================
+\section{Design Rationale and Comparison}
+\label{sec:rationale-compare}
+
+This part compares OstrakonID with the identifier formats it is most often weighed against and restates, with the check behind each figure, why the format spends 41 bytes. Every statement below is a claim that the claim-validation programs under \texttt{tools/claims/} (TESS-00091) confirmed in the Rust, Go, Python and Java ports, recomputed exactly, or checked against a primary source; where the original wording of a withdrawn chapter did not survive the check, the narrower wording that did is used. Each paragraph names its claims, for example ``(claim C-ID-007, \texttt{tools/claims/})''; the verdicts are in \texttt{tools/claims/REPORT.md}.
+
+\subsection{Why 41 bytes and a 256-bit tail}
+\label{sec:rationale-compare-why}
+
+The 41 bytes are the sum of four fields: a 48-bit millisecond timestamp, the variant byte, a 16-bit per-millisecond counter and a 32-byte random tail, \code{TS(6) || VARIANT(1) || COUNTER(2) || RANDOM(32)}, big-endian. The timestamp and counter make the format sortable and traceable without coordination (claim C-ID-001, \texttt{tools/claims/}). Any conformant generator produces strictly monotonic IDs within a millisecond, by construction (claim C-ID-008, \texttt{tools/claims/}). Inserted in generation order, OstrakonIDs from one generator always append at the right-most key of an ordered index, while UUIDv4 keys land at uniformly random positions (claim C-ID-014, \texttt{tools/claims/}; the test measures key placement, not database page I/O).
+
+The random tail is drawn from the OS CSPRNG; guessing a specific ID's tail succeeds with probability $2^{-256}$ per guess, and no post-quantum claim is made (claim C-ID-018, \texttt{tools/claims/}; \S\ref{sec:security-quantum}). The tail's width is a collision margin: at any aggregate rate up to $10^{15}$ IDs/s sustained for a century, the expected number of OstrakonID collisions stays below $10^{-40}$ (claim C-ID-015, \texttt{tools/claims/}). Because uniqueness comes from the tail rather than from an assigned field, generators need no coordination; by contrast, Twitter's original Snowflake layout has a 10-bit machine-id field, so one ID space holds at most 1{,}024 concurrent generators (claim C-ID-012, \texttt{tools/claims/}; \citealp{snowflake}). OstrakonID's distinguishing properties are the 256-bit random field --- the widest of the formats compared here --- and the dual-variant design (claim C-ID-043, \texttt{tools/claims/}).
+
+None of this makes an identifier evidence. An OstrakonID proves nothing about when, or by whom, a record was made: anyone with a CSPRNG, including the system operator, can mint a fresh, valid OstrakonID carrying any timestamp, copy an existing one, or back-date a record (claim C-ID-019, \texttt{tools/claims/}; \S\ref{sec:not-evidence}).
+
+The encodings follow from the 328-bit value. The 55-character Base64URL form ends with a character carrying 4 bits of value plus 2 zero pad bits, and the 66-character Crockford form ends with 3 bits of value plus 2 zero pad bits; in both encodings the final character's low 2 bits must be zero (claim C-ID-005, \texttt{tools/claims/}). Both round-trip to identical 41-byte values (claim C-ID-003, \texttt{tools/claims/}). Binary sort and Crockford ASCII sort both reflect generation time; Base64URL preserves byte order only when compared as bytes (claim C-ID-006, \texttt{tools/claims/}).
+
+\subsection{The formats side by side}
+\label{sec:rationale-compare-table}
+
+Table~\ref{tab:rationale-compare} lists, per format, only properties that a claim checks. ``Consecutive order'' is the share of consecutive pairs from one generator that are in time order, measured in Rust, Go, Python and Java (claim C-ID-007, \texttt{tools/claims/}); ``not measured'' means no claim covers the cell. The table replaces the withdrawn summary table and its ``X wins when'' verdicts, which are not reproduced here (claims C-ID-042 and C-ID-044 are not used).
+
+\begin{table}[h]
+\centering
+\small
+\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\textwidth}{@{}l l l l X l@{}}
+\toprule
+\textbf{Format} & \textbf{Size} & \textbf{Time field} & \textbf{Random bits} & \textbf{Consecutive order (one generator)} & \textbf{Claims} \\
+\midrule
+UUIDv4 \citep{rfc4122}     & 16 B & none       & 122 & $\approx 50\%$ & C-ID-020, 007 \\
+UUIDv7 \citep{rfc9562}     & 16 B & 48-bit ms  & 74$^{a}$ & 100\% with an RFC~9562 \S6.2 method, $\approx 50\%$ with none & C-ID-025, 027, 007, 054 \\
+ULID \citep{ulid}          & 16 B & 48-bit ms  & 80  & $\approx 50\%$ plain; 100\% in the monotonic mode & C-ID-035, 007 \\
+KSUID \citep{ksuid}        & 20 B & 32-bit s   & 128 & $\approx 50\%$ within one second & C-ID-037, 007 \\
+Snowflake \citep{snowflake} & 8 B & 41-bit ms  & 0$^{b}$ & not measured & C-ID-039, 012 \\
+TSID \citep{tsidcreator}   & 8 B  & 42-bit ms  & 22$^{c}$ & not measured & C-ID-040 \\
+NanoID (default)           & 21 chars & ---    & 126 & not measured & C-ID-041 \\
+OstrakonID                 & 41 B & 48-bit ms  & 256 & 100\% & C-ID-001, 007, 008 \\
+\bottomrule
+\end{tabularx}
+
+\vspace{0.4em}
+\begin{minipage}{\textwidth}
+\footnotesize
+$^{a}$ The 74 bits after the timestamp are random by default; RFC~9562 lets a generator spend \code{rand\_a} on a counter or on extra clock precision, and Go~1.27's \code{uuid.NewV7} keeps 62 random bits (claim C-ID-027). \quad
+$^{b}$ 10-bit machine ID and 12-bit sequence, both assigned, not random (claims C-ID-039, C-ID-012). \quad
+$^{c}$ A 22-bit random/sequence component; by default 10 of its bits are a node identifier and the rest a counter (claim C-ID-040).
+\end{minipage}
+\caption{Identifier formats compared by checked properties. Claim numbers are C-ID claims in \texttt{tools/claims/}; for example ``007'' is C-ID-007.}
+\label{tab:rationale-compare}
+\end{table}
+
+\subsection{Comparison with each format}
+\label{sec:rationale-compare-each}
+
+\paragraph{UUIDv4.} UUIDv4 \citep{rfc4122} is 16 bytes, 22 characters Base64URL or 36 characters hyphenated. It has 122 random bits and no timestamp, so every UUIDv4 ever generated shares one collision space (claim C-ID-020, \texttt{tools/claims/}). At a sustained $10^{9}$ IDs/s UUIDv4 reaches an expected collision in about a century (claim C-ID-021, \texttt{tools/claims/}). OstrakonID is roughly $2.5\times$ the size of UUIDv4 (claim C-ID-022, \texttt{tools/claims/}).
+
+\paragraph{UUIDv7.} UUIDv7 packs into 16 bytes: 48 bits of millisecond timestamp, 4 bits fixed to the value 7 (version), 12 bits of \code{rand\_a}, 2 bits fixed to UUID's standard variant marker, and 62 bits of \code{rand\_b} --- 74 random bits total, distributed across two non-contiguous fields (claim C-ID-025, \texttt{tools/claims/}; \citealp{rfc9562}). UUIDv7 (RFC~9562, May 2024) is the time-ordered UUID version the RFC recommends for new systems; UUIDv6 is also time-ordered but exists for UUIDv1 compatibility (claim C-ID-024, \texttt{tools/claims/}).
+
+RFC~9562 \S6.2 describes three optional methods for monotonicity within a millisecond --- a dedicated counter of 12 to 42 bits, a randomly seeded counter incremented per UUID, and extra clock precision in \code{rand\_a} --- and a generator that uses none of them orders IDs within a millisecond at random (claim C-ID-028, \texttt{tools/claims/}). Such a generator orders consecutive IDs within a millisecond about half the time (claim C-ID-054, \texttt{tools/claims/}). Common generators do use a method: CPython's \code{uuid.uuid7()} (3.14 and later) uses a counter and orders consecutive IDs 100\% in one process (claim C-ID-029, \texttt{tools/claims/}); PostgreSQL~18's \code{uuidv7()} fills \code{rand\_a} with a sub-millisecond fraction (Method~3) and is monotonic within one backend; \code{java-uuid-generator}'s time-based epoch generator increments the random field within a millisecond (Method~2); and Go's standard library generates UUIDv7 since Go~1.27 (\code{uuid.NewV7}) (claim C-ID-030, \texttt{tools/claims/}). A UUIDv7 carries no field that records which \S6.2 method, if any, produced it (claim C-ID-031, \texttt{tools/claims/}), so a consumer cannot tell from the value whether intra-millisecond order was guaranteed. In OstrakonID the counter is part of the format, so the guarantee does not depend on the generator (claim C-ID-008, \texttt{tools/claims/}).
+
+RFC~9562 defines no logical-clock mode and no drift bound for UUIDv7; IDs from nodes with skewed clocks sort by each node's wall clock (claim C-ID-032, \texttt{tools/claims/}). UUIDv7 and ULID already brought sortability to random identifiers; OstrakonID's difference is the field width plus a Hybrid-Logical-Clock variant for causal ordering across nodes (claim C-ID-016, \texttt{tools/claims/}).
+
+At a sustained $10^{9}$ IDs/s UUIDv7 reaches an expected collision in about 1.2 years, OstrakonID in about $7.3 \times 10^{54}$ years (claim C-ID-026, \texttt{tools/claims/}). For a UUIDv7 generator that fills all 74 bits after the timestamp with randomness, the expected number of collisions over a year at $10^{8}$ aggregate IDs/s is about $8 \times 10^{-3}$; generators that spend \code{rand\_a} on time or a counter (Go~1.27's \code{uuid.NewV7} keeps 62 random bits) have a smaller margin (claim C-ID-027, \texttt{tools/claims/}).
+
+\paragraph{ULID.} ULID \citep{ulid} is a community specification: a 48-bit millisecond time and 80 random bits in 16 bytes, Crockford-encoded; it sorts by millisecond, and within a millisecond only when the monotonic mode is used (claim C-ID-035, \texttt{tools/claims/}). It reaches an expected collision in about 77 years at a sustained $10^{9}$ IDs/s (claim C-ID-036, \texttt{tools/claims/}). ULID is 61\% smaller than OstrakonID: 16 against 41 bytes, so a ULID is 39\% of the size (claim C-ID-023, \texttt{tools/claims/}).
+
+\paragraph{KSUID.} KSUID \citep{ksuid} is a 32-bit second timestamp and 128 random bits, 20 bytes total. It is time-ordered only at second granularity, so KSUIDs generated within one second are ordered randomly relative to each other (claim C-ID-037, \texttt{tools/claims/}). Among the fixed-layout formats compared here, KSUID has the widest random field under 32 bytes (claim C-ID-038, \texttt{tools/claims/}).
+
+\paragraph{Snowflake and TSID.} Twitter's Snowflake \citep{snowflake} is a 41-bit millisecond timestamp, a 10-bit machine ID and a 12-bit sequence packed into a 64-bit integer, eight bytes in total. It requires coordinated machine-ID assignment and has zero random bits (claim C-ID-039, \texttt{tools/claims/}). TSID \citep{tsidcreator} has the same shape with a 42-bit millisecond timestamp and a 22-bit random/sequence component in a 64-bit integer, and sorts lexicographically as 13 Crockford Base32 characters (claim C-ID-040, \texttt{tools/claims/}). Where eight bytes are the constraint, OstrakonID is about $5\times$ larger (claim C-ID-022, \texttt{tools/claims/}).
+
+\paragraph{NanoID.} NanoID's default is 21 characters of a 64-character URL-safe alphabet, which carries 126 bits of randomness; matching OstrakonID's 256 bits would take 43 characters (claim C-ID-041, \texttt{tools/claims/}).
+
+\subsection{Collision arithmetic for stated workloads}
+\label{sec:rationale-compare-collisions}
+
+For a time-prefixed format the expected count is $E[\text{collisions}] = M \cdot k(k-1)/(2 \cdot 2^{b})$ over $M$ timestamp buckets of $k$ IDs each, and $P(\ge 1) = 1 - e^{-E}$; applying the whole-run birthday bound $N^2/2^{b+1}$ to such a format ignores the timestamp and overstates the risk by many orders of magnitude (claim C-ID-051, \texttt{tools/claims/}; the same model as \S\ref{sec:security-birthday}). Two workloads, stated as rate and duration:
+
+\begin{itemize}
+  \item $5 \times 10^{11}$ identifiers over six months (about $3.2 \times 10^{4}$ IDs/s, about 32 per millisecond): expected collisions UUIDv7 $4.1 \times 10^{-10}$, ULID $6.4 \times 10^{-12}$, OstrakonID $6.7 \times 10^{-65}$ (claim C-ID-052, \texttt{tools/claims/}).
+  \item A sustained $10^{9}$ IDs/s for 180 days (about $1.6 \times 10^{16}$ identifiers, $10^{6}$ per millisecond): UUIDv7 $E = 4.1 \times 10^{-1}$, $P = 3.4 \times 10^{-1}$; ULID $6.4 \times 10^{-3}$; UUIDv4 $2.3 \times 10^{-5}$; OstrakonID $6.7 \times 10^{-56}$ (claim C-ID-053, \texttt{tools/claims/}).
+\end{itemize}
+
+\subsection{The cost of the extra bytes}
+\label{sec:rationale-compare-cost}
+
+OstrakonID stores 25 more bytes per identifier than a 16-byte UUID or ULID: $(41 - 16) \times 10^{12}$ bytes is 25~TB at $10^{12}$ identifiers stored once, and the delta is 250~GB, 2.5~TB, 25~TB and 250~TB at $10^{10}$, $10^{11}$, $10^{12}$ and $10^{13}$ identifiers (claim C-ID-055, \texttt{tools/claims/}). At 25 extra bytes per ID, $10^{13}$ IDs stored three times add 0.75~PB (claim C-ID-056, \texttt{tools/claims/}). Generation cost depends on the port and the host: generating $10^{9}$ IDs/s needs about $10^{9}$ divided by the measured per-thread rate in threads, with the per-language rates in \texttt{ostrakon-id/benchmarks/} (\S\ref{sec:implementations-bench}) (claim C-ID-057, \texttt{tools/claims/}). The claim checks measured CPU time on a shared, heavily loaded host and recorded ratios with tolerances, not absolute rates; this part therefore quotes no rate of its own.
+
+\subsection{When to use UUIDv7 instead}
+\label{sec:rationale-compare-uuidv7}
+
+Most systems should use UUIDv7 (the TL;DR callout and Part~\ref{sec:when}). UUIDv7 is standardized (RFC~9562), 16 bytes and time-sortable, and can be stored in any database with a UUID or 16-byte binary column; native generators exist in some databases (PostgreSQL~18) and standard libraries (Python~3.14, .NET~9, Go~1.27) but not all (MySQL~9.5 generates only version~1) (claim C-ID-061, \texttt{tools/claims/}). With a generator that uses an RFC~9562 \S6.2 method its consecutive IDs are in order (claims C-ID-007, C-ID-029, C-ID-030, \texttt{tools/claims/}), and its expected collision count over a year at $10^{8}$ aggregate IDs/s is about $8 \times 10^{-3}$ when its 74 bits are random (claim C-ID-027, \texttt{tools/claims/}). OstrakonID is worth its 25 extra bytes only where one of its checked properties is needed: the 256-bit tail (claims C-ID-015, C-ID-018), an intra-millisecond counter that every conformant generator honors (claim C-ID-008), or the HLC variant (claims C-ID-010, C-ID-033), each in \texttt{tools/claims/}.
+
+\subsection{The HLC variant}
+\label{sec:rationale-compare-hlc}
+
+The HLC variant (\code{0x02}) has a normative 60-second drift bound: a peer HLC strictly more than 60{,}000~ms ahead of local physical time is a hard error, never clamped, and an implementation may expose only a stricter local bound (claim C-ID-010, \texttt{tools/claims/}). The Hybrid Logical Clock \citep{kulkarni2014hlc} preserves causal ordering across nodes that exchange clock values in their messages: an identifier minted after observing a peer's ID sorts after it, regardless of wall-clock skew between the two nodes (claim C-ID-033, \texttt{tools/claims/}; Part~\ref{sec:distributed}). RFC~9562 defines no logical-clock mode for UUIDv7, and ULID's timestamp is likewise wall-clock time (claims C-ID-016, C-ID-032, \texttt{tools/claims/}).
+
+\subsection{Migrating to OstrakonID}
+\label{sec:rationale-compare-migration}
+
+A migration that adds OstrakonID next to an existing identifier has four checked rules.
+
+\begin{itemize}
+  \item \textbf{Draw a fresh tail for every row.} The random tail must always come fresh from the CSPRNG: deriving it from the old identifier preserves only the old identifier's entropy (for example 122 bits for UUIDv4), not 256, and makes the new ID computable by anyone who knows the old one (claim C-ID-046, \texttt{tools/claims/}).
+  \item \textbf{Backfilled rows may share a timestamp.} With a fresh 256-bit tail per row, $10^{12}$ backfilled IDs sharing one timestamp collide with probability below $10^{-53}$ (claim C-ID-047, \texttt{tools/claims/}). A synthesized timestamp is not evidence of creation time: an OstrakonID proves nothing about when a record was made (claim C-ID-019, \texttt{tools/claims/}; \S\ref{sec:not-evidence}).
+  \item \textbf{Read paths can accept both identifiers.} Length and format disambiguate: the OstrakonID text decoders reject a UUID (36, 32 or 22 characters), a ULID (26), a KSUID (27) and a Snowflake decimal, and accept both OstrakonID encodings, so a read path can accept either the old identifier or the OstrakonID, in either encoding (claim C-ID-048, \texttt{tools/claims/}).
+  \item \textbf{Validate the variant byte.} OstrakonID decoders accept \code{0x01} and \code{0x02} only; \code{0x03} (\ostrakonhash{}), \code{0x04} (\ostrakonseal{}) and every reserved byte are rejected, at every decode surface including the Base64URL and Crockford text decoders (claim C-ID-049, \texttt{tools/claims/}; \S\ref{sec:decode-variant-contract}).
+\end{itemize}
+
+Store the new column as the 41-byte binary value, not as text (\S\ref{sec:storage}).
+
+\subsection{OstrakonID among the \texorpdfstring{\ostrakon{}}{ostrakon} formats}
+\label{sec:rationale-compare-family}
+
+Only the variant byte at offset 6 is shared by every \ostrakon{} format; OstrakonID and \ostrakonhash{} also share \code{TS(6)} and \code{COUNTER(2)}, so the 9-byte prefix \code{TS(6) || VARIANT(1) || COUNTER(2)} is common to those two formats only (claim C-UMB-003, \texttt{tools/claims/}). OstrakonID is exactly 41 bytes and \ostrakonhash{} exactly 73; a 41-byte buffer whose variant byte is \code{0x03} is not an OstrakonID but a malformed input that the OstrakonID decoder rejects, and the \ostrakonhash{} decoder rejects it too because the length is wrong (claim C-UMB-011, \texttt{tools/claims/}). The reservation of \code{0x00} and \code{0xFF} is defensive: zero-filled or all-ones buffers cannot pass validation as any project's wire form (claim C-UMB-002, \texttt{tools/claims/}).
+
+Binding an OstrakonID as the AEAD associated data of an \ostrakonseal{} envelope stops the envelope from being re-pointed at another record; it does not stop anyone holding the recipient's public key from minting a new envelope (claim C-UMB-007, \texttt{tools/claims/}). No library in the repository composes the formats, and no gated test or conformance vector exercises a composition (claim C-UMB-006, \texttt{tools/claims/}). Only \ostrakonseal{} answers a quantum threat (ML-KEM-1024 key transport, conditionally); OstrakonID and \ostrakonhash{} are wider classical constructions (claim C-UMB-015, \texttt{tools/claims/}).
+
+The verdict for every claim cited in this part, the claims this part leaves out and the reasons, and the rewritten wordings it uses are listed in \texttt{tools/claims/REPORT.md}.

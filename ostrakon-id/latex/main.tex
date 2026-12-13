@@ -36,6 +36,12 @@
 
 % ---- Hyperlinks ----
 \usepackage[colorlinks=true,linkcolor=blue!50!black,citecolor=blue!50!black,urlcolor=blue!50!black,bookmarksopen=true]{hyperref}
+\hypersetup{
+  pdftitle={OstrakonID: A Time-Sortable Identifier with a 256-bit Random Tail},
+  pdfauthor={Bahram Samani},
+  pdfsubject={OstrakonID v1 specification whitepaper: a 41-byte time-sortable identifier with Standard and Hybrid Logical Clock variants},
+  pdfkeywords={OstrakonID, identifier, time-sortable, UUIDv7, ULID, hybrid logical clock, Base64URL, Crockford Base32, CSPRNG}
+}
 \usepackage[nameinlink]{cleveref}
 
 % ---- Headers / footers ----
@@ -128,7 +134,9 @@
   \vspace{1.6cm}
   {\large\bfseries Bahram Samani\par}
   \vspace{0.4em}
-  {\small\itshape \ostrakon{} monorepo maintainer\par}
+  {\small\itshape Independent researcher\par}
+  \vspace{0.2em}
+  {\small \url{https://github.com/barum/ostrakon}\par}
   \vspace{1.6cm}
   {\large\itshape Whitepaper, Version 1.1\par}
   \vspace{0.3em}
@@ -159,6 +167,7 @@
 \input{sec06_part5_implement.tex}
 \input{sec07_part6_security.tex}
 \input{sec08_part7_distributed.tex}
+\input{sec09_rationale.tex}
 \input{sec10_part9_implementations.tex}
 \input{sec13_part12_future.tex}
 \input{sec14_appendices.tex}
